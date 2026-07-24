@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
@@ -32,6 +33,8 @@ from .verb_kind_fit import evaluate_verb_kind_fit
 from .verbs import infer_verb
 
 if TYPE_CHECKING:
+    from ..execution.base import CodeRunner
+    from ..exercise.file_service import ExerciseFileStore
     from ..llm.service import LLMService
     from ..personas.prompt_loader import PromptLoader
     from ..storage.config_repository import ConfigRepository
@@ -56,10 +59,20 @@ _EXTRACTION_PIPELINE = "course_objective_extraction"
 CHECK_CRITERION_LINT = "criterion_lint"
 CHECK_ORPHAN_CRITERION = "orphan_criterion"
 CHECK_DANGLING_REFERENCE = "dangling_reference"
+CHECK_SANDBOX_SETUP = "sandbox_setup"
 CHECK_VERB_KIND_FIT = "verb_kind_fit"
 CHECK_DATE_WINDOW = "date_window"
 CHECK_MATERIAL_SUPPORT = "material_support"
 CHECK_PIPELINE_FRESHNESS = "pipeline_freshness"
+
+# Sandbox snapshot: after mounting data files and running the exercise's before-script,
+# /sandbox/data is the working directory, so this lists the tree the student would start
+# from. Directories get a trailing slash; output is sorted and capped.
+_SNAPSHOT_FIND_SCRIPT = (
+    r"find . -mindepth 1 \( -type d -printf '%p/\n' -o -printf '%p\n' \)"
+    r" 2>/dev/null | LC_ALL=C sort"
+)
+_SNAPSHOT_MAX_PATHS = 300
 
 # The single AI check (session 03): one small LLM call per non-archived exercise.
 CHECK_EXERCISE_EVIDENCE = "exercise_evidence"
@@ -201,6 +214,25 @@ def _substitute_criterion_labels(
     return _CRIT_UID_RE.sub(_repl, text)
 
 
+@dataclass
+class _SandboxSnapshot:
+    """The result of preparing an exercise's sandbox (mount data files + run before-script).
+
+    ``ran`` is False only when there was nothing to prepare (no before-script and no data
+    files) or no runner is wired. ``setup_failed`` means the before-script exited nonzero —
+    students would open the exercise in a broken environment. ``error`` holds an
+    infrastructure failure (container/transport), which is logged, not blamed on the author.
+    """
+
+    ran: bool = False
+    setup_failed: bool = False
+    setup_error: str = ""
+    tree: list[str] = field(default_factory=list)
+    truncated: bool = False
+    data_filenames: list[str] = field(default_factory=list)
+    error: str = ""
+
+
 # -- Entity-ref snapshots (uid + label; not FKs, so the report survives deletion) ------
 
 
@@ -224,10 +256,41 @@ def _module_ref(module: "CourseModule") -> dict[str, str]:
     return {"type": "module", "uid": module.module_uid, "label": module.title}
 
 
-def _build_ai_input(exercise: Any, targeted: list[dict], module: "CourseModule") -> dict:
+def _sandbox_input(snapshot: "_SandboxSnapshot | None") -> dict | None:
+    """The AI-input ``sandbox`` block: what the student's environment actually contains
+    after setup runs. ``None`` when we didn't run a sandbox (no runner, or nothing to set
+    up)."""
+    if snapshot is None or not snapshot.ran:
+        return None
+    if snapshot.error:
+        return {"available": False, "note": "The sandbox could not be prepared for review."}
+    if snapshot.setup_failed:
+        return {
+            "available": False,
+            "setup_failed": True,
+            "note": (
+                "The exercise's setup script exited nonzero, so the environment could not "
+                "be prepared. Judge the exercise as if the student has no data files."
+            ),
+        }
+    return {
+        "available": True,
+        "data_files": snapshot.data_filenames,
+        "file_tree": snapshot.tree,
+        "file_tree_truncated": snapshot.truncated,
+    }
+
+
+def _build_ai_input(
+    exercise: Any,
+    targeted: list[dict],
+    module: "CourseModule",
+    snapshot: "_SandboxSnapshot | None" = None,
+) -> dict:
     """The ``review_exercise_evidence`` input: the exercise's actual content + its resolved
-    targeted objectives/criteria + module context. No material bodies — criterion labels
-    carry the evidence bar (design §6)."""
+    targeted objectives/criteria + module context + (when available) a live snapshot of the
+    sandbox the student starts from. No material bodies — criterion labels carry the
+    evidence bar (design §6)."""
     return {
         "module": {"slug": module.slug, "title": module.title},
         "exercise": {
@@ -239,6 +302,7 @@ def _build_ai_input(exercise: Any, targeted: list[dict], module: "CourseModule")
             "manager_prompt": exercise.manager_prompt,
             "starter_code": exercise.starter_code,
             "starter_code_language": exercise.starter_code_language,
+            "before_script": exercise.before_script,
             "hidden_tests": exercise.hidden_tests,
             "prediction_items": _decode_list(exercise.prediction_items_json),
             "ta_topics": _decode_list(exercise.ta_topics_json),
@@ -247,6 +311,7 @@ def _build_ai_input(exercise: Any, targeted: list[dict], module: "CourseModule")
                 exercise.completion_criterion_uids_json
             ),
         },
+        "sandbox": _sandbox_input(snapshot),
         "targeted_objectives": targeted,
     }
 
@@ -263,6 +328,8 @@ class ModuleReviewService:
         prompt_loader: "PromptLoader | None" = None,
         model: str | None = None,
         config_repo: "ConfigRepository | None" = None,
+        runner: "CodeRunner | None" = None,
+        file_store: "ExerciseFileStore | None" = None,
     ) -> None:
         self._review_repo = review_repo
         self._course_repo = course_repo
@@ -272,6 +339,8 @@ class ModuleReviewService:
         self._prompts = prompt_loader
         self._model = model
         self._config_repo = config_repo
+        self._runner = runner
+        self._file_store = file_store
         self._running_modules: set[tuple[str, str]] = set()
         self._running_guard = asyncio.Lock()
 
@@ -361,6 +430,7 @@ class ModuleReviewService:
             await self._check_criterion_lint(review_id, module.id, ctx, suppressions)
             await self._check_orphan_criterion(review_id, module.id, ctx, suppressions)
             await self._check_dangling_references(review_id, module.id, ctx, suppressions)
+            await self._check_sandbox_setup(review_id, ctx, suppressions)
             await self._check_verb_kind_fit(review_id, module.id, ctx, suppressions)
             await self._check_date_window(review_id, module.id, run, module, ctx, suppressions)
             await self._check_material_support(review_id, module.id, ctx, suppressions)
@@ -428,7 +498,9 @@ class ModuleReviewService:
             # Run-wide map: resolves display labels for flagged criteria and rewrites any
             # raw uid the model leaks into prose (superset of this exercise's targeted set).
             label_by_uid = ctx.criterion_label_by_uid()
-            input_json = _build_ai_input(ex, targeted, module)
+            input_json = _build_ai_input(
+                ex, targeted, module, ctx.sandbox_snapshots.get(ex.exercise_uid)
+            )
             rendered = self._prompts.render(
                 _EXERCISE_EVIDENCE_PROMPT,
                 input_json=json.dumps(input_json, indent=2, sort_keys=True),
@@ -919,6 +991,100 @@ class ModuleReviewService:
             logger.exception("dangling_reference check failed for review %s", review_id)
             await self._review_repo.record_check(review_id, code, "failed", error=str(exc))
 
+    async def _sandbox_snapshot(self, exercise: Any) -> _SandboxSnapshot:
+        """Prepare the exercise's sandbox and list the tree the student would start from.
+
+        Runs the exercise's before-script with its data files mounted (reusing the exact
+        runner path a live session uses), then lists ``/sandbox/data``. Distinguishes a
+        failed setup script (author's problem → a finding) from an infrastructure failure
+        (logged, not blamed). ``ran=False`` when there is nothing to prepare.
+        """
+        from ..exercise.file_service import build_run_kwargs
+        from ..execution.types import is_setup_failure, strip_setup_marker
+
+        if self._runner is None:
+            return _SandboxSnapshot(ran=False)
+        run_kwargs = await build_run_kwargs(exercise, self._file_store)
+        before = run_kwargs.get("before_script")
+        data_files = run_kwargs.get("data_files") or []
+        if not before and not data_files:
+            # Nothing seeds the sandbox: no snapshot adds information.
+            return _SandboxSnapshot(ran=False)
+        filenames = sorted(arcname for arcname, _host in data_files)
+        try:
+            result = await self._runner.run(
+                _SNAPSHOT_FIND_SCRIPT, "bash", "", **run_kwargs
+            )
+        except Exception as exc:  # noqa: BLE001 - infra failure, not the author's fault
+            logger.exception("sandbox snapshot run failed for %s", exercise.exercise_uid)
+            return _SandboxSnapshot(ran=True, error=str(exc), data_filenames=filenames)
+        if is_setup_failure(result):
+            return _SandboxSnapshot(
+                ran=True,
+                setup_failed=True,
+                setup_error=strip_setup_marker(result.stderr).strip(),
+                data_filenames=filenames,
+            )
+        paths = [p for p in result.stdout.splitlines() if p.strip()]
+        return _SandboxSnapshot(
+            ran=True,
+            tree=paths[:_SNAPSHOT_MAX_PATHS],
+            truncated=len(paths) > _SNAPSHOT_MAX_PATHS,
+            data_filenames=filenames,
+        )
+
+    async def _check_sandbox_setup(
+        self, review_id: int, ctx: "_ReviewContext", suppressions: set[str]
+    ) -> None:
+        """Run each exercise's sandbox once, caching the snapshot for the AI check, and flag
+        exercises whose setup script fails — students would open them in a broken sandbox.
+
+        Skipped when no runner is wired or no exercise seeds its sandbox. An infrastructure
+        failure is logged (not a finding) so a flaky container doesn't blame the author.
+        """
+        code = CHECK_SANDBOX_SETUP
+        if self._runner is None or not ctx.exercises:
+            await self._review_repo.record_check(review_id, code, "skipped")
+            return
+        try:
+            any_ran = False
+            for ex in ctx.exercises:
+                snapshot = await self._sandbox_snapshot(ex)
+                ctx.sandbox_snapshots[ex.exercise_uid] = snapshot
+                if not snapshot.ran:
+                    continue
+                any_ran = True
+                if snapshot.setup_failed:
+                    detail = snapshot.setup_error or "(no error output captured)"
+                    if len(detail) > 500:
+                        detail = detail[:500] + " …"
+                    await self._emit(
+                        review_id,
+                        suppressions,
+                        check_code=code,
+                        source="deterministic",
+                        severity="high",
+                        title=f"Exercise “{ex.title}” setup script fails",
+                        explanation=(
+                            "Its before-script exited nonzero when run in a fresh sandbox, so "
+                            "every student would start this exercise in a broken environment "
+                            "(missing data files, unset variables). The setup output was:\n\n"
+                            f"```\n{detail}\n```"
+                        ),
+                        refs=[_exercise_ref(ex)],
+                        salient="setup_failed",
+                        proposed_resolution=(
+                            "Fix the exercise's setup (before-script) so it runs cleanly, then "
+                            "re-run the review."
+                        ),
+                    )
+            await self._review_repo.record_check(
+                review_id, code, "succeeded" if any_ran else "skipped"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("sandbox_setup check failed for review %s", review_id)
+            await self._review_repo.record_check(review_id, code, "failed", error=str(exc))
+
     async def _check_verb_kind_fit(
         self, review_id: int, module_id: int, ctx: "_ReviewContext", suppressions: set[str]
     ) -> None:
@@ -1315,6 +1481,9 @@ class _ReviewContext:
         self.objectives_by_slug = objectives_by_slug
         self.materials = materials
         self.exercises = exercises
+        # Populated by the sandbox_setup check (exercise_uid -> snapshot) and reused by
+        # the AI check so each exercise's sandbox is prepared at most once per review.
+        self.sandbox_snapshots: dict[str, _SandboxSnapshot] = {}
 
     def targeted_objectives(self, exercise: Any) -> list[dict]:
         """Resolve an exercise's targeted objectives/criteria to dicts for the AI prompt.

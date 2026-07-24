@@ -185,8 +185,10 @@ async def test_happy_path_produces_expected_findings(
     review, findings = await _run_review(service, review_repo, run, module)
     by_code = _by_code(findings)
 
-    # Every check ran; the review completes (findings don't change run status).
-    assert {v["status"] for v in review.check_status.values()} == {"succeeded"}
+    # Every check ran (sandbox_setup is skipped — no runner wired on this fixture); the
+    # review completes (findings don't change run status).
+    assert {v["status"] for v in review.check_status.values()} == {"succeeded", "skipped"}
+    assert review.check_status["sandbox_setup"]["status"] == "skipped"
     assert review.status == "complete"
     assert review.finished_at is not None
 
@@ -521,8 +523,8 @@ async def test_empty_module_all_skipped_completes(service, course_repo, review_r
     assert {v["status"] for v in review.check_status.values()} == {"skipped"}
     # No LLM wired on this fixture, so the AI check is not part of the run at all.
     assert set(review.check_status) == {
-        "criterion_lint", "orphan_criterion", "dangling_reference", "verb_kind_fit",
-        "date_window", "material_support", "pipeline_freshness",
+        "criterion_lint", "orphan_criterion", "dangling_reference", "sandbox_setup",
+        "verb_kind_fit", "date_window", "material_support", "pipeline_freshness",
     }
     assert review.status == "complete"
 
@@ -549,7 +551,9 @@ class FakeLLM:
         return response
 
 
-def _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm) -> ModuleReviewService:
+def _ai_service(
+    course_repo, exercise_repo, review_repo, audit_repo, llm, runner=None, file_store=None
+) -> ModuleReviewService:
     return ModuleReviewService(
         review_repo=review_repo,
         course_repo=course_repo,
@@ -558,7 +562,23 @@ def _ai_service(course_repo, exercise_repo, review_repo, audit_repo, llm) -> Mod
         llm=llm,
         prompt_loader=PromptLoader(PROMPTS_DIR),
         model="claude-test",
+        runner=runner,
+        file_store=file_store,
     )
+
+
+class FakeRunner:
+    """A CodeRunner stub: returns a canned RunResult and records the scripts it ran."""
+
+    def __init__(self, result) -> None:
+        from mira.execution.types import RunResult
+
+        self._result = result if not isinstance(result, str) else RunResult(result, "", 0)
+        self.calls: list[dict] = []
+
+    async def run(self, script, language, args="", **kwargs):
+        self.calls.append({"script": script, "language": language, "kwargs": kwargs})
+        return self._result
 
 
 def _evidence_response(
@@ -699,6 +719,95 @@ async def test_exercise_evidence_rewrites_leaked_uid_to_label(
     assert leaked not in (finding.proposed_resolution or "")
     assert "“Writes a class definition”" in finding.explanation
     assert "“Writes a class definition”" in finding.proposed_resolution
+
+
+async def test_sandbox_setup_flags_failing_before_script(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    """An exercise whose before-script exits nonzero (marker in stderr) gets a high
+    sandbox_setup finding; the check succeeds (it ran)."""
+    from mira.execution.types import RunResult, SETUP_FAILED_MARKER
+
+    run, module = await _run_and_module(course_repo)
+    _obj, crits = await _objective(
+        course_repo, run, module, slug="cls-obj", label="Classes",
+        criteria=[("Writes a class", "writes_implements")],
+    )
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="Broken setup",
+        exercise_uid="exercise_bs", slug="bs-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["cls-obj"]',
+        objective_criteria_uids_json=json.dumps({"cls-obj": [crits[0].criterion_uid]}),
+        before_script="cp /nope/missing .",
+    )
+    runner = FakeRunner(RunResult("", f"cp: cannot stat\n{SETUP_FAILED_MARKER}", 1))
+    service = _ai_service(
+        course_repo, exercise_repo, review_repo, audit_repo, llm=None, runner=runner
+    )
+    review, findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["sandbox_setup"]["status"] == "succeeded"
+    setup = [f for f in findings if f.check_code == "sandbox_setup"]
+    assert len(setup) == 1
+    assert setup[0].severity == "high"
+    assert setup[0].entity_refs[0]["uid"] == "exercise_bs"
+    assert "cannot stat" in setup[0].explanation
+    assert SETUP_FAILED_MARKER not in setup[0].explanation
+
+
+async def test_sandbox_snapshot_feeds_ai_input_file_tree(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    """A successful snapshot's file tree reaches the AI reviewer's prompt."""
+    from mira.execution.types import RunResult
+
+    run, module = await _run_and_module(course_repo)
+    _obj, crits = await _objective(
+        course_repo, run, module, slug="cls-obj", label="Classes",
+        criteria=[("Writes a class", "writes_implements")],
+    )
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="With data",
+        exercise_uid="exercise_wd", slug="wd-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["cls-obj"]',
+        objective_criteria_uids_json=json.dumps({"cls-obj": [crits[0].criterion_uid]}),
+        before_script="mkdir -p data/seqs",
+    )
+    runner = FakeRunner(RunResult("./data/\n./data/seqs/\n./data/seqs/a.fasta\n", "", 0))
+    llm = FakeLLM(_evidence_response(verdict="adequate"))
+    service = _ai_service(
+        course_repo, exercise_repo, review_repo, audit_repo, llm=llm, runner=runner
+    )
+    review, _findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["sandbox_setup"]["status"] == "succeeded"
+    # The snapshot ran once; its tree is embedded in the AI prompt input.
+    assert len(runner.calls) == 1
+    assert len(llm.calls) == 1
+    system = llm.calls[0]["system"]
+    assert "data/seqs/a.fasta" in system
+
+
+async def test_sandbox_setup_skipped_without_before_script_or_data(
+    course_repo, exercise_repo, review_repo, audit_repo
+):
+    """An exercise with no before-script and no data files seeds nothing, so the sandbox
+    check is skipped and the runner is never invoked."""
+    from mira.execution.types import RunResult
+
+    run, module = await _run_and_module(course_repo)
+    _crits, _ex = await _ai_exercise(course_repo, exercise_repo, run, module)
+    runner = FakeRunner(RunResult("", "", 0))
+    service = _ai_service(
+        course_repo, exercise_repo, review_repo, audit_repo, llm=None, runner=runner
+    )
+    review, findings = await _run_review(service, review_repo, run, module)
+
+    assert review.check_status["sandbox_setup"]["status"] == "skipped"
+    assert runner.calls == []
+    assert [f for f in findings if f.check_code == "sandbox_setup"] == []
 
 
 async def test_exercise_evidence_all_clear_produces_no_finding(

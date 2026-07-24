@@ -46,10 +46,20 @@ A JSON block with:
 
 - `module` — the module's `slug` and `title` for context.
 - `exercise` — the exercise's real content: `kind`, `mode`, `focus`, `title`, `description`,
-  `manager_prompt`, `starter_code`, `starter_code_language`, `hidden_tests`,
+  `manager_prompt`, `starter_code`, `starter_code_language`, `before_script` (the setup
+  script that seeds the sandbox before the student starts), `hidden_tests`,
   `prediction_items` (predict & run), `ta_topics` (office hours), and the completion wiring
   (`completion_criteria`, `completion_criterion_uids`). Fields not relevant to the kind are
   `null` or empty.
+- `sandbox` — when available, a snapshot of the environment the student actually starts in,
+  taken by running `before_script` with the data files mounted: `data_files` (mounted
+  filenames), `file_tree` (the resulting files and directories), and `file_tree_truncated`.
+  Use it to judge whether the task is actually doable — e.g. a description that says "copy
+  the fasta files in `data/`" is only achievable if `data/` and those files exist in the
+  tree. If `sandbox` is `null` the environment could not be inspected (judge from the text
+  alone); if it reports `setup_failed` or `available: false`, treat the data as absent. Only
+  raise a data/environment mismatch when the snapshot **positively contradicts** the task —
+  never assume files are missing just because `sandbox` is `null`.
 - `targeted_objectives` — the objectives this exercise targets, each with its `criteria`.
   Every criterion carries a stable **`criterion_uid`**, a self-contained `label` (the whole
   criterion), and a structured **`verb`** field naming its evidence class. **Judge each

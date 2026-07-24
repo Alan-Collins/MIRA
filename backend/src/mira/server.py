@@ -219,16 +219,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         model=settings.model,
         config_repo=config_repo,
     )
-    module_review_service = ModuleReviewService(
-        review_repo=module_review_repo,
-        course_repo=course_repo,
-        exercise_repo=exercise_repo,
-        audit_repo=pipeline_audit_repo,
-        llm=llm,
-        prompt_loader=PromptLoader(settings.prompts_dir),
-        model=settings.model,
-        config_repo=config_repo,
-    )
     assignment_digest_service = AssignmentDigestService(
         llm=llm,
         course_repo=course_repo,
@@ -271,6 +261,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
         model=settings.model,
         runner=runner,
+    )
+    # Constructed after the runner so the module review's sandbox-setup check can prepare
+    # each exercise's environment (mount data files + run before-script) the same way a
+    # live session does.
+    module_review_service = ModuleReviewService(
+        review_repo=module_review_repo,
+        course_repo=course_repo,
+        exercise_repo=exercise_repo,
+        audit_repo=pipeline_audit_repo,
+        llm=llm,
+        prompt_loader=PromptLoader(settings.prompts_dir),
+        model=settings.model,
+        config_repo=config_repo,
+        runner=runner,
+        file_store=exercise_file_store,
     )
 
     conn_manager = ConnectionManager()
