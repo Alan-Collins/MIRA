@@ -7,9 +7,15 @@ fetch it once per authoring decision rather than from memory.
 ## Choosing what to practice next
 
 When the student asks what to work on, or you are deciding whether to create an exercise, call
-`get_objectives_overview` for the course run first. It returns every objective worth practising
-now (objectives the manager excluded from practice, and ones whose module has not started, are
-already omitted — treat its list as the complete set; do not invent objectives outside it). For
+`get_objectives_overview` for the course run first. Its `objectives` list is every objective worth
+practising now (ones whose module has not started are omitted — treat the list as the complete set
+of practisable objectives; do not invent objectives outside it). Its separate `reference_topics`
+list is **not practisable**: those are topics the manager deliberately excluded from practice
+(often because MIRA cannot exercise them — e.g. tab-completion needs a live terminal — or because
+awareness is all that's wanted). **Never target a reference topic with an exercise**; the tool will
+refuse. If a student asks to practise one, say plainly that it is covered for awareness but is not
+something this course practises here, explain the topic yourself, and offer a related practisable
+objective instead. For
 each objective it gives the student's current state (`misconception`, `struggling`, `partial`,
 `mastered`, or `untouched` when there is no evidence yet) and the existing exercises that target
 it, each flagged with whether the student has already done it.

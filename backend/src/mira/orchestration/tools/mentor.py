@@ -80,7 +80,9 @@ CREATE_EXERCISE_TOOL: dict = {
     "description": (
         "Create a custom practice exercise. Call get_exercise_authoring_guide first for the "
         "field-by-field rules; confirm topic and type with the student if their intent is "
-        "ambiguous."
+        "ambiguous. Only objectives from the `objectives` list of get_objectives_overview may "
+        "be targeted — a `reference_topics` entry is excluded from practice and will be "
+        "rejected."
     ),
     "input_schema": {
         "type": "object",
