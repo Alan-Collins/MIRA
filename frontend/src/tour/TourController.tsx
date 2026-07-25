@@ -119,19 +119,27 @@ export function TourController({ route, children }: TourControllerProps) {
           secondaryCta={step.modal.secondaryCta}
         />
       )}
-      {/* On modal steps the Exit control lives inside the modal (below), so the
-          floating chip — which sits bottom-right, where a tall modal's primary
-          CTA also lands — only shows on highlight/playback steps that have no
-          modal to host it. */}
+      {/* On modal steps the Exit control lives inside the modal (above), so the
+          floating chip row — which sits bottom-right, where a tall modal's
+          primary CTA also lands — only shows on highlight/playback steps that
+          have no modal to host it. A `proceed` step adds its hand-off button
+          beside Exit; the step highlights it, so the spotlight rings it. */}
       {!step.modal && (
-        <button
-          type="button"
-          className="tour-exit-chip"
-          data-tour-ui=""
-          onClick={exitTour}
-        >
-          Exit tour
-        </button>
+        <div className="tour-chip-row" data-tour-ui="">
+          <button type="button" className="tour-exit-chip" onClick={exitTour}>
+            Exit tour
+          </button>
+          {step.advance.on === 'proceed' && (
+            <button
+              type="button"
+              className="tour-proceed-chip"
+              data-tour-id="tour-proceed"
+              onClick={advance}
+            >
+              Proceed
+            </button>
+          )}
+        </div>
       )}
     </TourContext.Provider>
   );

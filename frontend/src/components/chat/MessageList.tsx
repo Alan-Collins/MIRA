@@ -23,6 +23,14 @@ interface MessageListProps {
    * so the reply that follows reads from its beginning.
    */
   stickToBottom?: boolean;
+  /**
+   * Never move the viewport in response to new content: whatever the reader is
+   * looking at stays exactly where it is as messages arrive or grow. Used by the
+   * Why-use-MIRA chatbot scene, where the AI's wall-of-text answer lands in one
+   * go below a prompt the reader is still on — chasing it would throw them past
+   * both. Takes precedence over `stickToBottom`.
+   */
+  holdScroll?: boolean;
 }
 
 export function MessageList({
@@ -33,6 +41,7 @@ export function MessageList({
   onExerciseLaunch,
   onMarkerClick,
   stickToBottom = false,
+  holdScroll = false,
 }: MessageListProps) {
   const ref = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
@@ -84,6 +93,11 @@ export function MessageList({
     const len = entries.length;
     prevLenRef.current = len;
 
+    // Hold mode: the reader owns the viewport outright. No anchoring, no tail
+    // runway, no chasing — the transcript grows beneath them and they scroll it
+    // themselves if they want to.
+    if (holdScroll) return;
+
     // Stick-to-bottom mode: follow the newest content on every change (append *or*
     // streaming growth) so the final bubble's bottom always stays in view.
     if (stickToBottom) {
@@ -129,16 +143,16 @@ export function MessageList({
     }
     // The scroll helpers are stable in behavior; re-run only when the entries or mode change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entries, stickToBottom]);
+  }, [entries, stickToBottom, holdScroll]);
 
   // Recompute the reserved tail room when the viewport height changes.
   useEffect(() => {
     const el = ref.current;
-    if (!el || stickToBottom) return;
+    if (!el || stickToBottom || holdScroll) return;
     const onResize = () => reserveTailSpace(el);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [stickToBottom]);
+  }, [stickToBottom, holdScroll]);
 
   const handleScroll = () => {
     const el = ref.current;

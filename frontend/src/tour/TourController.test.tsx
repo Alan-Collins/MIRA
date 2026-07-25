@@ -180,6 +180,45 @@ describe('TourController — secondary modal CTA', () => {
   });
 });
 
+describe('TourController — proceed control', () => {
+  // Structural: the proceed chip belongs to any step that advances on 'proceed'
+  // (currently the chatbot playback scene), so the test reads it off the table.
+  const proceedStep = TOUR_STEPS.find((s) => s.advance.on === 'proceed')!;
+
+  it('offers a highlighted Proceed chip beside Exit tour, and advances on click', () => {
+    expect(proceedStep).toBeDefined();
+    const next = TOUR_STEPS[TOUR_STEPS.indexOf(proceedStep) + 1];
+    setTourStepId(proceedStep.id);
+    const { container } = render(
+      <TourController route={proceedStep.route}>
+        <div>app</div>
+      </TourController>,
+    );
+    // No modal covers the scene while the visitor reads.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const proceed = screen.getByRole('button', { name: 'Proceed' });
+    // It sits in the same corner row as the exit chip, and carries the tour id
+    // the step highlights so the spotlight rings it.
+    const chip = container.querySelector('.tour-exit-chip');
+    expect(chip).not.toBeNull();
+    expect(proceed.parentElement).toBe(chip!.parentElement);
+    expect(proceed.getAttribute('data-tour-id')).toBe(proceedStep.highlight);
+
+    fireEvent.click(proceed);
+    expect(getTourStepId()).toBe(next.id);
+  });
+
+  it('shows no Proceed chip on steps that advance some other way', () => {
+    setTourStepId('goto-practice'); // highlight step, advances on route
+    render(
+      <TourController route="user-home">
+        <button data-tour-id="nav-practice">Practice</button>
+      </TourController>,
+    );
+    expect(screen.queryByRole('button', { name: 'Proceed' })).toBeNull();
+  });
+});
+
 describe('TourController — exit control', () => {
   it('clears the tour flag and navigates away', () => {
     setTourStepId('practice-intro');

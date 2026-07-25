@@ -63,18 +63,29 @@ describe('TourChatbotView', () => {
     expect(document.querySelector('.chat-messages pre code')).not.toBeNull();
   });
 
-  it('holds on the landed answer, then advances the tour exactly once', () => {
+  it('never advances the tour on its own — the visitor proceeds when ready', () => {
     render(<TourChatbotView />);
-    expect(mockAdvance).not.toHaveBeenCalled();
     playToAnswer();
-    // The answer stays uncovered for a reading beat before the tour moves on
-    // (advancing immediately would pop the reflection modal over it).
+    // The reflection modal is popped by the tour's Proceed control, not by a
+    // timer: a modal landing over the answer would cut the reading short.
+    tick(30000);
     expect(mockAdvance).not.toHaveBeenCalled();
-    tick(6000);
-    expect(mockAdvance).toHaveBeenCalledTimes(1);
-    // Idle time after completion never re-advances.
-    tick(20000);
-    expect(mockAdvance).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not scroll the transcript when the answer lands', () => {
+    const { container } = render(<TourChatbotView />);
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    let scrollTopSets = 0;
+    Object.defineProperty(el, 'scrollHeight', { value: 5000, configurable: true });
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => 0,
+      set: () => { scrollTopSets += 1; },
+      configurable: true,
+    });
+    playToAnswer();
+    // The wall-of-text answer arrives below the prompt the reader is still on;
+    // snapping to its bottom would throw them past both.
+    expect(scrollTopSets).toBe(0);
   });
 
   it('holds playback until the tour reaches the chatbot step', () => {

@@ -291,6 +291,61 @@ describe('MessageList auto-scroll', () => {
   });
 });
 
+describe('MessageList — hold scroll', () => {
+  let scrollIntoView: ReturnType<typeof vi.fn>;
+  let originalScrollIntoView: typeof Element.prototype.scrollIntoView;
+
+  beforeEach(() => {
+    originalScrollIntoView = Element.prototype.scrollIntoView;
+    scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  afterEach(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  });
+
+  // The scripted chatbot scene: a wall-of-text answer lands in one go while the
+  // reader is still on the prompt above it. Nothing may move the viewport.
+  it('leaves the scroll position alone when a reply lands', () => {
+    const { rerender, container } = render(
+      <MessageList entries={[userEntry('1', 'q')]} holdScroll />,
+    );
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    let scrollTopSets = 0;
+    Object.defineProperty(el, 'scrollHeight', { value: 5000, configurable: true });
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => 0,
+      set: () => { scrollTopSets += 1; },
+      configurable: true,
+    });
+    scrollIntoView.mockClear();
+    rerender(
+      <MessageList entries={[userEntry('1', 'q'), chatEntry('2', 'a very long answer')]} holdScroll />,
+    );
+    expect(scrollTopSets).toBe(0);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  // Growth of the last bubble (streaming) must not chase either.
+  it('leaves the scroll position alone while the last message grows', () => {
+    const { rerender, container } = render(
+      <MessageList entries={[userEntry('1', 'q'), chatEntry('2', 'a')]} holdScroll />,
+    );
+    const el = container.querySelector('.chat-messages') as HTMLElement;
+    let scrollTopSets = 0;
+    Object.defineProperty(el, 'scrollTop', {
+      get: () => 0,
+      set: () => { scrollTopSets += 1; },
+      configurable: true,
+    });
+    rerender(
+      <MessageList entries={[userEntry('1', 'q'), chatEntry('2', 'a much longer answer')]} holdScroll />,
+    );
+    expect(scrollTopSets).toBe(0);
+  });
+});
+
 describe('MessageList — jump to latest', () => {
   it('offers a "jump to latest" control once a reply grows below the fold', async () => {
     const user = userEvent.setup();

@@ -42,6 +42,7 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
   const [rect, setRect] = useState<Rect | null>(null);
   const calloutRef = useRef<HTMLDivElement>(null);
   const [calloutWidth, setCalloutWidth] = useState(0);
+  const [calloutHeight, setCalloutHeight] = useState(0);
 
   // Poll for the target: canned fetches resolve a microtask late, so the element
   // the step highlights may mount after this component does.
@@ -96,9 +97,13 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
     };
   }, [target]);
 
-  // Measure the rendered callout so it can be centred/clamped without wrapping.
+  // Measure the rendered callout so it can be centred/clamped without wrapping,
+  // and so it knows whether it fits below the target.
   useLayoutEffect(() => {
-    if (calloutRef.current) setCalloutWidth(calloutRef.current.offsetWidth);
+    if (calloutRef.current) {
+      setCalloutWidth(calloutRef.current.offsetWidth);
+      setCalloutHeight(calloutRef.current.offsetHeight);
+    }
   }, [label, rect]);
 
   // Linearity guard: only the highlighted target (or the tour's own UI) may be
@@ -158,6 +163,14 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
     Math.min(targetCenter - calloutWidth / 2, viewW - calloutWidth - EDGE),
   );
 
+  // Below the target by default, flipped above when there is no room down there
+  // — a target pinned to the bottom of the window (the tour's own Proceed chip)
+  // would otherwise push the callout off the edge, unread.
+  const viewH = typeof window !== 'undefined' ? window.innerHeight : holeBottom + calloutHeight;
+  const belowTop = holeBottom + 8;
+  const calloutTop =
+    belowTop + calloutHeight + EDGE <= viewH ? belowTop : holeTop - calloutHeight - 8;
+
   return (
     <div className="tour-spotlight" data-tour-ui="" aria-hidden="true">
       {/* Four bands around the cutout; each swallows clicks that land on it. */}
@@ -190,7 +203,7 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
       <div
         ref={calloutRef}
         className="tour-callout"
-        style={{ top: holeBottom + 8, left: calloutLeft, maxWidth: `calc(100vw - ${2 * EDGE}px)` }}
+        style={{ top: calloutTop, left: calloutLeft, maxWidth: `calc(100vw - ${2 * EDGE}px)` }}
       >
         {label}
       </div>

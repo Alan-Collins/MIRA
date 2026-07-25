@@ -110,13 +110,20 @@
   margin-right: auto;
 }
 
-/* ── Exit chip ─────────────────────────────────────────────────────────── */
+/* ── Corner chip row (Exit, plus Proceed on hand-off steps) ─────────────── */
 
-.tour-exit-chip {
+/* Bottom-right corner rail holding the tour's own always-available controls. */
+.tour-chip-row {
   position: fixed;
   bottom: 20px;
   right: 20px;
   z-index: 2200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tour-exit-chip {
   background: var(--surface2);
   color: var(--text-muted);
   border: 1px solid var(--border);
@@ -130,6 +137,25 @@
 .tour-exit-chip:hover {
   color: var(--text);
   border-color: var(--border-hi);
+}
+
+/* The hand-off control on a `proceed` step. Styled as the primary of the pair
+   (the spotlight ring lands on it), so it reads as the way forward while Exit
+   stays the quiet alternative beside it. */
+.tour-proceed-chip {
+  background: var(--accent);
+  color: #fff;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 18px;
+  cursor: pointer;
+}
+
+.tour-proceed-chip:hover {
+  filter: brightness(1.08);
 }
 
 /* ── Playback bar (tour session views, sessions 06/07) ───────────────────── */

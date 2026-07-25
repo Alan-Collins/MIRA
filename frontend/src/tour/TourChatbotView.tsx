@@ -15,11 +15,13 @@ import { WHY_MIRA_SCRIPT, WHY_MIRA_ASSISTANT_NAME } from './whyMiraScript';
  *
  * Playback holds until the tour reaches the `why-chatbot` step (the claim modal
  * shows over this route first), then starts itself: with no visible controls, a
- * self-running conversation is what keeps the chatbot illusion intact. On
- * completion it calls `advance()` to bring up the reflection modal.
+ * self-running conversation is what keeps the chatbot illusion intact. It never
+ * advances the tour itself — the answer stays uncovered until the visitor clicks
+ * the controller's Proceed chip — and the transcript holds its scroll position
+ * so the landing answer doesn't yank the view off the prompt above it.
  */
 export function TourChatbotView(): ReactElement {
-  const { stepId, advance } = useTour();
+  const { stepId } = useTour();
   const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem, clear } =
     useChatHistory({ peerLabel: WHY_MIRA_ASSISTANT_NAME });
 
@@ -27,7 +29,7 @@ export function TourChatbotView(): ReactElement {
 
   const player = useTourScript(
     WHY_MIRA_SCRIPT,
-    { appendUser, appendPeerDelta, endPeerStream, appendSystem, reset: clear, onDone: advance },
+    { appendUser, appendPeerDelta, endPeerStream, appendSystem, reset: clear },
     { start: active },
   );
 
@@ -45,7 +47,7 @@ export function TourChatbotView(): ReactElement {
         <span className="chatbot-tagline">a typical AI chatbot</span>
       </header>
       <div className="chatbot-transcript">
-        <MessageList entries={entries} stickToBottom />
+        <MessageList entries={entries} holdScroll />
       </div>
       {/* Decorative only: the scripted scene never accepts input. */}
       <div className="chatbot-input-bar" aria-hidden="true">

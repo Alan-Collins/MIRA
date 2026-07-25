@@ -11,7 +11,14 @@ import type { ParsedRoute } from '../lib/routeUrl';
 export type Advance =
   | { on: 'modal-close' }
   | { on: 'route'; route: AppRoute }
-  | { on: 'playback' };
+  | { on: 'playback' }
+  /**
+   * The step waits on an explicit "Proceed" click on the tour's own chip (which
+   * the step highlights). Used where a scene must stay uncovered for as long as
+   * the visitor wants to read it — a timed hand-off would drop the next modal
+   * over content still being read.
+   */
+  | { on: 'proceed' };
 
 export interface TourStep {
   id: string;
@@ -45,7 +52,8 @@ export const WHY_MIRA_FIRST_STEP_ID = 'why-intro';
  * The guided-tour sequence (design §3). Modal steps advance when the user
  * dismisses the modal; highlight steps advance when the user's click drives
  * the app to the next step's route; playback steps advance when a tour session
- * view finishes animating its scripted conversation.
+ * view finishes animating its scripted conversation; proceed steps advance on
+ * the tour's own Proceed chip.
  *
  * One ordered table, two entry points: "Why use MIRA?" enters at index 0 and
  * runs the persuasion prologue (chatbot contrast demo), whose closing modal
@@ -79,7 +87,11 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'why-chatbot',
     route: 'tour-chatbot',
-    advance: { on: 'playback' },
+    // The scripted answer plays itself, then the scene simply sits there: the
+    // visitor reads the wall of text for as long as they like and clicks
+    // Proceed when they're ready for the reflection modal.
+    highlight: 'tour-proceed',
+    advance: { on: 'proceed' },
   },
   {
     id: 'why-reflection',

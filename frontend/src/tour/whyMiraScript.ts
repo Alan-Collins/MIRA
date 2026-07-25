@@ -25,6 +25,6 @@ export const WHY_MIRA_SCRIPT: ScriptEvent[] = [
   { kind: 'user-message', text: WHY_MIRA_USER_PROMPT },
   { kind: 'pause', ms: 1500 },
   { kind: 'peer-message', sender: WHY_MIRA_ASSISTANT_NAME, text: WHY_MIRA_GPT_ANSWER },
-  // Hold on the landed answer before onDone pops the reflection modal over it.
-  { kind: 'pause', ms: 5000 },
+  // No trailing hold: the scene simply stops on the landed answer and waits for
+  // the visitor's Proceed click, so nothing covers it while they read.
 ];

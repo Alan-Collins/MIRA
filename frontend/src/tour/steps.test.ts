@@ -23,6 +23,8 @@ const KNOWN_TOUR_IDS = new Set<string>([
   'pair-terminal',
   'pair-chat',
   'objective-ambiguous-bases',
+  // Rendered by TourController itself, on steps that advance on 'proceed'.
+  'tour-proceed',
 ]);
 
 describe('TOUR_STEPS table invariants', () => {
@@ -63,6 +65,8 @@ describe('TOUR_STEPS table invariants', () => {
         expect(step.modal?.body).toBeTruthy();
       }
       if (step.advance.on === 'route') expect(step.highlight).toBeTruthy();
+      // A proceed step's only affordance is its chip — it must be spotlit.
+      if (step.advance.on === 'proceed') expect(step.highlight).toBe('tour-proceed');
     }
   });
 
@@ -106,11 +110,14 @@ describe('Why-use-MIRA prologue', () => {
     expect(closing.modal?.secondaryCta).toBeTruthy();
   });
 
-  it('contains exactly one chatbot playback step, anchored to tour-chatbot', () => {
-    const playback = TOUR_STEPS.filter(
-      (s) => s.route === 'tour-chatbot' && s.advance.on === 'playback',
+  it('contains exactly one chatbot scene step, anchored to tour-chatbot', () => {
+    // It advances on the visitor's Proceed click, not on a timer: the reflection
+    // modal must never land over an answer they are still reading.
+    const scene = TOUR_STEPS.filter(
+      (s) => s.route === 'tour-chatbot' && s.advance.on === 'proceed',
     );
-    expect(playback).toHaveLength(1);
+    expect(scene).toHaveLength(1);
+    expect(scene[0].modal).toBeUndefined();
   });
 });
 

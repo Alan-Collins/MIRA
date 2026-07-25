@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Why-use-MIRA chatbot scene: hold the scroll, proceed on click (2026-07-25)
+
+Two fixes to the prologue's "generic chatbot" scene, both about not snatching the answer away
+from a visitor who is still reading it. Frontend only.
+
+- **The landing answer no longer moves the viewport.** `TourChatbotView` drove `MessageList` in
+  `stickToBottom` mode, so the moment the wall-of-text answer landed the view snapped to its
+  bottom — past the end of the prompt *and* the start of the reply. New `holdScroll` prop on
+  `MessageList` (takes precedence over `stickToBottom`): the effect returns before anchoring,
+  tail-runway reservation, and bottom-chasing, so nothing but the reader moves the scroll. The
+  chatbot view is its only caller; live sessions and the other tour views are untouched.
+- **The reflection modal is now visitor-triggered.** `why-chatbot` used to advance on playback
+  completion after a 5 s hold, dropping *"So… did you learn it?"* over the answer. New
+  `{ on: 'proceed' }` advance kind: `TourController` renders a **Proceed** chip beside the Exit
+  chip (both now in a `.tour-chip-row` corner rail) and the step highlights it via
+  `data-tour-id="tour-proceed"`, so the usual spotlight ring draws the eye. The script's trailing
+  pause is gone and the view no longer passes `onDone`, so the scene simply stops on the answer.
+- **Spotlight callouts flip above a target with no room below.** The "Click here to continue"
+  callout was hard-coded to `holeBottom + 8`; on a chip pinned 20 px from the bottom of the window
+  that put it off-screen. `TourSpotlight` now measures the callout's height alongside its width
+  and places it above the ring when it doesn't fit beneath.
+
+Full frontend suite green (1423 tests), `tsc --noEmit` clean.
+
 ## ✅ Approved-objective row layout + remove slugs from the manager UI (2026-07-24)
 
 Two UI fixes. Frontend only — no backend change was needed (see below).
