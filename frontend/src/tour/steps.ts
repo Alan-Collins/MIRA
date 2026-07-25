@@ -97,10 +97,10 @@ export const TOUR_STEPS: TourStep[] = [
     id: 'why-reflection',
     route: 'tour-chatbot',
     modal: {
-      title: 'So… did you learn it?',
+      title: 'So… did you learn?',
       body:
-        "You now have a working, well-explained function ready to submit.\n\n" +
-        "But how effective was this exchange for a student trying to learn? If the next assignment" +
+        "You now have a working function ready to submit.\n\n" +
+        "But how effective was this exchange for learning? If the next assignment" +
         " is a variation on this one, could you write it without asking for help again?\n\n" +
         "Reading a finished answer *feels* like learning, but the feeling is misleading: the" +
         " chatbot did the thinking. It answered the question well, but it didn't require you" +
@@ -117,7 +117,7 @@ export const TOUR_STEPS: TourStep[] = [
       body:
         "MIRA uses the same kind of AI, but puts it inside exercises designed for your course:\n\n" +
         "- **You do the work.** You write the code and explain the ideas yourself; the AI is" +
-        " available to support, but not give answers. .\n" +
+        " available to support, but not give answers.\n" +
         "- **The AI asks instead of tells.** It nudges you toward the next step and probes your" +
         " reasoning rather than handing over a finished solution.\n" +
         "- **Practice targets your course.** Your work is assessed against learning objectives" +
