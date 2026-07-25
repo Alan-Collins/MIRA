@@ -71,7 +71,7 @@ export const TOUR_STEPS: TourStep[] = [
         "[Kestin et al., 2025](https://doi.org/10.1038/s41598-025-97652-6), " +
         "[Chung et al., 2026](https://dx.doi.org/10.2139/ssrn.6423358)).\n\n" +
         "So what does unstructured vs structured help actually look like? Let's watch a student hand a" +
-        " course task to a general-purpose AI chatbot.",
+        " course task to a general-purpose AI chatbot (this example used GPT-5.5).",
       cta: 'Show me',
     },
     advance: { on: 'modal-close' },
