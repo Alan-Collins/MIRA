@@ -62,13 +62,16 @@ export const TOUR_STEPS: TourStep[] = [
     modal: {
       title: 'Why use MIRA?',
       body:
-        "Students everywhere now lean on AI chatbots for coursework — and researchers have begun" +
-        " to measure what that does to learning. Studies have linked *unstructured* AI help —" +
-        " having answers handed to you — with weaker learning outcomes" +
-        " ([Author et al., 2025 — REPLACE WITH REAL CITATION](https://example.org/PLACEHOLDER-1)," +
-        " [Author et al., 2024 — REPLACE WITH REAL CITATION](https://example.org/PLACEHOLDER-2)).\n\n" +
-        "So what does that kind of help actually look like? Let's watch a student hand a course" +
-        " task to a general-purpose AI chatbot.",
+        "Students everywhere now lean on AI chatbots for coursework and researchers have begun" +
+        " to measure what that does to learning.\n\n" +
+        "While some studies suggest that AI use may provide short term benefit, there is evidence" +
+        " linking unstructured AI help with weaker long term learning outcomes (e.g.," +
+        " [Bastani, et al., 2025](https://doi.org/10.1073/pnas.2422633122)). However, structured AI" +
+        " tutors show promise in improving learning over traditional course methods (e.g., " +
+        "[Kestin et al., 2025](https://doi.org/10.1038/s41598-025-97652-6), " +
+        "[Chung et al., 2026](https://dx.doi.org/10.2139/ssrn.6423358)).\n\n" +
+        "So what does unstructured vs structured help actually look like? Let's watch a student hand a" +
+        " course task to a general-purpose AI chatbot.",
       cta: 'Show me',
     },
     advance: { on: 'modal-close' },
@@ -84,13 +87,12 @@ export const TOUR_STEPS: TourStep[] = [
     modal: {
       title: 'So… did you learn it?',
       body:
-        "You now have a working, well-explained function — ready to hand in.\n\n" +
-        "But pause for a moment: what can *you* do now that you couldn't five minutes ago? If" +
-        " the next assignment is a variation on this one, could you write it without asking" +
-        " again?\n\n" +
+        "You now have a working, well-explained function ready to submit.\n\n" +
+        "But how effective was this exchange for a student trying to learn? If the next assignment" +
+        " is a variation on this one, could you write it without asking for help again?\n\n" +
         "Reading a finished answer *feels* like learning, but the feeling is misleading: the" +
-        " chatbot did the thinking. It optimized for answering your question — not for your" +
-        " learning.",
+        " chatbot did the thinking. It answered the question well, but it didn't require you" +
+        " to think through the problem yourself.",
       cta: 'Good question',
     },
     advance: { on: 'modal-close' },
@@ -102,12 +104,12 @@ export const TOUR_STEPS: TourStep[] = [
       title: 'What MIRA does differently',
       body:
         "MIRA uses the same kind of AI, but puts it inside exercises designed for your course:\n\n" +
-        "- **You do the work.** You write the code and explain the ideas yourself; the AI is a" +
-        " partner in the exercise, not an answer machine.\n" +
+        "- **You do the work.** You write the code and explain the ideas yourself; the AI is" +
+        " available to support, but not give answers. .\n" +
         "- **The AI asks instead of tells.** It nudges you toward the next step and probes your" +
         " reasoning rather than handing over a finished solution.\n" +
         "- **Practice targets your course.** Your work is assessed against learning objectives" +
-        " your instructor set, so you can see — and close — the gaps that actually matter.\n\n" +
+        " your instructor set, so you can identify and focus on the gaps.\n\n" +
         "See for yourself: the tour includes a MIRA exercise on exactly the task you just watched" +
         " the chatbot answer.",
       cta: 'See the same task inside MIRA',
