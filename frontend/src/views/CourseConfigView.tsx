@@ -138,7 +138,9 @@ type CoverageEntry = {
   objective: CourseObjective;
   covered: boolean;
   practice_excluded: boolean;
-  status: 'covered' | 'excluded' | 'needs_attention';
+  // `partly_covered` = an exercise targets the objective but leaves a mastery criterion
+  // untargeted, so it can never be fully mastered. Blocks publishing like `needs_attention`.
+  status: 'covered' | 'partly_covered' | 'excluded' | 'needs_attention';
   targeting_exercises: Array<{ id: number; title: string; kind: string }>;
   // Criteria of a covered objective targeted by no active exercise (a mastery
   // blocker surfaced as a non-blocking warning). Absent on payloads without criteria.
@@ -148,11 +150,18 @@ type CoverageEntry = {
 type CourseCoverage = {
   objectives: CoverageEntry[];
   ready: boolean;
-  // Number of covered objectives with >=1 untargeted criterion (warning summary).
+  // Number of partly-covered objectives (>=1 untargeted criterion), for the summary line.
   criteria_gap_count?: number;
   published: boolean;
   published_at: string | null;
 };
+
+// Mirrors BLOCKING_COVERAGE_STATUSES in `course/routes.py`, which owns the rule the
+// backend enforces on publish; the UI only has to agree with it about which rows are
+// holding a module back.
+function blocksPublish(entry: CoverageEntry): boolean {
+  return entry.status === 'needs_attention' || entry.status === 'partly_covered';
+}
 
 // Provenance stamped on an objective/criterion that came from a manager seed.
 type SeedOrigin = {
@@ -2352,7 +2361,7 @@ export function CourseConfigView() {
 
   // Per-module publish-readiness, derived from course-wide coverage. A module (or
   // the synthetic "Unassigned" group) "needs attention" when any of its approved
-  // objectives is neither covered by an exercise nor excluded from practice.
+  // objectives is neither fully covered by exercises nor excluded from practice.
   const coverageByModule = useMemo(() => {
     const map = new Map<number | null, CoverageEntry[]>();
     for (const entry of coverage?.objectives ?? []) {
@@ -2394,13 +2403,18 @@ export function CourseConfigView() {
   );
 
   const moduleNeedsAttention = useCallback(
-    (moduleId: number | null) =>
-      (coverageByModule.get(moduleId) ?? []).some((e) => e.status === 'needs_attention'),
+    (moduleId: number | null) => (coverageByModule.get(moduleId) ?? []).some(blocksPublish),
     [coverageByModule],
   );
 
   const unassignedCoverage = coverageByModule.get(null) ?? [];
-  const unassignedHasUnresolved = unassignedCoverage.some((e) => e.status === 'needs_attention');
+  const unassignedHasUnresolved = unassignedCoverage.some(blocksPublish);
+
+  // Modules holding the course back, so the disabled Publish button can name them
+  // instead of restating the rule.
+  const unreadyModuleTitles = orderedModules
+    .filter((m) => moduleNeedsAttention(m.id))
+    .map((m) => m.title);
 
   // Objectives shown in the Publish readiness tab follow the current sidebar selection.
   const readinessEntries = unassignedSelected
@@ -2681,7 +2695,15 @@ export function CourseConfigView() {
               <span>{detail.assignments.length} assignments</span>
               <span>{detail.objectives.length} objectives</span>
               {coverage && (!coverage.ready ? (
-                <Tooltip text="Learning objectives must be covered or excluded before a course can be published.">
+                <Tooltip
+                  text={
+                    unreadyModuleTitles.length > 0
+                      ? `Not ready to publish — ${unreadyModuleTitles.join(', ')} ${
+                          unreadyModuleTitles.length === 1 ? 'has' : 'have'
+                        } objectives with no exercise, or with a mastery criterion no exercise targets. See each module's Publish readiness tab.`
+                      : 'Learning objectives must be covered or excluded before a course can be published.'
+                  }
+                >
                   <button type="button" className="btn-primary btn-sm" disabled>
                     {coverage.published ? 'Re-publish' : 'Publish'}
                   </button>
@@ -2709,8 +2731,9 @@ export function CourseConfigView() {
                 {coverage.criteria_gap_count} objective
                 {coverage.criteria_gap_count === 1 ? ' has' : 's have'} a mastery criterion
                 no exercise targets. Students can never fully master{' '}
-                {coverage.criteria_gap_count === 1 ? 'it' : 'them'} — add the criterion to an
-                exercise or revise the rubric. See the Publish readiness tab.
+                {coverage.criteria_gap_count === 1 ? 'it' : 'them'}, so publishing is blocked
+                — add the criterion to an exercise, revise the rubric, or exclude the
+                objective from practice. See the Publish readiness tab.
               </p>
             )}
             {publishError && <p className="error-message" role="alert">{publishError}</p>}
@@ -2945,10 +2968,8 @@ export function CourseConfigView() {
                         <span
                           className="readiness-indicator"
                           aria-label="Has objectives needing attention"
-                          title="This module has objectives that are neither covered nor excluded"
-                        >
-                          ●
-                        </span>
+                          title="This module has objectives that are neither fully covered nor excluded"
+                        />
                       )}
                     </button>
                     <div className="module-row__actions">
@@ -3009,10 +3030,8 @@ export function CourseConfigView() {
                         <span
                           className="readiness-indicator"
                           aria-label="Has objectives needing attention"
-                          title="Objectives with no module that are neither covered nor excluded"
-                        >
-                          ●
-                        </span>
+                          title="Objectives with no module that are neither fully covered nor excluded"
+                        />
                       )}
                     </button>
                   </div>
@@ -3056,10 +3075,8 @@ export function CourseConfigView() {
                       <span
                         className="readiness-indicator"
                         aria-label="Selected module has objectives needing attention"
-                        title="The selected module has objectives that are neither covered nor excluded"
-                      >
-                        ●
-                      </span>
+                        title="The selected module has objectives that are neither fully covered nor excluded"
+                      />
                     )}
                   </button>
                 ))}
@@ -3076,19 +3093,30 @@ export function CourseConfigView() {
                         : selectedModule
                           ? selectedModule.title
                           : 'select a module'}{' '}
-                      {coverage?.published ? (
-                        <span className="coverage-status coverage-status--covered">Published</span>
-                      ) : coverage?.ready ? (
-                        <span className="coverage-status coverage-status--covered">Ready to publish</span>
+                      {/* Scoped to the selected module, matching the heading beside it.
+                          Course-wide readiness belongs to the Publish button up top. */}
+                      {readinessHasUnresolved ? (
+                        <span
+                          className="coverage-status coverage-status--needs_attention"
+                          data-testid="module-readiness-badge"
+                        >
+                          Module not ready
+                        </span>
                       ) : (
-                        <span className="coverage-status coverage-status--needs_attention">Not ready</span>
+                        <span
+                          className="coverage-status coverage-status--covered"
+                          data-testid="module-readiness-badge"
+                        >
+                          Module ready
+                        </span>
                       )}
                     </h2>
                   </div>
                   <p className="course-help">
-                    Every approved objective must be targeted by an exercise or marked excluded
-                    from practice before the course can be published. Select a module (or the
-                    Unassigned group) to review its objectives.
+                    Every approved objective must have an exercise targeting each of its mastery
+                    criteria, or be marked excluded from practice, before the course can be
+                    published. This view is read-only — fix an objective from the Approved
+                    objectives tab, or by targeting it from an exercise.
                   </p>
                   {!selectedModule && !unassignedSelected ? (
                     <p className="empty-state">Select a module to review its publish readiness.</p>
@@ -3110,36 +3138,24 @@ export function CourseConfigView() {
                           >
                             {entry.status === 'covered'
                               ? `Covered — ${entry.targeting_exercises.map((e) => e.title).join(', ')}`
-                              : entry.status === 'excluded'
-                                ? 'Excluded from practice'
-                                : 'Needs attention'}
+                              : entry.status === 'partly_covered'
+                                ? `Partly covered — ${entry.targeting_exercises.map((e) => e.title).join(', ')}`
+                                : entry.status === 'excluded'
+                                  ? 'Excluded from practice'
+                                  : 'No exercises'}
                           </span>
-                          {entry.status === 'excluded' ? (
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm"
-                              onClick={() => setObjectiveExcluded(entry.objective, false)}
-                            >
-                              Un-exclude
-                            </button>
-                          ) : !entry.covered ? (
-                            <button
-                              type="button"
-                              className="btn-secondary btn-sm"
-                              onClick={() => setObjectiveExcluded(entry.objective, true)}
-                            >
-                              Exclude from practice
-                            </button>
-                          ) : null}
                           {entry.untargeted_criteria && entry.untargeted_criteria.length > 0 && (
                             <p
                               className="warning-message"
                               data-testid="criteria-gap-warning"
                             >
                               No exercise targets:{' '}
-                              {entry.untargeted_criteria.map((c) => c.label).join(', ')}. This
-                              criterion can never be mastered — add it to an exercise's targets
-                              or revise the rubric.
+                              {entry.untargeted_criteria.map((c) => c.label).join(', ')}.{' '}
+                              {entry.untargeted_criteria.length === 1 ? 'It' : 'They'} can never
+                              be mastered, so publishing is blocked — add{' '}
+                              {entry.untargeted_criteria.length === 1 ? 'it' : 'them'} to an
+                              exercise's targets, revise the rubric, or exclude the objective
+                              from practice.
                             </p>
                           )}
                         </div>
@@ -3305,7 +3321,38 @@ export function CourseConfigView() {
                           className="record-row record-row--objective"
                           data-testid={`objective-row-${o.id}`}
                         >
-                          <button type="button" className="btn-secondary btn-sm" onClick={() => beginEditObjective(o)}>Edit objective</button>
+                          <Tooltip text="make changes to the objective">
+                            <button
+                              type="button"
+                              className="btn-secondary btn-sm"
+                              onClick={() => beginEditObjective(o)}
+                            >
+                              Edit
+                            </button>
+                          </Tooltip>
+                          {/* Exclusion is a property of the objective, so it is edited here
+                              beside Edit. The Publish readiness tab only reports issues. */}
+                          {coverageByObjectiveId.get(o.id)?.practice_excluded ? (
+                            <Tooltip text="plan the objective for exercises again">
+                              <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                onClick={() => setObjectiveExcluded(o, false)}
+                              >
+                                Un-exclude
+                              </button>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip text="mark the objective as not planned for exercises">
+                              <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                onClick={() => setObjectiveExcluded(o, true)}
+                              >
+                                Exclude
+                              </button>
+                            </Tooltip>
+                          )}
                           <button
                             type="button"
                             className="record-row__expand"

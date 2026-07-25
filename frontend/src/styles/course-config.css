@@ -1181,17 +1181,28 @@
   border-color: var(--danger);
 }
 
+/* Blocks publishing like needs_attention, but the objective does have exercises —
+   amber rather than red so the two are distinguishable at a glance. */
+.coverage-status--partly_covered {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
 .summary-status,
 .summary-support {
   font-weight: 600;
 }
 
-/* Warning dot flagging a module / tab whose objectives are neither covered nor
-   excluded (blocks publishing). */
+/* Warning dot flagging a module / tab whose objectives are neither fully covered nor
+   excluded (blocks publishing). Drawn as a sized box rather than a glyph: a 10px "●"
+   renders only ~5px of ink, which was too easy to miss in the module list. */
 .readiness-indicator {
+  display: inline-block;
   margin-left: 6px;
-  color: var(--danger);
-  font-size: 10px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--danger);
   line-height: 1;
   vertical-align: middle;
 }

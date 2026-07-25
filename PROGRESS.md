@@ -1,5 +1,45 @@
 # Progress
 
+## ✅ Publish readiness becomes read-only; untargeted criteria now block publishing (2026-07-25)
+
+Two linked changes to the course-config publish surface: exclusion moves to where objectives are
+edited, and the publish gate stops passing objectives that can never be fully mastered.
+
+- **"Exclude from practice" moved out of Publish readiness** into the Approved objectives tab,
+  beside Edit. The two buttons are now **Edit** / **Exclude** (flipping to **Un-exclude**), each
+  wrapped in a `Tooltip` ("make changes to the objective" / "mark the objective as not planned for
+  exercises"). Unlike the old readiness button, Exclude shows on covered objectives too — it is a
+  property of the objective, not a publish-gate patch. Publish readiness is now purely a report.
+- **New `partly_covered` coverage status (backend)**: an objective whose exercises leave a mastery
+  criterion untargeted. It joins `needs_attention` in the new `BLOCKING_COVERAGE_STATUSES`, so
+  publish is now refused for it — previously an untargeted criterion was a warning only, even
+  though the code already described it as a *permanent* mastery blocker. Exclusion still outranks
+  it (an excluded objective is expected to have untargeted criteria). The publish 409 gained a
+  per-objective `reason` (`no_exercises` / `untargeted_criteria`) and `module_id`.
+- **`ObjectiveCoverage.needs_attention` removed** from `course_repository.py`: the blocking rule now
+  needs mastery criteria, which that dataclass does not carry, so keeping a property with the old
+  half-rule under the old name was a drift trap. `_coverage_entry` in `course/routes.py` owns it.
+- **Readiness labels**: "Needs attention" → **"No exercises"**; new "Partly covered — <exercises>"
+  in amber. The header badge is now **module**-scoped ("Module ready" / "Module not ready") — it
+  previously read course-wide `coverage.ready` directly under a module-scoped heading, so a clean
+  module could show "Not ready".
+- **Publish button** stays disabled when the course isn't ready (unchanged by request), but its
+  tooltip now names the modules holding it up instead of restating the rule.
+- **Module readiness dot** is a sized 14px circle instead of a 10px `●` glyph (~5px of ink).
+
+Behaviour deliberately left alone: a run already published stays published when a module with
+blocking issues is added afterwards (only **Re-publish** is blocked). Note `published` gates very
+little — its one consumer is `_resolve_course_run_slug`, which uses it to pick which run to show a
+student with no evidence yet; content visibility runs off per-item availability windows.
+
+Also verified: **objectives with no module cannot exist** (`module_id` is `NOT NULL`, the create
+route requires it, candidate approval 400s without one, import KeyErrors, module deletion deletes
+its objectives). The view's synthetic "Unassigned objectives" group is therefore unreachable — left
+in place, but a candidate for removal along with the `module_id: number | null` frontend type.
+
+Backend `pytest` green (2173 passed; the one `test_lti_routes` teardown error is a pre-existing
+Docker container-cleanup flake). Frontend suite green (1428 tests), `tsc --noEmit` and lint clean.
+
 ## ✅ Candidate objectives: scope "Other findings" to the module and collapse it (2026-07-25)
 
 The Candidate Objectives tab is module-scoped everywhere except its trailing "Other findings"

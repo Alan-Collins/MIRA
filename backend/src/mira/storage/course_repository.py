@@ -254,14 +254,11 @@ class ObjectiveCoverage:
     def covered(self) -> bool:
         return bool(self.targeting_exercises)
 
-    @property
-    def needs_attention(self) -> bool:
-        """Approved objective with no targeting exercise and not deliberately excluded.
-
-        Criterion existence is enforced at authoring time (create / update / import /
-        candidate-approval all require >=1 criterion), so the publish gate only has to
-        check practice coverage here."""
-        return not self.covered and not self.objective.practice_excluded
+    # There is deliberately no `needs_attention` here. Whether an objective blocks
+    # publishing also depends on its mastery criteria (an exercise may target the
+    # objective but leave a criterion untargeted, which no student can ever master),
+    # and criteria are not loaded on this dataclass. The rule lives in `course/routes.py`
+    # (`_coverage_entry` / `BLOCKING_COVERAGE_STATUSES`), which has both halves.
 
 
 _TEMPLATE_COLS = "id, template_uid, slug, title, description, created_at, updated_at"

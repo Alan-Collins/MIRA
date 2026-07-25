@@ -530,7 +530,7 @@ async def get_course(
             for item in await repo.list_objective_candidates(course_run_id=run.id)
         ],
         "coverage": _coverage_payload(
-            await _coverage_entries_with_criteria(repo, coverage), coverage, run
+            await _coverage_entries_with_criteria(repo, coverage), run
         ),
     }
 
@@ -581,15 +581,30 @@ def _untargeted_criteria(
     return untargeted_criteria(c.objective.slug, criteria, c.targeting_exercises)
 
 
+# Coverage statuses that stop a run from being published. "needs_attention" is an
+# approved objective no exercise targets; "partly_covered" is one whose exercises leave
+# a criterion untargeted, which no student can ever master (see `_untargeted_criteria`).
+BLOCKING_COVERAGE_STATUSES = ("needs_attention", "partly_covered")
+
+# Machine-readable cause per blocking status, returned in the publish 409 so the UI can
+# explain *why* an objective blocks without re-deriving it.
+_BLOCK_REASONS = {"needs_attention": "no_exercises", "partly_covered": "untargeted_criteria"}
+
+
 def _coverage_entry(
     c: ObjectiveCoverage, criteria: list[Any] | None = None
 ) -> dict[str, Any]:
+    untargeted = _untargeted_criteria(c, criteria) if criteria is not None else []
     if c.objective.practice_excluded:
+        # Exclusion outranks the criterion check: the manager has said no exercise is
+        # needed here, so an untargeted criterion is the expected state, not a blocker.
         status = "excluded"
-    elif c.covered:
-        status = "covered"
-    else:
+    elif not c.covered:
         status = "needs_attention"
+    elif untargeted:
+        status = "partly_covered"
+    else:
+        status = "covered"
     entry: dict[str, Any] = {
         "objective": _dump(c.objective),
         "covered": c.covered,
@@ -603,7 +618,7 @@ def _coverage_entry(
     # mastery criteria inline (D4a). Included only where the caller supplied them.
     if criteria is not None:
         entry["criteria"] = [_dump(crit) for crit in criteria]
-        entry["untargeted_criteria"] = _untargeted_criteria(c, criteria)
+        entry["untargeted_criteria"] = untargeted
     return entry
 
 
@@ -617,21 +632,17 @@ async def _coverage_entries_with_criteria(
     ]
 
 
-def _coverage_payload(
-    entries: list[dict[str, Any]],
-    coverage: list[ObjectiveCoverage],
-    run: Any,
-) -> dict[str, Any]:
+def _coverage_payload(entries: list[dict[str, Any]], run: Any) -> dict[str, Any]:
     """The coverage/publish-readiness payload shared by GET course and GET coverage.
 
-    ``criteria_gap_count`` is the number of covered objectives with a criterion no
-    active exercise targets — a non-blocking warning so the UI can badge the surface
-    without walking every entry.
+    ``criteria_gap_count`` is the number of ``partly_covered`` objectives — those with a
+    criterion no active exercise targets — so the UI can badge the surface without walking
+    every entry. Excluded objectives are not counted: no exercise is expected to target them.
     """
     return {
         "objectives": entries,
-        "ready": not any(c.needs_attention for c in coverage),
-        "criteria_gap_count": sum(1 for e in entries if e.get("untargeted_criteria")),
+        "ready": not any(e["status"] in BLOCKING_COVERAGE_STATUSES for e in entries),
+        "criteria_gap_count": sum(1 for e in entries if e["status"] == "partly_covered"),
         "published": run.published,
         "published_at": run.published_at,
     }
@@ -646,9 +657,7 @@ async def course_coverage(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
-    return _coverage_payload(
-        await _coverage_entries_with_criteria(repo, coverage), coverage, run
-    )
+    return _coverage_payload(await _coverage_entries_with_criteria(repo, coverage), run)
 
 
 @router.post("/{run_slug}/publish")
@@ -657,19 +666,28 @@ async def publish_course(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> dict[str, Any]:
-    """Mark a run published. Blocked until every approved objective is covered or excluded."""
+    """Mark a run published. Blocked until every approved objective is excluded, or
+    targeted by an exercise on *every* one of its mastery criteria — a criterion no
+    exercise targets can never be mastered, so it blocks just like a missing exercise."""
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
-    unresolved = [c for c in coverage if c.needs_attention]
+    entries = await _coverage_entries_with_criteria(repo, coverage)
+    unresolved = [e for e in entries if e["status"] in BLOCKING_COVERAGE_STATUSES]
     if unresolved:
         raise HTTPException(
             status_code=409,
             detail={
                 "error": "objectives_uncovered",
                 "objectives": [
-                    {"id": c.objective.id, "slug": c.objective.slug, "label": c.objective.label}
-                    for c in unresolved
+                    {
+                        "id": e["objective"]["id"],
+                        "slug": e["objective"]["slug"],
+                        "label": e["objective"]["label"],
+                        "module_id": e["objective"]["module_id"],
+                        "reason": _BLOCK_REASONS[e["status"]],
+                    }
+                    for e in unresolved
                 ],
             },
         )

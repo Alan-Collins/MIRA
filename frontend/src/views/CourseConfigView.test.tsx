@@ -320,7 +320,7 @@ describe('CourseConfigView', () => {
     expect(screen.queryByText(/internal-state verb/i)).not.toBeInTheDocument();
   });
 
-  it('shows module-scoped publish readiness in its own tab, disables Publish until ready, and excludes an objective', async () => {
+  it('shows module-scoped publish readiness in its own tab as a read-only view', async () => {
     // Both objectives belong to module 2 (Week 2).
     const coverage = {
       objectives: [
@@ -355,10 +355,12 @@ describe('CourseConfigView', () => {
     // The readiness pane is no longer always visible — it lives behind a tab.
     expect(screen.queryByTestId('publish-readiness')).not.toBeInTheDocument();
 
-    // Publish button (top-left, next to More…) is disabled with a tooltip wrapper.
+    // Publish button (top-left, next to More…) is disabled, and its tooltip names the
+    // modules holding it up rather than stating the rule abstractly.
     const publishBtn = screen.getByRole('button', { name: /^publish$/i });
     expect(publishBtn).toBeDisabled();
-    expect(publishBtn.closest('.tooltip-wrapper')).not.toBeNull();
+    fireEvent.mouseEnter(publishBtn.closest('.tooltip-wrapper')!);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(/Week 1/);
 
     // Select the module that owns the objectives (module_id 2 = Week 1), then open
     // the readiness tab.
@@ -367,49 +369,68 @@ describe('CourseConfigView', () => {
 
     // Status chips per objective, scoped to the selected module.
     expect(within(screen.getByTestId('coverage-covered')).getByText(/Covered — Lists Drill/)).toBeInTheDocument();
-    expect(within(screen.getByTestId('coverage-gap')).getByText(/Needs attention/)).toBeInTheDocument();
+    expect(within(screen.getByTestId('coverage-gap')).getByText(/No exercises/)).toBeInTheDocument();
 
-    // Exclude the gap objective; reload returns a ready, all-resolved coverage.
-    const readyDetail = {
-      ...detail,
-      coverage: {
-        ...coverage,
-        ready: true,
-        objectives: [
-          coverage.objectives[0],
-          { ...coverage.objectives[1], practice_excluded: true, status: 'excluded' as const },
-        ],
-      },
-    };
-    mockFetch.mockReturnValueOnce(makeResponse({}, true, 200)); // PUT objective
-    mockFetch.mockReturnValueOnce(makeResponse(readyDetail)); // reload detail
-    mockFetch.mockReturnValueOnce(makeResponse([])); // reload findings
-
-    await userEvent.click(within(screen.getByTestId('coverage-gap')).getByRole('button', { name: /exclude from practice/i }));
-
-    const putCall = expectFetch(/\/courses\/cs1-spring\/objectives\/32$/, { method: 'PUT' });
-    expect(fetchBody(putCall)).toEqual({ practice_excluded: true });
-
-    await waitFor(() =>
-      expect(within(screen.getByTestId('coverage-gap')).getByText(/Excluded from practice/)).toBeInTheDocument(),
-    );
-    // Once all objectives are resolved the top-left Publish button is enabled.
-    expect(screen.getByRole('button', { name: /^publish$/i })).toBeEnabled();
+    // Read-only: objectives are changed in the Approved objectives tab, not here.
+    expect(
+      within(screen.getByTestId('publish-readiness')).queryByRole('button', { name: /exclude/i }),
+    ).not.toBeInTheDocument();
   });
 
-  it('warns when a covered objective has criteria no exercise targets', async () => {
+  it('scopes the readiness header badge to the selected module, not the whole course', async () => {
+    // Week 1 (module 2) is clean; Week 2 (module 3) holds the course back.
+    const coverage = {
+      objectives: [
+        {
+          objective: { ...OBJECTIVE, id: 31, slug: 'covered', label: 'Covered', module_id: 2 },
+          covered: true,
+          practice_excluded: false,
+          status: 'covered' as const,
+          targeting_exercises: [{ id: 5, title: 'Lists Drill', kind: 'pair_coding' }],
+        },
+        {
+          objective: { ...OBJECTIVE, id: 32, slug: 'gap', label: 'Gap', module_id: 3 },
+          covered: false,
+          practice_excluded: false,
+          status: 'needs_attention' as const,
+          targeting_exercises: [],
+        },
+      ],
+      ready: false,
+      published: false,
+      published_at: null,
+    };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, coverage }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 2'));
+
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /publish readiness/i }));
+    const panel = screen.getByTestId('publish-readiness');
+    // The course is not ready, but this module is — the badge must say so.
+    expect(within(panel).getByTestId('module-readiness-badge')).toHaveTextContent(/Module ready/i);
+
+    await userEvent.click(screen.getByRole('button', { name: /^Week 2/ }));
+    expect(within(panel).getByTestId('module-readiness-badge')).toHaveTextContent(/Module not ready/i);
+  });
+
+  it('blocks publishing when a covered objective has criteria no exercise targets', async () => {
     const coverage = {
       objectives: [
         {
           objective: { ...OBJECTIVE, id: 41, slug: 'covered', label: 'Covered', module_id: 2 },
           covered: true,
           practice_excluded: false,
-          status: 'covered' as const,
+          status: 'partly_covered' as const,
           targeting_exercises: [{ id: 7, title: 'Lists Drill', kind: 'pair_coding' }],
           untargeted_criteria: [{ criterion_uid: 'crit_b', label: 'Predict TypeError' }],
         },
       ],
-      ready: true,
+      ready: false,
       criteria_gap_count: 1,
       published: false,
       published_at: null,
@@ -425,16 +446,104 @@ describe('CourseConfigView', () => {
 
     // Summary count sits near the publish action even before opening the tab.
     expect(screen.getByTestId('criteria-gap-summary')).toHaveTextContent(/1/);
+    expect(screen.getByRole('button', { name: /^publish$/i })).toBeDisabled();
 
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
     await userEvent.click(screen.getByRole('tab', { name: /publish readiness/i }));
 
-    // The objective is still "covered" (publish not blocked) but carries a warning
-    // naming the untargeted criterion.
+    // The row reads "Partly covered" — an unmasterable criterion is a blocker, so the
+    // label must not claim the objective is covered.
     const row = screen.getByTestId('coverage-covered');
-    expect(within(row).getByText(/Covered — Lists Drill/)).toBeInTheDocument();
+    expect(within(row).getByText(/Partly covered — Lists Drill/)).toBeInTheDocument();
     expect(within(row).getByTestId('criteria-gap-warning')).toHaveTextContent(
       /No exercise targets:\s*Predict TypeError/,
+    );
+  });
+
+  it('Approved Objectives excludes an objective from practice and un-excludes it', async () => {
+    const coverage = {
+      objectives: [
+        {
+          objective: OBJECTIVE,
+          covered: false,
+          practice_excluded: false,
+          status: 'needs_attention' as const,
+          targeting_exercises: [],
+        },
+      ],
+      ready: false,
+      published: false,
+      published_at: null,
+    };
+    const detail = { ...FULL_DETAIL, coverage };
+
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    const row = screen.getByTestId('objective-row-31');
+    expect(within(row).getByRole('button', { name: /^Edit$/ })).toBeInTheDocument();
+
+    // Excluding reloads the course; coverage comes back with the objective excluded.
+    const excludedDetail = {
+      ...detail,
+      coverage: {
+        ...coverage,
+        ready: true,
+        objectives: [
+          { ...coverage.objectives[0], practice_excluded: true, status: 'excluded' as const },
+        ],
+      },
+    };
+    mockFetch.mockReturnValueOnce(makeResponse({}, true, 200)); // PUT objective
+    mockFetch.mockReturnValueOnce(makeResponse(excludedDetail)); // reload detail
+    mockFetch.mockReturnValueOnce(makeResponse([])); // reload findings
+
+    await userEvent.click(within(row).getByRole('button', { name: /^Exclude$/ }));
+
+    const putCall = expectFetch(/\/courses\/cs1-spring\/objectives\/31$/, { method: 'PUT' });
+    expect(fetchBody(putCall)).toEqual({ practice_excluded: true });
+
+    // The button flips to the reverse action once the objective is excluded.
+    const excludeToggle = await within(screen.getByTestId('objective-row-31')).findByRole(
+      'button',
+      { name: /^Un-exclude$/ },
+    );
+
+    mockFetch.mockReturnValueOnce(makeResponse({}, true, 200));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await userEvent.click(excludeToggle);
+    expect(fetchBody(mockFetch.mock.calls.at(-3))).toEqual({ practice_excluded: false });
+  });
+
+  it('Approved Objectives Edit and Exclude buttons explain themselves on hover', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+
+    const row = screen.getByTestId('objective-row-31');
+    const editWrapper = within(row).getByRole('button', { name: /^Edit$/ }).closest('.tooltip-wrapper')!;
+    fireEvent.mouseEnter(editWrapper);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('make changes to the objective');
+    fireEvent.mouseLeave(editWrapper);
+
+    const excludeWrapper = within(row)
+      .getByRole('button', { name: /^Exclude$/ })
+      .closest('.tooltip-wrapper')!;
+    fireEvent.mouseEnter(excludeWrapper);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'mark the objective as not planned for exercises',
     );
   });
 
@@ -548,7 +657,7 @@ describe('CourseConfigView', () => {
 
     // The Unassigned group appears in the Modules pane; selecting it lists the orphan.
     await userEvent.click(screen.getByRole('button', { name: /unassigned objectives/i }));
-    expect(within(screen.getByTestId('coverage-orphan')).getByText(/Needs attention/)).toBeInTheDocument();
+    expect(within(screen.getByTestId('coverage-orphan')).getByText(/No exercises/)).toBeInTheDocument();
   });
 
   it('opens the Add Module modal, derives slug from title, submits, and selects the created module', async () => {
@@ -962,7 +1071,7 @@ describe('CourseConfigView', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
     await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
 
-    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
 
     const labelInput = await screen.findByDisplayValue('List mutation');
     await userEvent.clear(labelInput);
@@ -1029,10 +1138,11 @@ describe('CourseConfigView', () => {
     await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
 
     const row = await screen.findByTestId(`objective-row-${OBJECTIVE.id}`);
-    // Edit comes first so the edit buttons line up in one column down the list.
+    // The two edit actions come first so they line up in one column down the list.
     const buttons = within(row).getAllByRole('button');
-    expect(buttons[0]).toHaveAccessibleName(/edit objective/i);
-    expect(buttons[1]).toHaveAccessibleName(/list mutation/i);
+    expect(buttons[0]).toHaveAccessibleName(/^Edit$/);
+    expect(buttons[1]).toHaveAccessibleName(/^Exclude$/);
+    expect(buttons[2]).toHaveAccessibleName(/list mutation/i);
     // The slug is an internal identifier and is not shown.
     expect(row.textContent).not.toContain(OBJECTIVE.slug);
 
@@ -1087,7 +1197,7 @@ describe('CourseConfigView', () => {
     await waitFor(() => screen.getByText('Week 1'));
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
     await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
-    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
 
     const editRow = await screen.findByTestId('objective-edit-row');
     expect(editRow.className).toContain('record-row--edit-stacked');
@@ -1194,7 +1304,7 @@ describe('CourseConfigView', () => {
     await waitFor(() => screen.getByText('Week 1'));
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
     await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
-    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
 
     const editRow = await screen.findByTestId('objective-edit-row');
     await userEvent.type(within(editRow).getByLabelText('Description'), 'How lists mutate in place');
@@ -1230,7 +1340,7 @@ describe('CourseConfigView', () => {
     await waitFor(() => screen.getByText('Week 1'));
     await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
     await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
-    await userEvent.click(screen.getByRole('button', { name: /edit objective/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
 
     const editRow = await screen.findByTestId('objective-edit-row');
     const verbSelect = within(editRow).getByLabelText('Verb') as HTMLSelectElement;

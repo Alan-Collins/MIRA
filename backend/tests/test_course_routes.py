@@ -426,11 +426,14 @@ def test_coverage_flags_criteria_targeted_by_no_exercise(client: TestClient) -> 
 
     body = client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()
     entry = next(e for e in body["objectives"] if e["objective"]["slug"] == "tuple-mutability")
-    assert entry["status"] == "covered"
+    # An untargeted criterion can never be mastered, so the objective is only
+    # partly covered — a publish blocker, not a warning.
+    assert entry["status"] == "partly_covered"
     assert entry["untargeted_criteria"] == [
         {"criterion_uid": uids[1], "label": "Predict TypeError"}
     ]
     assert body["criteria_gap_count"] == 1
+    assert body["ready"] is False
 
 
 def test_coverage_no_criteria_gap_when_exercise_targets_whole_objective(
@@ -480,7 +483,7 @@ def test_coverage_criteria_gap_ignores_archived_exercises(client: TestClient) ->
     ]
 
 
-def test_publish_succeeds_despite_criteria_gap_warning(client: TestClient) -> None:
+def test_publish_blocked_by_criterion_no_exercise_targets(client: TestClient) -> None:
     headers = _manager_headers(client)
     course, uids = _approve_tuple_candidate(client, headers)
     _insert_targeting_exercise(
@@ -490,11 +493,83 @@ def test_publish_succeeds_despite_criteria_gap_warning(client: TestClient) -> No
         objective_slugs=["tuple-mutability"],
         criteria_uids_by_slug={"tuple-mutability": [uids[0]]},
     )
-    # The objective is covered (>=1 exercise), so publish is not blocked by the
-    # criterion-level gap — it is a warning only.
+    # The objective has an exercise, but one criterion is targeted by none of them —
+    # a permanent mastery blocker, so publish is refused just as for no exercise at all.
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 409
+    blocked = resp.json()["detail"]["objectives"]
+    assert [o["slug"] for o in blocked] == ["tuple-mutability"]
+    assert blocked[0]["reason"] == "untargeted_criteria"
+    assert client.get(f"/courses/{course['slug']}", headers=headers).json()["run"][
+        "published"
+    ] is False
+
+    # Targeting the remaining criterion clears the block.
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-rest",
+        objective_slugs=["tuple-mutability"],
+        criteria_uids_by_slug={"tuple-mutability": [uids[1]]},
+    )
     resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
     assert resp.status_code == 200
     assert resp.json()["published"] is True
+
+
+def test_publish_block_reason_distinguishes_uncovered_from_partly_covered(
+    client: TestClient,
+) -> None:
+    headers = _manager_headers(client)
+    course, uids = _approve_tuple_candidate(client, headers)
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-partial",
+        objective_slugs=["tuple-mutability"],
+        criteria_uids_by_slug={"tuple-mutability": [uids[0]]},
+    )
+    _create_objective(client, headers, course, module_id=None, slug="gap")
+
+    resp = client.post(f"/courses/{course['slug']}/publish", headers=headers)
+    assert resp.status_code == 409
+    reason_by_slug = {o["slug"]: o["reason"] for o in resp.json()["detail"]["objectives"]}
+    assert reason_by_slug == {
+        "tuple-mutability": "untargeted_criteria",
+        "gap": "no_exercises",
+    }
+
+
+def test_excluded_objective_with_untargeted_criteria_does_not_block_publish(
+    client: TestClient,
+) -> None:
+    """Exclusion is the manager's explicit "no exercise needed here" — it outranks
+    the criterion-level check, which otherwise re-blocks the objective forever."""
+    headers = _manager_headers(client)
+    course, uids = _approve_tuple_candidate(client, headers)
+    objective = next(
+        o
+        for o in client.get(f"/courses/{course['slug']}/objectives", headers=headers).json()
+        if o["slug"] == "tuple-mutability"
+    )
+    _insert_targeting_exercise(
+        client,
+        course_run_id=course["id"],
+        slug="ex-partial",
+        objective_slugs=["tuple-mutability"],
+        criteria_uids_by_slug={"tuple-mutability": [uids[0]]},
+    )
+    client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"practice_excluded": True},
+        headers=headers,
+    )
+
+    body = client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()
+    entry = next(e for e in body["objectives"] if e["objective"]["slug"] == "tuple-mutability")
+    assert entry["status"] == "excluded"
+    assert body["ready"] is True
+    assert client.post(f"/courses/{course['slug']}/publish", headers=headers).status_code == 200
 
 
 def test_update_objective_sets_practice_excluded(client: TestClient) -> None:

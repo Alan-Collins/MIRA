@@ -126,12 +126,9 @@ async def test_objective_coverage_classifies_covered_excluded_uncovered(
 
     assert set(by_slug) == {"covered", "uncovered", "excluded"}  # candidate excluded
     assert by_slug["covered"].covered is True
-    assert by_slug["covered"].needs_attention is False
     assert [e.title for e in by_slug["covered"].targeting_exercises] == ["Live"]
     assert by_slug["uncovered"].covered is False
-    assert by_slug["uncovered"].needs_attention is True
     assert by_slug["excluded"].covered is False
-    assert by_slug["excluded"].needs_attention is False
 
 
 async def test_objective_coverage_ignores_test_draft_clones(
