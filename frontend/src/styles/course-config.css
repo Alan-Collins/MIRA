@@ -1013,6 +1013,28 @@
   border-top: 1px solid var(--border);
 }
 
+.reconciliation-orphans > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reconciliation-orphans > summary h3 {
+  display: inline;
+  margin: 0;
+}
+
+.reconciliation-orphans__count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+}
+
 .reconciliation-tooltip {
   display: block;
   text-align: left;

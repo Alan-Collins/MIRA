@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Candidate objectives: scope "Other findings" to the module and collapse it (2026-07-25)
+
+The Candidate Objectives tab is module-scoped everywhere except its trailing "Other findings"
+block, which listed the reconciliation findings for the *whole course run* — so a manager working
+Week 1 saw orphaned findings from every other module's extraction. Frontend only; the backend
+already scopes findings by module (`GET /courses/{slug}/objective-candidates/findings?module_id=`),
+but the view fetches them course-wide once per course load, so the fix is a client-side derivation
+rather than a refetch on every module click.
+
+- **New `moduleFindings` memo** in `CourseConfigView`. Findings carry the `audit_log_id` of the
+  extraction run they came from, and an extraction run is per-module, so the memo builds the set of
+  audit-log ids belonging to the selected module's candidates (**any status** — a finding still
+  applies after its candidate is approved or rejected) and filters findings to that set. This
+  mirrors exactly what the backend's `module_id` query param does.
+- **Both consumers now use it**: the per-candidate `ReconciliationBadge` list (previously matched
+  `unified_slug` against the course-wide pool, so a slug shared across modules could pull in a
+  foreign module's badge) and the "Other findings" orphan block.
+- **"Other findings" is a `<details>`**, collapsed by default, with the orphan count as a chip in
+  the summary — same `<details>/<summary>` pattern as the must-cover `SeedEditor` above it.
+
+Two new tests in `CourseConfigView.test.tsx` cover the module scoping (findings follow the module
+selection) and the empty case (the block disappears entirely when the module has no orphans). Full
+frontend suite green (1425 tests), `tsc --noEmit` clean.
+
 ## ✅ Why-use-MIRA chatbot scene: hold the scroll, proceed on click (2026-07-25)
 
 Two fixes to the prologue's "generic chatbot" scene, both about not snatching the answer away

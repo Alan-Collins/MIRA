@@ -1416,6 +1416,93 @@ describe('CourseConfigView', () => {
     expect(screen.queryByText('Rejected candidate')).toBeNull();
   });
 
+  it('scopes "Other findings" to the selected module and collapses them by default', async () => {
+    // Each module's candidates carry their own extraction audit log; findings are
+    // attributed to a module through that audit log id.
+    const week1Candidate = { ...CANDIDATE, audit_log_id: 900 };
+    const week2Candidate = {
+      ...CANDIDATE,
+      id: 42,
+      candidate_uid: 'cand_week2',
+      module_id: 3,
+      slug: 'week-2-candidate',
+      label: 'Week 2 candidate',
+      audit_log_id: 901,
+    };
+    const findings = [
+      {
+        kind: 'instructor_objective_unsupported',
+        instructor_label: 'Week 1 instructor objective',
+        unified_slug: null,
+        note: 'week one orphan note',
+        audit_log_id: 900,
+      },
+      {
+        kind: 'instructor_objective_unsupported',
+        instructor_label: 'Week 2 instructor objective',
+        unified_slug: null,
+        note: 'week two orphan note',
+        audit_log_id: 901,
+      },
+    ];
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ ...FULL_DETAIL, objective_candidates: [week1Candidate, week2Candidate] }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse(findings));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    const details = screen
+      .getByText(/other findings/i)
+      .closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+
+    expect(screen.getByText('week one orphan note')).toBeInTheDocument();
+    expect(screen.queryByText('week two orphan note')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /^Week 2/ }));
+    expect(screen.getByText('week two orphan note')).toBeInTheDocument();
+    expect(screen.queryByText('week one orphan note')).toBeNull();
+  });
+
+  it('hides "Other findings" when the selected module has none', async () => {
+    const week2Candidate = {
+      ...CANDIDATE,
+      id: 42,
+      candidate_uid: 'cand_week2',
+      module_id: 3,
+      slug: 'week-2-candidate',
+      label: 'Week 2 candidate',
+      audit_log_id: 901,
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ ...FULL_DETAIL, objective_candidates: [CANDIDATE, week2Candidate] }),
+    );
+    mockFetch.mockReturnValueOnce(
+      makeResponse([
+        {
+          kind: 'instructor_objective_unsupported',
+          instructor_label: 'Week 2 instructor objective',
+          unified_slug: null,
+          note: 'week two orphan note',
+          audit_log_id: 901,
+        },
+      ]),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /candidate objectives/i }));
+
+    expect(screen.queryByText(/other findings/i)).toBeNull();
+  });
+
   it('Reject candidate opens a confirmation modal; cancel issues no POST', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

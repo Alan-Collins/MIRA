@@ -2335,6 +2335,21 @@ export function CourseConfigView() {
     [detail, selectedModuleId],
   );
 
+  // Findings are course-wide but carry the extraction audit log they came from, and
+  // each extraction run is per-module. Scope them to the selected module via the audit
+  // logs of that module's candidates (any status — a finding still applies once its
+  // candidate has been approved or rejected).
+  const moduleFindings = useMemo(() => {
+    const auditIds = new Set(
+      (detail?.objective_candidates ?? [])
+        .filter((c) => c.module_id === selectedModuleId && c.audit_log_id != null)
+        .map((c) => c.audit_log_id as number),
+    );
+    return reconciliationFindings.filter(
+      (f) => f.audit_log_id != null && auditIds.has(f.audit_log_id),
+    );
+  }, [detail, selectedModuleId, reconciliationFindings]);
+
   // Per-module publish-readiness, derived from course-wide coverage. A module (or
   // the synthetic "Unassigned" group) "needs attention" when any of its approved
   // objectives is neither covered by an exercise nor excluded from practice.
@@ -3416,7 +3431,7 @@ export function CourseConfigView() {
                           {renderCandidateCriteria(candidate)}
                           {renderCandidateField(candidate, 'rationale')}
                           {renderCandidateField(candidate, 'source_material_slugs')}
-                          {reconciliationFindings
+                          {moduleFindings
                             .filter((f) => f.unified_slug === candidate.slug)
                             .map((finding, idx) => (
                               <ReconciliationBadge key={`${candidate.id}-${idx}`} finding={finding} />
@@ -3475,13 +3490,16 @@ export function CourseConfigView() {
                   </div>
                   {(() => {
                     const candidateSlugs = new Set(moduleCandidates.map((c) => c.slug));
-                    const orphans = reconciliationFindings.filter(
+                    const orphans = moduleFindings.filter(
                       (f) => !f.unified_slug || !candidateSlugs.has(f.unified_slug),
                     );
                     if (orphans.length === 0) return null;
                     return (
-                      <div className="reconciliation-orphans">
-                        <h3>Other findings</h3>
+                      <details className="reconciliation-orphans">
+                        <summary>
+                          <h3>Other findings</h3>
+                          <span className="reconciliation-orphans__count">{orphans.length}</span>
+                        </summary>
                         {orphans.map((finding, idx) => (
                           <div key={idx} className="record-row">
                             <ReconciliationBadge finding={finding} />
@@ -3489,7 +3507,7 @@ export function CourseConfigView() {
                             <span>{finding.note}</span>
                           </div>
                         ))}
-                      </div>
+                      </details>
                     );
                   })()}
                 </section>
