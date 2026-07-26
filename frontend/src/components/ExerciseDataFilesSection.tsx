@@ -9,7 +9,15 @@ import { formatBytes, MAX_TOTAL_BYTES, type ExerciseDataFile } from './exerciseD
  * A copy of each file is mounted into the sandbox's working directory on every
  * run, so students can `open("filename")` directly.
  */
-export function ExerciseDataFilesSection({ exerciseId }: { exerciseId: number }) {
+export function ExerciseDataFilesSection({
+  exerciseId,
+  onFilesChanged,
+}: {
+  exerciseId: number;
+  /** Called after an upload or delete so the derived working-directory listing
+   *  beside this section can reload. */
+  onFilesChanged?: () => void;
+}) {
   const [files, setFiles] = useState<ExerciseDataFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -54,6 +62,7 @@ export function ExerciseDataFilesSection({ exerciseId }: { exerciseId: number })
         throw new Error(detail?.detail || `Upload failed (${resp.status})`);
       }
       await load();
+      onFilesChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Upload failed');
     } finally {
@@ -72,6 +81,7 @@ export function ExerciseDataFilesSection({ exerciseId }: { exerciseId: number })
       });
       if (!resp.ok && resp.status !== 204) throw new Error(`Delete failed (${resp.status})`);
       await load();
+      onFilesChanged?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Delete failed');
     } finally {

@@ -5,6 +5,7 @@ import { HelpIcon } from '../components/HelpIcon';
 import { CodeField } from '../components/code/CodeField';
 import type { Language } from '../lib/protocol';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
+import { SandboxFilesSection } from '../components/SandboxFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
 import { verbFitWarnings } from '../lib/verbFit';
 import { slugify } from '../lib/slugify';
@@ -446,6 +447,9 @@ export function ExerciseConfigView() {
   // Whether the author has explicitly chosen the starter-code language. Until they
   // do, a new exercise's language follows its module/section default (copy-down).
   const [langOverridden, setLangOverridden] = useState(restored != null);
+  // Bumped after a data-file upload/delete so the derived working-directory
+  // listing beside the upload controls reloads.
+  const [sandboxReloadToken, setSandboxReloadToken] = useState(0);
   // While creating, the slug auto-follows the title until the manager edits the
   // slug field themselves; a restored/edited form leaves it alone (like langOverridden).
   const [slugEdited, setSlugEdited] = useState(restored != null);
@@ -2193,7 +2197,18 @@ export function ExerciseConfigView() {
                     navigator evidence is what the student articulates, not whether the code passes.
                   </p>
                 )}
-                {editingId !== null && <ExerciseDataFilesSection exerciseId={editingId} />}
+                {editingId !== null && (
+                  <>
+                    <ExerciseDataFilesSection
+                      exerciseId={editingId}
+                      onFilesChanged={() => setSandboxReloadToken((n) => n + 1)}
+                    />
+                    <SandboxFilesSection
+                      exerciseId={editingId}
+                      reloadToken={sandboxReloadToken}
+                    />
+                  </>
+                )}
                 </div>
                 </div>
                 )}
