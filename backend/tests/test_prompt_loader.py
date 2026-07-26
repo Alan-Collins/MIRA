@@ -98,6 +98,7 @@ def test_pair_persona_prompts_inject_only_configured_focus() -> None:
             manager_prompt="",
             starter_code="",
             hidden_tests="",
+            sandbox_files="",
         )
         assert "<!--focus:" not in rendered
         assert "### medium" not in rendered and "### high" not in rendered
@@ -190,6 +191,7 @@ def test_hidden_tests_section_stripped_when_not_selected() -> None:
         language="python",
         manager_prompt="",
         hidden_tests="",
+        sandbox_files="",
     )
     # Nothing left wrapped, and the hidden-test prose is gone.
     assert "<!--section:" not in rendered and "<!--/section:" not in rendered
@@ -206,6 +208,7 @@ def test_hidden_tests_section_kept_when_selected() -> None:
         language="python",
         manager_prompt="",
         hidden_tests="<hidden_tests>...</hidden_tests>",
+        sandbox_files="",
     )
     assert "<!--section:" not in rendered
     assert "run_hidden_tests" in rendered

@@ -56,6 +56,50 @@ def hidden_tests_block(exercise: Exercise | None) -> str:
     )
 
 
+def format_bytes(size: int) -> str:
+    """Human-readable file size, matching the frontend Files panel's formatting."""
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def sandbox_files_block(listing) -> str:
+    """Wrap the exercise's sandbox working-directory listing in a delimiter.
+
+    Returns "" when there is nothing trustworthy to say — no listing, a listing
+    the probe could not establish, or a genuinely empty directory — so the
+    persona is never told about files that may not be there. The listing is
+    static per exercise version, so this belongs in the cached system prefix.
+
+    Unlike ``hidden_tests_block`` this is *not* privileged information: the
+    student sees the same list in their Files panel, and the persona is told so
+    explicitly — otherwise it hedges around files it can see perfectly well.
+    """
+    if listing is None or getattr(listing, "status", "") != "ok":
+        return ""
+    files = list(getattr(listing, "files", []) or [])
+    if not files:
+        return ""
+    notes = getattr(listing, "notes", {}) or {}
+    lines = []
+    for f in files:
+        label = f"{f.name}/ (directory)" if f.is_dir else f"{f.name} ({format_bytes(f.size_bytes)})"
+        note = (notes.get(f.name) or "").strip()
+        lines.append(f"- {label}" + (f" — {note}" if note else ""))
+    return (
+        "<sandbox_files>\n"
+        "These files are already present in the working directory whenever this "
+        "exercise's code runs, so code can open them by name (no path needed). "
+        "The student sees this same list in their Files panel, so you can refer to "
+        "any of them directly.\n"
+        "---\n"
+        + "\n".join(lines)
+        + "\n</sandbox_files>"
+    )
+
+
 def with_session_context(history: list[dict], parts: list[str]) -> list[dict]:
     """Prepend per-turn context to the latest user message (LLM-only, never persisted).
 

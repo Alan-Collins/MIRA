@@ -32,6 +32,7 @@ from .prompt_context import (
     has_hidden_tests,
     hidden_tests_block,
     manager_prompt_block,
+    sandbox_files_block,
 )
 from .streaming import ReplyStream
 from .tools.pair import (
@@ -257,7 +258,7 @@ class ChatService:
         self._session_topic_index: dict[str, int | None] = {}
         # conv_id → the exercise's cached sandbox file listing, read once at join
         # time so rendering a system prompt never touches the DB (or a container).
-        self._session_sandbox_files: dict[str, list] = {}
+        self._session_sandbox_listing: dict[str, Any] = {}
         # conv_id → mode override for pair_coder sessions.
         self._session_mode: dict[str, str | None] = {}
         # mentor-popup conv_id → (language, content) snapshot of the parent
@@ -359,6 +360,7 @@ class ChatService:
             )
             self._session_exercise[conv_id] = exercise
             self._session_mode[conv_id] = mode
+            await self._load_sandbox_listing(conv_id, exercise)
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
         elif kind == "predict_run" and self._exercise_repo is not None:
@@ -521,6 +523,23 @@ class ChatService:
                     ).model_dump()
                 )
         return True
+
+    async def _load_sandbox_listing(self, conv_id: str, exercise: Exercise | None) -> None:
+        """Cache the exercise's sandbox file listing for this session.
+
+        Read once here rather than at render time: ``_render_*_system`` is sync and
+        runs on every turn, and the listing is static for an exercise version, so
+        it belongs in the cacheable system prefix and not in a per-turn query.
+        """
+        self._session_sandbox_listing[conv_id] = None
+        if exercise is None or self._sandbox_repo is None:
+            return
+        try:
+            self._session_sandbox_listing[conv_id] = await self._sandbox_repo.get(
+                exercise.id
+            )
+        except Exception:
+            logger.warning("sandbox listing lookup failed for exercise %s", exercise.id)
 
     async def _require_owner(self, conv_id: str, user: UserRef | None) -> bool:
         """Return True iff ``user`` is the recorded owner (users.id) of conv_id.
@@ -1382,6 +1401,7 @@ class ChatService:
             ) if exercise else "",
             starter_code=(exercise.starter_code or "") if exercise else "",
             hidden_tests=hidden_tests_block(exercise),
+            sandbox_files=sandbox_files_block(self._session_sandbox_listing.get(conv_id)),
         )
 
     async def _send_auto_pair_greeting(self, conv_id: str) -> None:
@@ -1426,6 +1446,7 @@ class ChatService:
             language=(exercise.starter_code_language or "python") if exercise else "python",
             manager_prompt=manager_block,
             hidden_tests=hidden_tests_block(exercise),
+            sandbox_files=sandbox_files_block(self._session_sandbox_listing.get(conv_id)),
         )
 
     async def _send_auto_broken_code_greeting(self, conv_id: str) -> None:

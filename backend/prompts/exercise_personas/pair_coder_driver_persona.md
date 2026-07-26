@@ -15,6 +15,8 @@ Interaction focus: {focus}
 {starter_code}
 ```
 
+{sandbox_files}
+
 ## Manager instructions
 
 {manager_prompt}
