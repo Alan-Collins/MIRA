@@ -14,6 +14,7 @@ import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
+import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
@@ -73,6 +74,9 @@ export function PairCodingView({ routeState }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const startLeftPctRef = useRef(leftPct);
   const startTermHeightRef = useRef(termHeight);
+  // The Files panel keeps its own height, trading with the terminal across
+  // the border they share.
+  const filesPanel = useFilesPanelHeight(termHeight, setTermHeight);
 
   // On phones the panels stack into one view switched by a top toggle.
   const isPhone = useIsPhone();
@@ -463,7 +467,12 @@ export function PairCodingView({ routeState }: Props) {
             onResize={handleVerticalResize}
           />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
-          <ExerciseDataFileList exerciseId={routeState?.exerciseId} />
+          <ExerciseDataFileList
+            exerciseId={routeState?.exerciseId}
+            height={filesPanel.filesHeight}
+            onResize={filesPanel.onResize}
+            onResizeStart={filesPanel.onDragStart}
+          />
           <MentorButton onClick={() => setMentorOpen(true)} />
         </div>
         <ResizeHandle

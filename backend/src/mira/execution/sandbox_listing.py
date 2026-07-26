@@ -30,8 +30,14 @@ LISTING_MARKER = "<<<MIRA_SANDBOX_FILES>>>"
 
 # Guardrails on a pathological setup script (one that seeds thousands of files):
 # the listing is a student-facing orientation aid, not a full manifest.
-MAX_ENTRIES = 60
-MAX_DEPTH = 2
+#
+# The depth has to comfortably exceed the deepest tree an exercise would seed:
+# stopping short leaves a directory listed with nothing under it, which reads as
+# "this folder is empty" and contradicts the panel telling students they can open
+# the files by name. The student panel renders these paths as a collapsible tree,
+# so depth costs nothing but bytes.
+MAX_ENTRIES = 200
+MAX_DEPTH = 8
 
 # Runs as the student's script would, with the same cwd and mounted files.
 LISTING_SCRIPT = f'''

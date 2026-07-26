@@ -20,6 +20,7 @@ import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
+import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
 import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 
@@ -146,6 +147,9 @@ export function BrokenCodeView({ routeState }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const startLeftPctRef = useRef(leftPct);
   const startTermHeightRef = useRef(termHeight);
+  // The Files panel keeps its own height, trading with the terminal across
+  // the border they share.
+  const filesPanel = useFilesPanelHeight(termHeight, setTermHeight);
 
   // On phones the panels stack into one view switched by a top toggle.
   const isPhone = useIsPhone();
@@ -533,7 +537,12 @@ export function BrokenCodeView({ routeState }: Props) {
             onResize={handleVerticalResize}
           />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
-          <ExerciseDataFileList exerciseId={routeState?.exerciseId} />
+          <ExerciseDataFileList
+            exerciseId={routeState?.exerciseId}
+            height={filesPanel.filesHeight}
+            onResize={filesPanel.onResize}
+            onResizeStart={filesPanel.onDragStart}
+          />
           <MentorButton onClick={() => setMentorOpen(true)} />
         </div>
         <ResizeHandle

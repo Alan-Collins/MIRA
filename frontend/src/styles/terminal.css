@@ -113,8 +113,9 @@
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  max-height: 30%;
-  border-top: 1px solid var(--border);
+  /* Height is set inline by the view (draggable via the panel's own handle);
+     the max-height is the fallback when no height is supplied. */
+  max-height: 60%;
   background: var(--surface);
   overflow: hidden;
 }
@@ -138,31 +139,28 @@
 .data-file-list__caret {
   font-size: 9px;
   color: var(--text-muted);
+  /* Fixed width so carets and names form two straight columns per level. */
+  display: inline-block;
+  width: 8px;
+  flex-shrink: 0;
+  text-align: center;
 }
 
+/* The single scroll container: a listing taller than the panel scrolls here
+   rather than pushing the panel past the bottom of the viewport. */
 .data-file-list__body {
-  padding: 8px 14px 10px;
+  padding: 6px 14px 10px;
   overflow-y: auto;
+  min-height: 0;
 }
 
-.data-file-list__hint {
-  margin: 0 0 6px;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.data-file-list__hint code {
-  font-family: var(--font-code);
-  font-size: 11px;
-}
-
-/* One grid for the whole list (rows are `display: contents`) so filenames,
-   sizes and notes line up in columns — the list is read at a glance while
-   writing code, so ragged edges cost real scanning time. */
+/* One grid for the whole tree (rows are `display: contents`) so filenames,
+   sizes and notes line up in columns at every depth — the list is read at a
+   glance while writing code, so ragged edges cost real scanning time. */
 .data-file-list ul {
   display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
-  gap: 3px 8px;
+  grid-template-columns: minmax(0, max-content) max-content minmax(0, 1fr);
+  gap: 2px 8px;
   align-items: baseline;
   list-style: none;
   margin: 0;
@@ -170,7 +168,27 @@
   font-size: 12px;
 }
 
-.data-file-list li { display: contents; }
+.data-file-list__row { display: contents; }
+
+/* The first cell of every row: a fixed-width caret slot then the name, so file
+   names line up with the names of the directories beside them. */
+.data-file-list__label {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+/* Directory rows are the toggle: the whole name is the hit target. */
+.data-file-list__dir {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.data-file-list__dir:hover .data-file-list__name { color: var(--accent); }
 
 .data-file-list__name {
   font-family: var(--font-code);

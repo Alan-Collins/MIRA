@@ -105,3 +105,29 @@ async def test_probe_returns_none_when_setup_script_fails() -> None:
         file_store=None,
     )
     assert files is None
+
+
+async def test_probe_descends_into_nested_directories() -> None:
+    """A directory listed with nothing under it reads as empty — so recurse deep
+    enough to cover any tree an exercise would realistically seed."""
+    files = await compute_sandbox_listing(
+        runner=_runner(),
+        exercise=_exercise(
+            "mkdir -p data/2025/jan\n"
+            "echo x > data/2025/jan/sales.csv\n"
+            "echo y > data/readme.txt\n"
+            "echo z > top.txt\n"
+        ),
+        file_store=None,
+    )
+    names = [f.name for f in files]
+    assert "data/2025/jan/sales.csv" in names
+    assert "data/2025/jan" in names
+    assert names == [
+        "data",
+        "data/2025",
+        "data/2025/jan",
+        "data/2025/jan/sales.csv",
+        "data/readme.txt",
+        "top.txt",
+    ]

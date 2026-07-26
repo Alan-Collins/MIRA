@@ -1191,3 +1191,38 @@ describe('PairCodingView — streamed replies (chat_chunk / chat_done)', () => {
     expect(screen.getAllByText('Pair Coder')).toHaveLength(2);
   });
 });
+
+describe('PairCodingView — Files panel layout', () => {
+  it('gives the Files panel its own resize border, separate from the terminal', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/sandbox-files')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({
+            status: 'ok',
+            computed_at: '2026-07-26T00:00:00Z',
+            files: [{ name: 'orders.csv', size_bytes: 12, is_dir: false, uploaded: true, note: '' }],
+          }),
+        } as Response);
+      }
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) } as Response);
+    });
+    const { container } = await renderView();
+    await screen.findByText('orders.csv');
+
+    // Two up/down handles in the left column (code|terminal and terminal|files),
+    // and one left/right handle for the whole column against the chat.
+    const leftCol = container.querySelector('.left-col')!;
+    expect(leftCol.querySelectorAll('.resize-handle--vertical')).toHaveLength(2);
+    expect(container.querySelectorAll('.resize-handle--horizontal')).toHaveLength(1);
+
+    // The second one sits between the terminal and the Files panel.
+    const handles = Array.from(leftCol.querySelectorAll('.resize-handle--vertical'));
+    const filesPanel = leftCol.querySelector('.data-file-list')!;
+    expect(handles[1].nextElementSibling).toBe(filesPanel);
+    expect(
+      handles[1].previousElementSibling?.classList.contains('terminal-panel'),
+    ).toBe(true);
+  });
+});

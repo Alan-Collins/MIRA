@@ -1,5 +1,28 @@
 # Progress
 
+## ✅ Files panel becomes a collapsible tree with its own resize border (2026-07-26)
+
+Follow-up to the Files panel below, from reviewing it in the running app.
+
+- **The probe was truncating at depth 2**, so a nested fixture showed `data/` and `data/2025/` with
+  nothing under them — directories listed as if empty, contradicting the panel's own promise that
+  files can be opened by name. `MAX_DEPTH` is now 8 and `MAX_ENTRIES` 200.
+- **Collapsible tree**: `components/fileTree.ts` (`buildFileTree`) turns the backend's flat relative
+  paths into nodes; the panel renders them recursively, each directory an independent toggle that
+  hides its whole subtree. Files show as basenames, since the hierarchy carries the path. Every row
+  is one grid (`display: contents`) with a fixed-width caret slot, so names, sizes and notes hold
+  their columns and a file's name lines up with its sibling directories'.
+- **The header count now counts files**, not entries — directories are structure, not content.
+- **The how-to-open hint moved into a header tooltip**, freeing the body for the listing itself.
+- **Own resize border**: `hooks/useFilesPanelHeight.ts` gives the panel a height and a handle on the
+  border it shares with the terminal. The two trade height across it, so the code editor above never
+  moves; the chat divider still resizes the whole column as one. Both heights persist.
+- **Scrolls internally**: the listing lives in one `overflow-y: auto` body, so a long tree scrolls
+  inside the panel instead of pushing it past the viewport.
+
+Verified by driving the app: dragging the new border 90 px grew Files by 92 and shrank the terminal
+by 92 with the code panel unchanged, and the chat divider still moved all four panels together.
+
 ## ✅ Students (and personas) get a real Files panel for the sandbox working directory (2026-07-26)
 
 Authors were documenting an exercise's files by hand — an `ls` listing in a comment atop the code
