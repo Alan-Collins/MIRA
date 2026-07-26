@@ -13,7 +13,7 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 - `lib/auth.ts` — localStorage token/role/username helpers
 - `lib/convId.ts` — localStorage session ID management (see convId selection rules below)
 - `lib/navigate.ts` — `navigate(route, state?)` dispatches `mira:navigate` custom event; `App.tsx` reads `routeState` and passes it to views as a prop
-- `components/` — `AppShell` (persistent sidebar layout wrapping non-full-screen routes; nav config in `appShellNav.ts`), `TopBar` (full-screen live-session chrome), `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `mentor/` (MentorButton, ConversationSidebar)
+- `components/` — `AppShell` (persistent sidebar layout wrapping non-full-screen routes; nav config in `appShellNav.ts`), `TopBar` (full-screen live-session chrome), `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `ExerciseDataFileList` (student Files panel — the exercise's sandbox working directory, shown beneath the terminal in every code view), `SandboxFilesSection` (the manager-side view of that same listing, with per-file notes), `mentor/` (MentorButton, ConversationSidebar)
 - `styles/` — Per-view CSS files all imported in `index.css`; design tokens in `tokens.css`
 
 ## convId Selection Rules

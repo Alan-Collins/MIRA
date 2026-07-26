@@ -1,5 +1,42 @@
 # Progress
 
+## ✅ Students (and personas) get a real Files panel for the sandbox working directory (2026-07-26)
+
+Authors were documenting an exercise's files by hand — an `ls` listing in a comment atop the code
+panel — because nothing in the UI showed what the sandbox actually contained. The code panel is the
+wrong home for it (the navigator persona rewrites the buffer; in broken code the panel is the
+artifact under study), and the description modal is worse (two clicks per glance, and the pair
+persona's restatement trains students to skip it). So the listing is now derived and shown in its
+own panel.
+
+- **Derived listing (backend)**: `execution/sandbox_listing.py` runs a marker-delimited python probe
+  inside the exercise's own sandbox — same cwd, same mounted data files, same `before_script` — and
+  reports the working directory (depth 2, 60 entries max). It returns `None`, never an empty list,
+  when the listing can't be established, so "unknown" and "empty" stay distinguishable.
+- **Cached at authoring time**: `exercise/sandbox_files_service.py` stores it in the new
+  `exercise_sandbox_listings` table against a fingerprint of `before_script` + data-file hashes.
+  With no setup script the listing *is* the uploaded files, so that case costs no container run.
+  Refreshed on exercise create/update, test-draft upsert, and data-file upload/delete — always
+  best-effort, so a failing script records `status='unknown'` instead of breaking a save.
+- **HTTP**: `GET /exercises/{id}/sandbox-files` (student + manager, visibility-gated),
+  `PUT .../notes` (per-file purpose lines), `POST .../refresh` (force a re-probe).
+- **Persona prompts**: a `{sandbox_files}` block in the pair driver/navigator and broken-code
+  templates, read once at join time (never on a turn). Deliberately *not* privileged like
+  `<hidden_tests>` — the block says the student sees the same list, or the persona hedges around
+  files it can see.
+- **Student Files panel**: `ExerciseDataFileList` now reads the derived listing (uploaded *and*
+  setup-generated), styled as a sibling panel of the terminal with a counted collapsible header,
+  per-file notes, and an `open("…")` hint; wired into pair coding, broken code, and TA office hours.
+- **Author preview**: `SandboxFilesSection` in the exercise editor shows the same listing, labels
+  each entry uploaded / from setup script, takes the notes, and warns rather than claiming "empty"
+  when the probe failed.
+- **Predict-and-run is excluded on purpose**: its setup script is per-snippet and hidden from the
+  student by design, so a working-directory listing would leak the contrivance the prediction rests
+  on. Test-out has no exercise to list.
+
+Verified against the real app (isolated backend + vite + Docker sandbox): a setup script seeding
+`sales.csv`, `run_date.txt` and `archive/2025.csv` appeared correctly in both panels.
+
 ## ✅ Publish readiness becomes read-only; untargeted criteria now block publishing (2026-07-25)
 
 Two linked changes to the course-config publish surface: exclusion moves to where objectives are

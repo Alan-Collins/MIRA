@@ -52,6 +52,9 @@ Conversation personas (`exercise_personas/`, plus `mentor/`):
 - `student_persona.md` — TA office-hours roleplay (AI plays the confused student).
 - `pair_coder_driver_persona.md` / `pair_coder_nav_persona.md` — pair-programming personas.
 - `broken_code_persona.md` — buggy-starter-code coach (diagnose before fixing).
+  The pair and broken-code templates take a `{sandbox_files}` block (the exercise's derived
+  sandbox working directory; see `orchestration/prompt_context.py`). Unlike `{hidden_tests}`
+  it is not privileged — the student sees the same list in their Files panel.
 - `assessor_persona.md` — test-out assessor persona.
 - `mentor/mentor_persona.md` — in-session popup mentor.
 - `mentor/mentor_standalone_persona.md` — dedicated mentor chat with tool access.
