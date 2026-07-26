@@ -156,21 +156,21 @@
   font-size: 11px;
 }
 
+/* One grid for the whole list (rows are `display: contents`) so filenames,
+   sizes and notes line up in columns — the list is read at a glance while
+   writing code, so ragged edges cost real scanning time. */
 .data-file-list ul {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr);
+  gap: 3px 8px;
+  align-items: baseline;
   list-style: none;
   margin: 0;
   padding: 0;
-}
-
-.data-file-list li {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
   font-size: 12px;
 }
+
+.data-file-list li { display: contents; }
 
 .data-file-list__name {
   font-family: var(--font-code);
@@ -180,7 +180,7 @@
 .data-file-list__size {
   font-size: 11px;
   color: var(--text-muted);
-  flex-shrink: 0;
+  justify-self: end;
 }
 
 .data-file-list__note {

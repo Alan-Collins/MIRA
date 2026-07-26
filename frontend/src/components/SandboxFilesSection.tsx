@@ -118,7 +118,11 @@ export function SandboxFilesSection({
               <span className="sandbox-file-origin">
                 {f.uploaded ? 'uploaded' : 'from setup script'}
               </span>
-              {!f.is_dir && (
+              {f.is_dir ? (
+                // A directory takes no note, but the grid still needs its cell
+                // so the note fields below stay in their column.
+                <span />
+              ) : (
                 <input
                   type="text"
                   className="sandbox-file-note"

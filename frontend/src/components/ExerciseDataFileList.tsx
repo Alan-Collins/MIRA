@@ -41,6 +41,13 @@ export function ExerciseDataFileList({ exerciseId }: { exerciseId: number | null
 
   if (exerciseId == null || files.length === 0) return null;
 
+  // Prefer a top-level file for the open() example: a nested path ("archive/x.csv")
+  // reads as though a path is required, which is the opposite of the point.
+  const example =
+    files.find((f) => !f.is_dir && !f.name.includes('/'))?.name ??
+    files.find((f) => !f.is_dir)?.name ??
+    'data.txt';
+
   return (
     <div className="data-file-list" aria-label="Exercise files">
       <div className="panel-header data-file-list__header">
@@ -58,7 +65,7 @@ export function ExerciseDataFileList({ exerciseId }: { exerciseId: number | null
         <div className="data-file-list__body">
           <p className="data-file-list__hint">
             In the working directory when your code runs — open them by name, e.g.{' '}
-            <code>open(&quot;{files.find((f) => !f.is_dir)?.name ?? 'data.txt'}&quot;)</code>
+            <code>open(&quot;{example}&quot;)</code>
           </p>
           <ul>
             {files.map((f) => (
@@ -67,7 +74,9 @@ export function ExerciseDataFileList({ exerciseId }: { exerciseId: number | null
                 <span className="data-file-list__size">
                   {f.is_dir ? 'folder' : formatBytes(f.size_bytes)}
                 </span>
-                {f.note && <span className="data-file-list__note">{f.note}</span>}
+                {/* Always rendered, even when empty: the rows share one grid, so a
+                    missing cell would pull the next row's note out of column. */}
+                <span className="data-file-list__note">{f.note}</span>
               </li>
             ))}
           </ul>

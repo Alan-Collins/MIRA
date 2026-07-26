@@ -71,6 +71,19 @@ describe('ExerciseDataFileList', () => {
     render(<ExerciseDataFileList exerciseId={5} />);
     await screen.findByText('orders.csv');
     expect(screen.getByText(/open them by name/i)).toBeInTheDocument();
+    expect(screen.getByText('open("orders.csv")')).toBeInTheDocument();
+  });
+
+  it('takes the open() example from a top-level file, not one inside a folder', async () => {
+    vi.spyOn(global, 'fetch').mockReturnValue(
+      listing([
+        { name: 'archive', size_bytes: 0, is_dir: true, uploaded: false, note: '' },
+        { name: 'archive/2025.csv', size_bytes: 4, is_dir: false, uploaded: false, note: '' },
+        { ...ORDERS, uploaded: false },
+      ]),
+    );
+    render(<ExerciseDataFileList exerciseId={5} />);
+    expect(await screen.findByText('open("orders.csv")')).toBeInTheDocument();
   });
 
   it('can be collapsed and expanded again', async () => {
