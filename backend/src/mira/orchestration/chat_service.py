@@ -215,6 +215,7 @@ class ChatService:
         conn_manager: ConnectionManager,
         exercise_repo: ExerciseRepository | None = None,
         exercise_file_store: "ExerciseFileStore | None" = None,
+        exercise_sandbox_repo: Any | None = None,
         user_exercise_state_repo: UserExerciseStateRepository | None = None,
         config_repo: ConfigRepository | None = None,
         profile_repo: ProfileRepository | None = None,
@@ -234,6 +235,7 @@ class ChatService:
         self._conns = conn_manager
         self._exercise_repo = exercise_repo
         self._file_store = exercise_file_store
+        self._sandbox_repo = exercise_sandbox_repo
         self._user_state_repo = user_exercise_state_repo
         self._config_repo = config_repo
         self._profile_repo = profile_repo
@@ -253,6 +255,9 @@ class ChatService:
         self._session_exercise: dict[str, Exercise | None] = {}
         # conv_id → topic index for student persona (None means all topics).
         self._session_topic_index: dict[str, int | None] = {}
+        # conv_id → the exercise's cached sandbox file listing, read once at join
+        # time so rendering a system prompt never touches the DB (or a container).
+        self._session_sandbox_files: dict[str, list] = {}
         # conv_id → mode override for pair_coder sessions.
         self._session_mode: dict[str, str | None] = {}
         # mentor-popup conv_id → (language, content) snapshot of the parent

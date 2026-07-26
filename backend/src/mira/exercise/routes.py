@@ -29,6 +29,7 @@ from ..storage.user_exercise_state_repository import (
 )
 from .drafter import DraftError
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
+from .sandbox_files_service import refresh_exercise_listing
 from .utils import (
     assign_persona_names as _assign_persona_names,
     assign_persona_names_for_ta_topics as _assign_persona_names_for_ta_topics,
@@ -1182,6 +1183,7 @@ async def create_exercise(
         draft = await repo.get(body.adopt_test_draft_id)
         if draft is not None and draft.is_test_draft:
             await repo.update(draft.id, test_draft_source_id=ex.id)
+    await _refresh_sandbox_listing(request, ex.id)
     return ExerciseResponse.from_exercise(ex)
 
 
@@ -1306,6 +1308,7 @@ async def update_exercise(
         await conv_repo.archive_session(session.conv_id)
     chat_service = _chat_service(request)
     await chat_service.notify_exercise_reset(exercise_id)
+    await _refresh_sandbox_listing(request, exercise_id)
     return ExerciseResponse.from_exercise(ex)
 
 
@@ -1414,6 +1417,10 @@ async def upsert_test_draft(
             test_draft_source_id=body.source_exercise_id,
             **storage,
         )
+    # A test session should show the same Files panel a student would see, so the
+    # draft gets its own listing (drafts have no uploaded files of their own —
+    # only what their setup script creates).
+    await _refresh_sandbox_listing(request, ex.id)
     return TestDraftResponse(draft_exercise_id=ex.id)
 
 
@@ -1858,6 +1865,7 @@ async def upload_exercise_file(
                 ),
             )
     rec = await store.add(exercise_id=exercise_id, filename=filename, data=bytes(data))
+    await _refresh_sandbox_listing(request, exercise_id)
     return ExerciseFileResponse(
         id=rec.id, filename=rec.filename, size_bytes=rec.size_bytes
     )
@@ -1881,6 +1889,142 @@ async def list_exercise_files(
     ]
 
 
+# ---- Sandbox working-directory listing -----------------------------------
+#
+# What a student finds in the working directory: the uploaded data files above
+# plus whatever `before_script` creates. Derived at authoring time and cached
+# (see exercise/sandbox_files_service.py) so student reads and persona prompts
+# never pay for a container run.
+
+
+class SandboxFileResponse(BaseModel):
+    name: str
+    size_bytes: int
+    is_dir: bool
+    # True for a manager-uploaded data file, False for one the setup script made.
+    # Only uploaded files are deletable, so the editor needs to tell them apart.
+    uploaded: bool
+    # Manager-authored one-liner saying what the file is for ("" when unset).
+    note: str
+
+
+class SandboxListingResponse(BaseModel):
+    # "ok" — the listing is trustworthy; "unknown" — it could not be established
+    # (a failing setup script, or no runner), so the UI must not claim the
+    # directory is empty.
+    status: str
+    files: list[SandboxFileResponse]
+    computed_at: str
+
+
+class SandboxNotesRequest(BaseModel):
+    notes: dict[str, Annotated[str, Field(max_length=200)]]
+
+
+def _exercise_sandbox_repo(request: Request):
+    return getattr(request.app.state, "exercise_sandbox_repo", None)
+
+
+async def _refresh_sandbox_listing(
+    request: Request, exercise_id: int, *, force: bool = False
+):
+    """Bring the cached listing up to date after an authoring change.
+
+    Best-effort: a broken setup script or an unavailable runner records an
+    ``unknown`` listing instead of failing the manager's save or upload.
+    """
+    exercise = await _exercise_repo(request).get(exercise_id)
+    if exercise is None:
+        return None
+    return await refresh_exercise_listing(
+        exercise=exercise,
+        runner=getattr(request.app.state, "runner", None),
+        file_store=_exercise_file_store(request),
+        sandbox_repo=_exercise_sandbox_repo(request),
+        force=force,
+    )
+
+
+async def _listing_response(
+    request: Request, exercise_id: int, listing
+) -> SandboxListingResponse:
+    uploaded = {
+        f.filename for f in await _exercise_file_store(request).list(exercise_id)
+    }
+    if listing is None:
+        return SandboxListingResponse(status="unknown", files=[], computed_at="")
+    return SandboxListingResponse(
+        status=listing.status,
+        files=[
+            SandboxFileResponse(
+                name=f.name,
+                size_bytes=f.size_bytes,
+                is_dir=f.is_dir,
+                uploaded=f.name in uploaded,
+                note=listing.notes.get(f.name, ""),
+            )
+            for f in listing.files
+        ],
+        computed_at=listing.computed_at,
+    )
+
+
+@router.get("/{exercise_id}/sandbox-files", response_model=SandboxListingResponse)
+async def get_sandbox_files(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> SandboxListingResponse:
+    """The exercise's working-directory listing, for the student-facing Files panel."""
+    ex = await _exercise_repo(request).get(exercise_id)
+    if ex is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    if user.role != "manager":
+        await _require_exercise_visible_to_user(request, ex, user.id)
+    repo = _exercise_sandbox_repo(request)
+    listing = await repo.get(exercise_id) if repo is not None else None
+    return await _listing_response(request, exercise_id, listing)
+
+
+@router.put("/{exercise_id}/sandbox-files/notes", response_model=SandboxListingResponse)
+async def set_sandbox_file_notes(
+    exercise_id: int,
+    body: SandboxNotesRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> SandboxListingResponse:
+    """Replace the per-file purpose notes shown next to each filename."""
+    if await _exercise_repo(request).get(exercise_id) is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    repo = _exercise_sandbox_repo(request)
+    if repo is None:
+        raise HTTPException(status_code=503, detail="Sandbox listing store unavailable")
+    await repo.set_notes(
+        exercise_id, {k: v.strip() for k, v in body.notes.items() if v.strip()}
+    )
+    return await _listing_response(request, exercise_id, await repo.get(exercise_id))
+
+
+@router.post(
+    "/{exercise_id}/sandbox-files/refresh", response_model=SandboxListingResponse
+)
+async def refresh_sandbox_files(
+    exercise_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> SandboxListingResponse:
+    """Re-run the sandbox probe now, even if the exercise's inputs look unchanged.
+
+    The escape hatch for a setup script whose output depends on something outside
+    the fingerprint (the clock, a random seed), and for recovering from a probe
+    that failed while Docker was down.
+    """
+    if await _exercise_repo(request).get(exercise_id) is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    listing = await _refresh_sandbox_listing(request, exercise_id, force=True)
+    return await _listing_response(request, exercise_id, listing)
+
+
 @router.delete("/{exercise_id}/files/{file_id}", status_code=204)
 async def delete_exercise_file(
     exercise_id: int,
@@ -1893,6 +2037,7 @@ async def delete_exercise_file(
     if rec is None or rec.exercise_id != exercise_id:
         raise HTTPException(status_code=404, detail="File not found")
     await store.remove_file(rec)
+    await _refresh_sandbox_listing(request, exercise_id)
 
 
 async def _resolve_student_archive_target(
