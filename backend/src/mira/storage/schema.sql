@@ -148,6 +148,29 @@ CREATE TABLE IF NOT EXISTS exercise_files (
 CREATE INDEX IF NOT EXISTS idx_exercise_files_exercise
     ON exercise_files(exercise_id);
 
+-- The file listing a student finds in the sandbox working directory: the
+-- mounted data files above *plus* whatever before_script creates there. Only
+-- knowable by running the setup script, so it is derived at authoring time and
+-- cached here (never computed on a student's chat turn).
+--   files_json   derived listing, [{name, size_bytes, is_dir}]
+--   notes_json   manager-authored one-line purposes, {filename: note}; these are
+--                authored, so they survive every recompute of files_json
+--   status       'ok' when the probe succeeded, 'unknown' when it could not run
+--                (a failing before_script, no Docker) — an empty listing and an
+--                unknown one mean very different things to an author
+--   fingerprint  identity of the inputs (before_script + data-file hashes) the
+--                listing was computed from, so a save can skip a redundant run
+CREATE TABLE IF NOT EXISTS exercise_sandbox_listings (
+    exercise_id    INTEGER PRIMARY KEY,
+    files_json     TEXT NOT NULL DEFAULT '[]',
+    notes_json     TEXT NOT NULL DEFAULT '{}',
+    status         TEXT NOT NULL DEFAULT 'unknown'
+                   CHECK (status IN ('ok', 'unknown')),
+    fingerprint    TEXT NOT NULL DEFAULT '',
+    computed_at    TEXT NOT NULL,
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS course_templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     template_uid TEXT NOT NULL UNIQUE,
