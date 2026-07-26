@@ -453,3 +453,24 @@ describe('BrokenCodeView — Ask mentor (modal)', () => {
     expect(join.parent_code_language).toBe('python');
   });
 });
+
+describe('BrokenCodeView — Files panel', () => {
+  it('shows the exercise sandbox files under the terminal', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/sandbox-files')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({
+            status: 'ok',
+            computed_at: '2026-07-26T00:00:00Z',
+            files: [{ name: 'readings.csv', size_bytes: 120, is_dir: false, uploaded: true, note: '' }],
+          }),
+        } as Response);
+      }
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) } as Response);
+    });
+    renderView();
+    expect(await screen.findByText('readings.csv')).toBeInTheDocument();
+  });
+});

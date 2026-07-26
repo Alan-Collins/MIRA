@@ -106,41 +106,85 @@
 
 .mentor-btn svg { flex-shrink: 0; }
 
-/* Read-only student-facing data file list (under the terminal) */
+/* Student-facing Files panel — the exercise's sandbox working directory.
+   A sibling panel of the terminal (both describe the run environment), kept
+   always-visible so filenames can be glanced at while writing code. */
 .data-file-list {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  padding: 6px 10px;
-  font-size: 12px;
-  color: var(--text-muted, #8b949e);
+  flex-direction: column;
+  flex-shrink: 0;
+  max-height: 30%;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
 }
 
-.data-file-list__label {
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+.data-file-list__header { padding: 0; }
+
+.data-file-list__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 14px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.data-file-list__toggle:hover .panel-title { color: var(--text); }
+
+.data-file-list__caret {
+  font-size: 9px;
+  color: var(--text-muted);
+}
+
+.data-file-list__body {
+  padding: 8px 14px 10px;
+  overflow-y: auto;
+}
+
+.data-file-list__hint {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.data-file-list__hint code {
+  font-family: var(--font-code);
+  font-size: 11px;
 }
 
 .data-file-list ul {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  flex-direction: column;
+  gap: 3px;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
 .data-file-list li {
-  display: inline-flex;
+  display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 8px;
+  font-size: 12px;
 }
 
-.data-file-list code {
-  font-family: var(--font-mono, monospace);
-  color: var(--text, #c9d1d9);
+.data-file-list__name {
+  font-family: var(--font-code);
+  color: var(--text);
 }
 
-.data-file-list__size { opacity: 0.7; }
+.data-file-list__size {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.data-file-list__note {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}

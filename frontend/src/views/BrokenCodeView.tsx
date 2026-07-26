@@ -19,6 +19,7 @@ import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { MentorButton } from '../components/mentor/MentorButton';
+import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 
@@ -532,6 +533,7 @@ export function BrokenCodeView({ routeState }: Props) {
             onResize={handleVerticalResize}
           />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
+          <ExerciseDataFileList exerciseId={routeState?.exerciseId} />
           <MentorButton onClick={() => setMentorOpen(true)} />
         </div>
         <ResizeHandle

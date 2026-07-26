@@ -15,6 +15,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
 import { MentorButton } from '../components/mentor/MentorButton';
+import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { ManagerBanner } from '../components/ManagerBanner';
@@ -404,6 +405,7 @@ export function OfficeHoursView({ routeState }: Props) {
             onResize={handleVerticalResize}
           />
           <TerminalPanel lines={termLines} lastRunAt={lastRunAt} onClear={handleClearTerminal} style={{ height: termHeight }} />
+          <ExerciseDataFileList exerciseId={routeState?.exerciseId} />
           <MentorButton onClick={() => setMentorOpen(true)} />
         </div>
         <ResizeHandle
