@@ -8,7 +8,7 @@ import {
   objectiveTargetingState,
   type UntargetedCriterion,
 } from '../../lib/criterionTargeting';
-import { objectivesToMarkdown } from '../../lib/objectiveMarkdown';
+import { objectivesToMarkdown, type MarkdownObjective } from '../../lib/objectiveMarkdown';
 import { criterionKindFit } from '../../lib/verbFit';
 import { LITERAL_VERB, VERB_OPTIONS, normalizeVerb, verbShortLabel } from '../../lib/verbs';
 
@@ -160,16 +160,31 @@ export function ObjectivesReferencePanel({
     [rows, gapsOnly, verbFilter, showExcluded],
   );
 
+  // Built from the same `visible` list the panel renders, so the copy is exactly
+  // what is on screen — every filter, and the exercise toggle, carried through.
+  const markdownObjectives = useMemo<MarkdownObjective[]>(
+    () =>
+      visible.map((row) => ({
+        label: row.obj.label,
+        // The rolled-up state comes from the objective's whole criterion set, not
+        // the filtered view, so filtering never changes what an objective claims.
+        state: row.state,
+        criteria: row.criteria.map((c) => ({
+          label: c.criterion.label,
+          verb: c.criterion.verb,
+          state: c.state,
+        })),
+        exercises: showExercises
+          ? (row.obj.targeting_exercises ?? []).map((e) => e.title)
+          : undefined,
+      })),
+    [visible, showExercises],
+  );
+
   async function copyMarkdown() {
     try {
-      // Follows the excluded toggle — pasting objectives you have already decided
-      // not to build exercises for is exactly the noise this panel removes. The
-      // criterion filters are scanning aids, so the copy keeps every criterion.
       await navigator.clipboard?.writeText(
-        objectivesToMarkdown(
-          moduleTitle ?? 'Objectives',
-          objectives.filter((o) => showExcluded || !o.practice_excluded),
-        ),
+        objectivesToMarkdown(moduleTitle ?? 'Objectives', markdownObjectives),
       );
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -216,7 +231,15 @@ export function ObjectivesReferencePanel({
             <span aria-hidden="true">▸</span> Objectives
           </button>
           {moduleTitle !== null && (
-            <button type="button" className="btn-secondary btn-sm" onClick={copyMarkdown}>
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              // The copy is whatever the filters have left; with nothing left there
+              // is nothing to copy, and an empty document would misreport the module.
+              disabled={markdownObjectives.length === 0}
+              onClick={copyMarkdown}
+              title="Copy what this panel is showing as Markdown"
+            >
               {copied ? 'Copied' : 'Copy'}
             </button>
           )}

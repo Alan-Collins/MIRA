@@ -214,6 +214,74 @@ describe('ObjectivesReferencePanel', () => {
     vi.unstubAllGlobals();
   });
 
+  // The copy is what the panel is showing — anything else and an author pastes a
+  // document that contradicts the screen they took it from.
+  describe('the copy follows the panel', () => {
+    function stubClipboard() {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', { clipboard: { writeText } });
+      return writeText;
+    }
+    const lastCopy = (w: ReturnType<typeof vi.fn>) =>
+      w.mock.calls[w.mock.calls.length - 1][0] as string;
+
+    it('respects the verb filter', async () => {
+      const writeText = stubClipboard();
+      renderPanel();
+      await userEvent.selectOptions(screen.getByLabelText('Verb'), 'writes_implements');
+      await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+      const md = lastCopy(writeText);
+      expect(md).toContain('writes a loop over a list');
+      expect(md).not.toContain('states the accumulator');
+      // An objective left with no matching criterion drops out of the copy too.
+      expect(md).not.toContain('Trace a while loop');
+      vi.unstubAllGlobals();
+    });
+
+    it('respects the gaps-only filter', async () => {
+      const writeText = stubClipboard();
+      renderPanel();
+      await userEvent.click(screen.getByLabelText('Gaps only'));
+      await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+      const md = lastCopy(writeText);
+      expect(md).toContain('states the accumulator');
+      expect(md).not.toContain('explains why the loop terminates');
+      vi.unstubAllGlobals();
+    });
+
+    it('includes targeting exercises only while they are shown', async () => {
+      const writeText = stubClipboard();
+      renderPanel();
+      await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+      expect(lastCopy(writeText)).not.toContain('Accumulator walkthrough');
+
+      await userEvent.click(screen.getByLabelText('Show targeting exercises'));
+      await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+      const md = lastCopy(writeText);
+      expect(md).toContain('Targeted by: Accumulator walkthrough');
+      // The objective no exercise targets says so, rather than going silent.
+      expect(md).toContain('No exercise targets this yet.');
+      vi.unstubAllGlobals();
+    });
+
+    it('keeps an objective’s rolled-up state even when its criteria are filtered', async () => {
+      const writeText = stubClipboard();
+      renderPanel();
+      // Only the untargeted criterion of a *partially* targeted objective survives;
+      // the objective must still read as partial, not as untargeted.
+      await userEvent.selectOptions(screen.getByLabelText('Verb'), 'predicts_traces');
+      await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+      expect(lastCopy(writeText)).toContain('## ◐ Trace a while loop');
+      vi.unstubAllGlobals();
+    });
+
+    it('cannot be copied when the filters leave nothing', async () => {
+      renderPanel();
+      await userEvent.selectOptions(screen.getByLabelText('Verb'), 'debugs_corrects');
+      expect(screen.getByRole('button', { name: /^cop/i })).toBeDisabled();
+    });
+  });
+
   it('asks for a module when none is selected', () => {
     renderPanel({ moduleTitle: null, objectives: [] });
     expect(screen.getByText(/Select a module/)).toBeInTheDocument();

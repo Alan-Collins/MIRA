@@ -1,5 +1,26 @@
 # Progress
 
+## ✅ The objectives markdown copy is what the panel is showing (2026-07-28)
+
+The copy honoured only the excluded toggle: filter to writes/implements criteria, copy, and you got
+the unfiltered module back. A document that contradicts the screen it was taken from is worse than
+no document. The copy now carries **every** filter — excluded, gaps-only and verb — plus the
+targeting-exercise toggle.
+
+- **`objectivesToMarkdown` is now a pure renderer.** It takes resolved `TargetingState`s and the
+  exact objectives/criteria to print, and decides nothing about inclusion. Filtering lives in one
+  place (the panel's `visible` list, which also feeds the render), so the two cannot drift.
+- **That refactor fixes a latent bug**, not just a duplication risk: the old function re-derived an
+  objective's rolled-up state from whatever criteria it was handed, so a filtered list could flip a
+  *partially* targeted objective to "untargeted" (`gaps >= criteriaCount`). States are now computed
+  over the whole criterion set and passed in, so filtering can never change what an objective claims.
+- **Targeting exercises** render as `Targeted by: <titles>`, or `_No exercise targets this yet._` so
+  a bare gap says so rather than going silent. Omitted entirely when the toggle is off.
+- **Copy is disabled when the filters leave nothing**, since an empty document would misreport the
+  module rather than the filter.
+- `CourseConfigView`'s "Copy as Markdown" resolves its own states from coverage at the call site. It
+  has no filters, so it still exports the whole module.
+
 ## ✅ Excluded objectives hidden by default in the objectives panel (2026-07-28)
 
 Follow-up to the panel below, which listed practice-excluded objectives inline with the rest.
@@ -13,9 +34,9 @@ invites work the manager has already ruled out.
 - Hidden by default, behind a **"Show excluded objectives (N)"** checkbox that renders only when the
   module has any. The count answers "are there any?" without needing the click.
 - Still never a gap: revealing them and then ticking "Gaps only" drops them again.
-- "Copy as Markdown" follows the same toggle — pasting ruled-out objectives into a design doc or an
-  LLM chat is exactly the noise this removes. The criterion filters (gaps-only, verb) are scanning
-  aids, so the copy keeps every criterion of whatever objectives are in scope.
+- The markdown copy follows the same toggle — pasting ruled-out objectives into a design doc or an
+  LLM chat is exactly the noise this removes. (The copy's relationship to the *other* filters was
+  revised immediately afterwards; see the entry above.)
 - A module whose objectives are all excluded says so, rather than "no criteria match the filters".
 
 The form's own `ObjectivePicker` is unchanged: it already nests excluded objectives in a collapsed

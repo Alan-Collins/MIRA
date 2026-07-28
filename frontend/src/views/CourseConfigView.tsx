@@ -1253,12 +1253,20 @@ export function CourseConfigView() {
     if (!selectedModule) return;
     const payload = moduleObjectives.map((o) => {
       const entry = coverageByObjectiveId.get(o.id);
+      const covered = entry?.covered ?? false;
+      const excluded = entry?.practice_excluded ?? false;
+      const untargeted = entry?.untargeted_criteria;
+      const criteria = [...(expandedCriteria[o.id] ?? entry?.criteria ?? [])].sort(
+        (a, b) => a.position - b.position,
+      );
       return {
         label: o.label,
-        covered: entry?.covered ?? false,
-        practice_excluded: entry?.practice_excluded ?? false,
-        criteria: expandedCriteria[o.id] ?? entry?.criteria ?? [],
-        untargeted_criteria: entry?.untargeted_criteria,
+        state: objectiveTargetingState(covered, untargeted, criteria.length, excluded),
+        criteria: criteria.map((c) => ({
+          label: c.label,
+          verb: c.verb,
+          state: criterionState(covered, untargeted, c.criterion_uid, excluded),
+        })),
       };
     });
     try {

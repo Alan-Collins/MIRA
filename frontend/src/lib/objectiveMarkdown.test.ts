@@ -4,20 +4,17 @@ import { objectivesToMarkdown, type MarkdownObjective } from './objectiveMarkdow
 const objectives: MarkdownObjective[] = [
   {
     label: 'Trace a while loop',
-    covered: true,
-    practice_excluded: false,
-    untargeted_criteria: [{ criterion_uid: 'c-predict', label: 'states the accumulator' }],
+    state: 'partial',
     criteria: [
-      { criterion_uid: 'c-explain', label: 'explains why the loop terminates', position: 2, verb: 'explains_justifies' },
-      { criterion_uid: 'c-predict', label: 'states the accumulator', position: 1, verb: 'predicts_traces' },
+      { label: 'states the accumulator', verb: 'predicts_traces', state: 'untargeted' },
+      { label: 'explains why the loop terminates', verb: 'explains_justifies', state: 'targeted' },
     ],
   },
   {
     label: 'Write a for loop',
-    covered: false,
-    practice_excluded: false,
+    state: 'untargeted',
     criteria: [
-      { criterion_uid: 'c-write', label: 'writes a loop over a list', position: 1, verb: 'writes_implements' },
+      { label: 'writes a loop over a list', verb: 'writes_implements', state: 'untargeted' },
     ],
   },
 ];
@@ -30,7 +27,7 @@ describe('objectivesToMarkdown', () => {
     expect(md).toContain('## ○ Write a for loop');
   });
 
-  it('lists criteria in position order with their verb and targeting glyph', () => {
+  it('lists criteria in the order given, with their verb and targeting glyph', () => {
     const md = objectivesToMarkdown('Loops', objectives);
     const predictLine = '* ○ (predicts / traces) states the accumulator';
     const explainLine = '* ● (explains / justifies) explains why the loop terminates';
@@ -45,22 +42,39 @@ describe('objectivesToMarkdown', () => {
     expect(md).toContain('○ not targeted');
   });
 
-  it('marks an excluded objective and does not report its criteria as gaps', () => {
+  it('marks an excluded objective', () => {
     const md = objectivesToMarkdown('Loops', [
       {
         label: 'Recite the grammar',
-        covered: false,
-        practice_excluded: true,
-        criteria: [{ criterion_uid: 'c1', label: 'names each keyword', position: 1, verb: 'states_defines' }],
+        state: 'excluded',
+        criteria: [{ label: 'names each keyword', verb: 'states_defines', state: 'excluded' }],
       },
     ]);
     expect(md).toContain('## — Recite the grammar (excluded from practice)');
     expect(md).toContain('* — (states / defines) names each keyword');
   });
 
-  it('notes an objective that has no criteria yet', () => {
+  it('names the exercises targeting an objective when they are supplied', () => {
     const md = objectivesToMarkdown('Loops', [
-      { label: 'Undefined objective', covered: false, practice_excluded: false, criteria: [] },
+      { ...objectives[0], exercises: ['Accumulator walkthrough', 'Loop clinic'] },
+    ]);
+    expect(md).toContain('Targeted by: Accumulator walkthrough, Loop clinic');
+  });
+
+  it('says so when an objective is shown with no exercise targeting it', () => {
+    const md = objectivesToMarkdown('Loops', [{ ...objectives[0], exercises: [] }]);
+    expect(md).toContain('No exercise targets this yet.');
+  });
+
+  it('omits the exercise line entirely when exercises are not supplied', () => {
+    const md = objectivesToMarkdown('Loops', objectives);
+    expect(md).not.toContain('Targeted by');
+    expect(md).not.toContain('No exercise targets');
+  });
+
+  it('notes an objective that has no criteria', () => {
+    const md = objectivesToMarkdown('Loops', [
+      { label: 'Undefined objective', state: 'untargeted', criteria: [] },
     ]);
     expect(md).toContain('_No mastery criteria defined._');
   });
@@ -69,15 +83,14 @@ describe('objectivesToMarkdown', () => {
     const md = objectivesToMarkdown('Loops', [
       {
         label: 'Loose objective',
-        covered: false,
-        practice_excluded: false,
-        criteria: [{ criterion_uid: 'c1', label: 'does the thing', position: 1 }],
+        state: 'untargeted',
+        criteria: [{ label: 'does the thing', state: 'untargeted' }],
       },
     ]);
     expect(md).toContain('* ○ (literal) does the thing');
   });
 
-  it('returns just the heading when the module has no objectives', () => {
+  it('returns just the heading when there are no objectives', () => {
     expect(objectivesToMarkdown('Empty', [])).toContain('# Empty');
     expect(objectivesToMarkdown('Empty', [])).toContain('_No approved objectives._');
   });
