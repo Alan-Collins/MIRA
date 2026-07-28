@@ -32,8 +32,8 @@ describe('objectivesToMarkdown', () => {
 
   it('lists criteria in position order with their verb and targeting glyph', () => {
     const md = objectivesToMarkdown('Loops', objectives);
-    const predictLine = '- ○ (predicts / traces) states the accumulator';
-    const explainLine = '- ● (explains / justifies) explains why the loop terminates';
+    const predictLine = '* ○ (predicts / traces) states the accumulator';
+    const explainLine = '* ● (explains / justifies) explains why the loop terminates';
     expect(md).toContain(predictLine);
     expect(md).toContain(explainLine);
     expect(md.indexOf(predictLine)).toBeLessThan(md.indexOf(explainLine));
@@ -55,7 +55,7 @@ describe('objectivesToMarkdown', () => {
       },
     ]);
     expect(md).toContain('## — Recite the grammar (excluded from practice)');
-    expect(md).toContain('- — (states / defines) names each keyword');
+    expect(md).toContain('* — (states / defines) names each keyword');
   });
 
   it('notes an objective that has no criteria yet', () => {
@@ -74,7 +74,7 @@ describe('objectivesToMarkdown', () => {
         criteria: [{ criterion_uid: 'c1', label: 'does the thing', position: 1 }],
       },
     ]);
-    expect(md).toContain('- ○ (literal) does the thing');
+    expect(md).toContain('* ○ (literal) does the thing');
   });
 
   it('returns just the heading when the module has no objectives', () => {

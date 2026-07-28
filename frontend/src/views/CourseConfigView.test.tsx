@@ -2420,7 +2420,7 @@ describe('CourseConfigView — copy objectives as markdown', () => {
     const md = writeText.mock.calls[0][0] as string;
     expect(md).toContain('# Week 1');
     expect(md).toContain('## ○ List mutation');
-    expect(md).toContain('- ○ (writes / implements) Append to a list');
+    expect(md).toContain('* ○ (writes / implements) Append to a list');
   });
 
   it('confirms the copy on the button', async () => {

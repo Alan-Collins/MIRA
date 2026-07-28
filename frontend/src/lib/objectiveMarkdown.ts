@@ -77,7 +77,9 @@ export function objectivesToMarkdown(
         c.criterion_uid,
         obj.practice_excluded,
       );
-      lines.push(`- ${targetingGlyph(cs)} (${verbShortLabel(c.verb)}) ${c.label}`);
+      // `*` rather than `-` for the bullet: the excluded glyph is an em dash, and
+      // "- —" at the head of a line reads as two dashes doing one job.
+      lines.push(`* ${targetingGlyph(cs)} (${verbShortLabel(c.verb)}) ${c.label}`);
     }
     lines.push('');
   }
