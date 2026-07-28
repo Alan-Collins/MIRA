@@ -7,6 +7,10 @@ import type { Language } from '../lib/protocol';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { SandboxFilesSection } from '../components/SandboxFilesSection';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
+import {
+  ObjectivesReferencePanel,
+  type PanelObjective,
+} from '../components/manager/ObjectivesReferencePanel';
 import { verbFitWarnings } from '../lib/verbFit';
 import { slugify } from '../lib/slugify';
 import { DraftExerciseModal } from '../components/DraftExerciseModal';
@@ -138,6 +142,15 @@ type MetaFormState = {
 };
 
 type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
+
+// Tab order and labels. Single source for the tab bar and for the objectives
+// panel, which names the kind it is reporting verb fit against.
+const TABS: { kind: TabKind; label: string }[] = [
+  { kind: 'ta_office_hours', label: 'TA Office Hours' },
+  { kind: 'pair_coding', label: 'Pair Coding' },
+  { kind: 'broken_code', label: 'Broken Code' },
+  { kind: 'predict_run', label: 'Predict & Run' },
+];
 
 function makePredictionItem(language = 'python'): PredictionItemDraft {
   return { language, code: '', question: '', before_script: '' };
@@ -377,6 +390,19 @@ function writeFilterSelection(selection: FilterSelection): void {
   }
 }
 
+// Objectives reference panel geometry. Remembered like the other resizable
+// panels in the app (see PairCodingView) so a manager who works with it open
+// does not re-open and re-size it on every visit. Closed by default: it is a
+// reference for workflow 2 (objectives first), not something workflow 1 needs.
+const PANEL_OPEN_KEY = 'mira_objectives_panel_open';
+const PANEL_WIDTH_KEY = 'mira_objectives_panel_px';
+const PANEL_MIN_PX = 240;
+const PANEL_MAX_PX = 620;
+
+function clampPanelWidth(px: number): number {
+  return Math.min(PANEL_MAX_PX, Math.max(PANEL_MIN_PX, px));
+}
+
 async function fetchExercises(kind: TabKind): Promise<Exercise[]> {
   const resp = await authedFetch(`/exercises?kind=${kind}`, { headers: authHeaders() });
   if (!resp.ok) throw new Error(`Failed to load exercises (${resp.status})`);
@@ -412,6 +438,10 @@ type CoverageEntry = {
   // Criteria of a covered objective no active exercise targets — drives the
   // per-criterion color coding in the picker.
   untargeted_criteria?: Array<{ criterion_uid: string; label: string }>;
+  // The active exercises already targeting this objective, shown (behind a toggle)
+  // in the objectives reference panel: extending one of these often beats
+  // authoring a new exercise for the same gap.
+  targeting_exercises?: Array<{ id: number; title: string; kind: string }>;
 };
 
 async function fetchCoverage(slug: string): Promise<CoverageEntry[]> {
@@ -514,6 +544,17 @@ export function ExerciseConfigView() {
   const [filterObjectives, setFilterObjectives] = useState<CourseObjective[]>([]);
   const [filterCourseRunId, setFilterCourseRunId] = useState(initialFilter.courseRunId);
   const [filterModuleId, setFilterModuleId] = useState(initialFilter.moduleId);
+  // Coverage for the *filtered* run, feeding the objectives reference panel. Kept
+  // apart from `coverage` (which follows the open form's course run) so browsing
+  // the list never disturbs the form's picker, and vice versa.
+  const [filterCoverage, setFilterCoverage] = useState<CoverageEntry[]>([]);
+  const [panelOpen, setPanelOpen] = useState(
+    () => localStorage.getItem(PANEL_OPEN_KEY) === '1',
+  );
+  const [panelWidth, setPanelWidth] = useState(
+    () => clampPanelWidth(Number(localStorage.getItem(PANEL_WIDTH_KEY)) || 320),
+  );
+  const panelWidthStartRef = useRef(panelWidth);
 
   const objectiveLabelBySlug = useMemo(() => {
     const map = new Map<string, string>();
@@ -549,6 +590,34 @@ export function ExerciseConfigView() {
     if (filterModuleId === 'unassigned') return exercises.filter((ex) => ex.module_id == null);
     return exercises.filter((ex) => String(ex.module_id) === filterModuleId);
   }, [exercises, filterHasModules, filterModuleChosen, filterModuleId]);
+
+  // The objectives reference panel follows the exercise list's module filter, so
+  // scoping the list and scoping the reference are one action rather than two.
+  const panelModuleTitle = useMemo(() => {
+    if (filterModuleId === '') return null;
+    if (filterModuleId === 'unassigned') return 'No module';
+    return filterModules.find((m) => String(m.id) === filterModuleId)?.title ?? null;
+  }, [filterModuleId, filterModules]);
+
+  const panelObjectives = useMemo<PanelObjective[]>(() => {
+    if (filterModuleId === '') return [];
+    return filterCoverage
+      .filter((entry) =>
+        filterModuleId === 'unassigned'
+          ? entry.objective.module_id == null
+          : String(entry.objective.module_id) === filterModuleId,
+      )
+      .map((entry) => ({
+        slug: entry.objective.slug,
+        label: entry.objective.label,
+        description: entry.objective.description,
+        covered: entry.covered,
+        practice_excluded: entry.practice_excluded,
+        criteria: entry.criteria ?? [],
+        untargeted_criteria: entry.untargeted_criteria ?? [],
+        targeting_exercises: entry.targeting_exercises ?? [],
+      }));
+  }, [filterCoverage, filterModuleId]);
 
   // Copy-down language default: a module override wins, else the module's section
   // language, else python. Feeds a new exercise's starter_code_language until the
@@ -619,6 +688,14 @@ export function ExerciseConfigView() {
   useEffect(() => {
     writeFilterSelection({ courseRunId: filterCourseRunId, moduleId: filterModuleId });
   }, [filterCourseRunId, filterModuleId]);
+
+  useEffect(() => {
+    localStorage.setItem(PANEL_OPEN_KEY, panelOpen ? '1' : '0');
+  }, [panelOpen]);
+
+  useEffect(() => {
+    localStorage.setItem(PANEL_WIDTH_KEY, String(panelWidth));
+  }, [panelWidth]);
 
   // Keep the form's stash in sync so navigating away (to a test session), a
   // reload, or an idle logout leaves the unsaved work recoverable. Cleared on
@@ -698,6 +775,7 @@ export function ExerciseConfigView() {
       const mods = Array.isArray(detail.modules) ? detail.modules : [];
       setFilterModules(mods);
       setFilterObjectives(Array.isArray(detail.objectives) ? detail.objectives : []);
+      setFilterCoverage(await fetchCoverage(chosen.slug));
       // Drop a remembered module that no longer exists in this run.
       setFilterModuleId((prev) =>
         prev === '' || prev === 'unassigned' || mods.some((m) => String(m.id) === prev) ? prev : '',
@@ -706,6 +784,7 @@ export function ExerciseConfigView() {
       setFilterRuns([]);
       setFilterModules([]);
       setFilterObjectives([]);
+      setFilterCoverage([]);
     }
   }
 
@@ -1592,34 +1671,20 @@ export function ExerciseConfigView() {
       <header>
         <h1>Exercise Configuration</h1>
       </header>
+      <div className="exercise-config-view__body">
       <main>
         {error && <p className="error-message">{error}</p>}
 
         <div className="tab-bar">
-          <button
-            className={`tab-btn ${activeTab === 'ta_office_hours' ? 'tab-btn--active' : ''}`}
-            onClick={() => setActiveTab('ta_office_hours')}
-          >
-            TA Office Hours
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'pair_coding' ? 'tab-btn--active' : ''}`}
-            onClick={() => setActiveTab('pair_coding')}
-          >
-            Pair Coding
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'broken_code' ? 'tab-btn--active' : ''}`}
-            onClick={() => setActiveTab('broken_code')}
-          >
-            Broken Code
-          </button>
-          <button
-            className={`tab-btn ${activeTab === 'predict_run' ? 'tab-btn--active' : ''}`}
-            onClick={() => setActiveTab('predict_run')}
-          >
-            Predict &amp; Run
-          </button>
+          {TABS.map((tab) => (
+            <button
+              key={tab.kind}
+              className={`tab-btn ${activeTab === tab.kind ? 'tab-btn--active' : ''}`}
+              onClick={() => setActiveTab(tab.kind)}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
         <div className="toolbar">
@@ -2425,6 +2490,24 @@ export function ExerciseConfigView() {
           </section>
         )}
       </main>
+      {/* Deliberately outside <main> and rendered in every state, including with a
+          form open: the exact wording of a criterion is as useful while writing the
+          exercise prompt as it is while deciding which exercise to write. */}
+      <ObjectivesReferencePanel
+        moduleTitle={panelModuleTitle}
+        objectives={panelObjectives}
+        activeKind={activeTab}
+        activeKindLabel={TABS.find((t) => t.kind === activeTab)?.label ?? activeTab}
+        // Mode only exists while a pair-coding form is open; without it the
+        // navigator rule would flag criteria a driver exercise handles fine.
+        activeMode={showForm && activeTab === 'pair_coding' ? pairForm.mode : null}
+        open={panelOpen}
+        onToggleOpen={() => setPanelOpen((v) => !v)}
+        width={panelWidth}
+        onResize={(delta) => setPanelWidth(clampPanelWidth(panelWidthStartRef.current - delta))}
+        onResizeStart={() => { panelWidthStartRef.current = panelWidth; }}
+      />
+      </div>
     </div>
   );
 }

@@ -2372,3 +2372,61 @@ describe('CourseConfigView', () => {
     expect(fetchBody(call).criteria[0].label).toBe('predicts s[0]=b raises TypeError');
   });
 });
+
+// The clipboard is the escape hatch for taking a module's objectives somewhere
+// MIRA cannot follow — a design doc, a colleague, an LLM chat.
+describe('CourseConfigView — copy objectives as markdown', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    // Note: no vi.unstubAllGlobals() — it would also drop the file-level
+    // `fetch` stub these tests depend on.
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+  });
+
+  const coverage = {
+    objectives: [
+      {
+        objective: OBJECTIVE,
+        covered: false,
+        practice_excluded: false,
+        status: 'needs_attention' as const,
+        targeting_exercises: [],
+        criteria: [
+          { criterion_uid: 'c-append', label: 'Append to a list', position: 0, verb: 'writes_implements' },
+        ],
+      },
+    ],
+    ready: false,
+    published: false,
+    published_at: null,
+  };
+
+  async function openObjectivesTab() {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, coverage }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+  }
+
+  it('copies the module heading, criteria, verbs and targeting to the clipboard', async () => {
+    const writeText = navigator.clipboard.writeText as ReturnType<typeof vi.fn>;
+    await openObjectivesTab();
+
+    await userEvent.click(screen.getByRole('button', { name: /copy as markdown/i }));
+    expect(writeText).toHaveBeenCalledOnce();
+    const md = writeText.mock.calls[0][0] as string;
+    expect(md).toContain('# Week 1');
+    expect(md).toContain('## ○ List mutation');
+    expect(md).toContain('- ○ (writes / implements) Append to a list');
+  });
+
+  it('confirms the copy on the button', async () => {
+    await openObjectivesTab();
+
+    await userEvent.click(screen.getByRole('button', { name: /copy as markdown/i }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /copied/i })).toBeInTheDocument());
+  });
+});

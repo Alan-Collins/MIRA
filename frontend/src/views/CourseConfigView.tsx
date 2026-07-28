@@ -16,10 +16,11 @@ import {
   inferVerb,
   normalizeVerb,
   syncVerbToLabel,
-  verbFullLabel,
   verbShortLabel,
   type Verb,
 } from '../lib/verbs';
+import { VerbBadge } from '../components/VerbBadge';
+import { objectivesToMarkdown } from '../lib/objectiveMarkdown';
 
 type CourseRun = {
   id: number;
@@ -142,6 +143,10 @@ type CoverageEntry = {
   // untargeted, so it can never be fully mastered. Blocks publishing like `needs_attention`.
   status: 'covered' | 'partly_covered' | 'excluded' | 'needs_attention';
   targeting_exercises: Array<{ id: number; title: string; kind: string }>;
+  // The objective's mastery criteria, inlined by the coverage payload. The panel
+  // itself loads criteria lazily per expanded objective; these are what let the
+  // "Copy as Markdown" button render the whole module without a fetch per row.
+  criteria?: MasteryCriterion[];
   // Criteria of a covered objective targeted by no active exercise (a mastery
   // blocker surfaced as a non-blocking warning). Absent on payloads without criteria.
   untargeted_criteria?: Array<{ criterion_uid: string; label: string }>;
@@ -716,14 +721,6 @@ function ReconciliationBadge({ finding }: { finding: ReconciliationFinding }) {
   );
 }
 
-function VerbBadge({ verb }: { verb: string | null | undefined }) {
-  return (
-    <Tooltip text={verbFullLabel(verb)}>
-      <span className="criterion-verb-badge">{verbShortLabel(verb)}</span>
-    </Tooltip>
-  );
-}
-
 function CriterionEditor({
   criteria,
   onChange,
@@ -1050,6 +1047,7 @@ export function CourseConfigView() {
   const [editingObjective, setEditingObjective] = useState<CourseObjective | null>(null);
   const [editingCriteria, setEditingCriteria] = useState<CriterionPayload[]>([]);
   const [expandedObjectiveId, setExpandedObjectiveId] = useState<number | null>(null);
+  const [objectivesCopied, setObjectivesCopied] = useState(false);
   const [expandedCriteria, setExpandedCriteria] = useState<Record<number, MasteryCriterion[]>>({});
   const [loadingCriteriaId, setLoadingCriteriaId] = useState<number | null>(null);
 
@@ -1243,6 +1241,34 @@ export function CourseConfigView() {
       setReconciliationFindings(Array.isArray(data) ? data : []);
     } catch {
       setReconciliationFindings([]);
+    }
+  }
+
+  // The whole module as markdown, for pasting into a design doc, a message to a
+  // colleague, or an LLM chat while sketching exercises. Sourced from coverage
+  // (which inlines every objective's criteria) so it does not need the per-row
+  // criteria fetch that expanding a row triggers; a row already expanded uses its
+  // freshly-fetched list in preference.
+  async function copyModuleObjectives() {
+    if (!selectedModule) return;
+    const payload = moduleObjectives.map((o) => {
+      const entry = coverageByObjectiveId.get(o.id);
+      return {
+        label: o.label,
+        covered: entry?.covered ?? false,
+        practice_excluded: entry?.practice_excluded ?? false,
+        criteria: expandedCriteria[o.id] ?? entry?.criteria ?? [],
+        untargeted_criteria: entry?.untargeted_criteria,
+      };
+    });
+    try {
+      await navigator.clipboard?.writeText(
+        objectivesToMarkdown(selectedModule.title, payload),
+      );
+      setObjectivesCopied(true);
+      setTimeout(() => setObjectivesCopied(false), 1500);
+    } catch {
+      // Clipboard blocked — say nothing rather than claim a copy that didn't happen.
     }
   }
 
@@ -3282,7 +3308,21 @@ export function CourseConfigView() {
                 </section>
               ) : activeTab === 'objectives' ? (
                 <section className="course-panel">
-                  <h2>Approved objectives — {selectedModule.title}</h2>
+                  <div className="course-tab-toolbar">
+                    <h2>Approved objectives — {selectedModule.title}</h2>
+                    <div className="course-tab-toolbar__actions">
+                      <Tooltip text="Copy this module's objectives, criteria, verbs and targeting state as Markdown">
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          disabled={moduleObjectives.length === 0}
+                          onClick={copyModuleObjectives}
+                        >
+                          {objectivesCopied ? 'Copied' : 'Copy as Markdown'}
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </div>
                   <form onSubmit={submitObjective}>
                     <label>Objective label<input value={objectiveForm.label} onChange={(e) => setObjectiveForm((f) => ({ ...f, label: e.target.value }))} required /></label>
                     <label>Description<textarea value={objectiveForm.description} onChange={(e) => setObjectiveForm((f) => ({ ...f, description: e.target.value }))} /></label>

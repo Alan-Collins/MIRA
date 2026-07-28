@@ -472,6 +472,25 @@
   flex-shrink: 0;
 }
 
+/* A mastery criterion's verb (components/VerbBadge), shown wherever criteria are
+   read or edited — the course-config objective list and the exercise-config
+   objectives reference panel. */
+.criterion-verb-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+  border: 1px solid var(--accent);
+  background: var(--accent-glow);
+  color: var(--accent);
+  cursor: help;
+  white-space: nowrap;
+}
+
 .criterion-target--targeted { color: var(--target-yes); }
 .criterion-target--partial { color: var(--target-partial); }
 .criterion-target--untargeted { color: var(--target-no); }

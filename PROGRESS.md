@@ -1,5 +1,47 @@
 # Progress
 
+## ✅ Objectives reference panel on the exercise config page (2026-07-28)
+
+Supports the "objectives first" authoring workflow: a manager picks a set of learning objectives and
+designs an exercise that targets them. Reaching a module's mastery criteria from the exercise config
+screen previously cost five clicks into Course Configuration, which then showed **one** objective's
+criteria at a time (`expandedObjectiveId` is a single id) with a fetch per expand. The sharper
+problem: the exercise **kind is chosen by tab, before any form opens**, so the moment an author
+decides what shape of exercise to build is exactly the moment no objective is on screen.
+
+- **`components/manager/ObjectivesReferencePanel.tsx`** — a read-only, docked column beside the
+  exercise list, scoped by the list's existing "Filter by module" dropdown (so scoping the list and
+  scoping the reference are one action). Collapsed by default to a vertical rail on the right edge;
+  open/closed and width persist (`mira_objectives_panel_open`, `mira_objectives_panel_px`) via the
+  house `ResizeHandle` + localStorage pattern. **Shown in every state, including with a form open** —
+  the exact wording of a criterion matters as much while writing the prompt as while choosing what
+  to write. Read-only on purpose: targeting is selected in the form's `ObjectivePicker`, and two
+  places to express the same intent would be one too many.
+- **Verb badges everywhere criteria are read.** The verb fixes the evidence floor, so it is what
+  says which exercise shapes can grade a criterion — yet it was absent from the whole authoring
+  surface. `VerbBadge` is extracted from `CourseConfigView` to `components/VerbBadge.tsx` (its CSS
+  moved from `course-config.css` to `components.css`) and used by both.
+- **Kind-fit flags.** `lib/verbFit.ts` gains `criterionKindFit(kind, mode, verb)` — the same
+  `verb_kind_fit.py` rules read per-criterion instead of per-exercise. On the TA Office Hours tab
+  every writes/implements and debugs/corrects criterion is dimmed and tagged "not gradable here";
+  predicts/traces gets "may cap at partial". Deliberately partial: the rules only *rule out*, so no
+  flag means "no known misfit", not "right kind". The navigator rule needs a mode, which only exists
+  while a form is open, so it is suppressed otherwise.
+- **Filters**: "Gaps only" (an excluded objective is a deliberate decision, not a gap, so it drops
+  out) and a verb dropdown including `literal`. Targeting exercises are behind their own checkbox,
+  off by default — exercise titles are long enough to bury the criteria they annotate.
+- **`lib/objectiveMarkdown.ts` + "Copy as Markdown"** on both the new panel and the Course Config
+  approved-objectives panel. Each line carries the verb and the targeting glyph, with a legend,
+  since the clipboard is one-way and a bare "○" is unreadable in a doc or an LLM chat.
+- **Layout**: `main` and the panel now share `.exercise-config-view__body`, a flex row. The
+  `.exercise-config-view > main` rule moved to `.exercise-config-view__body > main` (the old
+  child selector stopped matching) and gained `min-width: 0` so a wide card scrolls instead of
+  pushing the panel off-screen.
+
+Verified by driving the app in a browser with the API stubbed at the network layer (the backend
+would not start — Docker's image store is wedged, 404ing on `mira-runner:1` the CLI still lists).
+57 new tests; 1511 frontend tests pass.
+
 ## ✅ Files panel becomes a collapsible tree with its own resize border (2026-07-26)
 
 Follow-up to the Files panel below, from reviewing it in the running app.

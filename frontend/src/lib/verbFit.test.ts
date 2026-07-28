@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { verbFitWarnings } from './verbFit';
+import { criterionKindFit, verbFitWarnings } from './verbFit';
 
 const objectives = [
   {
@@ -44,5 +44,40 @@ describe('verbFitWarnings', () => {
   it('defaults a missing verb to literal (no misfit)', () => {
     const objs = [{ slug: 'x', criteria: [{ criterion_uid: 'c1' }] }];
     expect(verbFitWarnings('ta_office_hours', null, [{ objective_slug: 'x', criterion_uids: [] }], objs)).toEqual([]);
+  });
+});
+
+describe('criterionKindFit', () => {
+  it('blocks an authoring verb in a talk-only TA session', () => {
+    expect(criterionKindFit('ta_office_hours', null, 'writes_implements')?.severity).toBe('blocking');
+    expect(criterionKindFit('ta_office_hours', null, 'debugs_corrects')?.severity).toBe('blocking');
+  });
+
+  it('flags predicts/traces in a TA session as advisory, not blocking', () => {
+    expect(criterionKindFit('ta_office_hours', null, 'predicts_traces')?.severity).toBe('advisory');
+  });
+
+  it('blocks a writes criterion in navigator mode but not driver mode', () => {
+    expect(criterionKindFit('pair_coding', 'navigator', 'writes_implements')?.severity).toBe('blocking');
+    expect(criterionKindFit('pair_coding', 'driver', 'writes_implements')).toBeNull();
+  });
+
+  it('does not judge pair coding until a mode is known', () => {
+    expect(criterionKindFit('pair_coding', null, 'writes_implements')).toBeNull();
+  });
+
+  it('reports no misfit for kinds with no rules', () => {
+    expect(criterionKindFit('broken_code', null, 'writes_implements')).toBeNull();
+    expect(criterionKindFit('predict_run', null, 'predicts_traces')).toBeNull();
+  });
+
+  it('treats a missing verb as literal, which never misfits', () => {
+    expect(criterionKindFit('ta_office_hours', null, null)).toBeNull();
+    expect(criterionKindFit('ta_office_hours', null, 'nonsense')).toBeNull();
+  });
+
+  it('explains the misfit in the message', () => {
+    expect(criterionKindFit('ta_office_hours', null, 'writes_implements')?.message)
+      .toContain('talk-only');
   });
 });

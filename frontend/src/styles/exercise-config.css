@@ -24,8 +24,13 @@
   letter-spacing: -0.5px;
 }
 
-.exercise-config-view > main {
+/* `main` sits inside .exercise-config-view__body, which is the flex row it shares
+   with the objectives reference panel. */
+.exercise-config-view__body > main {
   flex: 1;
+  /* Without an explicit min-width a flex item refuses to shrink below its content,
+     so a wide exercise card would push the panel off-screen instead of scrolling. */
+  min-width: 0;
   overflow-y: auto;
   padding: 32px;
   display: flex;
@@ -759,4 +764,223 @@
 .test-sessions__delete:hover {
   color: var(--danger);
   background: var(--surface2, #161b22);
+}
+
+/* ---------------------------------------------------------------------------
+   Objectives reference panel — the docked, read-only view of the filtered
+   module's objectives, beside the exercise list.
+
+   Docked rather than overlaid so it can be read *while* comparing exercise
+   cards or filling in a form; collapsed it keeps a narrow rail on the right
+   edge, so the affordance never disappears.
+   --------------------------------------------------------------------------- */
+.exercise-config-view__body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.objectives-ref {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--surface2);
+  border-left: 1px solid var(--border);
+}
+
+.objectives-ref--collapsed {
+  width: 34px;
+  padding: 12px 0;
+  align-items: center;
+  overflow: hidden;
+}
+
+/* Vertical rail label: the collapsed panel is too narrow for horizontal text,
+   and a bare icon would not say what it opens. */
+.objectives-ref__rail {
+  writing-mode: vertical-rl;
+  background: none;
+  border: none;
+  padding: 8px 4px;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.objectives-ref__rail:hover {
+  color: var(--accent);
+}
+
+.objectives-ref__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.objectives-ref__toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.objectives-ref__toggle:hover {
+  color: var(--accent);
+}
+
+.objectives-ref__module {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.objectives-ref__summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.objectives-ref__controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+/* `.checkbox-label` is only styled inside .exercise-form / .config-field, so the
+   panel supplies its own box-to-text spacing. */
+.objectives-ref__controls .checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.objectives-ref__verb-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  font-family: var(--font-code);
+}
+
+.objectives-ref__fit-note {
+  margin: 0;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.objectives-ref__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.objectives-ref__objective {
+  border-left: 3px solid transparent;
+  padding-left: 8px;
+}
+
+.objectives-ref__objective-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.objectives-ref__caret {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.objectives-ref__exercises {
+  margin: 4px 0 0 20px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.objectives-ref__criteria {
+  list-style: none;
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.objectives-ref__criterion {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* A criterion this exercise kind can never grade is dimmed rather than hidden —
+   the author still needs to see it exists, they just need to reach it with a
+   different kind. The text marker beside it carries the meaning; the dimming
+   alone must never be the only cue. */
+.objectives-ref__criterion--blocking {
+  opacity: 0.55;
+}
+
+.objectives-ref__fit {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.objectives-ref__fit--blocking {
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.objectives-ref__fit--advisory {
+  border: 1px solid var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+.objectives-ref__empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-style: italic;
 }

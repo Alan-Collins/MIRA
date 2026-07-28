@@ -2051,3 +2051,110 @@ describe('ExerciseConfigView — unsaved-changes stash', () => {
     await waitFor(() => expect(readEntry('1')).toBeUndefined());
   });
 });
+
+// The objectives reference panel, docked beside the exercise list. It answers
+// "what shape of exercise should target this gap?" at the point the kind is
+// chosen — the tab bar — which is before any form exists.
+describe('ExerciseConfigView — objectives reference panel', () => {
+  const PANEL_COVERAGE = {
+    objectives: [
+      {
+        objective: TUPLE_OBJECTIVE,
+        covered: false,
+        practice_excluded: false,
+        status: 'needs_attention',
+        targeting_exercises: [],
+        criteria: [
+          { criterion_uid: 'crit-type', label: 'Identify tuple type', position: 0, verb: 'identifies_locates' },
+          { criterion_uid: 'crit-write', label: 'Write a tuple literal', position: 1, verb: 'writes_implements' },
+        ],
+      },
+      {
+        objective: { ...TUPLE_OBJECTIVE, id: 31, module_id: 21, slug: 'list-append', label: 'List append' },
+        covered: false,
+        practice_excluded: false,
+        status: 'needs_attention',
+        targeting_exercises: [],
+        criteria: [{ criterion_uid: 'crit-append', label: 'Append to a list', position: 0, verb: 'writes_implements' }],
+      },
+    ],
+  };
+  const TWO_MODULE_DETAIL = {
+    ...COURSE_DETAIL,
+    modules: [
+      { id: 20, course_run_id: 10, slug: 'tuples', title: 'Tuples' },
+      { id: 21, course_run_id: 10, slug: 'lists', title: 'Lists' },
+    ],
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).startsWith('/exercises?kind=')) return makeResponse(EXERCISES);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(TWO_MODULE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(PANEL_COVERAGE);
+      return makeResponse([]);
+    });
+  });
+
+  async function openPanel() {
+    const user = userEvent.setup();
+    await renderView();
+    await waitFor(() => screen.getByLabelText(/filter by module/i));
+    await user.click(screen.getByRole('button', { name: /^objectives/i }));
+    return user;
+  }
+
+  it('starts collapsed to a rail and opens on click', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    await waitFor(() => screen.getByLabelText(/filter by module/i));
+    expect(screen.queryByTestId('objectives-ref-summary')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^objectives/i }));
+    expect(screen.getByLabelText('Objectives reference')).toBeInTheDocument();
+  });
+
+  it('asks for a module until one is selected, then shows only that module', async () => {
+    const user = await openPanel();
+    // Scoped to the panel: the filter dropdown has a "— Select a module —" option too.
+    expect(within(screen.getByLabelText('Objectives reference')).getByText(/Select a module/))
+      .toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+    await waitFor(() => expect(screen.getByText('Tuple mutability')).toBeInTheDocument());
+    expect(screen.getByText('Identify tuple type')).toBeInTheDocument();
+    // An objective from another module stays out of view.
+    expect(screen.queryByText('List append')).not.toBeInTheDocument();
+  });
+
+  it('flags criteria the active tab cannot grade, and clears them on a tab that can', async () => {
+    const user = await openPanel();
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+    await waitFor(() => screen.getByText('Write a tuple literal'));
+    // TA office hours is talk-only, so a writes/implements criterion is unreachable.
+    expect(within(screen.getByTestId('criterion-ref-crit-write')).getByText(/not gradable here/i))
+      .toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Broken Code' }));
+    await waitFor(() => expect(screen.queryByText(/not gradable here/i)).not.toBeInTheDocument());
+  });
+
+  it('stays open while an exercise form is showing', async () => {
+    const user = await openPanel();
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+    await waitFor(() => screen.getByText('Tuple mutability'));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    expect(screen.getByRole('heading', { name: /new exercise/i })).toBeInTheDocument();
+    expect(screen.getByText('Identify tuple type')).toBeInTheDocument();
+  });
+
+  it('remembers that the panel was left open', async () => {
+    const user = await openPanel();
+    expect(screen.getByLabelText('Objectives reference')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^objectives/i }));
+    expect(screen.queryByTestId('objectives-ref-summary')).not.toBeInTheDocument();
+    expect(localStorage.getItem('mira_objectives_panel_open')).toBe('0');
+  });
+});
