@@ -12,6 +12,7 @@ import {
   type PanelObjective,
 } from '../components/manager/ObjectivesReferencePanel';
 import { verbFitWarnings } from '../lib/verbFit';
+import { summarizeTaTopic } from '../lib/taTopicSummary';
 import { slugify } from '../lib/slugify';
 import { DraftExerciseModal } from '../components/DraftExerciseModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
@@ -473,6 +474,12 @@ export function ExerciseConfigView() {
   const [showForm, setShowForm] = useState(restored != null);
   const [editingId, setEditingId] = useState<number | null>(restored?.editingId ?? null);
   const [taForm, setTaForm] = useState<TaFormState>(() => restored?.taForm ?? emptyTaForm());
+  // Which TA topic is expanded. Each topic's editor runs to a screenful (the
+  // objective tree alone is one), so only one is open at a time. `undefined`
+  // means "the manager hasn't chosen yet", which opens a lone topic — a form
+  // showing a single collapsed row would look broken — and otherwise leaves the
+  // set collapsed so the topic list reads as an overview.
+  const [openTopicUid, setOpenTopicUid] = useState<string | null | undefined>(undefined);
   const [pairForm, setPairForm] = useState<PairFormState>(restored?.pairForm ?? EMPTY_PAIR_FORM);
   // Whether the author has explicitly chosen the starter-code language. Until they
   // do, a new exercise's language follows its module/section default (copy-down).
@@ -849,6 +856,7 @@ export function ExerciseConfigView() {
     setLangOverridden(false);
     setSlugEdited(false);
     setTaForm(emptyTaForm());
+    setOpenTopicUid(undefined);
     setPairForm(EMPTY_PAIR_FORM);
     setPredictionItems([makePredictionItem()]);
     // Seed the new exercise with the module the list is filtered to, so building
@@ -877,6 +885,7 @@ export function ExerciseConfigView() {
 
   function openEdit(ex: Exercise) {
     setEditingId(ex.id);
+    setOpenTopicUid(undefined);
     // An existing exercise's stored language is authoritative — never copy-down over it.
     setLangOverridden(true);
     // An existing exercise keeps its stored slug — never auto-derive over it.
@@ -1553,6 +1562,29 @@ export function ExerciseConfigView() {
     mutateTopicAnswers(i, (answers) => answers.filter((_, j) => j !== index));
   }
 
+  // ---- Topic collapse (one open at a time) -----------------------------------
+  function isTopicOpen(uid: string) {
+    if (openTopicUid === undefined) return taForm.ta_topics.length === 1 && taForm.ta_topics[0].uid === uid;
+    return openTopicUid === uid;
+  }
+
+  function toggleTopic(uid: string) {
+    setOpenTopicUid(isTopicOpen(uid) ? null : uid);
+  }
+
+  function taAddTopic() {
+    const topic = makeTaTopic();
+    setTaForm((f) => ({ ...f, ta_topics: [...f.ta_topics, topic] }));
+    // A topic you just asked for opens ready to type in; the previous one folds
+    // away under its summary.
+    setOpenTopicUid(topic.uid);
+  }
+
+  function taRemoveTopic(i: number) {
+    setTaForm((f) => ({ ...f, ta_topics: f.ta_topics.filter((_, j) => j !== i) }));
+    if (isTopicOpen(taForm.ta_topics[i].uid)) setOpenTopicUid(undefined);
+  }
+
   async function runHiddenTestsDebug() {
     setHiddenTestsRunning(true);
     setHiddenTestsError(null);
@@ -1869,8 +1901,68 @@ export function ExerciseConfigView() {
                   {pickableObjectives.length === 0 && (
                     <p className="exercise-card__meta">Select a course run with approved objectives before saving TA topics.</p>
                   )}
-                  {taForm.ta_topics.map((topic, i) => (
-                    <div key={topic.uid} className="topics-field__row topics-field__row--stacked">
+                  {taForm.ta_topics.map((topic, i) => {
+                  const open = isTopicOpen(topic.uid);
+                  const summary = summarizeTaTopic(topic);
+                  return (
+                    <div
+                      key={topic.uid}
+                      className={`topics-field__row topics-field__row--stacked topic-card${open ? '' : ' topic-card--collapsed'}`}
+                    >
+                      <div className={`topic-card__header${open ? ' topic-card__header--open' : ''}`}>
+                        <button
+                          type="button"
+                          className="topic-card__toggle"
+                          aria-expanded={open}
+                          onClick={() => toggleTopic(topic.uid)}
+                        >
+                          <span className="topic-card__chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                          <span className="topic-card__index">{i + 1}</span>
+                          <span
+                            className={`topic-card__headline${summary.headline ? '' : ' topic-card__headline--empty'}`}
+                            data-testid="topic-headline"
+                          >
+                            {summary.headline || 'Untitled topic'}
+                          </span>
+                        </button>
+                        <span className="topic-card__counts">
+                          <span>{summary.objectiveCount} objective{summary.objectiveCount === 1 ? '' : 's'}</span>
+                          <span>{summary.answerCount} expected answer{summary.answerCount === 1 ? '' : 's'}</span>
+                          {summary.missing.length > 0 && (
+                            <span className="topic-card__warning">⚠ needs {summary.missing.join(', ')}</span>
+                          )}
+                        </span>
+                        <div className="topics-field__row-controls">
+                          <button
+                            type="button"
+                            aria-label="Move topic up"
+                            disabled={i === 0}
+                            onClick={() => setTaForm((f) => {
+                              const ta_topics = [...f.ta_topics];
+                              [ta_topics[i - 1], ta_topics[i]] = [ta_topics[i], ta_topics[i - 1]];
+                              return { ...f, ta_topics };
+                            })}
+                          >↑</button>
+                          <button
+                            type="button"
+                            aria-label="Move topic down"
+                            disabled={i === taForm.ta_topics.length - 1}
+                            onClick={() => setTaForm((f) => {
+                              const ta_topics = [...f.ta_topics];
+                              [ta_topics[i], ta_topics[i + 1]] = [ta_topics[i + 1], ta_topics[i]];
+                              return { ...f, ta_topics };
+                            })}
+                          >↓</button>
+                          <button
+                            type="button"
+                            aria-label="Remove topic"
+                            disabled={taForm.ta_topics.length === 1}
+                            onClick={() => taRemoveTopic(i)}
+                          >Remove</button>
+                        </div>
+                      </div>
+                      {open && (
+                      <>
                       <label>
                         Question
                         <textarea
@@ -1931,43 +2023,15 @@ export function ExerciseConfigView() {
                           + add expected answer
                         </button>
                       </div>
-                      <div className="topics-field__row-controls">
-                        <button
-                          type="button"
-                          aria-label="Move topic up"
-                          disabled={i === 0}
-                          onClick={() => setTaForm((f) => {
-                            const ta_topics = [...f.ta_topics];
-                            [ta_topics[i - 1], ta_topics[i]] = [ta_topics[i], ta_topics[i - 1]];
-                            return { ...f, ta_topics };
-                          })}
-                        >↑</button>
-                        <button
-                          type="button"
-                          aria-label="Move topic down"
-                          disabled={i === taForm.ta_topics.length - 1}
-                          onClick={() => setTaForm((f) => {
-                            const ta_topics = [...f.ta_topics];
-                            [ta_topics[i], ta_topics[i + 1]] = [ta_topics[i + 1], ta_topics[i]];
-                            return { ...f, ta_topics };
-                          })}
-                        >↓</button>
-                        <button
-                          type="button"
-                          aria-label="Remove topic"
-                          disabled={taForm.ta_topics.length === 1}
-                          onClick={() => setTaForm((f) => ({
-                            ...f,
-                            ta_topics: f.ta_topics.filter((_, j) => j !== i),
-                          }))}
-                        >Remove</button>
-                      </div>
+                      </>
+                      )}
                     </div>
-                  ))}
+                  );
+                  })}
                   <button
                     type="button"
                     className="btn-secondary btn-sm"
-                    onClick={() => setTaForm((f) => ({ ...f, ta_topics: [...f.ta_topics, makeTaTopic()] }))}
+                    onClick={taAddTopic}
                   >Add Topic</button>
                 </div>
                 <label>

@@ -1,5 +1,30 @@
 # Progress
 
+## ✅ TA office-hours topics collapse to a summary header (2026-07-28)
+
+Writing a TA exercise meant scrolling a form that grew by a screenful per topic — a question, the
+entire objective/criteria tree, and an answer list, repeated per topic. Three topics, which is a
+typical exercise, was unmanageable.
+
+Each topic now collapses to a one-line header and only one is expanded at a time. Tabs were
+considered and rejected: they break the existing move-up/move-down reordering (renumbering the thing
+you just moved), can't identify a topic in a label without growing unusably wide, and hide the topic
+set behind the one being edited — but authoring TA topics is a comparison task, since topics should
+target distinct objectives.
+
+- **The header identifies the topic**: number, then the first non-blank line of the question with a
+  `…` when more follows (`lib/taTopicSummary.ts` — trailing blank lines don't count as "more"). CSS
+  clips whatever still overflows the column, so the headline holds one line at any panel width.
+- **Coverage counts sit in the header** — "1 objective · 2 expected answers" — so a manager can audit
+  what each topic targets without expanding anything. That is what makes collapsing safe rather than
+  merely tidy.
+- **Incomplete topics say what they're missing** ("⚠ needs question, objectives"). There is no
+  save-time validation on TA topics, so this is the only completeness signal.
+- **Reorder and remove moved into the header**, so shuffling topics never requires expanding them.
+- **Open-state rules**: a lone topic is expanded (a single collapsed row reads as a broken form), a
+  multi-topic exercise opens fully collapsed as an overview, and a newly added topic opens ready to
+  type in. Collapsed bodies unmount; topic data lives in `taForm`, so saving is unaffected.
+
 ## ✅ The objectives markdown copy is what the panel is showing (2026-07-28)
 
 The copy honoured only the excluded toggle: filter to writes/implements criteria, copy, and you got

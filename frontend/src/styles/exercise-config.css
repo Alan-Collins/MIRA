@@ -155,6 +155,105 @@
   padding: 12px;
 }
 
+/* TA office-hours topics -----------------------------------------------------
+   One topic's editor runs to a screenful (question + the whole objective tree +
+   the answer list), so three topics is an unscrollable form. Each topic collapses
+   to a single header row — number, question headline, coverage counts — and only
+   one is expanded at a time. Reorder/remove live in the header so shuffling
+   topics never requires expanding them. */
+.topic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.topic-card--collapsed {
+  padding: 6px 12px;
+}
+
+.topic-card__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.topic-card__header--open {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+
+.topic-card__toggle {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.topic-card__toggle:hover .topic-card__headline {
+  color: var(--accent);
+}
+
+.topic-card__chevron {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.topic-card__index {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Single line only. A question that runs longer already carries a '…' from
+   summarizeTaTopic(); this clips whatever still overflows the column. */
+.topic-card__headline {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.topic-card__headline--empty {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* The point of collapsing: coverage is auditable without expanding anything. */
+.topic-card__counts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-code);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.topic-card__warning {
+  color: var(--warning);
+}
+
+.topic-card__header .topics-field__row-controls {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
 /* Heading row: form title on the left, a copy of the foot actions on the right
    so a long form can be saved/tested/cancelled without scrolling to the end. */
 .exercise-form__header {

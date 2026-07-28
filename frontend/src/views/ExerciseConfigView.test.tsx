@@ -276,28 +276,29 @@ describe('ExerciseConfigView — create form', () => {
     expect(screen.getByRole('button', { name: /add topic/i })).toBeInTheDocument();
   });
 
-  it('Add Topic button inserts a second question field', async () => {
+  it('Add Topic button inserts a second topic', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /add topic/i }));
-    const topicInputs = screen.getAllByPlaceholderText(/ask the TA/i);
-    expect(topicInputs).toHaveLength(2);
+    // Topics collapse to one header each; only the newest one is expanded.
+    expect(screen.getAllByTestId('topic-headline')).toHaveLength(2);
+    expect(screen.getAllByPlaceholderText(/ask the TA/i)).toHaveLength(1);
   });
 
-  it('Remove button removes a TA topic field', async () => {
+  it('Remove button removes a TA topic', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /add topic/i }));
-    expect(screen.getAllByPlaceholderText(/ask the TA/i)).toHaveLength(2);
+    expect(screen.getAllByTestId('topic-headline')).toHaveLength(2);
     const removeButtons = screen.getAllByRole('button', { name: /remove topic/i });
     await user.click(removeButtons[0]);
-    expect(screen.getAllByPlaceholderText(/ask the TA/i)).toHaveLength(1);
+    expect(screen.getAllByTestId('topic-headline')).toHaveLength(1);
   });
 
   it('edit form pre-populates structured TA topics', async () => {
@@ -307,10 +308,16 @@ describe('ExerciseConfigView — create form', () => {
     await waitFor(() => screen.getByText('Intro Python'));
     const editButtons = screen.getAllByRole('button', { name: /edit/i });
     await user.click(editButtons[0]);
-    const topicInputs = screen.getAllByPlaceholderText(/ask the TA/i);
-    expect(topicInputs).toHaveLength(2);
-    expect((topicInputs[0] as HTMLTextAreaElement).value).toBe('Why use lists?');
-    expect((topicInputs[1] as HTMLTextAreaElement).value).toBe('Why use tuples?');
+    // Multi-topic exercises open fully collapsed, so read each question by
+    // expanding its topic in turn.
+    expect(screen.getAllByTestId('topic-headline').map((el) => el.textContent)).toEqual([
+      'Why use lists?',
+      'Why use tuples?',
+    ]);
+    await user.click(screen.getByRole('button', { name: /why use lists\?/i }));
+    expect((screen.getByPlaceholderText(/ask the TA/i) as HTMLTextAreaElement).value).toBe('Why use lists?');
+    await user.click(screen.getByRole('button', { name: /why use tuples\?/i }));
+    expect((screen.getByPlaceholderText(/ask the TA/i) as HTMLTextAreaElement).value).toBe('Why use tuples?');
   });
 
   it('saves structured TA topics with per-topic objectives and expected answers', async () => {
@@ -1198,6 +1205,192 @@ describe('ExerciseConfigView — TA form has no description field', () => {
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
     expect(screen.getByLabelText(/description/i)).toBeInTheDocument();
+  });
+});
+
+describe('ExerciseConfigView — collapsible TA topics', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  // A topic's body (question, objective picker, expected answers) is only in the
+  // DOM while that topic is expanded, so counting question textareas counts the
+  // expanded topics.
+  function expandedQuestionFields() {
+    return screen.queryAllByPlaceholderText(/ask the TA/i);
+  }
+
+  it('opens the single topic of a fresh create form', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    expect(expandedQuestionFields()).toHaveLength(1);
+  });
+
+  it('collapses every topic when opening an exercise that has more than one', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    expect(expandedQuestionFields()).toHaveLength(0);
+    // Both topics are still identifiable from their collapsed headers.
+    expect(screen.getByRole('button', { name: /why use lists\?/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /why use tuples\?/i })).toBeInTheDocument();
+  });
+
+  it('expands a collapsed topic when its header is clicked', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    await user.click(screen.getByRole('button', { name: /why use tuples\?/i }));
+    const fields = expandedQuestionFields();
+    expect(fields).toHaveLength(1);
+    expect((fields[0] as HTMLTextAreaElement).value).toBe('Why use tuples?');
+    expect(screen.getByRole('button', { name: /why use tuples\?/i })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('collapses an expanded topic when its header is clicked again', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    await user.click(screen.getByRole('button', { name: /why use lists\?/i }));
+    expect(expandedQuestionFields()).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: /why use lists\?/i }));
+    expect(expandedQuestionFields()).toHaveLength(0);
+  });
+
+  it('keeps only one topic open at a time', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    await user.click(screen.getByRole('button', { name: /why use lists\?/i }));
+    await user.click(screen.getByRole('button', { name: /why use tuples\?/i }));
+    const fields = expandedQuestionFields();
+    expect(fields).toHaveLength(1);
+    expect((fields[0] as HTMLTextAreaElement).value).toBe('Why use tuples?');
+    expect(screen.getByRole('button', { name: /why use lists\?/i })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('opens a newly added topic and collapses the previous one', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why use lists?');
+    await user.click(screen.getByRole('button', { name: /add topic/i }));
+    const fields = expandedQuestionFields();
+    expect(fields).toHaveLength(1);
+    expect((fields[0] as HTMLTextAreaElement).value).toBe('');
+    expect(screen.getByRole('button', { name: /why use lists\?/i })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('shows the first line of a multi-line question in the collapsed header', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(
+      screen.getByPlaceholderText(/ask the TA/i),
+      'Why use a list here?{Enter}And when would a tuple be better?'
+    );
+    await user.click(screen.getByRole('button', { name: /add topic/i }));
+    expect(screen.getByRole('button', { name: /Why use a list here\?…/ })).toBeInTheDocument();
+    expect(screen.queryByText(/And when would a tuple be better\?/)).toBeNull();
+  });
+
+  it('labels a still-blank topic in its header', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /add topic/i }));
+    expect(screen.getAllByRole('button', { name: /untitled topic/i })).toHaveLength(2);
+  });
+
+  it('summarises objective and expected-answer counts on a collapsed topic', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    const header = screen.getByRole('button', { name: /why use lists\?/i }).closest('.topic-card__header')!;
+    expect(within(header as HTMLElement).getByText(/1 objective/i)).toBeInTheDocument();
+    expect(within(header as HTMLElement).getByText(/1 expected answer/i)).toBeInTheDocument();
+  });
+
+  it('flags what an incomplete topic is still missing', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /add topic/i }));
+    const header = screen.getAllByRole('button', { name: /untitled topic/i })[0].closest('.topic-card__header')!;
+    expect(
+      within(header as HTMLElement).getByText(/needs question, objectives, expected answers/i)
+    ).toBeInTheDocument();
+  });
+
+  it('reorders and removes topics from the collapsed header, without expanding', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+
+    const headlines = () =>
+      screen.getAllByTestId('topic-headline').map((el) => el.textContent);
+    expect(headlines()).toEqual(['Why use lists?', 'Why use tuples?']);
+
+    await user.click(screen.getAllByRole('button', { name: /move topic down/i })[0]);
+    expect(headlines()).toEqual(['Why use tuples?', 'Why use lists?']);
+    expect(expandedQuestionFields()).toHaveLength(0);
+
+    await user.click(screen.getAllByRole('button', { name: /remove topic/i })[0]);
+    expect(headlines()).toEqual(['Why use lists?']);
+  });
+
+  it('still saves every topic while the others are collapsed', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse(EXERCISES);
+      if (url.startsWith('/exercises/1/session-count')) return makeResponse({ count: 0 });
+      if (url === '/exercises/1' && opts?.method === 'PUT') return makeResponse(EXERCISES[0]);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+    // Edit only the second topic; the first stays collapsed the whole time.
+    await user.click(screen.getByRole('button', { name: /why use tuples\?/i }));
+    await user.clear(screen.getByPlaceholderText(/ask the TA/i));
+    await user.type(screen.getByPlaceholderText(/ask the TA/i), 'Why are tuples hashable?');
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises/1' && (args[1] as RequestInit)?.method === 'PUT'
+      );
+      expect(put).toBeDefined();
+      const body = JSON.parse(put![1].body as string);
+      expect(body.ta_topics.map((t: { question: string }) => t.question)).toEqual([
+        'Why use lists?',
+        'Why are tuples hashable?',
+      ]);
+    });
   });
 });
 
