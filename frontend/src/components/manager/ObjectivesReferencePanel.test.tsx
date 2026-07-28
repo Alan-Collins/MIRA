@@ -96,22 +96,61 @@ describe('ObjectivesReferencePanel', () => {
     expect(screen.getByText('writes a loop over a list')).toBeInTheDocument();
   });
 
-  it('treats an excluded objective as deliberate, not a gap', async () => {
-    renderPanel({
-      objectives: [
-        ...OBJECTIVES,
-        {
-          slug: 'recite',
-          label: 'Recite the grammar',
-          covered: false,
-          practice_excluded: true,
-          criteria: [{ criterion_uid: 'c-recite', label: 'names each keyword', position: 1, verb: 'states_defines' }],
-        },
-      ],
-    });
+  const EXCLUDED: PanelObjective = {
+    slug: 'recite',
+    label: 'Recite the grammar',
+    covered: false,
+    practice_excluded: true,
+    criteria: [{ criterion_uid: 'c-recite', label: 'names each keyword', position: 1, verb: 'states_defines' }],
+  };
+  const WITH_EXCLUDED = [...OBJECTIVES, EXCLUDED];
+
+  it('hides objectives excluded from practice by default', () => {
+    renderPanel({ objectives: WITH_EXCLUDED });
+    expect(screen.queryByText('Recite the grammar')).not.toBeInTheDocument();
+    expect(screen.queryByText('names each keyword')).not.toBeInTheDocument();
+  });
+
+  it('reveals excluded objectives on request, and says how many there are', async () => {
+    renderPanel({ objectives: WITH_EXCLUDED });
+    const toggle = screen.getByLabelText('Show excluded objectives (1)');
+    await userEvent.click(toggle);
     expect(screen.getByText('Recite the grammar')).toBeInTheDocument();
+    expect(screen.getByText('names each keyword')).toBeInTheDocument();
+  });
+
+  it('offers no excluded toggle when the module has none', () => {
+    renderPanel();
+    expect(screen.queryByLabelText(/Show excluded/)).not.toBeInTheDocument();
+  });
+
+  it('keeps excluded objectives out of the gaps list even when they are shown', async () => {
+    renderPanel({ objectives: WITH_EXCLUDED });
+    await userEvent.click(screen.getByLabelText('Show excluded objectives (1)'));
+    expect(screen.getByText('Recite the grammar')).toBeInTheDocument();
+    // An excluded objective is a decision already taken, so it is never a gap.
     await userEvent.click(screen.getByLabelText('Gaps only'));
     expect(screen.queryByText('Recite the grammar')).not.toBeInTheDocument();
+  });
+
+  it('says so when every objective in the module is excluded', () => {
+    renderPanel({ objectives: [EXCLUDED] });
+    expect(screen.getByText(/all excluded from practice/i)).toBeInTheDocument();
+  });
+
+  it('leaves excluded objectives out of the copied markdown until they are shown', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    renderPanel({ objectives: WITH_EXCLUDED });
+
+    // /^cop/ matches both labels: the button reads "Copied" for a moment after a copy.
+    await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+    expect(writeText.mock.calls[0][0]).not.toContain('Recite the grammar');
+
+    await userEvent.click(screen.getByLabelText('Show excluded objectives (1)'));
+    await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+    expect(writeText.mock.calls[1][0]).toContain('Recite the grammar');
+    vi.unstubAllGlobals();
   });
 
   it('filters criteria down to a single verb', async () => {

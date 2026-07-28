@@ -77,6 +77,11 @@ export function ObjectivesReferencePanel({
   const [verbFilter, setVerbFilter] = useState<string>(ALL_VERBS);
   // Off by default: exercise titles are long enough to bury the criteria they annotate.
   const [showExercises, setShowExercises] = useState(false);
+  // Excluding an objective from practice *is* the decision not to build an exercise
+  // for it — because MIRA cannot host it (an interactive terminal, say), or because
+  // it is a reach objective that only needs indexed material for the mentor to draw
+  // on. Either way it is out of scope for this view, so it is hidden until asked for.
+  const [showExcluded, setShowExcluded] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState(false);
 
@@ -125,11 +130,17 @@ export function ObjectivesReferencePanel({
     return { total, targeted };
   }, [rows]);
 
+  const excludedCount = useMemo(
+    () => rows.filter((row) => row.obj.practice_excluded).length,
+    [rows],
+  );
+
   const visible = useMemo(
     () =>
       rows
-        // An excluded objective is a deliberate decision, not an untargeted gap.
-        .filter((row) => !(gapsOnly && row.obj.practice_excluded))
+        // Out of scope by default; and never a gap even when shown, since an
+        // excluded objective is *meant* to have no exercise targeting it.
+        .filter((row) => !row.obj.practice_excluded || (showExcluded && !gapsOnly))
         .map((row) => ({
           ...row,
           criteria: row.criteria.filter(
@@ -146,13 +157,19 @@ export function ObjectivesReferencePanel({
           if (verbFilter !== ALL_VERBS) return false;
           return !gapsOnly || (row.state !== 'targeted' && row.state !== 'excluded');
         }),
-    [rows, gapsOnly, verbFilter],
+    [rows, gapsOnly, verbFilter, showExcluded],
   );
 
   async function copyMarkdown() {
     try {
+      // Follows the excluded toggle — pasting objectives you have already decided
+      // not to build exercises for is exactly the noise this panel removes. The
+      // criterion filters are scanning aids, so the copy keeps every criterion.
       await navigator.clipboard?.writeText(
-        objectivesToMarkdown(moduleTitle ?? 'Objectives', objectives),
+        objectivesToMarkdown(
+          moduleTitle ?? 'Objectives',
+          objectives.filter((o) => showExcluded || !o.practice_excluded),
+        ),
       );
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -244,6 +261,18 @@ export function ObjectivesReferencePanel({
                 />
                 Show targeting exercises
               </label>
+              {/* Rendered only when there is something to reveal — the count then
+                  answers "are there any?" without needing the click. */}
+              {excludedCount > 0 && (
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={showExcluded}
+                    onChange={(e) => setShowExcluded(e.target.checked)}
+                  />
+                  Show excluded objectives ({excludedCount})
+                </label>
+              )}
             </div>
 
             {/* "Not gradable here" is only meaningful if "here" is named. */}
@@ -254,7 +283,11 @@ export function ObjectivesReferencePanel({
             {objectives.length === 0 ? (
               <p className="objectives-ref__empty">No approved objectives in this module.</p>
             ) : visible.length === 0 ? (
-              <p className="objectives-ref__empty">No criteria match the current filters.</p>
+              <p className="objectives-ref__empty">
+                {!showExcluded && excludedCount === objectives.length
+                  ? "This module's objectives are all excluded from practice."
+                  : 'No criteria match the current filters.'}
+              </p>
             ) : (
               <div className="objectives-ref__list">
                 {visible.map((row) => {

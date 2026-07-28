@@ -1,5 +1,26 @@
 # Progress
 
+## ✅ Excluded objectives hidden by default in the objectives panel (2026-07-28)
+
+Follow-up to the panel below, which listed practice-excluded objectives inline with the rest.
+
+Excluding an objective from practice **is** the decision not to build an exercise for it — either
+MIRA cannot host it (an interactive terminal, say), or it is a reach objective that exists only so
+its material is indexed for the mentor to draw on when supporting students. Either way it is out of
+scope for a view whose whole job is choosing what exercise to build next, so listing it there
+invites work the manager has already ruled out.
+
+- Hidden by default, behind a **"Show excluded objectives (N)"** checkbox that renders only when the
+  module has any. The count answers "are there any?" without needing the click.
+- Still never a gap: revealing them and then ticking "Gaps only" drops them again.
+- "Copy as Markdown" follows the same toggle — pasting ruled-out objectives into a design doc or an
+  LLM chat is exactly the noise this removes. The criterion filters (gaps-only, verb) are scanning
+  aids, so the copy keeps every criterion of whatever objectives are in scope.
+- A module whose objectives are all excluded says so, rather than "no criteria match the filters".
+
+The form's own `ObjectivePicker` is unchanged: it already nests excluded objectives in a collapsed
+"Excluded from practice (N)" sub-section, which is the same default with a different mechanism.
+
 ## ✅ Objectives reference panel on the exercise config page (2026-07-28)
 
 Supports the "objectives first" authoring workflow: a manager picks a set of learning objectives and
