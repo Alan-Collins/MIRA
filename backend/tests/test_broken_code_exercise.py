@@ -238,7 +238,16 @@ async def test_chat_turn_uses_broken_code_persona_with_hidden_test_tool():
     assert chat_frames[-1]["sender"] == "Debugging Coach"
 
 
-async def test_chat_turn_without_hidden_tests_uses_plain_complete():
+async def test_chat_turn_without_hidden_tests_still_offers_unlock_editor():
+    """A broken-code exercise with no hidden tests must still be completable.
+
+    The two tools were bundled and gated on one predicate, so an exercise
+    authored without hidden tests took a plain `complete()` path carrying no
+    tools at all. `unlock_editor` is the ONLY unlock path in the codebase
+    (`chat_service._unlock_broken_code_editor`), so the student diagnosed
+    correctly, was told to go ahead, and the editor stayed locked for the rest
+    of the session with no recovery. Only `run_hidden_tests` needs the tests.
+    """
     exercise = _broken_exercise(hidden_tests=None)
     service, repo, conns, llm = _make_service(exercise)
     ws = FakeWS()
@@ -252,8 +261,38 @@ async def test_chat_turn_without_hidden_tests_uses_plain_complete():
 
     await service.on_chat_message(conv_id="broken-code-p", content="what now?", user=UserRef(id=1, username="alice"))
 
-    assert llm.complete.await_count >= 1
-    assert llm.complete_with_tools.await_count == 0
+    assert llm.complete_with_tools.await_count == 1
+    tool_names = [t["name"] for t in llm.complete_with_tools.call_args.kwargs["tools"]]
+    assert tool_names == ["unlock_editor"], (
+        "unlock_editor is unrelated to hidden tests and must always be offered"
+    )
+
+
+async def test_chat_turn_with_blank_hidden_tests_still_offers_unlock_editor():
+    """`hidden_tests=""` is what the exercise form actually stores for 'none'."""
+    exercise = _broken_exercise(hidden_tests="")
+    service, repo, conns, llm = _make_service(exercise)
+    ws = FakeWS()
+    conns.register("broken-code-b", ws)
+    await repo.ensure_session("broken-code-b", "broken_code", user_id=1)
+    await repo.append_message("broken-code-b", "user", "seed")
+    await service.on_join(
+        conv_id="broken-code-b", is_popup=False, parent_conv_id=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=exercise.id,
+    )
+
+    await service.on_chat_message(
+        conv_id="broken-code-b",
+        content="[DIAGNOSIS]\nIntended: sum 1..n\nBug: range(n) stops early\nFix: range(1, n+1)",
+        user=UserRef(id=1, username="alice"),
+    )
+
+    assert llm.complete_with_tools.await_count == 1
+    tool_names = [t["name"] for t in llm.complete_with_tools.call_args.kwargs["tools"]]
+    assert tool_names == ["unlock_editor"]
+    assert "run_hidden_tests" not in tool_names, (
+        "the tests tool needs tests to run — it stays gated"
+    )
 
 
 async def test_broken_code_turn_delegates_model_to_service_tier():
