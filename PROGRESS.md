@@ -1,5 +1,44 @@
 # Progress
 
+## ✅ Broken-code sessions always offer `unlock_editor`; four persona prompt gaps closed (2026-07-30)
+
+Both changes come out of the exercise-persona eval's five-model comparison
+(`.scratch/model_assessments/`, runs 08/11/12/13/15 — gitignored). Branch
+`fix/broken-code-unlock-editor`.
+
+**The bug (`6f1fcb1`).** `handlers/broken_code.py` gated *both* its tools on
+`_has_hidden_test_tool`, which requires the exercise to carry `hidden_tests`. Without them the
+handler fell through to a plain `complete()` call passing no tools at all — and `unlock_editor`
+is the only unlock path in the codebase. A manager authoring a broken-code exercise without
+hidden tests created a session the student could never edit or run: they diagnose correctly,
+the coach says "go ahead", and the editor stays locked with no recovery. The tool list is now
+built per session (`tools_for_session`), always via `complete_with_tools`; only
+`run_hidden_tests` stays gated. Regression tests cover `hidden_tests=None` and `""`.
+
+**The prompt edits (`32d9175`).** Each targets a failure measured across five models, and the
+measurement is what decided which ones to make — three candidates were *dropped* because the
+fifth model showed they were model-specific rather than prompt-level.
+
+- `broken_code_persona.md`: the diagnosis form is a **gate, not a channel**. Confirming a
+  chat-typed diagnosis fired 15/15 and the editor was unlocked on one in 10/15; the prompt had
+  only described the form as how a diagnosis "arrives". Also: a working fix that takes a
+  different route than the answer key is accepted as-is.
+- `assessor_persona.md`: submitting is **two messages a minute apart**. Every
+  `submit_for_assessment` call in the dataset (17/17) sent nothing alongside the tool call,
+  leaving the student on a blank screen while the grading pipeline runs. Also: the no-teaching
+  rule now explicitly survives submission.
+- `pair_coder_driver_persona.md`: the no-code rule pointed at a `code` field the driver does
+  not have (`handlers/pair.py` passes `output_config` only in navigator mode), so it forbade
+  something structurally impossible while ignoring fenced code in the message — the one channel
+  a driver can actually leak through.
+- `student_persona.md`: dropped the instruction to report terminal output. The app auto-runs
+  emitted code and the real output goes to the TA, so the persona was being invited to narrate
+  a run it never performed.
+
+**These edits invalidate the eval baseline** for the broken-code, assessor, driver and student
+personas. `git_commit` is recorded per output so affected cells are detectable, but those
+personas must be re-run before their numbers are compared against the existing runs.
+
 ## ✅ TA office-hours topics collapse to a summary header (2026-07-28)
 
 Writing a TA exercise meant scrolling a form that grew by a screenful per topic — a question, the
