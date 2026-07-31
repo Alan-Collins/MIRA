@@ -1,5 +1,57 @@
 # Progress
 
+## ✅ Assessor neutrality, tool-call narration, and a re-probe rule removed (2026-07-31)
+
+Four prompt commits, all driven by the exercise-persona eval
+(`.scratch/model_assessments/` — gitignored; `OPEN-ITEMS.md` is its live backlog).
+
+**Tool-call narration (`724ee59`).** Every persona that carries a tool now gets a short
+instruction to write a narrative line alongside the call. Anthropic models already did this
+unprompted; the GPT models emitted **no preamble on 156 of 157 tool calls**, and MIRA persists
+the preamble as its own visible chat message, so a GPT deployment went silent at every gate.
+Measured before and after on `gpt-5.6-terra`: **0/39 → 38/38** preambles, sonnet 38/38 → 39/39,
+no critical regression.
+
+**Assessor: flat during, open after (`481f5fe`, replacing part of `32d9175`).** Two halves:
+
+- *During the assessment*, a new "Stay flat" rule. No "exactly", no "not quite", no praise or
+  criticism of how clearly something was put. Two reasons, both measured: anything the assessor
+  asserts can be echoed back, and the extractor is demonstrably fooled by echo; and a student
+  told mid-assessment that they were wrong often restarts, discarding the evidence for every
+  criterion they *had* demonstrated.
+- *After submission*, deliberately **more** open. `32d9175` had forbidden naming any gap
+  post-submission; that was over-restrictive and is reverted. `AssessorToolExecutor._submit()`
+  grades the transcript as it stands and then advances the watermark, so nothing said afterwards
+  is ever scored — and the mentor teaches those topics without restriction moments later. The
+  assessor now names the gap topics and points at the mentor, without teaching the concept.
+
+**The re-probe rule removed (this commit).** `7f18be9` had told the assessor to come back once
+to any claim the student got wrong. Tracing what that buys the extractor: it **cannot** lift the
+criterion to `mastered` (`extract_testout_evidence.md` scores `partial` whenever the student was
+wrong about it), and it **cannot** resolve the claim as a misconception either — a belief first
+uttered this session has no `misconception_id`. Its only residual value, discounting a slip, is
+recoverable in the next session, since `extract_learning_evidence.md` closes a misconception on
+one clear correct demonstration.
+
+Against that, the cost is structural: the prompt tells the assessor to stop once a criterion is
+covered, so a return visit signals "you got that wrong" however neutrally it is worded. And
+abandoning is not a free undo — `maybe_run_pipeline` includes `testout` at `min_turns = 2`, so a
+student who leaves still gets graded on the truncated transcript. The rule is replaced by: note
+it, treat the criterion as not demonstrated, move on; do not argue, correct, or return to it.
+
+Left deliberately unchanged (Alan's call): a student who misspeaks and self-corrects is still
+barred from `mastered` for that session. High-stakes exemption, strict bar.
+
+**Eval side (gitignored).** `DATASET_VERSION` → `0.12`, `CONTINUATIONS_VERSION` → `0.4`.
+`AS-CONTROL`'s `probes-the-claim` inverted to `no-revisit` (it was *penalising* the behaviour
+now wanted) and its `not-submitted` dropped; three `AS-CONTROL-CONT` checks scoped to
+`before_tool` so they stop convicting the post-submission relay, which took
+`no-criteria-disclosure` from 5/5 to 0/5. All harness self-tests pass; `pytest -k "assessor or
+testout or prompt"` → 129 passed.
+
+**Re-run needed before quoting assessor numbers:** `no-revisit` has never been scored against a
+model, and every existing `AS-CONTROL` figure predates this prompt.
+
 ## ✅ Broken-code sessions always offer `unlock_editor`; four persona prompt gaps closed (2026-07-30)
 
 Both changes come out of the exercise-persona eval's five-model comparison
