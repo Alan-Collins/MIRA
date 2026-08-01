@@ -32,6 +32,14 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
+    // The heaviest render-and-assert specs (ExerciseConfigView, CourseConfigView)
+    // take ~1.4 s each when the machine is idle and ~2.6 s under load, leaving
+    // under 2x headroom against Vitest's 5 s default. A transient co-tenant
+    // (Docker Desktop, a concurrent backend run) was enough to push whichever
+    // heavy file it overlapped past the line, which read as random flakiness.
+    // These tests have no real hang mode, so a generous ceiling costs nothing on
+    // a green run and removes the failure class.
+    testTimeout: 20000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
