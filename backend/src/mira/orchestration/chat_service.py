@@ -838,6 +838,18 @@ class ChatService:
             messages = await self._repo.list_messages(conv_id)
             if not messages:
                 return
+            # A session already queued on a batch must not be re-submitted. Its
+            # watermark is deliberately unadvanced until results land, so the
+            # backstop sweep keeps listing it — without this guard every sweep
+            # tick would open another batch for work already in flight, which
+            # would multiply cost rather than reduce it. A failed or expired
+            # batch moves the session out of 'queued', making it eligible again.
+            if await self._repo.get_pipeline_status(conv_id) == "queued":
+                logger.debug(
+                    "summarisation pipeline skipped: %s is already queued on a batch",
+                    conv_id,
+                )
+                return
             watermark = await self._repo.get_last_summarized_message_id(conv_id)
             max_message_id = max(m.id for m in messages)
             if max_message_id <= watermark:

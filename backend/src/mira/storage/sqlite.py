@@ -582,6 +582,19 @@ class SqliteRepository:
         )
         await self._conn.commit()
 
+    async def get_pipeline_status(self, conv_id: str) -> str | None:
+        """The session's current pipeline status, or None if never run.
+
+        Read by ``maybe_run_pipeline`` to avoid re-queueing work that is already
+        in flight on a batch — a queued session holds its watermark, so the
+        watermark check alone cannot tell "not started" from "waiting".
+        """
+        async with self._conn.execute(
+            "SELECT pipeline_status FROM sessions WHERE conv_id = ?", (conv_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else None
+
     async def set_pipeline_status(self, conv_id: str, status: str) -> None:
         await self._conn.execute(
             "UPDATE sessions SET pipeline_status = ? WHERE conv_id = ?",

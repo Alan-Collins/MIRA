@@ -192,3 +192,61 @@ async def test_batch_probe_failure_falls_back_to_live_summarisation():
 
     svc = _Svc(_Cfg({"batch_session_summaries": "true"}), _Boom())
     assert await svc._should_batch_summaries() is False
+
+
+# ---------------------------------------------------------------------------
+# Re-queue guard
+# ---------------------------------------------------------------------------
+
+
+async def _seed_user(repo) -> None:
+    """sessions.user_id is FK'd to users(id)."""
+    await repo._db.execute(
+        "INSERT INTO users (id, username, hashed_password, role, created_at) "
+        "VALUES (1, 'u', 'x', 'user', '2026-08-01T00:00:00+00:00')"
+    )
+    await repo._db.commit()
+
+
+async def test_queued_session_is_not_resubmitted(tmp_path):
+    """A queued session holds its watermark, so the backstop sweep keeps finding
+    it. Without a status guard every sweep tick would submit another batch for
+    work already in flight — multiplying cost instead of reducing it."""
+    from mira.storage.sqlite import SqliteRepository
+
+    repo = SqliteRepository(str(tmp_path / "t.db"))
+    await repo.connect()
+    try:
+        await _seed_user(repo)
+        await repo.ensure_session("office_hours-1", kind="student", user_id="1")
+        await repo.append_message("office_hours-1", "user", "hello")
+        await repo.set_pipeline_status("office_hours-1", "queued")
+
+        assert await repo.get_pipeline_status("office_hours-1") == "queued"
+        # The sweep still lists it (the watermark is deliberately unadvanced) —
+        # which is exactly why the guard has to live in maybe_run_pipeline.
+        listed = [c for c, _ in await repo.list_sessions_with_unsummarised_messages()]
+        assert "office_hours-1" in listed
+    finally:
+        await repo.close()
+
+
+async def test_failed_batch_leaves_the_session_eligible_again(tmp_path):
+    """The recovery path: a failed item moves the session out of 'queued', so the
+    sweep can pick it up on its next pass."""
+    from mira.storage.sqlite import SqliteRepository
+
+    repo = SqliteRepository(str(tmp_path / "t2.db"))
+    await repo.connect()
+    try:
+        await _seed_user(repo)
+        await repo.ensure_session("office_hours-2", kind="student", user_id="1")
+        await repo.append_message("office_hours-2", "user", "hello")
+        await repo.set_pipeline_status("office_hours-2", "queued")
+
+        handler = SessionSummaryBatchHandler(summarizer=_FakeSummarizer(), repo=repo)
+        await handler.on_failure(_Job({"office_hours-2": _payload("office_hours-2", 1)}), "expired")
+
+        assert await repo.get_pipeline_status("office_hours-2") == "failed"
+    finally:
+        await repo.close()

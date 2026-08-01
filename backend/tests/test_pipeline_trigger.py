@@ -75,6 +75,8 @@ class FakeRepo:
     async def update_conversation_title(self, conv_id, title, user_id): return False
     async def get_session_owner(self, conv_id): return None
     async def set_pipeline_status(self, conv_id, status): self.pipeline_statuses[conv_id] = status
+    async def get_pipeline_status(self, conv_id): return self.pipeline_statuses.get(conv_id)
+
     async def get_user_running_pipeline(self, user_id): return False
     async def get_code_snapshot_for_exercise(self, user_id, exercise_id): return None
     async def get_last_summarized_message_id(self, conv_id: str) -> int:
@@ -593,6 +595,7 @@ async def test_maybe_run_pipeline_sets_status_running_then_complete() -> None:
     class TrackingRepo(FakeRepo):
         async def set_pipeline_status(self, conv_id, status):
             status_sequence.append(status)
+            self.pipeline_statuses[conv_id] = status
 
     tracking_repo = TrackingRepo()
     tracking_repo._sessions["office_hours-track"] = Session(
@@ -615,6 +618,7 @@ async def test_maybe_run_pipeline_sets_status_failed_on_exception() -> None:
     class TrackingRepo(FakeRepo):
         async def set_pipeline_status(self, conv_id, status):
             status_sequence.append(status)
+            self.pipeline_statuses[conv_id] = status
 
     tracking_repo = TrackingRepo()
     tracking_repo._sessions["office_hours-fail"] = Session(

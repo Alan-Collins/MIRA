@@ -60,6 +60,8 @@ class FakeRepo:
     async def update_conversation_title(self, conv_id, title, user_id): return False
     async def has_any_mentor_messages(self, user_id: str) -> bool: return True
     async def set_pipeline_status(self, conv_id, status): pass
+    async def get_pipeline_status(self, conv_id): return None
+
     async def get_user_running_pipeline(self, user_id): return False
     async def get_code_snapshot_for_exercise(self, user_id, exercise_id): return None
 
