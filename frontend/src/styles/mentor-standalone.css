@@ -56,6 +56,18 @@
   font-size: 13px;
 }
 
+/* Advisory marker for sessions whose summary has not landed yet. Sits beside
+   the New-conversation button; the mentor stays usable while it shows. */
+.conv-sidebar__awaiting-badge {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--warning);
+  cursor: help;
+  text-align: center;
+}
+
 .conv-sidebar__queue-btn {
   width: 100%;
   font-size: 13px;

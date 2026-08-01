@@ -45,8 +45,11 @@ function makeConversationsResponse(convs = [
   return Promise.resolve({ ok: true, json: () => Promise.resolve(convs) });
 }
 
-function makePipelineStatusResponse(isRunning: boolean) {
-  return Promise.resolve({ ok: true, json: () => Promise.resolve({ is_running: isRunning }) });
+function makePipelineStatusResponse(isRunning: boolean, awaitingSummary = 0) {
+  return Promise.resolve({
+    ok: true,
+    json: () => Promise.resolve({ is_running: isRunning, awaiting_summary: awaitingSummary }),
+  });
 }
 
 type ShareItem = {
@@ -646,5 +649,43 @@ describe('MentorStandaloneView — phone layout', () => {
     await user.click(screen.getByRole('button', { name: 'History' }));
     act(() => { fireEvent.click(screen.getByText('Existing Chat')); });
     expect(container.querySelector('.mentor-standalone-body')!.classList.contains('phone-show-chat')).toBe(true);
+  });
+});
+
+describe('MentorStandaloneView — deferred summary warning', () => {
+  it('warns but does not block when sessions await a batched summary', async () => {
+    // A queued summary can take hours, so blocking the mentor on it would lock
+    // the student out. The warning tells them the mentor may be behind.
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(false, 2);
+      return makeConversationsResponse();
+    });
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+
+    expect(screen.getByRole('button', { name: /^new conversation$/i })).not.toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('img', { name: /awaiting summary/i })).toBeInTheDocument());
+  });
+
+  it('shows no warning when nothing is awaiting summary', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(false, 0);
+      return makeConversationsResponse();
+    });
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+    expect(screen.queryByRole('img', { name: /awaiting summary/i })).toBeNull();
+  });
+
+  it('a running pipeline still blocks, taking priority over the warning', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('pipeline-status')) return makePipelineStatusResponse(true, 1);
+      return makeConversationsResponse();
+    });
+    render(<MentorStandaloneView />);
+    await waitFor(() => screen.getByText('Existing Chat'));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /^new conversation$/i })).toBeDisabled()
+    );
   });
 });

@@ -494,3 +494,20 @@
 .mastery-grid-criterion-cell {
   padding-left: 36px;
 }
+
+/* Deferred (batch) work panel — turnaround plus the summarisation backlog. */
+.batch-status__empty {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.batch-status__pending {
+  margin: 8px 0 16px;
+  padding-left: 20px;
+  font-size: 13px;
+}
+
+/* Queued / failed sessions are the rows a manager can do something about. */
+.batch-status__row--actionable {
+  background: var(--warning-bg);
+}

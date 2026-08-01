@@ -37,6 +37,8 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const [reportDescription, setReportDescription] = useState('');
   const [reportError, setReportError] = useState<string | null>(null);
   const [pipelineRunning, setPipelineRunning] = useState(false);
+  // Sessions queued for a deferred (batch) summary — a warning, not a gate.
+  const [awaitingSummary, setAwaitingSummary] = useState(0);
   const [pendingShares, setPendingShares] = useState<PendingShare[]>([]);
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
   // Last text sent, so a retryable failure (daily cap / connection issue) can
@@ -80,8 +82,9 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         const r = await fetch(`${API_BASE}/auth/me/pipeline-status`, {
           headers: { Authorization: `Bearer ${token}` },
         });
-        const data: { is_running: boolean } = await r.json();
+        const data: { is_running: boolean; awaiting_summary?: number } = await r.json();
         setPipelineRunning(data.is_running);
+        setAwaitingSummary(data.awaiting_summary ?? 0);
       } catch {
         // On error, default to not blocking
       }
@@ -455,6 +458,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
           onReport={handleOpenReport}
           newButtonDisabled={pipelineRunning}
           newButtonTooltip={pipelineRunning ? PIPELINE_TOOLTIP : undefined}
+          awaitingSummaryCount={awaitingSummary}
           reviewQueueCount={pendingShares.length}
           onOpenReviewQueue={() => setReviewQueueOpen(true)}
         />

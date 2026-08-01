@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manager/SpendBreakdown';
+import { BatchStatus, type BatchStatsResponse } from '../components/manager/BatchStatus';
 import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/SpendTrendChart';
 import { ModuleFilter } from '../components/manager/ModuleFilter';
 import { MasteryGrid, type MasteryGrid as MasteryGridData } from '../components/manager/MasteryGrid';
@@ -134,6 +135,7 @@ export function ReportingView() {
   const [managerActivities, setManagerActivities] = useState<ManagerActivityStat | null>(null);
   const [spendLoaded, setSpendLoaded] = useState(false);
   const [spendBreakdown, setSpendBreakdown] = useState<SpendBreakdownResponse | null>(null);
+  const [batchStats, setBatchStats] = useState<BatchStatsResponse | null>(null);
   const [classSpendTrend, setClassSpendTrend] = useState<SpendTrendPoint[] | null>(null);
   const [trendDays, setTrendDays] = useState<number>(30);
   const [hourlyActive, setHourlyActive] = useState<HourlyStat[]>([]);
@@ -235,9 +237,11 @@ export function ReportingView() {
       fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/stats/spend-breakdown', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/stats/batch', { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([summary, hourlyData, breakdownData]) => {
+      .then(([summary, hourlyData, breakdownData, batchData]) => {
         if (cancelled) return;
+        setBatchStats(batchData ?? null);
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setManagerActivities(summary.manager_activities ?? null);
@@ -868,6 +872,13 @@ export function ReportingView() {
                 <h2>Spend Breakdown — Semester to Date</h2>
                 <SpendBreakdown breakdown={spendBreakdown} />
               </section>
+
+              {batchStats && (
+                <section className="reporting-section">
+                  <h2>Deferred (Batch) Work</h2>
+                  <BatchStatus data={batchStats} />
+                </section>
+              )}
 
               <section className="reporting-section">
                 <h2>Class Spend Trend</h2>

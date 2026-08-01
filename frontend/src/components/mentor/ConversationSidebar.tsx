@@ -23,10 +23,38 @@ type Props = {
   onReport?: (convId: string) => void;
   newButtonDisabled?: boolean;
   newButtonTooltip?: string;
+  /**
+   * Sessions queued for a deferred (batch) summary. Shown as a warning badge on
+   * the New-conversation button rather than disabling it: a batch window runs to
+   * hours, so blocking would lock the student out of the mentor entirely.
+   */
+  awaitingSummaryCount?: number;
   /** Pending shares count; when > 0 a "Review queue (N)" button is shown. */
   reviewQueueCount?: number;
   onOpenReviewQueue?: () => void;
 };
+
+/**
+ * Warning marker for sessions whose summary has not landed yet. Advisory only —
+ * the mentor still works, it just may not know about those sessions.
+ */
+function AwaitingSummaryBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  const label =
+    count === 1
+      ? '1 session is still awaiting summary — the mentor may not know about it yet.'
+      : `${count} sessions are still awaiting summary — the mentor may not know about them yet.`;
+  return (
+    <span
+      className="conv-sidebar__awaiting-badge"
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      ⚠
+    </span>
+  );
+}
 
 function relativeDate(iso: string | null): string {
   if (!iso) return '';
@@ -47,7 +75,7 @@ function recencyOf(conv: ConversationMeta): number {
   return Number.isNaN(t) ? 0 : t;
 }
 
-export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, onToggleStar, onReport, newButtonDisabled, newButtonTooltip, reviewQueueCount = 0, onOpenReviewQueue }: Props) {
+export function ConversationSidebar({ conversations, activeConvId, onSelect, onNew, onRename, onDelete, onToggleStar, onReport, newButtonDisabled, newButtonTooltip, awaitingSummaryCount = 0, reviewQueueCount = 0, onOpenReviewQueue }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -123,6 +151,10 @@ export function ConversationSidebar({ conversations, activeConvId, onSelect, onN
             New conversation
           </button>
         )}
+        {/* Sibling of the button, never a child: folding the warning into the
+            button would rewrite its accessible name, and the warning is about
+            the sessions, not about what the button does. */}
+        <AwaitingSummaryBadge count={awaitingSummaryCount} />
         {reviewQueueCount > 0 && onOpenReviewQueue && (
           <button
             className="btn-secondary conv-sidebar__queue-btn"
