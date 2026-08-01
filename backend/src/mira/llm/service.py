@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING
 
 from .base import (
     DEFAULT_MODEL_TIER,
+    BatchNotSupportedError,
+    BatchRequestItem,
     DEFAULT_REASONING_EFFORT,
     MODEL_TIER_NAMES,
     REASONING_EFFORT_LEVELS,
@@ -30,6 +32,7 @@ from .base import (
 from .request_logger import trace_llm_call
 
 if TYPE_CHECKING:
+    from ..storage.batch_repository import BatchJobRepository
     from ..storage.config_repository import ConfigRepository
     from ..storage.usage_repository import UsageRepository
     from .registry import ProviderRegistry
@@ -91,6 +94,7 @@ class LLMService:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         config_repo: "ConfigRepository | None" = None,
         usage_repo: "UsageRepository | None" = None,
+        batch_repo: "BatchJobRepository | None" = None,
     ) -> None:
         if provider is None and registry is None:
             raise ValueError("LLMService requires either a provider or a registry")
@@ -101,6 +105,7 @@ class LLMService:
         self._max_tokens = max_tokens
         self._config_repo = config_repo
         self._usage_repo = usage_repo
+        self._batch_repo = batch_repo
 
     # ---- Provider resolution -----------------------------------------------
 
@@ -513,3 +518,74 @@ class LLMService:
 
             msgs.append({"role": "assistant", "content": response.content})
             msgs.append({"role": "user", "content": tool_results})
+
+    # ---- Batch (deferred) --------------------------------------------------
+
+    async def batch_supported(self) -> bool:
+        """Whether the active provider can accept deferred batch work."""
+        provider = await self._resolve_provider()
+        return bool(getattr(provider, "SUPPORTS_BATCH", False))
+
+    async def submit_batch(
+        self,
+        *,
+        kind: str,
+        items: list[tuple[str, dict]],
+        payload: dict,
+    ) -> str:
+        """Queue ``items`` for deferred execution and record the job.
+
+        Each item is ``(custom_id, kwargs)`` where ``kwargs`` are the same
+        arguments ``complete`` takes, so a batched call resolves its provider,
+        model and reasoning effort exactly as the live path would — batching must
+        change only *when* the answer arrives.
+
+        ``payload`` is caller context stored alongside the job (keyed by
+        ``custom_id``) and handed back when results are applied. Returns the
+        provider's batch id.
+        """
+        if self._batch_repo is None:
+            raise RuntimeError("submit_batch requires a batch repository")
+        provider = await self._resolve_provider()
+        if not getattr(provider, "SUPPORTS_BATCH", False):
+            raise BatchNotSupportedError(
+                f"active provider {provider.name!r} has no batch API"
+            )
+        reasoning_effort = await self._resolve_reasoning_effort()
+        default_model = await self._resolve_model(provider)
+
+        batch_items: list[BatchRequestItem] = []
+        for custom_id, kwargs in items:
+            batch_items.append(
+                BatchRequestItem(
+                    custom_id=custom_id,
+                    request=LLMRequest(
+                        model=kwargs.get("model") or default_model,
+                        max_tokens=kwargs.get("max_tokens") or self._max_tokens,
+                        messages=kwargs.get("messages") or [],
+                        system=kwargs.get("system"),
+                        tools=kwargs.get("tools"),
+                        output_config=kwargs.get("output_config"),
+                        # Pipeline workers do not use the cache hint (see the
+                        # prompt-caching convention in backend/CLAUDE.md).
+                        cache=bool(kwargs.get("cache", False)),
+                        reasoning_effort=reasoning_effort,
+                        conv_id=kwargs.get("conv_id"),
+                        user_id=kwargs.get("user_id"),
+                    ),
+                )
+            )
+
+        batch_id = await provider.submit_batch(batch_items)
+        await self._batch_repo.create(
+            batch_id=batch_id,
+            provider=provider.name,
+            kind=kind,
+            payload=payload,
+            item_count=len(batch_items),
+        )
+        logger.info(
+            "submitted batch %s kind=%s items=%d provider=%s",
+            batch_id, kind, len(batch_items), provider.name,
+        )
+        return batch_id

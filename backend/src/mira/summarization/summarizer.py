@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
@@ -52,6 +52,47 @@ def _truncate_blob(text: str | None, cap: int = _EVIDENCE_FIELD_CHAR_CAP) -> str
 
 # Sentinel passed as the user turn to the summarization LLM calls.
 _USER_TURN = "Generate the profile now."
+
+
+@dataclass
+class EvidenceCall:
+    """Everything needed to make — or later finish — one extraction call.
+
+    Serialisable on purpose: the batch path persists this in the job payload and
+    reconstitutes it up to 24h later, so it must not hold repositories, model
+    objects, or anything else that cannot survive a server restart.
+    """
+
+    conv_id: str
+    user_id: int
+    persona_name: str
+    session_id: str
+    input_json: dict
+    rendered_prompt: str
+    model: str
+
+    def to_payload(self) -> dict:
+        return {
+            "conv_id": self.conv_id,
+            "user_id": self.user_id,
+            "persona_name": self.persona_name,
+            "session_id": self.session_id,
+            "input_json": self.input_json,
+            "rendered_prompt": self.rendered_prompt,
+            "model": self.model,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> "EvidenceCall":
+        return cls(
+            conv_id=payload["conv_id"],
+            user_id=payload["user_id"],
+            persona_name=payload["persona_name"],
+            session_id=payload["session_id"],
+            input_json=payload["input_json"],
+            rendered_prompt=payload["rendered_prompt"],
+            model=payload["model"],
+        )
 
 _SCENARIO_DESCRIPTIONS: dict[str, str] = {
     "student": (
@@ -513,7 +554,7 @@ class Summarizer:
             summary_text=session_summary,
         )
 
-    async def extract_learning_evidence(
+    async def prepare_evidence_call(
         self,
         *,
         conv_id: str,
@@ -523,11 +564,17 @@ class Summarizer:
         session_id: str,
         scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
         prior_events: list[dict] | None = None,
-    ) -> tuple[ExtractedLearningEvidence, object | None]:
+    ) -> EvidenceCall:
+        """Build the extraction prompt without calling the model.
+
+        Split out so the same prompt can be either sent immediately
+        (``extract_learning_evidence``) or deferred to a batch and finished hours
+        later by ``finalize_evidence`` — the two paths must send byte-identical
+        prompts or batched sessions would be summarised differently from live ones.
+        """
         if self._evidence_repo is None or self._audit_repo is None:
             raise RuntimeError("learning evidence extraction requires evidence and audit repositories")
 
-        started = perf_counter()
         input_json = await self._build_learning_evidence_context(
             conv_id=conv_id,
             user_id=user_id,
@@ -545,19 +592,55 @@ class Summarizer:
             input_json=json.dumps(input_json, indent=2, sort_keys=True),
             verb_evidence_standards=self._loader.load("verb_evidence_standards"),
         )
-        model = await self._resolve_model()
-        raw_output: str | None = None
+        return EvidenceCall(
+            conv_id=conv_id,
+            user_id=user_id,
+            persona_name=persona_name,
+            session_id=session_id,
+            input_json=input_json,
+            rendered_prompt=rendered_prompt,
+            model=await self._resolve_model(),
+        )
+
+    def evidence_llm_kwargs(self, call: EvidenceCall) -> dict:
+        """The ``LLMService.complete`` kwargs for an extraction call.
+
+        One definition, used by the live path and by the batch request builder.
+        """
+        return {
+            "system": call.rendered_prompt,
+            "messages": [{"role": "user", "content": _USER_TURN}],
+            "output_config": LEARNING_EVIDENCE_OUTPUT_CONFIG,
+            "max_tokens": _EVIDENCE_EXTRACTION_MAX_TOKENS,
+            "label": f"{LEARNING_EVIDENCE_PIPELINE_NAME}:{call.persona_name}",
+            "model": call.model,
+            "user_id": call.user_id,
+        }
+
+    async def finalize_evidence(
+        self,
+        call: EvidenceCall,
+        raw_output: str | None,
+        *,
+        messages: list[Message],
+        started: float | None = None,
+    ) -> tuple[ExtractedLearningEvidence, object | None]:
+        """Parse, validate and normalise a completed extraction, writing the audit row.
+
+        Shared by the live and batch paths; ``raw_output`` is whatever the model
+        returned, however it got here.
+        """
+        conv_id = call.conv_id
+        user_id = call.user_id
+        input_json = call.input_json
+        rendered_prompt = call.rendered_prompt
+        model = call.model
+        if started is None:
+            started = perf_counter()
         parsed_output: dict | None = None
         try:
-            raw_output = await self._llm.complete(
-                system=rendered_prompt,
-                messages=[{"role": "user", "content": _USER_TURN}],
-                output_config=LEARNING_EVIDENCE_OUTPUT_CONFIG,
-                max_tokens=_EVIDENCE_EXTRACTION_MAX_TOKENS,
-                label=f"{LEARNING_EVIDENCE_PIPELINE_NAME}:{persona_name}",
-                model=model,
-                user_id=user_id,
-            )
+            if raw_output is None:
+                raise ValueError("no output returned for evidence extraction")
             parsed_output = json.loads(raw_output.strip())
             extracted = ExtractedLearningEvidence.model_validate(parsed_output)
             self._validate_objective_slugs(extracted, input_json)
@@ -606,6 +689,50 @@ class Summarizer:
             model=model,
         )
         return extracted, audit
+
+    async def extract_learning_evidence(
+        self,
+        *,
+        conv_id: str,
+        user_id: str,
+        messages: list[Message],
+        persona_name: str,
+        session_id: str,
+        scenario_description: str = _DEFAULT_SCENARIO_DESCRIPTION,
+        prior_events: list[dict] | None = None,
+    ) -> tuple[ExtractedLearningEvidence, object | None]:
+        """Run the extraction now, in-line. The batch path calls the same two
+        halves with a wait in between."""
+        started = perf_counter()
+        call = await self.prepare_evidence_call(
+            conv_id=conv_id,
+            user_id=user_id,
+            messages=messages,
+            persona_name=persona_name,
+            session_id=session_id,
+            scenario_description=scenario_description,
+            prior_events=prior_events,
+        )
+        raw_output: str | None = None
+        try:
+            raw_output = await self._llm.complete(**self.evidence_llm_kwargs(call))
+        except Exception as exc:
+            await self._write_learning_evidence_audit(
+                status="failed",
+                conv_id=conv_id,
+                user_id=user_id,
+                rendered_prompt=call.rendered_prompt,
+                input_json=call.input_json,
+                raw_output=raw_output,
+                parsed_output=None,
+                validation_error=str(exc),
+                duration_ms=self._duration_ms(started),
+                model=call.model,
+            )
+            raise
+        return await self.finalize_evidence(
+            call, raw_output, messages=messages, started=started
+        )
 
     async def _persist_learning_evidence(
         self,

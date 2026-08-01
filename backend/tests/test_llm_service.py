@@ -16,6 +16,7 @@ import pytest
 
 from mira.llm import base as llm_base
 from mira.llm.base import (
+    BatchNotSupportedError,
     DailyCapExceededError,
     LLMProvider,
     LLMProviderError,
@@ -84,6 +85,7 @@ class FakeProvider:
 
     name = "fake"
     display_name = "Fake"
+    SUPPORTS_BATCH = False
 
     def __init__(self, responses) -> None:
         self._responses = list(responses)
@@ -150,8 +152,9 @@ class RecordingUsageRepo:
         return (effective, out)
 
 
-def _service(responses, *, model="claude-default", max_tokens=8096, config=None, usage_repo=None):
-    provider = FakeProvider(responses)
+def _service(responses, *, model="claude-default", max_tokens=8096, config=None,
+             usage_repo=None, provider_cls=None):
+    provider = (provider_cls or FakeProvider)(responses)
     svc = LLMService(
         provider=provider,
         model=model,
@@ -889,3 +892,95 @@ async def test_tool_loop_keeps_call_identity_on_every_iteration():
     )
     assert [r.conv_id for r in provider.requests] == ["pair-5-nav", "pair-5-nav"]
     assert [r.user_id for r in provider.requests] == [4, 4]
+
+
+# ---------------------------------------------------------------------------
+# Batch submission (LLMService owns provider resolution + the job row)
+# ---------------------------------------------------------------------------
+
+
+class _RecordingBatchRepo:
+    def __init__(self) -> None:
+        self.created: list[dict] = []
+
+    async def create(self, **kwargs):
+        self.created.append(kwargs)
+
+
+class _BatchProvider(FakeProvider):
+    SUPPORTS_BATCH = True
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.submitted: list[list] = []
+
+    async def submit_batch(self, items):
+        self.submitted.append(items)
+        return "batch-xyz"
+
+
+async def test_batch_supported_reflects_the_active_provider():
+    svc, provider = _service([_text_response("ok")])
+    assert await svc.batch_supported() is False
+
+    svc2, _ = _service([_text_response("ok")], provider_cls=_BatchProvider)
+    assert await svc2.batch_supported() is True
+
+
+async def test_submit_batch_builds_requests_and_records_the_job():
+    svc, provider = _service([_text_response("ok")], provider_cls=_BatchProvider)
+    repo = _RecordingBatchRepo()
+    svc._batch_repo = repo
+
+    batch_id = await svc.submit_batch(
+        kind="session_summary",
+        items=[("conv-a", {"system": "sys-a", "messages": [], "user_id": 3})],
+        payload={"conv-a": {"conv_id": "conv-a"}},
+    )
+
+    assert batch_id == "batch-xyz"
+    submitted = provider.submitted[0]
+    assert [item.custom_id for item in submitted] == ["conv-a"]
+    assert submitted[0].request.system == "sys-a"
+    assert submitted[0].request.user_id == 3
+    job = repo.created[0]
+    assert job["batch_id"] == "batch-xyz"
+    assert job["kind"] == "session_summary"
+    assert job["item_count"] == 1
+    assert job["payload"] == {"conv-a": {"conv_id": "conv-a"}}
+
+
+async def test_submit_batch_raises_when_provider_cannot_batch():
+    svc, _ = _service([_text_response("ok")])
+    svc._batch_repo = _RecordingBatchRepo()
+    with pytest.raises(BatchNotSupportedError):
+        await svc.submit_batch(
+            kind="session_summary",
+            items=[("a", {"system": "s", "messages": []})],
+            payload={},
+        )
+
+
+async def test_submit_batch_resolves_the_model_like_a_live_call():
+    """A batched call must land on the same model a live call would, or results
+    would differ from the un-batched path for no visible reason."""
+    svc, provider = _service([_text_response("ok")], provider_cls=_BatchProvider)
+    svc._batch_repo = _RecordingBatchRepo()
+    await svc.submit_batch(
+        kind="k", items=[("a", {"system": "s", "messages": []})], payload={}
+    )
+    await svc.complete(system="s", messages=[])
+    assert provider.submitted[0][0].request.model == provider.requests[0].model
+
+
+async def test_submit_batch_honours_a_per_item_model_and_max_tokens():
+    svc, provider = _service([_text_response("ok")], provider_cls=_BatchProvider)
+    svc._batch_repo = _RecordingBatchRepo()
+    await svc.submit_batch(
+        kind="k",
+        items=[("a", {"system": "s", "messages": [], "model": "pinned", "max_tokens": 512})],
+        payload={},
+    )
+    request = provider.submitted[0][0].request
+    assert request.model == "pinned"
+    assert request.max_tokens == 512
