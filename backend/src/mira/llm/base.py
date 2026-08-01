@@ -91,6 +91,62 @@ class LLMResponse:
     model: str
 
 
+@dataclass
+class BatchRequestItem:
+    """One request in a batch submission.
+
+    ``custom_id`` is the caller's handle for this item; it is echoed back on the
+    matching ``BatchResult`` and is how a call site reattaches a result to the
+    work that produced it (a conv_id, an exercise id, …). It must be unique
+    within a submission.
+    """
+
+    custom_id: str
+    request: LLMRequest
+
+
+@dataclass
+class BatchResult:
+    """One completed item from a batch. Exactly one of the two payloads is set."""
+
+    custom_id: str
+    response: LLMResponse | None = None
+    # Provider-supplied failure text for this *item*; the batch as a whole can
+    # succeed while individual items fail.
+    error: str | None = None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.response is not None
+
+
+@dataclass
+class BatchPoll:
+    """The state of a submitted batch.
+
+    ``results`` is populated only once the batch reaches a terminal state, and
+    may still contain per-item failures.
+    """
+
+    status: str
+    results: list[BatchResult]
+
+    # Provider statuses are normalized to this vocabulary by the provider.
+    TERMINAL: ClassVar[frozenset[str]] = frozenset({"completed", "failed", "expired", "cancelled"})
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in self.TERMINAL
+
+
+class BatchNotSupportedError(Exception):
+    """Raised when batch work is asked of a provider that has no batch API.
+
+    Explicit rather than a silent no-op: a caller that believes it queued work
+    which was in fact dropped would leave that work undone indefinitely.
+    """
+
+
 class LLMProviderError(Exception):
     """Raised by a provider when the underlying API call fails.
 
@@ -194,6 +250,10 @@ class LLMProvider(ABC):
     # the manager UI then locks its reasoning-effort selector instead of
     # offering a control that does nothing.
     SUPPORTS_REASONING_EFFORT: ClassVar[bool] = False
+    # Whether this provider implements the deferred batch API below. Opt-in:
+    # call sites check it before queueing, and fall back to a live call when a
+    # provider cannot batch.
+    SUPPORTS_BATCH: ClassVar[bool] = False
 
     def model_for_tier(self, tier: str) -> str:
         """Concrete model id for a quality tier on this provider.
@@ -250,3 +310,31 @@ class LLMProvider(ABC):
         it; once a tool call starts in the stream, stop forwarding (the preamble
         already forwarded is left intact for the service to finalize)."""
         ...
+
+    # ---- Optional: deferred batch execution --------------------------------
+    #
+    # Batch trades latency for cost — providers discount heavily in exchange for
+    # a completion window measured in hours. MIRA uses it for background
+    # pipelines only; nothing a student waits on may go through here.
+    #
+    # The two methods are deliberately *not* abstract: a provider without a
+    # batch API is a normal, complete provider. Overriding them without setting
+    # ``SUPPORTS_BATCH`` leaves them unreachable, since call sites gate on the
+    # flag.
+
+    async def submit_batch(self, items: list[BatchRequestItem]) -> str:
+        """Queue ``items`` for deferred execution; return a provider batch id.
+
+        The id is persisted by the caller and later handed to ``poll_batch``. It
+        must survive a server restart, so it has to be the provider's own id —
+        never an in-process handle.
+        """
+        raise BatchNotSupportedError(
+            f"provider {self.name!r} does not implement a batch API"
+        )
+
+    async def poll_batch(self, batch_id: str) -> BatchPoll:
+        """Report a submitted batch's state, with results once terminal."""
+        raise BatchNotSupportedError(
+            f"provider {self.name!r} does not implement a batch API"
+        )

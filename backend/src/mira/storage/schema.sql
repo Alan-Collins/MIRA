@@ -815,3 +815,37 @@ CREATE TABLE IF NOT EXISTS lti_registrations (
     created_at     TEXT NOT NULL,
     UNIQUE (issuer, client_id, deployment_id)
 );
+
+-- Deferred LLM work submitted to a provider's batch API. One row per submitted
+-- batch (not per item): a batch fans out to many items, each carrying the
+-- caller's own `custom_id` inside payload_json.
+--
+-- The provider's batch id is the durable handle — polling has to survive a
+-- server restart, so an in-process handle would strand the job. `kind` names the
+-- pipeline that queued the work so the poller can route results back to it, and
+-- so the manager UI can report turnaround per pipeline.
+--
+-- Timing: submitted_at/completed_at bracket the provider-side turnaround the
+-- manager stats element reports (median / p90 / max). completed_at is set once,
+-- when the batch first reaches a terminal state.
+CREATE TABLE IF NOT EXISTS llm_batch_jobs (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id       TEXT NOT NULL UNIQUE,           -- provider-side id
+    provider       TEXT NOT NULL,
+    kind           TEXT NOT NULL,                  -- 'session_summary' | ...
+    status         TEXT NOT NULL DEFAULT 'submitted'
+        CHECK (status IN ('submitted', 'in_progress', 'completed',
+                          'failed', 'expired', 'cancelled', 'applied')),
+    -- Caller context needed to apply results, keyed by custom_id.
+    payload_json   TEXT NOT NULL DEFAULT '{}',
+    item_count     INTEGER NOT NULL DEFAULT 0,
+    error          TEXT,
+    submitted_at   TEXT NOT NULL,
+    completed_at   TEXT,                           -- reached a terminal state
+    applied_at     TEXT,                           -- results written back
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_llm_batch_jobs_open
+    ON llm_batch_jobs(status, submitted_at);
+CREATE INDEX IF NOT EXISTS idx_llm_batch_jobs_kind
+    ON llm_batch_jobs(kind, completed_at);

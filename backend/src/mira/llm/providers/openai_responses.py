@@ -53,12 +53,22 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import ClassVar
 
 import openai
 from openai import AsyncOpenAI
 
-from ..base import LLMProvider, LLMProviderError, LLMRequest, LLMResponse, LLMUsage
+from ..base import (
+    BatchPoll,
+    BatchRequestItem,
+    BatchResult,
+    LLMProvider,
+    LLMProviderError,
+    LLMRequest,
+    LLMResponse,
+    LLMUsage,
+)
 from ..registry import register_provider
 from ._openai_shared import (
     build_usage as _build_usage,
@@ -75,6 +85,12 @@ from ._openai_shared import (
 from ._openai_shared import (
     strip_cache_control as _strip_cache_control,
 )
+
+
+# OpenAI's Batch API addresses the same endpoint the live path posts to, and
+# offers a single completion window.
+_BATCH_ENDPOINT = "/v1/responses"
+_BATCH_WINDOW = "24h"
 
 
 def _translate_input(messages: list[dict]) -> list[dict]:
@@ -199,6 +215,61 @@ def _map_usage(usage: object) -> LLMUsage:
     )
 
 
+def _as_namespace(value: object) -> object:
+    """Recursively wrap parsed JSON so the SDK-shaped readers work on it.
+
+    Batch results arrive as plain JSON, not SDK models, but everything the
+    provider reads uses attribute access. Wrapping rather than writing a second,
+    dict-based parser is what keeps batch and live responses from drifting.
+    """
+    if isinstance(value, dict):
+        return SimpleNamespace(**{k: _as_namespace(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return [_as_namespace(item) for item in value]
+    return value
+
+
+def _parse_batch_lines(text: str) -> list[BatchResult]:
+    """Parse one batch result file (output or error) into ``BatchResult``s."""
+    results: list[BatchResult] = []
+    for line in text.strip().split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        record = json.loads(line)
+        custom_id = record.get("custom_id") or ""
+        # Error-file shape: a top-level ``error``, no response envelope.
+        if record.get("error"):
+            results.append(
+                BatchResult(custom_id=custom_id, error=_error_text(record["error"]))
+            )
+            continue
+        envelope = record.get("response") or {}
+        body = envelope.get("body") or {}
+        if envelope.get("status_code") != 200 or body.get("error"):
+            results.append(
+                BatchResult(
+                    custom_id=custom_id,
+                    error=_error_text(body.get("error"))
+                    or f"batch item failed with status {envelope.get('status_code')}",
+                )
+            )
+            continue
+        results.append(
+            BatchResult(
+                custom_id=custom_id,
+                response=OpenAIResponsesProvider._to_response(_as_namespace(body)),
+            )
+        )
+    return results
+
+
+def _error_text(error: object) -> str:
+    if isinstance(error, dict):
+        return str(error.get("message") or error)
+    return str(error) if error else ""
+
+
 @register_provider
 class OpenAIResponsesProvider(LLMProvider):
     """OpenAI Responses translation layer, ``base_url``-overridable."""
@@ -219,6 +290,8 @@ class OpenAIResponsesProvider(LLMProvider):
     # The one built-in provider that honours the deployment-wide effort setting
     # (mapped to ``reasoning.effort`` below).
     SUPPORTS_REASONING_EFFORT: ClassVar[bool] = True
+    # Batch is implemented below; MIRA routes background pipelines through it.
+    SUPPORTS_BATCH: ClassVar[bool] = True
 
     def __init__(
         self, *, api_key: str, base_url: str | None = None, model: str | None = None
@@ -290,7 +363,8 @@ class OpenAIResponsesProvider(LLMProvider):
             params["reasoning"] = {"effort": request.reasoning_effort}
         return params
 
-    def _to_response(self, response: object) -> LLMResponse:
+    @staticmethod
+    def _to_response(response: object) -> LLMResponse:
         text_parts: list[str] = []
         tool_uses: list[dict] = []
         for item in getattr(response, "output", None) or []:
@@ -317,7 +391,7 @@ class OpenAIResponsesProvider(LLMProvider):
         content.extend(tool_uses)
         return LLMResponse(
             content=content,
-            stop_reason=self._stop_reason(response, bool(tool_uses)),
+            stop_reason=OpenAIResponsesProvider._stop_reason(response, bool(tool_uses)),
             usage=_map_usage(getattr(response, "usage", None)),
             model=getattr(response, "model", None),  # type: ignore[arg-type]
         )
@@ -367,6 +441,70 @@ class OpenAIResponsesProvider(LLMProvider):
                 "Responses stream ended without a terminal response event"
             )
         return self._to_response(final_response)
+
+    # ---- Batch ------------------------------------------------------------
+
+    async def submit_batch(self, items: list[BatchRequestItem]) -> str:
+        """Upload the items as a JSONL file and open a 24h batch over it.
+
+        Each line reuses ``_build_params`` verbatim, so a batched turn is byte-
+        identical to the live call it replaces — batching must change *when* a
+        result arrives, never what it says.
+        """
+        if not items:
+            raise ValueError("cannot submit an empty batch")
+        seen: set[str] = set()
+        lines: list[str] = []
+        for item in items:
+            if item.custom_id in seen:
+                raise ValueError(f"duplicate custom_id in batch: {item.custom_id!r}")
+            seen.add(item.custom_id)
+            lines.append(
+                json.dumps(
+                    {
+                        "custom_id": item.custom_id,
+                        "method": "POST",
+                        "url": _BATCH_ENDPOINT,
+                        "body": self._build_params(item.request),
+                    }
+                )
+            )
+        payload = ("\n".join(lines) + "\n").encode()
+        try:
+            uploaded = await self._client.files.create(
+                file=("mira-batch.jsonl", payload), purpose="batch"
+            )
+            batch = await self._client.batches.create(
+                input_file_id=uploaded.id,
+                endpoint=_BATCH_ENDPOINT,
+                completion_window=_BATCH_WINDOW,
+            )
+        except openai.APIError as exc:
+            raise self._wrap_error(exc) from exc
+        return batch.id
+
+    async def poll_batch(self, batch_id: str) -> BatchPoll:
+        """Report the batch's state, parsing both result files once terminal."""
+        try:
+            batch = await self._client.batches.retrieve(batch_id)
+            status = getattr(batch, "status", None) or "in_progress"
+            poll = BatchPoll(status=status, results=[])
+            if not poll.is_terminal:
+                return poll
+            results: list[BatchResult] = []
+            # Successful and rejected items are split across two files; an item
+            # appears in exactly one, so both have to be read or a job hangs
+            # waiting for a result that will never arrive.
+            for file_id in (
+                getattr(batch, "output_file_id", None),
+                getattr(batch, "error_file_id", None),
+            ):
+                if file_id:
+                    content = await self._client.files.content(file_id)
+                    results.extend(_parse_batch_lines(getattr(content, "text", "") or ""))
+        except openai.APIError as exc:
+            raise self._wrap_error(exc) from exc
+        return BatchPoll(status=status, results=results)
 
     @staticmethod
     def _stop_reason(response: object, has_tool_use: bool) -> str:
