@@ -1,5 +1,23 @@
 # Progress
 
+## ✅ Docker pool: sibling pools in one process reaped each other's containers (2026-08-01)
+
+`test_lti_routes.py::test_jwks_forged_host_header_does_not_affect_response` errored in the full
+suite while passing in isolation. The assertion was never the problem — the failure was in
+**teardown**, and pytest attributes module/session fixture teardown errors to the last test of the
+module.
+
+`DockerCodeRunner.start()` reaps every container labelled `mira-runner=1` to clean up after a
+crashed previous process. That label cannot distinguish "left by a dead process" from "in use by
+another pool alive in *this* process". `test_lti_routes.py` builds a second app (`lti_client`)
+alongside the shared `client` app, so the second pool's reap destroyed the first pool's
+containers; the first pool's later `stop()` then raised `docker.errors.NotFound`.
+
+Fixed by stamping each container with a per-process `mira-runner-owner` id and skipping those
+during reaping — crash recovery still works (a dead process's id never matches) and containers
+from older versions carry no owner label, so they are still reaped. `stop()` also now tolerates an
+already-removed container (docker prune, daemon restart). Backend suite: 2344 passed, no errors.
+
 ## ✅ Responses API production readiness: usage accounting, reasoning pin, batch (2026-08-01)
 
 Closing the gaps between MIRA's OpenAI Responses support and what a production deployment on
