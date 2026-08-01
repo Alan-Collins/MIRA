@@ -224,3 +224,49 @@ async def test_poll_tolerates_blank_lines_in_output(provider):
     fake.files.contents["file-out-1"] = "\n\n"
     poll = await prov.poll_batch("batch-1")
     assert poll.results == []
+
+
+# ---------------------------------------------------------------------------
+# Provider-reported timing
+# ---------------------------------------------------------------------------
+
+
+async def test_poll_surfaces_provider_timestamps(provider):
+    """Real turnaround comes from OpenAI's own clock, not from when we polled."""
+    prov, fake = provider
+    fake.batches.result = NS(
+        status="completed", output_file_id=None, error_file_id=None,
+        created_at=1754006400, completed_at=1754006490,
+    )
+    poll = await prov.poll_batch("batch-1")
+    assert poll.provider_submitted_at == 1754006400
+    assert poll.provider_completed_at == 1754006490
+
+
+async def test_poll_uses_the_matching_terminal_timestamp(provider):
+    """A failed/expired batch reports its end time under its own field."""
+    prov, fake = provider
+    for status, field in (
+        ("failed", "failed_at"), ("expired", "expired_at"), ("cancelled", "cancelled_at")
+    ):
+        attrs = {"status": status, "output_file_id": None, "error_file_id": None,
+                 "created_at": 1000, "completed_at": None, field: 1300}
+        fake.batches.result = NS(**attrs)
+        poll = await prov.poll_batch("batch-1")
+        assert poll.provider_completed_at == 1300, status
+
+
+async def test_poll_timestamps_absent_when_provider_omits_them(provider):
+    prov, fake = provider
+    fake.batches.result = NS(status="completed", output_file_id=None, error_file_id=None)
+    poll = await prov.poll_batch("batch-1")
+    assert poll.provider_submitted_at is None
+    assert poll.provider_completed_at is None
+
+
+async def test_in_progress_poll_carries_no_completion_timestamp(provider):
+    prov, fake = provider
+    fake.batches.result = NS(status="in_progress", output_file_id=None,
+                             error_file_id=None, created_at=1000)
+    poll = await prov.poll_batch("batch-1")
+    assert poll.provider_completed_at is None

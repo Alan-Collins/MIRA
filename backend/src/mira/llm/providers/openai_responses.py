@@ -264,6 +264,33 @@ def _parse_batch_lines(text: str) -> list[BatchResult]:
     return results
 
 
+# Each terminal batch status reports its end time under its own field.
+_TERMINAL_TIME_FIELD = {
+    "completed": "completed_at",
+    "failed": "failed_at",
+    "expired": "expired_at",
+    "cancelled": "cancelled_at",
+}
+
+
+def _batch_timestamps(batch: object, status: str) -> tuple[int | None, int | None]:
+    """OpenAI's own (created_at, end_at) for a batch, in epoch seconds.
+
+    ``created_at`` is when OpenAI accepted the batch, so it pairs with the
+    status-specific end field to give true provider-side turnaround, free of the
+    poll-interval lag in our local stamps.
+    """
+    started = getattr(batch, "created_at", None)
+    ended = None
+    field = _TERMINAL_TIME_FIELD.get(status)
+    if field is not None:
+        ended = getattr(batch, field, None)
+    return (
+        int(started) if started is not None else None,
+        int(ended) if ended is not None else None,
+    )
+
+
 def _error_text(error: object) -> str:
     if isinstance(error, dict):
         return str(error.get("message") or error)
@@ -488,7 +515,13 @@ class OpenAIResponsesProvider(LLMProvider):
         try:
             batch = await self._client.batches.retrieve(batch_id)
             status = getattr(batch, "status", None) or "in_progress"
-            poll = BatchPoll(status=status, results=[])
+            started, ended = _batch_timestamps(batch, status)
+            poll = BatchPoll(
+                status=status,
+                results=[],
+                provider_submitted_at=started,
+                provider_completed_at=ended,
+            )
             if not poll.is_terminal:
                 return poll
             results: list[BatchResult] = []
@@ -504,7 +537,12 @@ class OpenAIResponsesProvider(LLMProvider):
                     results.extend(_parse_batch_lines(getattr(content, "text", "") or ""))
         except openai.APIError as exc:
             raise self._wrap_error(exc) from exc
-        return BatchPoll(status=status, results=results)
+        return BatchPoll(
+            status=status,
+            results=results,
+            provider_submitted_at=started,
+            provider_completed_at=ended,
+        )
 
     @staticmethod
     def _stop_reason(response: object, has_tool_use: bool) -> str:

@@ -18,7 +18,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
-from ..llm.base import BatchNotSupportedError, BatchResult
+from ..llm.base import BatchNotSupportedError, BatchPoll, BatchResult
 
 if TYPE_CHECKING:
     from ..llm.base import LLMProvider
@@ -88,7 +88,8 @@ class BatchPollerService:
 
         if poll.status in _FAILURE_STATUSES:
             await self._close_out_failure(
-                job, f"batch ended with status {poll.status!r}", status=poll.status
+                job, f"batch ended with status {poll.status!r}", status=poll.status,
+                poll=poll,
             )
             return
 
@@ -98,11 +99,16 @@ class BatchPollerService:
             # so close the job instead of re-polling it on every tick forever.
             await self._close_out_failure(
                 job, f"no handler registered for kind {job.kind!r}", status=poll.status,
-                notify=False,
+                notify=False, poll=poll,
             )
             return
 
-        await self._repo.mark_terminal(job.batch_id, status=poll.status)
+        await self._repo.mark_terminal(
+            job.batch_id,
+            status=poll.status,
+            provider_submitted_at=poll.provider_submitted_at,
+            provider_completed_at=poll.provider_completed_at,
+        )
         # A raise here leaves applied_at unset, so the next tick retries.
         await handler.apply(job, poll.results)
         await self._repo.mark_applied(job.batch_id)
@@ -113,10 +119,24 @@ class BatchPollerService:
         )
 
     async def _close_out_failure(
-        self, job: "BatchJob", reason: str, *, status: str, notify: bool = True
+        self,
+        job: "BatchJob",
+        reason: str,
+        *,
+        status: str,
+        notify: bool = True,
+        poll: "BatchPoll | None" = None,
     ) -> None:
         logger.error("batch job %s (%s) cannot complete: %s", job.batch_id, job.kind, reason)
-        await self._repo.mark_terminal(job.batch_id, status=status, error=reason)
+        # A failed batch's turnaround is still worth measuring — it is how long
+        # the deployment waited before finding out.
+        await self._repo.mark_terminal(
+            job.batch_id,
+            status=status,
+            error=reason,
+            provider_submitted_at=poll.provider_submitted_at if poll else None,
+            provider_completed_at=poll.provider_completed_at if poll else None,
+        )
         if notify:
             handler = self._handlers.get(job.kind)
             if handler is not None:

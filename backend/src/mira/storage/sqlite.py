@@ -44,6 +44,7 @@ class SqliteRepository:
         await self._post_connect_setup()
 
     async def _post_connect_setup(self) -> None:
+        await self._add_missing_batch_job_columns()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
         await self._seed_system_config()
@@ -67,6 +68,31 @@ class SqliteRepository:
                 (new_exercise_uid(), row_id),
             )
         if rows:
+            await self._db.commit()
+
+    async def _add_missing_batch_job_columns(self) -> None:
+        """Add llm_batch_jobs columns introduced after the table first shipped.
+
+        ``schema.sql`` is applied with ``CREATE TABLE IF NOT EXISTS``, so a table
+        an earlier run already created never picks up new columns. SQLite has no
+        ``ADD COLUMN IF NOT EXISTS``, so compare against ``PRAGMA table_info``.
+        """
+        wanted = {
+            "provider_submitted_at": "INTEGER",
+            "provider_completed_at": "INTEGER",
+        }
+        async with self._db.execute("PRAGMA table_info(llm_batch_jobs)") as cur:
+            existing = {row[1] for row in await cur.fetchall()}
+        if not existing:  # table absent entirely (fresh DB handles it via schema.sql)
+            return
+        added = False
+        for column, decl in wanted.items():
+            if column not in existing:
+                await self._db.execute(
+                    f"ALTER TABLE llm_batch_jobs ADD COLUMN {column} {decl}"
+                )
+                added = True
+        if added:
             await self._db.commit()
 
     async def _reset_stale_pipeline_statuses(self) -> None:

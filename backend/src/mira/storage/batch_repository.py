@@ -38,6 +38,8 @@ class BatchJob:
     submitted_at: str
     completed_at: str | None
     applied_at: str | None
+    provider_submitted_at: int | None = None
+    provider_completed_at: int | None = None
 
 
 def _row_to_job(row) -> BatchJob:
@@ -52,12 +54,15 @@ def _row_to_job(row) -> BatchJob:
         submitted_at=row[7],
         completed_at=row[8],
         applied_at=row[9],
+        provider_submitted_at=row[10],
+        provider_completed_at=row[11],
     )
 
 
 _COLUMNS = (
     "batch_id, provider, kind, status, payload_json, item_count, "
-    "error, submitted_at, completed_at, applied_at"
+    "error, submitted_at, completed_at, applied_at, "
+    "provider_submitted_at, provider_completed_at"
 )
 
 
@@ -114,20 +119,30 @@ class BatchJobRepository:
         await self._conn.commit()
 
     async def mark_terminal(
-        self, batch_id: str, *, status: str, error: str | None = None
+        self,
+        batch_id: str,
+        *,
+        status: str,
+        error: str | None = None,
+        provider_submitted_at: int | None = None,
+        provider_completed_at: int | None = None,
     ) -> None:
-        """Record a terminal status, stamping ``completed_at`` exactly once.
+        """Record a terminal status, stamping the completion clocks exactly once.
 
-        The stamp is the turnaround clock's stop; re-polling an already-terminal
-        job must not move it, or the reported turnaround drifts upward.
+        ``provider_*`` are the provider's own epoch-second timestamps and are
+        what turnaround is measured from; our local ``completed_at`` only says
+        when the poller noticed, so it lags by up to one poll interval. Every
+        stamp is COALESCE'd so re-polling a terminal job cannot move the clock.
         """
         await self._conn.execute(
             """UPDATE llm_batch_jobs
                SET status = ?,
                    error = COALESCE(?, error),
-                   completed_at = COALESCE(completed_at, ?)
+                   completed_at = COALESCE(completed_at, ?),
+                   provider_submitted_at = COALESCE(provider_submitted_at, ?),
+                   provider_completed_at = COALESCE(provider_completed_at, ?)
                WHERE batch_id = ?""",
-            (status, error, _now(), batch_id),
+            (status, error, _now(), provider_submitted_at, provider_completed_at, batch_id),
         )
         await self._conn.commit()
 
@@ -161,21 +176,20 @@ class BatchJobRepository:
         actually happened.
         """
         async with self._conn.execute(
-            "SELECT kind, submitted_at, completed_at FROM llm_batch_jobs "
-            "WHERE completed_at IS NOT NULL"
+            "SELECT kind, submitted_at, completed_at, "
+            "provider_submitted_at, provider_completed_at "
+            "FROM llm_batch_jobs WHERE completed_at IS NOT NULL"
         ) as cur:
             rows = await cur.fetchall()
 
         by_kind: dict[str, list[int]] = {}
-        for kind, submitted_at, completed_at in rows:
-            try:
-                delta = (
-                    datetime.fromisoformat(completed_at)
-                    - datetime.fromisoformat(submitted_at)
-                ).total_seconds()
-            except (TypeError, ValueError):
+        for kind, submitted_at, completed_at, prov_start, prov_end in rows:
+            delta = _turnaround_seconds(
+                submitted_at, completed_at, prov_start, prov_end
+            )
+            if delta is None:
                 continue
-            by_kind.setdefault(kind, []).append(int(delta))
+            by_kind.setdefault(kind, []).append(delta)
 
         stats: dict[str, dict[str, int]] = {}
         for kind, samples in by_kind.items():
@@ -187,6 +201,28 @@ class BatchJobRepository:
                 "max_seconds": samples[-1],
             }
         return stats
+
+
+def _turnaround_seconds(
+    submitted_at: str,
+    completed_at: str,
+    provider_submitted_at: int | None,
+    provider_completed_at: int | None,
+) -> int | None:
+    """Seconds the provider took, preferring its own clock over ours.
+
+    Both provider stamps are needed for a usable span — one alone cannot be
+    paired with a local stamp, since the two clocks measure different events.
+    """
+    if provider_submitted_at is not None and provider_completed_at is not None:
+        return max(0, int(provider_completed_at - provider_submitted_at))
+    try:
+        delta = (
+            datetime.fromisoformat(completed_at) - datetime.fromisoformat(submitted_at)
+        ).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    return int(delta)
 
 
 def _nearest_rank(sorted_samples: list[int], quantile: float) -> int:

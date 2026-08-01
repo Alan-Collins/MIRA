@@ -843,6 +843,12 @@ CREATE TABLE IF NOT EXISTS llm_batch_jobs (
     submitted_at   TEXT NOT NULL,
     completed_at   TEXT,                           -- reached a terminal state
     applied_at     TEXT,                           -- results written back
+    -- Provider-reported epoch seconds. submitted_at/completed_at above record
+    -- when *we* acted, so completed_at carries up to one poll interval of
+    -- detection lag; these are the provider's own clock and are what
+    -- turnaround_stats measures when available.
+    provider_submitted_at INTEGER,
+    provider_completed_at INTEGER,
     created_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_llm_batch_jobs_open

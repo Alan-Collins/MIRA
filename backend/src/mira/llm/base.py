@@ -130,6 +130,12 @@ class BatchPoll:
 
     status: str
     results: list[BatchResult]
+    # The provider's own epoch-second timestamps for the batch, when it reports
+    # them. These are what turnaround should be measured from — a poller's view
+    # of "when it finished" is really "when we next looked", which inflates the
+    # figure by up to one poll interval.
+    provider_submitted_at: int | None = None
+    provider_completed_at: int | None = None
 
     # Provider statuses are normalized to this vocabulary by the provider.
     TERMINAL: ClassVar[frozenset[str]] = frozenset({"completed", "failed", "expired", "cancelled"})
