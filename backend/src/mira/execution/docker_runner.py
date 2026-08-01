@@ -29,6 +29,7 @@ import io
 import logging
 import shlex
 import tarfile
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import docker
@@ -48,6 +49,16 @@ _INTERPRETER = {"python": "python3", "bash": "bash"}
 _SUFFIX = {"python": ".py", "bash": ".sh"}
 _MIRA_LABEL = "mira-runner"
 _TIMEOUT_S = 12
+
+# Orphan reaping keys off the mira-runner label, but that label alone cannot tell
+# "left behind by a crashed previous process" from "in active use by another pool
+# in *this* process". The test suite builds several apps per process, so reaping on
+# the shared label destroys a live sibling's pool and its later stop() then 404s.
+# Stamping each container with a per-process id keeps crash recovery (a dead
+# process's id never matches) while leaving live siblings alone. Containers from
+# older versions carry no owner label and so are still reaped.
+_OWNER_LABEL = "mira-runner-owner"
+_PROCESS_ID = uuid.uuid4().hex
 
 # Shared executor so we don't spawn unbounded threads under load.
 _executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="docker-runner")
@@ -90,9 +101,15 @@ class DockerCodeRunner:
                 container = self._pool.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            await asyncio.get_event_loop().run_in_executor(
-                None, lambda c=container: c.remove(force=True)
-            )
+            def _remove(c=container) -> None:
+                # The container may already be gone (docker prune, a daemon
+                # restart, an older-version reap). Shutdown must not fail on that.
+                try:
+                    c.remove(force=True)
+                except docker.errors.NotFound:
+                    pass
+
+            await asyncio.get_event_loop().run_in_executor(None, _remove)
         logger.info("docker pool shut down")
 
     def _reap_orphans(self) -> None:
@@ -102,6 +119,9 @@ class DockerCodeRunner:
                 all=True, filters={"label": f"{_MIRA_LABEL}=1"}
             )
             for c in orphans:
+                if (c.labels or {}).get(_OWNER_LABEL) == _PROCESS_ID:
+                    # Belongs to another pool alive in this process — not an orphan.
+                    continue
                 try:
                     c.remove(force=True)
                     logger.info("reaped orphan container %s", c.short_id)
@@ -126,7 +146,7 @@ class DockerCodeRunner:
                 memswap_limit=mem_limit,
                 nano_cpus=500_000_000,
                 pids_limit=32,
-                labels={_MIRA_LABEL: "1"},
+                labels={_MIRA_LABEL: "1", _OWNER_LABEL: _PROCESS_ID},
                 user="nobody",
                 cap_drop=["ALL"],
                 security_opt=["no-new-privileges"],

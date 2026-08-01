@@ -370,3 +370,90 @@ async def test_timeout_reports_timed_out_even_when_kill_raises(runner) -> None:
     assert result.stderr == "Execution timed out."
     assert result.exit_code == 1
     assert container.removed
+
+
+# ---------------------------------------------------------------------------
+# Pool ownership: sibling pools in one process must not reap each other
+# ---------------------------------------------------------------------------
+
+class _LabelledContainer(FakeContainer):
+    """A container that remembers its labels and can 404 on remove (already gone)."""
+
+    def __init__(self, labels: dict, remove_raises: bool = False) -> None:
+        super().__init__()
+        self.labels = labels
+        self._remove_raises = remove_raises
+        self.short_id = "deadbeef"
+
+    def remove(self, force=False) -> None:
+        if self._remove_raises:
+            import docker.errors
+            raise docker.errors.NotFound("No such container")
+        self.removed = True
+
+
+class _ReapClient:
+    """Fake client whose container list is controllable, for reap tests."""
+
+    def __init__(self, existing: list) -> None:
+        self.containers = self
+        self._existing = existing
+        self.created: list = []
+
+    def list(self, all=False, filters=None):
+        return list(self._existing)
+
+    def create(self, image, **kwargs):
+        c = _LabelledContainer(kwargs.get("labels", {}))
+        self.created.append(c)
+        return c
+
+
+def _make_runner(monkeypatch, client):
+    monkeypatch.setattr(
+        "mira.execution.docker_runner.docker.from_env", lambda: client
+    )
+    r = DockerCodeRunner(image="mira-runner:1", pool_size=1)
+    r._client = client
+    return r
+
+
+async def test_reap_skips_containers_owned_by_this_process(monkeypatch) -> None:
+    """A second pool starting must not destroy a live sibling pool's containers.
+
+    Two apps in one process (the test suite does exactly this) both label their
+    containers ``mira-runner=1``; reaping on that label alone kills the sibling's
+    pool and its later stop() then 404s.
+    """
+    from mira.execution.docker_runner import _OWNER_LABEL, _PROCESS_ID
+
+    mine = _LabelledContainer({"mira-runner": "1", _OWNER_LABEL: _PROCESS_ID})
+    stale = _LabelledContainer({"mira-runner": "1", _OWNER_LABEL: "some-dead-process"})
+    client = _ReapClient([mine, stale])
+    runner = _make_runner(monkeypatch, client)
+
+    runner._reap_orphans()
+
+    assert not mine.removed, "reaped a container belonging to a live pool in this process"
+    assert stale.removed, "failed to reap a container left by a previous process"
+
+
+async def test_created_containers_carry_the_owner_label(monkeypatch) -> None:
+    from mira.execution.docker_runner import _OWNER_LABEL, _PROCESS_ID
+
+    client = _ReapClient([])
+    runner = _make_runner(monkeypatch, client)
+    container = await runner._create_idle_container()
+    assert container.labels[_OWNER_LABEL] == _PROCESS_ID
+
+
+async def test_stop_tolerates_already_removed_container(monkeypatch) -> None:
+    """Shutdown must not error when a pooled container is already gone."""
+    client = _ReapClient([])
+    runner = _make_runner(monkeypatch, client)
+    gone = _LabelledContainer({}, remove_raises=True)
+    await runner._pool.put(gone)
+
+    await runner.stop()  # must not raise
+
+    assert runner._pool.empty()
