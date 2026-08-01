@@ -155,12 +155,14 @@
   padding: 12px;
 }
 
-/* TA office-hours topics -----------------------------------------------------
+/* Collapsible cards: TA office-hours topics and predict-and-run snippets -----
    One topic's editor runs to a screenful (question + the whole objective tree +
-   the answer list), so three topics is an unscrollable form. Each topic collapses
-   to a single header row — number, question headline, coverage counts — and only
-   one is expanded at a time. Reorder/remove live in the header so shuffling
-   topics never requires expanding them. */
+   the answer list), so three topics is an unscrollable form; a snippet's editor
+   (code + prompt + setup script + test-run panel) is just as tall. Each card
+   collapses to a single header row — number, headline, and a summary of what the
+   card holds — and only one is expanded at a time. Reorder/remove live in the
+   header so shuffling never requires expanding anything. Predict-and-run reuses
+   these classes; its headline is a line of code, so it sets --code below. */
 .topic-card {
   display: flex;
   flex-direction: column;
@@ -219,8 +221,8 @@
   color: var(--text-muted);
 }
 
-/* Single line only. A question that runs longer already carries a '…' from
-   summarizeTaTopic(); this clips whatever still overflows the column. */
+/* Single line only. A question or snippet that runs longer already carries a '…'
+   from its summarizer; this clips whatever still overflows the column. */
 .topic-card__headline {
   min-width: 0;
   overflow: hidden;
@@ -231,6 +233,12 @@
 .topic-card__headline--empty {
   color: var(--text-muted);
   font-style: italic;
+}
+
+/* A snippet named by its first line of code reads as code. */
+.topic-card__headline--code {
+  font-family: var(--font-code);
+  font-size: 12px;
 }
 
 /* The point of collapsing: coverage is auditable without expanding anything. */

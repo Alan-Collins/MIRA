@@ -1394,6 +1394,198 @@ describe('ExerciseConfigView — collapsible TA topics', () => {
   });
 });
 
+describe('ExerciseConfigView — collapsible prediction snippets', () => {
+  const PREDICT_EXERCISE = {
+    id: 8,
+    kind: 'predict_run',
+    title: 'Aliasing',
+    description: null,
+    manager_prompt: null,
+    topics: null,
+    ta_topics: [],
+    persona_names: null,
+    mode: null,
+    focus: null,
+    starter_code: null,
+    starter_code_language: 'python',
+    allow_student_reset: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    slug: 'aliasing',
+    course_run_id: null,
+    module_id: null,
+    status: 'available',
+    available_from: null,
+    available_until: null,
+    archived_at: null,
+    objective_references: [],
+    completion_criteria: null,
+    prediction_items: [
+      { item_uid: 'one', language: 'python', code: 'print(len([1, 2]))', question: '', before_script: null },
+      { item_uid: 'two', language: 'bash', code: 'ls -l', question: '', before_script: null },
+    ],
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  // A snippet's body (code, prompt, setup script, test-run panel) is only in the
+  // DOM while that snippet is expanded, so counting code fields counts the
+  // expanded snippets.
+  function expandedCodeFields() {
+    return screen.queryAllByLabelText(/^snippet \d+ code$/i);
+  }
+
+  async function openCreateForm(user: ReturnType<typeof userEvent.setup>) {
+    mockFetch.mockImplementation(() => makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /predict & run/i }));
+    await user.click(screen.getByRole('button', { name: /predict & run/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+  }
+
+  async function openSavedExercise(user: ReturnType<typeof userEvent.setup>) {
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /predict & run/i }));
+    await user.click(screen.getByRole('button', { name: /predict & run/i }));
+    await waitFor(() => screen.getByText('Aliasing'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+  }
+
+  it('opens the single snippet of a fresh create form', async () => {
+    const user = userEvent.setup();
+    await openCreateForm(user);
+    expect(expandedCodeFields()).toHaveLength(1);
+  });
+
+  it('names a collapsed snippet by the first line of its code', async () => {
+    const user = userEvent.setup();
+    await openCreateForm(user);
+    setCodeField(/snippet 1 code/i, 'x = [1, 2]\ny = x\ny.append(3)');
+    await user.click(screen.getByRole('button', { name: /add snippet/i }));
+    expect(screen.getByRole('button', { name: /x = \[1, 2\]…/ })).toBeInTheDocument();
+    expect(screen.getAllByTestId('snippet-headline')[0]).toHaveTextContent('x = [1, 2]…');
+  });
+
+  it('opens a newly added snippet and collapses the previous one', async () => {
+    const user = userEvent.setup();
+    await openCreateForm(user);
+    setCodeField(/snippet 1 code/i, 'print(len([1, 2]))');
+    await user.click(screen.getByRole('button', { name: /add snippet/i }));
+    const fields = expandedCodeFields();
+    expect(fields).toHaveLength(1);
+    expect(readCodeField(/snippet 2 code/i)).toBe('');
+    expect(screen.getByRole('button', { name: /print\(len/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('falls back to the prompt and flags a snippet that has no code yet', async () => {
+    const user = userEvent.setup();
+    await openCreateForm(user);
+    await user.type(screen.getByPlaceholderText(/what will this output/i), 'What does this print?');
+    await user.click(screen.getByRole('button', { name: /add snippet/i }));
+    const header = screen
+      .getByRole('button', { name: /what does this print\?/i })
+      .closest('.topic-card__header')!;
+    expect(within(header as HTMLElement).getByText(/needs code/i)).toBeInTheDocument();
+    // The still-untouched snippet 2 has neither code nor prompt to name it by.
+    expect(screen.getByRole('button', { name: /empty snippet/i })).toBeInTheDocument();
+  });
+
+  it('collapses every snippet when opening an exercise that has more than one', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) =>
+      url === '/exercises?kind=predict_run' ? makeResponse([PREDICT_EXERCISE]) : makeResponse([])
+    );
+    await openSavedExercise(user);
+    expect(expandedCodeFields()).toHaveLength(0);
+    // Both snippets are still identifiable from their collapsed headers.
+    expect(screen.getByRole('button', { name: /print\(len/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ls -l/ })).toBeInTheDocument();
+  });
+
+  it('keeps only one snippet open at a time, and closes one clicked twice', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) =>
+      url === '/exercises?kind=predict_run' ? makeResponse([PREDICT_EXERCISE]) : makeResponse([])
+    );
+    await openSavedExercise(user);
+
+    await user.click(screen.getByRole('button', { name: /print\(len/ }));
+    expect(expandedCodeFields()).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: /ls -l/ }));
+    expect(expandedCodeFields()).toHaveLength(1);
+    expect(readCodeField(/snippet 2 code/i)).toBe('ls -l');
+    expect(screen.getByRole('button', { name: /print\(len/ })).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(screen.getByRole('button', { name: /ls -l/ }));
+    expect(expandedCodeFields()).toHaveLength(0);
+  });
+
+  it('reorders and removes snippets from the collapsed header, without expanding', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) =>
+      url === '/exercises?kind=predict_run' ? makeResponse([PREDICT_EXERCISE]) : makeResponse([])
+    );
+    await openSavedExercise(user);
+
+    const headlines = () => screen.getAllByTestId('snippet-headline').map((el) => el.textContent);
+    expect(headlines()).toEqual(['print(len([1, 2]))', 'ls -l']);
+
+    await user.click(screen.getAllByRole('button', { name: /move snippet down/i })[0]);
+    expect(headlines()).toEqual(['ls -l', 'print(len([1, 2]))']);
+    expect(expandedCodeFields()).toHaveLength(0);
+
+    await user.click(screen.getAllByRole('button', { name: /remove snippet/i })[0]);
+    expect(headlines()).toEqual(['print(len([1, 2]))']);
+  });
+
+  it('keeps the open snippet open when it is moved', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) =>
+      url === '/exercises?kind=predict_run' ? makeResponse([PREDICT_EXERCISE]) : makeResponse([])
+    );
+    await openSavedExercise(user);
+
+    await user.click(screen.getByRole('button', { name: /ls -l/ }));
+    await user.click(screen.getAllByRole('button', { name: /move snippet up/i })[1]);
+    // The moved snippet is still the expanded one — now first in the list.
+    expect(expandedCodeFields()).toHaveLength(1);
+    expect(readCodeField(/snippet 1 code/i)).toBe('ls -l');
+    expect(screen.getByRole('button', { name: /ls -l/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('still saves every snippet while the others are collapsed', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=predict_run') return makeResponse([PREDICT_EXERCISE]);
+      if (url.startsWith('/exercises/8/session-count')) return makeResponse({ count: 0 });
+      if (url === '/exercises/8' && opts?.method === 'PUT') return makeResponse(PREDICT_EXERCISE);
+      return makeResponse([]);
+    });
+    await openSavedExercise(user);
+    // Edit only the second snippet; the first stays collapsed the whole time.
+    await user.click(screen.getByRole('button', { name: /ls -l/ }));
+    setCodeField(/snippet 2 code/i, 'ls -a');
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises/8' && (args[1] as RequestInit)?.method === 'PUT'
+      );
+      expect(put).toBeDefined();
+      const body = JSON.parse(put![1].body as string);
+      expect(body.prediction_items.map((it: { code: string }) => it.code)).toEqual([
+        'print(len([1, 2]))',
+        'ls -a',
+      ]);
+    });
+  });
+});
+
 describe('ExerciseConfigView — hidden tests debug panel', () => {
   const PAIR_WITH_TESTS = {
     id: 7,
@@ -1687,7 +1879,9 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
       const body = JSON.parse(postCall![1].body as string);
       expect(body.manager_prompt).toContain('## Manager guidance\nBe patient; let them trace it.');
     });
-  });
+    // Five long user.type() runs over a form that re-renders on every keystroke
+    // outgrow vitest's 5 s default on a loaded machine.
+  }, 20000);
 
   it('composes the three answer-key fields into manager_prompt and nulls completion_criteria', async () => {
     const user = userEvent.setup();
@@ -1723,7 +1917,9 @@ describe('ExerciseConfigView — broken-code answer-key fields', () => {
       expect(body.manager_prompt).toContain('## The fix\nUse range(1, n + 1)');
       expect(body.completion_criteria).toBeNull();
     });
-  });
+    // Same reason as the test above: four long user.type() runs over a form that
+    // re-renders on every keystroke outgrow vitest's 5 s default.
+  }, 20000);
 
   it('parses an existing manager_prompt back into the three fields on edit', async () => {
     const user = userEvent.setup();

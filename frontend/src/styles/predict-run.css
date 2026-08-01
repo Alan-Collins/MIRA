@@ -13,17 +13,6 @@
   color: var(--text-muted, var(--text));
 }
 
-/* Authoring: per-snippet meta row (index + language) */
-.predict-item__meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.predict-item__meta label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-}
+/* Authoring: the snippet's number and language moved into its collapsed card
+   header, which is styled with the shared .topic-card rules in
+   exercise-config.css. Only the language select is left in the card body. */

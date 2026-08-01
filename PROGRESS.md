@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Predict-and-run snippets collapse into named sections (2026-08-01)
+
+The TA office-hours form's collapsible topic cards, applied to the predict-and-run form. A
+snippet's editor is as tall as a topic's — code, prompt, sandbox setup script and the test-run
+panel — so three snippets made the form unscrollable in the same way.
+
+**Naming.** No new field: each card takes its headline from the **first non-blank line of the
+snippet's code**, '…'-suffixed when more lines follow, falling back to the optional prompt while
+the code is still empty and to "Empty snippet" when neither exists
+(`frontend/src/lib/predictSnippetSummary.ts`, mirroring `taTopicSummary.ts`). The code is what
+tells snippets apart and the author has already typed it, so the header can never go stale the
+way a hand-typed label would. Alongside it: the snippet's number, its language, and a
+`⚠ needs code` marker.
+
+**Behaviour**, matching TA exactly — one snippet open at a time, a lone snippet open on a fresh
+form, everything collapsed when a saved exercise is opened, a newly added snippet opening ready
+to type. Reorder/remove moved into the header, so shuffling never requires expanding anything.
+
+**Identity.** `PredictionItemDraft` gained a client-side `uid` (editor-only, never sent to the
+server — `item_uid` remains the persisted identity). It keys both which snippet is expanded and
+its test-run output, which were previously keyed by array index; a reorder used to hand one
+snippet another's diagnostic output.
+
+CSS is shared, not duplicated: the `.topic-card__*` rules in `exercise-config.css` now serve both
+forms, with a `--code` headline modifier for the monospace snippet line. `.predict-item__meta` is
+gone with the meta row it styled.
+
+Tests: 6 for the summarizer, 9 for the collapse behaviour in `ExerciseConfigView.test.tsx`; full
+frontend suite green. Two pre-existing broken-code save tests were timing out at vitest's 5 s
+default (one already failed on `main` before this work) and now carry a 20 s timeout.
+
 ## ✅ Assessor neutrality, tool-call narration, and a re-probe rule removed (2026-07-31)
 
 Four prompt commits, all driven by the exercise-persona eval

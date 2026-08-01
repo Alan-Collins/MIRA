@@ -13,6 +13,7 @@ import {
 } from '../components/manager/ObjectivesReferencePanel';
 import { verbFitWarnings } from '../lib/verbFit';
 import { summarizeTaTopic } from '../lib/taTopicSummary';
+import { summarizePredictionSnippet } from '../lib/predictSnippetSummary';
 import { slugify } from '../lib/slugify';
 import { DraftExerciseModal } from '../components/DraftExerciseModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
@@ -59,6 +60,10 @@ type Exercise = {
 };
 
 type PredictionItemDraft = {
+  // Client-side identity, editor-only: it keys which snippet is expanded and its
+  // test-run output, so both survive a reorder. Never sent to the server —
+  // `item_uid` (present only once saved) is the persisted identity.
+  uid: string;
   item_uid?: string;
   language: string;
   code: string;
@@ -153,8 +158,19 @@ const TABS: { kind: TabKind; label: string }[] = [
   { kind: 'predict_run', label: 'Predict & Run' },
 ];
 
+function makeSnippetUid(): string {
+  return `snippet-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 function makePredictionItem(language = 'python'): PredictionItemDraft {
-  return { language, code: '', question: '', before_script: '' };
+  return { uid: makeSnippetUid(), language, code: '', question: '', before_script: '' };
+}
+
+// Snippets arriving from anywhere but makePredictionItem — the server, an AI
+// draft, a stash written before uids existed — get one here, so every item in
+// state can be identified while it is collapsed or moved.
+function withSnippetUids(items: PredictionItemDraft[]): PredictionItemDraft[] {
+  return items.map((it) => (it.uid ? it : { ...it, uid: makeSnippetUid() }));
 }
 
 type TaFormState = {
@@ -492,7 +508,14 @@ export function ExerciseConfigView() {
   const [slugEdited, setSlugEdited] = useState(restored != null);
   // predict_run only: the ordered snippet items (reuses pairForm for title /
   // description / manager_prompt / allow_student_reset).
-  const [predictionItems, setPredictionItems] = useState<PredictionItemDraft[]>(restored?.predictionItems ?? [makePredictionItem()]);
+  const [predictionItems, setPredictionItems] = useState<PredictionItemDraft[]>(
+    restored?.predictionItems ? withSnippetUids(restored.predictionItems) : [makePredictionItem()],
+  );
+  // Which snippet is expanded, with the same rule as TA topics above: a snippet's
+  // editor is a screenful (code, prompt, setup script and the test-run panel), so
+  // only one opens at a time, `undefined` opening a lone snippet and otherwise
+  // leaving the list collapsed as an overview.
+  const [openSnippetUid, setOpenSnippetUid] = useState<string | null | undefined>(undefined);
   const [metaForm, setMetaForm] = useState<MetaFormState>(
     restored?.metaForm ? { ...EMPTY_META_FORM, ...restored.metaForm } : EMPTY_META_FORM,
   );
@@ -529,10 +552,11 @@ export function ExerciseConfigView() {
   const [hiddenTestsRunning, setHiddenTestsRunning] = useState(false);
   const [hiddenTestsResult, setHiddenTestsResult] = useState<HiddenTestsDebugResult | null>(null);
   const [hiddenTestsError, setHiddenTestsError] = useState<string | null>(null);
-  // Per-snippet "test run" diagnostic (predict_run), keyed by snippet index.
-  const [snippetRunningIdx, setSnippetRunningIdx] = useState<number | null>(null);
-  const [snippetResults, setSnippetResults] = useState<Record<number, SnippetDebugResult>>({});
-  const [snippetErrors, setSnippetErrors] = useState<Record<number, string>>({});
+  // Per-snippet "test run" diagnostic (predict_run), keyed by the snippet's
+  // client-side uid so a reorder can't hand one snippet another's output.
+  const [snippetRunningUid, setSnippetRunningUid] = useState<string | null>(null);
+  const [snippetResults, setSnippetResults] = useState<Record<string, SnippetDebugResult>>({});
+  const [snippetErrors, setSnippetErrors] = useState<Record<string, string>>({});
   // "Draft with AI" modal: targeted-objective selection, subject hint, and request state.
   const [showDraftModal, setShowDraftModal] = useState(false);
   const [draftSelection, setDraftSelection] = useState<Record<string, string[]>>(restored?.draftSelection ?? {});
@@ -857,6 +881,7 @@ export function ExerciseConfigView() {
     setSlugEdited(false);
     setTaForm(emptyTaForm());
     setOpenTopicUid(undefined);
+    setOpenSnippetUid(undefined);
     setPairForm(EMPTY_PAIR_FORM);
     setPredictionItems([makePredictionItem()]);
     // Seed the new exercise with the module the list is filtered to, so building
@@ -886,6 +911,7 @@ export function ExerciseConfigView() {
   function openEdit(ex: Exercise) {
     setEditingId(ex.id);
     setOpenTopicUid(undefined);
+    setOpenSnippetUid(undefined);
     // An existing exercise's stored language is authoritative — never copy-down over it.
     setLangOverridden(true);
     // An existing exercise keeps its stored slug — never auto-derive over it.
@@ -935,6 +961,7 @@ export function ExerciseConfigView() {
       setPredictionItems(
         ex.prediction_items?.length
           ? ex.prediction_items.map((it) => ({
+              uid: makeSnippetUid(),
               item_uid: it.item_uid,
               language: it.language || 'python',
               code: it.code || '',
@@ -1125,7 +1152,7 @@ export function ExerciseConfigView() {
     setTaForm(s.taForm);
     setPairForm(s.pairForm);
     setMetaForm({ ...EMPTY_META_FORM, ...s.metaForm });
-    setPredictionItems(s.predictionItems ?? [makePredictionItem()]);
+    setPredictionItems(s.predictionItems ? withSnippetUids(s.predictionItems) : [makePredictionItem()]);
     setDraftSelection(s.draftSelection ?? {});
     setDraftSubject(s.draftSubject ?? '');
     setEditBaseUpdatedAt(entry.baseUpdatedAt);
@@ -1250,6 +1277,7 @@ export function ExerciseConfigView() {
               const item = it as { language?: unknown; code?: unknown; question?: unknown; before_script?: unknown };
               const lang = s(item.language);
               return {
+                uid: makeSnippetUid(),
                 language: lang === 'bash' ? 'bash' : 'python',
                 code: s(item.code),
                 question: s(item.question),
@@ -1258,6 +1286,8 @@ export function ExerciseConfigView() {
             })
           : [makePredictionItem()]
       );
+      // A drafted set is a new list of snippets: read it as an overview first.
+      setOpenSnippetUid(undefined);
       setMetaForm((f) => ({
         ...f,
         objective_references: refs,
@@ -1585,6 +1615,41 @@ export function ExerciseConfigView() {
     if (isTopicOpen(taForm.ta_topics[i].uid)) setOpenTopicUid(undefined);
   }
 
+  // ---- Snippet collapse (one open at a time, as for TA topics above) ---------
+  function isSnippetOpen(uid: string) {
+    if (openSnippetUid === undefined) return predictionItems.length === 1 && predictionItems[0].uid === uid;
+    return openSnippetUid === uid;
+  }
+
+  function toggleSnippet(uid: string) {
+    setOpenSnippetUid(isSnippetOpen(uid) ? null : uid);
+  }
+
+  function addSnippet() {
+    const item = makePredictionItem(resolvedDefaultLanguage);
+    setPredictionItems((items) => [...items, item]);
+    // The snippet you just asked for opens ready to type in; the previous one
+    // folds away under its headline.
+    setOpenSnippetUid(item.uid);
+  }
+
+  function moveSnippet(i: number, delta: number) {
+    setPredictionItems((items) => {
+      const next = [...items];
+      [next[i], next[i + delta]] = [next[i + delta], next[i]];
+      return next;
+    });
+  }
+
+  function removeSnippet(i: number) {
+    const item = predictionItems[i];
+    setPredictionItems((items) => items.filter((_, j) => j !== i));
+    if (isSnippetOpen(item.uid)) setOpenSnippetUid(undefined);
+    // Drop the removed snippet's test-run output with it.
+    setSnippetResults((r) => { const next = { ...r }; delete next[item.uid]; return next; });
+    setSnippetErrors((e) => { const next = { ...e }; delete next[item.uid]; return next; });
+  }
+
   async function runHiddenTestsDebug() {
     setHiddenTestsRunning(true);
     setHiddenTestsError(null);
@@ -1627,12 +1692,12 @@ export function ExerciseConfigView() {
     }
   }
 
-  async function runSnippetDebug(i: number) {
-    const item = predictionItems[i];
-    if (!item || !item.code.trim()) return;
-    setSnippetRunningIdx(i);
-    setSnippetErrors((e) => { const next = { ...e }; delete next[i]; return next; });
-    setSnippetResults((r) => { const next = { ...r }; delete next[i]; return next; });
+  async function runSnippetDebug(item: PredictionItemDraft) {
+    if (!item.code.trim()) return;
+    const uid = item.uid;
+    setSnippetRunningUid(uid);
+    setSnippetErrors((e) => { const next = { ...e }; delete next[uid]; return next; });
+    setSnippetResults((r) => { const next = { ...r }; delete next[uid]; return next; });
     try {
       // Ad-hoc endpoint: runs the editor's current (unsaved) snippet + setup
       // script, so it works while creating or editing. Omit before_script when blank.
@@ -1654,15 +1719,15 @@ export function ExerciseConfigView() {
           const body = await resp.json() as { detail?: string };
           if (body?.detail) detail = String(body.detail);
         } catch { /* keep default */ }
-        setSnippetErrors((e) => ({ ...e, [i]: detail }));
+        setSnippetErrors((e) => ({ ...e, [uid]: detail }));
         return;
       }
       const result = await resp.json() as SnippetDebugResult;
-      setSnippetResults((r) => ({ ...r, [i]: result }));
+      setSnippetResults((r) => ({ ...r, [uid]: result }));
     } catch (e: unknown) {
-      setSnippetErrors((err) => ({ ...err, [i]: (e as Error).message }));
+      setSnippetErrors((err) => ({ ...err, [uid]: (e as Error).message }));
     } finally {
-      setSnippetRunningIdx(null);
+      setSnippetRunningUid(null);
     }
   }
 
@@ -2061,21 +2126,69 @@ export function ExerciseConfigView() {
                         Prediction snippets
                         <HelpIcon text="Ordered code snippets the student predicts and then runs. 3–6 short, self-contained, deterministic snippets work best. No expected output is stored — the runner is the answer key." />
                       </span>
-                      {predictionItems.map((item, i) => (
-                        <div key={i} className="topics-field__row topics-field__row--stacked">
-                          <div className="predict-item__meta">
-                            <strong>Snippet {i + 1}</strong>
-                            <label>
-                              Language
-                              <select
-                                value={item.language}
-                                onChange={(e) => { setLangOverridden(true); setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, language: e.target.value } : it)); }}
+                      {predictionItems.map((item, i) => {
+                      const open = isSnippetOpen(item.uid);
+                      const summary = summarizePredictionSnippet(item);
+                      return (
+                        <div
+                          key={item.uid}
+                          className={`topics-field__row topics-field__row--stacked topic-card${open ? '' : ' topic-card--collapsed'}`}
+                        >
+                          <div className={`topic-card__header${open ? ' topic-card__header--open' : ''}`}>
+                            <button
+                              type="button"
+                              className="topic-card__toggle"
+                              aria-expanded={open}
+                              onClick={() => toggleSnippet(item.uid)}
+                            >
+                              <span className="topic-card__chevron" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                              <span className="topic-card__index">{i + 1}</span>
+                              <span
+                                className={`topic-card__headline topic-card__headline--${summary.headlineKind}`}
+                                data-testid="snippet-headline"
                               >
-                                <option value="python">Python</option>
-                                <option value="bash">Bash</option>
-                              </select>
-                            </label>
+                                {summary.headline || 'Empty snippet'}
+                              </span>
+                            </button>
+                            <span className="topic-card__counts">
+                              <span>{item.language}</span>
+                              {summary.missing.length > 0 && (
+                                <span className="topic-card__warning">⚠ needs {summary.missing.join(', ')}</span>
+                              )}
+                            </span>
+                            <div className="topics-field__row-controls">
+                              <button
+                                type="button"
+                                aria-label="Move snippet up"
+                                disabled={i === 0}
+                                onClick={() => moveSnippet(i, -1)}
+                              >↑</button>
+                              <button
+                                type="button"
+                                aria-label="Move snippet down"
+                                disabled={i === predictionItems.length - 1}
+                                onClick={() => moveSnippet(i, 1)}
+                              >↓</button>
+                              <button
+                                type="button"
+                                aria-label="Remove snippet"
+                                disabled={predictionItems.length === 1}
+                                onClick={() => removeSnippet(i)}
+                              >Remove</button>
+                            </div>
                           </div>
+                          {open && (
+                          <>
+                          <label>
+                            Language
+                            <select
+                              value={item.language}
+                              onChange={(e) => { setLangOverridden(true); setPredictionItems((items) => items.map((it, j) => j === i ? { ...it, language: e.target.value } : it)); }}
+                            >
+                              <option value="python">Python</option>
+                              <option value="bash">Bash</option>
+                            </select>
+                          </label>
                           <label>
                             Code
                             <CodeField
@@ -2109,61 +2222,36 @@ export function ExerciseConfigView() {
                             <button
                               type="button"
                               className="btn-secondary btn-sm"
-                              onClick={() => runSnippetDebug(i)}
-                              disabled={snippetRunningIdx !== null || !item.code.trim()}
-                            >{snippetRunningIdx === i ? 'Running…' : 'Test run this snippet'}</button>
+                              onClick={() => runSnippetDebug(item)}
+                              disabled={snippetRunningUid !== null || !item.code.trim()}
+                            >{snippetRunningUid === item.uid ? 'Running…' : 'Test run this snippet'}</button>
                             <HelpIcon text="Manager-only. Runs this snippet's setup script and code together in the sandbox, exactly as a student's run would, and shows the raw output — so you can confirm the setup contrives the environment you intend before saving." />
                             {editingId === null && (
                               <p className="snippet-debug__hint">
                                 Save and upload data files first to test a snippet that reads them — uploads attach to a saved exercise, so they aren't available on this test run yet.
                               </p>
                             )}
-                            {snippetErrors[i] && <p className="error-message">{snippetErrors[i]}</p>}
-                            {snippetResults[i] && (
+                            {snippetErrors[item.uid] && <p className="error-message">{snippetErrors[item.uid]}</p>}
+                            {snippetResults[item.uid] && (
                               <dl className="debug-details" aria-label={`Snippet ${i + 1} test run result`}>
-                                {snippetResults[i].setup_failed && (
+                                {snippetResults[item.uid].setup_failed && (
                                   <div><dt>Setup</dt><dd>Setup script failed — the snippet did not run.</dd></div>
                                 )}
-                                <div><dt>Exit code</dt><dd>{snippetResults[i].exit_code}</dd></div>
-                                <div><dt>Stdout</dt><dd><pre>{snippetResults[i].stdout || '(empty)'}</pre></dd></div>
-                                <div><dt>Stderr</dt><dd><pre>{snippetResults[i].stderr || '(empty)'}</pre></dd></div>
+                                <div><dt>Exit code</dt><dd>{snippetResults[item.uid].exit_code}</dd></div>
+                                <div><dt>Stdout</dt><dd><pre>{snippetResults[item.uid].stdout || '(empty)'}</pre></dd></div>
+                                <div><dt>Stderr</dt><dd><pre>{snippetResults[item.uid].stderr || '(empty)'}</pre></dd></div>
                               </dl>
                             )}
                           </div>
-                          <div className="topics-field__row-controls">
-                            <button
-                              type="button"
-                              aria-label="Move snippet up"
-                              disabled={i === 0}
-                              onClick={() => setPredictionItems((items) => {
-                                const next = [...items];
-                                [next[i - 1], next[i]] = [next[i], next[i - 1]];
-                                return next;
-                              })}
-                            >↑</button>
-                            <button
-                              type="button"
-                              aria-label="Move snippet down"
-                              disabled={i === predictionItems.length - 1}
-                              onClick={() => setPredictionItems((items) => {
-                                const next = [...items];
-                                [next[i], next[i + 1]] = [next[i + 1], next[i]];
-                                return next;
-                              })}
-                            >↓</button>
-                            <button
-                              type="button"
-                              aria-label="Remove snippet"
-                              disabled={predictionItems.length === 1}
-                              onClick={() => setPredictionItems((items) => items.filter((_, j) => j !== i))}
-                            >Remove</button>
-                          </div>
+                          </>
+                          )}
                         </div>
-                      ))}
+                      );
+                      })}
                       <button
                         type="button"
                         className="btn-secondary btn-sm"
-                        onClick={() => setPredictionItems((items) => [...items, makePredictionItem(resolvedDefaultLanguage)])}
+                        onClick={addSnippet}
                       >Add Snippet</button>
                     </div>
                     <label>
