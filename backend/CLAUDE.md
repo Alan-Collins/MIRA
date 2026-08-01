@@ -84,6 +84,20 @@ message lists grow with each turn, making them the primary beneficiaries of cach
 **Pipeline workers** (summarizer, course-setup pipelines) **must not** use `cache=True` — the
 5-minute TTL is unlikely to yield savings at current usage levels.
 
+**OpenAI usage semantics (both providers).** OpenAI reports an input total that is *inclusive* of
+cached tokens (`usage.input_tokens` on Responses, `usage.prompt_tokens` on Chat Completions),
+whereas MIRA's internal `LLMUsage` follows Anthropic's convention where `input_tokens`,
+`cache_read_input_tokens` and `cache_creation_input_tokens` are **disjoint**. Both providers
+therefore subtract the cached half through `providers/_openai_shared.py` `build_usage()`. Skipping
+that subtraction bills every cached token twice — once at the full input rate and again at the
+cached rate — which inflated the daily-cap draw and the manager spend estimate ~11x at a realistic
+hit rate. **Historical caveat:** `llm_usage` rows written for OpenAI models *before* this fix
+overstate `input_tokens` and spend; they were deliberately left unmigrated.
+
+`LLMUsage.reasoning_tokens` is a **subset** of `output_tokens` (providers bill reasoning as
+output), never an addition. It is logged, not stored, and should read 0 while the reasoning pin
+holds — it is the cheapest check that the pin is working.
+
 `cache=True` is now a **provider hint**, not an API detail: `LLMService` passes it through on the
 `LLMRequest`, and each provider decides what to do with it. Providers without explicit prompt-cache
 control (OpenAI, most in-house APIs) ignore it and rely on automatic prefix caching. The Anthropic
@@ -130,21 +144,65 @@ build). Provider `MODEL_TIERS` maps live in `providers/{anthropic,openai,openai_
 resolution logic is in `llm/base.py` (`model_for_tier` / `tier_models`) and `llm/service.py`
 (`_resolve_model`).
 
-**Reasoning effort** is a second deployment-wide knob, resolved the same way: config key
-`llm_reasoning_effort` (SystemConfigView → "Reasoning effort"; one of
-`default`/`minimal`/`low`/`medium`/`high`, default `default`). `LLMService._resolve_reasoning_effort`
-maps the `default` sentinel to `None` and threads the value onto every `LLMRequest.reasoning_effort`.
-Providers with reasoning control apply it (the Responses provider → `reasoning.effort`, omitting on
-`None`); others (Anthropic, CC) currently ignore it. Levels live in `llm/base.py`
-(`REASONING_EFFORT_LEVELS`); the config key/validation is in `llm/service.py` + `config_routes.py`.
+**Reasoning effort is pinned OFF deployment-wide** and has no UI control. Measured on MIRA's
+personas, reasoning did not improve answer quality — within-turn work is light, and the across-turn
+gains came from the personas' scratchpad, not model thinking — so every call sends
+`reasoning.effort: "none"`, which is cheaper and faster. Note `"none"` is **not** the same as
+omitting the param: with no reasoning field a gpt-5.6 model still reasons, so the pin has to send
+the level explicitly.
 
-Because support is uneven, each provider **declares** it: `LLMProvider.SUPPORTS_REASONING_EFFORT`
-(`llm/base.py`, default `False`, `True` only on `OpenAIResponsesProvider`). It flows through
-`ProviderInfo` → `GET /manager/llm/providers` → SystemConfigView, which **locks** the reasoning
-selector (disabled, "Not supported by this provider") when the selected provider doesn't apply it.
-PATCH validation stays deliberately provider-blind so a saved effort survives a switch to an
-unsupporting provider and back. A provider that starts honouring effort flips the flag to `True` —
-no frontend change needed.
+The mechanism is `REASONING_EFFORT_ENABLED` / `PINNED_REASONING_EFFORT` in `llm/base.py`, read via
+`pinned_reasoning_effort()`. While the flag is `False`, `LLMService._resolve_reasoning_effort`
+returns the pinned level and **ignores the `llm_reasoning_effort` config row entirely** — a value
+saved before the control was withdrawn must not be able to switch reasoning back on with no UI to
+turn it off. To reactivate: flip the flag and restore the selector in `SystemConfigView.tsx` (the
+backend still reports levels and per-provider support, so no other backend change is needed).
+
+The dormant config path stays fully tested (see the `reasoning_enabled` fixture in
+`tests/test_llm_service.py`). `REASONING_EFFORT_LEVELS` mirrors what gpt-5.6 actually accepts —
+`none`/`low`/`medium`/`high`/`xhigh`/`max`. **`minimal` is not a valid level** on that family (it
+returns a 400) and was removed; do not re-add it.
+
+Each provider still declares `LLMProvider.SUPPORTS_REASONING_EFFORT` (default `False`, `True` only
+on `OpenAIResponsesProvider`), flowing through `ProviderInfo` → `GET /manager/llm/providers` for
+when the control returns.
+
+### Batch (deferred) LLM work
+
+Batch trades latency for a large provider discount. It is an **opt-in provider capability**:
+`LLMProvider.SUPPORTS_BATCH` plus `submit_batch()` / `poll_batch()` (`llm/base.py`). The two methods
+are deliberately *not* abstract — a provider without a batch API is still a complete provider — but
+they raise `BatchNotSupportedError` rather than no-op, because a caller that believes it queued work
+which was silently dropped would leave that work undone forever. Only `OpenAIResponsesProvider`
+implements it today.
+
+**Nothing a student waits on may go through batch.** The completion window is contractually 24h even
+when typical turnaround is minutes.
+
+Pieces:
+- `LLMService.submit_batch(kind=, items=, payload=)` — builds each item's `LLMRequest` through the
+  *same* provider/model/reasoning resolution a live call uses, so a batched turn is byte-identical
+  to the live one it replaces, then records the job. `batch_supported()` gates call sites.
+- `storage/batch_repository.py` — `llm_batch_jobs`, one row per submitted batch keyed by the
+  **provider's own batch id** so polling survives a restart. Owns the turnaround statistics
+  (median/p90/max per kind, nearest-rank percentiles).
+- `orchestration/batch_poller.py` — polls open jobs and routes results to a per-`kind` handler.
+  A job stays open until its results are **applied**, not merely until the provider finishes, so a
+  crash mid-write-back retries instead of losing results; a batch that can never produce results
+  (failed/expired, or a `kind` with no registered handler) is closed out rather than retried forever.
+- `summarization/batch_handler.py` — the `session_summary` handler.
+
+Session summaries are the one wired pipeline, behind the **`batch_session_summaries` config key
+(default off)**. A queued session deliberately does not advance its `last_summarized_message_id`
+watermark and does not reach `pipeline_status='complete'`; only the handler's successful write-back
+does both, which is what lets the backstop sweep re-queue anything a failed batch leaves behind.
+`pipeline_status='queued'` is the new state, and unlike `'running'` it is **not** reset at startup —
+the batch is still out there.
+
+To add another pipeline: build its request via `prepare_*`-style split (see the summarizer's
+`prepare_evidence_call` / `finalize_evidence`), keep the payload **serialisable** — it must survive a
+restart and be reconstitutable hours later with no live state — and register a handler in
+`server.py`'s `BatchPollerService` wiring.
 
 ## Adding an LLM provider
 

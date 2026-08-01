@@ -1,5 +1,47 @@
 # Progress
 
+## ✅ Responses API production readiness: usage accounting, reasoning pin, batch (2026-08-01)
+
+Closing the gaps between MIRA's OpenAI Responses support and what a production deployment on
+gpt-5.6-terra needs. Findings were confirmed against the live API with small probes.
+
+**Cached-input double count (the one that mattered).** OpenAI reports an input total *inclusive*
+of cached tokens; MIRA's `LLMUsage` follows Anthropic's disjoint convention. Mapping the raw total
+into `input_tokens` while also filling `cache_read_input_tokens` billed every cached token twice.
+Measured on a live call with a 2863/2866 cache hit: spend and daily-cap draw were both **~11x**
+over. Fixed in both OpenAI providers via `_openai_shared.build_usage()`. Historical `llm_usage`
+rows for OpenAI models are still inflated and were deliberately left unmigrated.
+
+**Reasoning pinned off.** Alan's testing found no quality gain from thinking on MIRA's personas
+(the across-turn gains come from the scratchpad, not model reasoning). Every call now sends
+`reasoning.effort: "none"`. Probes established two things that shaped this: omitting the param is
+**not** off (the model still reasons), and `"none"` works fine alongside function tools on
+Responses — the "dead end" noted in the old docs was Chat-Completions-specific. The UI control is
+withdrawn; the config path stays intact and tested behind `REASONING_EFFORT_ENABLED`, and the pin
+ignores the config row so a stale saved value can't switch reasoning back on. Also removed
+`minimal` from the levels list — **gpt-5.6 400s on it**, so choosing it broke every call.
+
+**Verified as already working, no change needed:** automatic prefix caching functions with
+`store: false`, and a tool call does **not** poison the cache — a post-tool-call turn re-hit
+3097/3136 cached tokens. Streaming works against the real API with no org-verification barrier.
+
+**Added:** `prompt_cache_key` (from `conv_id`) and `safety_identifier` (a derived
+`mira-user-<id>`, never a username), both verified accepted; `truncation: "auto"` so a long
+session degrades instead of 400ing.
+
+**Batch.** New opt-in provider capability (`SUPPORTS_BATCH` + `submit_batch`/`poll_batch`), an
+`llm_batch_jobs` store keyed by the provider's own batch id, and a poller whose governing rule is
+never to strand work — a job stays open until results are *applied*, while a batch that can never
+produce results is closed out rather than retried forever. Session summaries are wired behind the
+**`batch_session_summaries` config key (default off)**; a queued session holds its watermark so the
+backstop sweep can re-queue it. Per Alan's call, no synchronous fallback: the 24h window is
+tolerated and made observable instead, via median/p90/max turnaround in a new manager panel plus a
+per-session-type backlog table, and a warning marker on the mentor sidebar when a student has
+sessions still awaiting summary.
+
+Backend 2323 pass, frontend 1573 pass. (`test_lti_routes.py::test_jwks_forged_host_header…`
+errors on a clean tree too — pre-existing, untouched.)
+
 ## ✅ Predict-and-run snippets collapse into named sections (2026-08-01)
 
 The TA office-hours form's collapsible topic cards, applied to the predict-and-run form. A
