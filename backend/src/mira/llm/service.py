@@ -25,6 +25,7 @@ from .base import (
     LLMRequest,
     LLMResponse,
     MaxTokensExceededError,
+    pinned_reasoning_effort,
 )
 from .request_logger import trace_llm_call
 
@@ -160,10 +161,18 @@ class LLMService:
     async def _resolve_reasoning_effort(self) -> str | None:
         """The active reasoning effort (config ``llm_reasoning_effort``).
 
-        Returns a concrete level (``minimal``/``low``/``medium``/``high``) or
-        ``None`` when unset, set to the ``default`` sentinel, or unrecognized —
-        ``None`` means "send no reasoning param, use the model's own default".
+        Returns a concrete level (``none``/``low``/``medium``/``high``/
+        ``xhigh``/``max``) or ``None`` when unset, set to the ``default``
+        sentinel, or unrecognized — ``None`` means "send no reasoning param, use
+        the model's own default".
+
+        While the deployment-wide pin is active (the shipped state) the config
+        row is not consulted at all and the pinned effort is returned; see
+        ``pinned_reasoning_effort``.
         """
+        pinned = pinned_reasoning_effort()
+        if pinned is not None:
+            return pinned
         if self._config_repo is None:
             return None
         value = await self._config_repo.get(REASONING_EFFORT_CONFIG_KEY)
@@ -281,10 +290,15 @@ class LLMService:
         model = response.model or self._model
         cache_read = usage.cache_read_input_tokens or 0
         cache_create = usage.cache_creation_input_tokens or 0
+        # reasoning is a subset of out, logged separately so a deployment can
+        # confirm the reasoning pin (see REASONING_EFFORT_ENABLED) is holding
+        # without a schema change — it should read 0 while reasoning is off.
         logger.info(
-            "LLM call label=%s user_id=%s model=%s in=%d out=%d cache_read=%d cache_create=%d",
+            "LLM call label=%s user_id=%s model=%s in=%d out=%d cache_read=%d "
+            "cache_create=%d reasoning=%d",
             label or "(unlabeled)", user_id, model,
             usage.input_tokens, usage.output_tokens, cache_read, cache_create,
+            usage.reasoning_tokens or 0,
         )
         # Optional full request/response trace (no-op unless MIRA_LLM_TRACE_ENABLED).
         trace_params = None

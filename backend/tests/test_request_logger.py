@@ -81,6 +81,7 @@ def test_trace_serialises_llm_response_dataclass(monkeypatch, tmp_path: Path):
     assert rec["response"]["usage"] == {
         "input_tokens": 10, "output_tokens": 3,
         "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+        "reasoning_tokens": 0,
     }
     assert rec["response"]["model"] == "claude-test"
 

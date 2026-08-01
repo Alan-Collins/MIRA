@@ -16,7 +16,37 @@ from __future__ import annotations
 
 import json
 
-from ..base import LLMProviderError
+from ..base import LLMProviderError, LLMUsage
+
+
+def build_usage(
+    *,
+    total_input_tokens: int,
+    output_tokens: int,
+    cached_tokens: int,
+    reasoning_tokens: int = 0,
+) -> LLMUsage:
+    """Map an OpenAI *inclusive* input total onto MIRA's disjoint ``LLMUsage``.
+
+    Both OpenAI surfaces report cached tokens as a **subset** of the input total
+    (``usage.input_tokens`` on Responses, ``usage.prompt_tokens`` on Chat
+    Completions), whereas ``LLMUsage.input_tokens`` means *uncached* input. Pass
+    the raw total here and the cached half is subtracted exactly once, so the
+    daily cap and the spend estimate stop billing cached tokens at both the full
+    input rate and the cached rate.
+
+    A cached count exceeding the total is malformed; clamp rather than emit a
+    negative that would silently credit a user's daily cap.
+    """
+    return LLMUsage(
+        input_tokens=max(0, total_input_tokens - cached_tokens),
+        output_tokens=output_tokens,
+        cache_read_input_tokens=cached_tokens,
+        # OpenAI caches shared prefixes automatically and never bills a
+        # cache *write*, so there is no creation figure to report.
+        cache_creation_input_tokens=0,
+        reasoning_tokens=reasoning_tokens,
+    )
 
 
 def strip_cache_control(block: dict) -> dict:

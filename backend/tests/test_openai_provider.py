@@ -426,16 +426,27 @@ async def test_usage_without_prompt_tokens_details_defaults_cache_to_zero(provid
     prov, fake = provider
     fake.completions.result = _completion(content="x", usage=_usage(10, 5, cached=None))
     resp = await prov.generate(_request())
+    assert resp.usage.input_tokens == 10
     assert resp.usage.cache_read_input_tokens == 0
     assert resp.usage.cache_creation_input_tokens == 0
 
 
-async def test_usage_with_cached_tokens_mapped(provider):
+async def test_usage_cached_tokens_subtracted_from_input(provider):
+    """``prompt_tokens`` is inclusive of cached tokens; MIRA's contract keeps the
+    two disjoint (see the Responses provider's equivalent test)."""
     prov, fake = provider
     fake.completions.result = _completion(content="x", usage=_usage(10, 5, cached=6))
     resp = await prov.generate(_request())
+    assert resp.usage.input_tokens == 4
     assert resp.usage.cache_read_input_tokens == 6
     assert resp.usage.cache_creation_input_tokens == 0
+
+
+async def test_usage_cached_exceeding_prompt_clamps_to_zero(provider):
+    prov, fake = provider
+    fake.completions.result = _completion(content="x", usage=_usage(4, 5, cached=6))
+    resp = await prov.generate(_request())
+    assert resp.usage.input_tokens == 0
 
 
 # ---------------------------------------------------------------------------
@@ -472,7 +483,8 @@ async def test_streaming_forwards_then_suppresses_at_tool_call(provider):
         {"type": "tool_use", "id": "c1", "name": "search", "input": {"q": 1}},
     ]
     assert resp.stop_reason == "tool_use"
-    assert resp.usage.input_tokens == 11
+    # 11 prompt_tokens inclusive of 2 cached -> 9 uncached (see build_usage).
+    assert resp.usage.input_tokens == 9
     assert resp.usage.output_tokens == 4
     assert resp.usage.cache_read_input_tokens == 2
 

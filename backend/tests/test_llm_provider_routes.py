@@ -95,7 +95,10 @@ def test_list_providers_exposes_tier_selection(client: TestClient):
 def test_list_providers_exposes_reasoning_effort(client: TestClient):
     token = _manager_token(client)
     body = client.get("/manager/llm/providers", headers=_auth(token)).json()
-    assert body["reasoning_effort_levels"] == ["default", "minimal", "low", "medium", "high"]
+    # 'minimal' is deliberately absent: gpt-5.6 400s on it.
+    assert body["reasoning_effort_levels"] == [
+        "default", "none", "low", "medium", "high", "xhigh", "max",
+    ]
     # Defaults to the "default" sentinel until a manager changes it.
     assert body["reasoning_effort"] == "default"
 

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from mira.llm import base as llm_base
 from mira.llm.base import (
     DailyCapExceededError,
     LLMProvider,
@@ -702,17 +703,62 @@ async def test_per_call_model_arg_beats_tier():
 
 
 # ---------------------------------------------------------------------------
-# Reasoning effort resolution (config llm_reasoning_effort -> LLMRequest)
+# Reasoning effort: the deployment-wide pin (default) and, behind the
+# REASONING_EFFORT_ENABLED flag, the dormant config-driven resolution.
 # ---------------------------------------------------------------------------
 
 
-async def test_reasoning_effort_defaults_to_none_when_unset():
+@pytest.fixture
+def reasoning_enabled(monkeypatch):
+    """Re-enable the config-driven reasoning control for one test.
+
+    The control ships pinned off; these tests keep its resolution logic covered
+    so reactivating the flag is not a leap of faith.
+    """
+    monkeypatch.setattr(llm_base, "REASONING_EFFORT_ENABLED", True)
+
+
+async def test_reasoning_pinned_off_by_default():
+    """Shipped state: every call forces effort off, whatever the config says."""
+    svc, provider = _service([_text_response("ok")], config={})
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].reasoning_effort == "none"
+
+
+async def test_reasoning_pin_overrides_a_stale_config_row():
+    # An existing deployment may carry llm_reasoning_effort='high' from before
+    # the control was withdrawn; the pin must win or reasoning silently stays on
+    # with no UI left to turn it off.
+    svc, provider = _service([_text_response("ok")], config={"llm_reasoning_effort": "high"})
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].reasoning_effort == "none"
+
+
+async def test_reasoning_pin_applied_across_the_tool_loop():
+    svc, provider = _service(
+        [_tool_use_response("tu-1", "t", {}), _text_response("done")],
+        config={"llm_reasoning_effort": "high", "tool_use_loop_cap": "20"},
+    )
+
+    async def executor(name, tool_input):
+        return "r"
+
+    await svc.complete_with_tools(
+        system="s",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "t", "description": "x", "input_schema": {}}],
+        tool_executor=executor,
+    )
+    assert [r.reasoning_effort for r in provider.requests] == ["none", "none"]
+
+
+async def test_reasoning_effort_defaults_to_none_when_unset(reasoning_enabled):
     svc, provider = _service([_text_response("ok")], config={})
     await svc.complete(system="s", messages=[])
     assert provider.requests[0].reasoning_effort is None
 
 
-async def test_reasoning_effort_default_value_resolves_to_none():
+async def test_reasoning_effort_default_value_resolves_to_none(reasoning_enabled):
     # The sentinel "default" means "use the model's own default" — the service
     # passes None so providers omit the reasoning param entirely.
     svc, provider = _service([_text_response("ok")], config={"llm_reasoning_effort": "default"})
@@ -720,25 +766,25 @@ async def test_reasoning_effort_default_value_resolves_to_none():
     assert provider.requests[0].reasoning_effort is None
 
 
-async def test_reasoning_effort_explicit_level_passed_through():
+async def test_reasoning_effort_explicit_level_passed_through(reasoning_enabled):
     svc, provider = _service([_text_response("ok")], config={"llm_reasoning_effort": "low"})
     await svc.complete(system="s", messages=[])
     assert provider.requests[0].reasoning_effort == "low"
 
 
-async def test_reasoning_effort_unknown_value_falls_back_to_none():
+async def test_reasoning_effort_unknown_value_falls_back_to_none(reasoning_enabled):
     svc, provider = _service([_text_response("ok")], config={"llm_reasoning_effort": "ludicrous"})
     await svc.complete(system="s", messages=[])
     assert provider.requests[0].reasoning_effort is None
 
 
-async def test_reasoning_effort_none_without_config_repo():
+async def test_reasoning_effort_none_without_config_repo(reasoning_enabled):
     svc, provider = _service([_text_response("ok")])  # no config repo
     await svc.complete(system="s", messages=[])
     assert provider.requests[0].reasoning_effort is None
 
 
-async def test_reasoning_effort_applied_in_tool_loop():
+async def test_reasoning_effort_applied_in_tool_loop(reasoning_enabled):
     svc, provider = _service(
         [_tool_use_response("tu-1", "t", {}), _text_response("done")],
         config={"llm_reasoning_effort": "high", "tool_use_loop_cap": "20"},
@@ -754,6 +800,12 @@ async def test_reasoning_effort_applied_in_tool_loop():
         tool_executor=executor,
     )
     assert [r.reasoning_effort for r in provider.requests] == ["high", "high"]
+
+
+async def test_minimal_is_not_an_offered_level():
+    """gpt-5.6 rejects 'minimal' with a 400; it must not be selectable."""
+    assert "minimal" not in llm_base.REASONING_EFFORT_LEVELS
+    assert "none" in llm_base.REASONING_EFFORT_LEVELS
 
 
 async def test_resolution_once_per_call_across_tool_loop():

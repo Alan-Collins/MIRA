@@ -493,16 +493,46 @@ async def test_invalid_tool_arguments_raise_provider_error(provider):
     assert "not valid json" in str(exc_info.value)
 
 
-async def test_usage_cached_tokens_mapped(provider):
+async def test_usage_cached_tokens_subtracted_from_input(provider):
+    """OpenAI's ``input_tokens`` is inclusive of cached tokens; MIRA's contract
+    is Anthropic's, where the two are disjoint. The cached half must be removed
+    from ``input_tokens`` or the daily cap and spend estimate count it twice."""
     prov, fake = provider
     fake.responses.result = _response(
         output=[_message_item("x")], usage=_usage(10, 5, cached=6, reasoning=2)
     )
     resp = await prov.generate(_request())
-    assert resp.usage.input_tokens == 10
+    assert resp.usage.input_tokens == 4
     assert resp.usage.output_tokens == 5
     assert resp.usage.cache_read_input_tokens == 6
     assert resp.usage.cache_creation_input_tokens == 0
+
+
+async def test_usage_reasoning_tokens_reported(provider):
+    prov, fake = provider
+    fake.responses.result = _response(
+        output=[_message_item("x")], usage=_usage(10, 5, cached=6, reasoning=2)
+    )
+    resp = await prov.generate(_request())
+    assert resp.usage.reasoning_tokens == 2
+
+
+async def test_usage_reasoning_tokens_default_zero(provider):
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("x")], usage=_usage(10, 5))
+    resp = await prov.generate(_request())
+    assert resp.usage.reasoning_tokens == 0
+
+
+async def test_usage_cached_exceeding_input_clamps_to_zero(provider):
+    """Defensive: a malformed usage payload must never yield negative input."""
+    prov, fake = provider
+    fake.responses.result = _response(
+        output=[_message_item("x")], usage=_usage(4, 5, cached=6)
+    )
+    resp = await prov.generate(_request())
+    assert resp.usage.input_tokens == 0
+    assert resp.usage.cache_read_input_tokens == 6
 
 
 async def test_usage_without_details_defaults_cache_zero(provider):
@@ -510,6 +540,7 @@ async def test_usage_without_details_defaults_cache_zero(provider):
     fake.responses.result = _response(output=[_message_item("x")], usage=_usage(10, 5))
     resp = await prov.generate(_request())
     assert resp.usage.cache_read_input_tokens == 0
+    assert resp.usage.input_tokens == 10
 
 
 # ---------------------------------------------------------------------------

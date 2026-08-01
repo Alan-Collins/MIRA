@@ -61,6 +61,9 @@ from openai import AsyncOpenAI
 from ..base import LLMProvider, LLMProviderError, LLMRequest, LLMResponse, LLMUsage
 from ..registry import register_provider
 from ._openai_shared import (
+    build_usage as _build_usage,
+)
+from ._openai_shared import (
     content_to_text as _content_to_text,
 )
 from ._openai_shared import (
@@ -181,12 +184,18 @@ def _map_usage(usage: object) -> LLMUsage:
         return LLMUsage(input_tokens=0, output_tokens=0)
     in_details = getattr(usage, "input_tokens_details", None)
     cached = getattr(in_details, "cached_tokens", 0) if in_details is not None else 0
-    return LLMUsage(
+    out_details = getattr(usage, "output_tokens_details", None)
+    reasoning = (
+        getattr(out_details, "reasoning_tokens", 0) if out_details is not None else 0
+    )
+    return _build_usage(
+        # Responses reports an input total inclusive of cached tokens; the
+        # helper subtracts them so MIRA's fields stay disjoint.
+        total_input_tokens=getattr(usage, "input_tokens", 0) or 0,
         # output_tokens already includes any reasoning tokens (billed as output).
-        input_tokens=getattr(usage, "input_tokens", 0) or 0,
         output_tokens=getattr(usage, "output_tokens", 0) or 0,
-        cache_read_input_tokens=cached or 0,
-        cache_creation_input_tokens=0,
+        cached_tokens=cached or 0,
+        reasoning_tokens=reasoning or 0,
     )
 
 

@@ -41,12 +41,27 @@ class LLMRequest:
 
 @dataclass
 class LLMUsage:
-    """Token accounting for one turn (feeds daily-cap weighting and pricing)."""
+    """Token accounting for one turn (feeds daily-cap weighting and pricing).
+
+    The four token fields are **disjoint** — this is Anthropic's convention, and
+    MIRA's internal contract. ``input_tokens`` counts only *uncached* input;
+    cached input is reported separately so the cap weighting
+    (``cap_cache_read_weight``) and the per-MTok cached-input rate can apply to
+    it. APIs that report an *inclusive* input total (both OpenAI surfaces do)
+    must subtract the cached half before filling this in, or every cached token
+    is charged twice.
+
+    ``reasoning_tokens`` is a **subset** of ``output_tokens``, not an addition to
+    it — providers bill reasoning as output. It is reported for visibility only
+    (spend attribution, and confirming a reasoning pin is holding) and is never
+    added into a total.
+    """
 
     input_tokens: int
     output_tokens: int
     cache_read_input_tokens: int = 0
     cache_creation_input_tokens: int = 0
+    reasoning_tokens: int = 0
 
 
 @dataclass
@@ -102,13 +117,46 @@ class MaxTokensExceededError(Exception):
 MODEL_TIER_NAMES: tuple[str, ...] = ("fast", "balanced", "best")
 DEFAULT_MODEL_TIER = "balanced"
 
-# Deployment-wide reasoning-effort levels a manager picks from (system-config
-# key ``llm_reasoning_effort``). ``"default"`` is a sentinel meaning "send no
-# reasoning param, let the model use its own default effort"; the other levels
-# map onto the provider's reasoning control (e.g. OpenAI Responses
+# Deployment-wide reasoning-effort levels (system-config key
+# ``llm_reasoning_effort``). ``"default"`` is a sentinel meaning "send no
+# reasoning param, let the model use its own default effort" — note this is *not*
+# the same as off: a gpt-5.6 model with the param omitted still reasons. The
+# other levels map onto the provider's reasoning control (e.g. OpenAI Responses
 # ``reasoning.effort``). Providers without reasoning control ignore the value.
-REASONING_EFFORT_LEVELS: tuple[str, ...] = ("default", "minimal", "low", "medium", "high")
+#
+# The list mirrors what gpt-5.6 actually accepts. ``"minimal"`` used to appear
+# here and is a 400 on that family ("Supported values are: 'none', 'low',
+# 'medium', 'high', 'xhigh', and 'max'"), so selecting it broke every call.
+REASONING_EFFORT_LEVELS: tuple[str, ...] = (
+    "default", "none", "low", "medium", "high", "xhigh", "max",
+)
 DEFAULT_REASONING_EFFORT = "default"
+
+# --- Deployment-wide reasoning pin ------------------------------------------
+#
+# Measured on MIRA's own personas, reasoning did not improve answer quality:
+# within-turn work is light, and the across-turn gains came from the personas'
+# scratchpad, not from model thinking. So the control is withdrawn from the
+# manager UI and every call forces effort off, which is cheaper and faster.
+#
+# The whole config-driven path below stays intact and tested — flip this flag to
+# True and re-render the selector in SystemConfigView to bring the control back.
+# While it is False the ``llm_reasoning_effort`` config row is ignored entirely,
+# so a stale value saved before the withdrawal cannot leave reasoning on.
+REASONING_EFFORT_ENABLED = False
+# Sent verbatim as the effort while the control is pinned. "none" is a real
+# level on gpt-5.6 and works alongside function tools on the Responses API
+# (unlike Chat Completions, where it conflicts with tools).
+PINNED_REASONING_EFFORT = "none"
+
+
+def pinned_reasoning_effort() -> str | None:
+    """The forced effort while the reasoning control is off, else ``None``.
+
+    Read through a function (not imported as a constant) so the flag is looked
+    up per call and tests can toggle it.
+    """
+    return None if REASONING_EFFORT_ENABLED else PINNED_REASONING_EFFORT
 
 
 class LLMProvider(ABC):
