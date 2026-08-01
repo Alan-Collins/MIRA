@@ -204,6 +204,37 @@ async def pipeline_status(
     return PipelineStatusResponse(is_running=is_running, awaiting_summary=awaiting)
 
 
+class PendingSummaryItem(BaseModel):
+    """One session still awaiting a deferred summary.
+
+    Identified by exercise title where there is one: a student recognises the
+    exercise they did, whereas ``conv_id`` is an internal routing key. It is
+    still returned so the row can offer "copy session ID" for support, matching
+    the exercise-history view.
+    """
+
+    conv_id: str
+    kind: str
+    exercise_title: str | None
+    ended_at: str | None
+
+
+@router.get("/me/pending-summaries", response_model=list[PendingSummaryItem])
+async def pending_summaries(
+    request: Request,
+    current_user: User = Depends(require_auth),
+) -> list[PendingSummaryItem]:
+    """This student's sessions queued for a batched summary, newest first."""
+    repo = request.app.state.repo
+    rows = await repo.list_user_sessions_awaiting_summary(current_user.id)
+    return [
+        PendingSummaryItem(
+            conv_id=conv_id, kind=kind, exercise_title=exercise_title, ended_at=ended_at
+        )
+        for conv_id, kind, exercise_title, ended_at in rows
+    ]
+
+
 @router.post("/logout")
 async def logout(
     request: Request,

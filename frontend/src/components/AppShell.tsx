@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 // ReactNode is used for both the children prop and the SectionIcon path map.
-import { getUserRole, logout } from '../lib/auth';
+import { authedFetch, getUsername, getUserRole, logout } from '../lib/auth';
 import { navigate, type AppRoute } from '../lib/navigate';
 import { ManagerBanner } from './ManagerBanner';
 import { IssueNotificationBell } from './manager/IssueNotificationBell';
+import { PendingSummariesModal, type PendingSummary } from './PendingSummariesModal';
+import { EvidenceModal } from './manager/EvidenceModal';
 import { isTourActive, startTour } from '../tour/tourState';
 import { useTourHighlight } from '../tour/TourController';
 import { useIsPhone } from '../hooks/useIsPhone';
@@ -99,8 +101,15 @@ function SectionIcon({ id }: { id: string }) {
 }
 
 /** Decorative icon for a footer action button (aria-hidden; the button labels it). */
-function ActionIcon({ name }: { name: 'replay' | 'impersonate' | 'logout' }) {
+function ActionIcon({ name }: { name: 'replay' | 'impersonate' | 'logout' | 'awaiting' }) {
   const paths: Record<string, ReactNode> = {
+    // Clock face "awaiting summary".
+    awaiting: (
+      <>
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </>
+    ),
     // Circular-arrow "replay".
     replay: (
       <>
@@ -172,6 +181,11 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
   // Treat an active tour like impersonation: a manager replaying the tour sees
   // the student sidebar, and the tour never touches auth state.
   const managerMode = role === 'manager' && !impersonating && !isTourActive();
+  // Sessions whose summary is queued on a batch. Students only: a manager is
+  // not waiting on their own mentor context.
+  const { pending, refresh: refreshPending } = usePendingSummaries(!managerMode);
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [viewerConv, setViewerConv] = useState<string | null>(null);
   const sections = managerMode ? MANAGER_SECTIONS : STUDENT_SECTIONS;
   const homeRoute: AppRoute = managerMode ? 'manager-home' : 'user-home';
 
@@ -248,6 +262,22 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
           })}
         </nav>
         <div className="sidebar-footer">
+          {/* Only rendered when something is actually waiting: pending summaries
+              are a transient state, and a permanently-present control for a
+              condition that is normally absent is standing nav clutter. */}
+          {pending.length > 0 && !isTourActive() && (
+            <button
+              className="btn-secondary sidebar-footer__btn sidebar-footer__btn--awaiting"
+              aria-label={`Awaiting summary (${pending.length})`}
+              title={`${pending.length} session${pending.length === 1 ? '' : 's'} awaiting summary`}
+              onClick={() => { void refreshPending(); setPendingOpen(true); }}
+            >
+              <ActionIcon name="awaiting" />
+              <span className="sidebar-footer__label">
+                Awaiting summary ({pending.length})
+              </span>
+            </button>
+          )}
           {!managerMode && !isTourActive() && (
             <button
               className="btn-secondary sidebar-footer__btn"
@@ -297,6 +327,48 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
         {impersonating && <ManagerBanner />}
         {children}
       </div>
+      {pendingOpen && (
+        <PendingSummariesModal
+          items={pending}
+          onOpen={(convId) => { setPendingOpen(false); setViewerConv(convId); }}
+          onClose={() => setPendingOpen(false)}
+        />
+      )}
+      {viewerConv && (
+        <EvidenceModal
+          convId={viewerConv}
+          userId={getUsername() ?? ''}
+          initialTab="transcript"
+          source="self"
+          onClose={() => setViewerConv(null)}
+        />
+      )}
     </div>
   );
+}
+
+/**
+ * Poll-free fetch of the student's queued-summary sessions.
+ *
+ * Loaded once per shell mount and refreshed when the list is opened: a batch
+ * window runs to hours, so there is nothing a tighter cadence would catch.
+ */
+function usePendingSummaries(enabled: boolean) {
+  const [pending, setPending] = useState<PendingSummary[]>([]);
+
+  const refresh = useCallback(async () => {
+    if (!enabled) return;
+    try {
+      const resp = await authedFetch('/auth/me/pending-summaries');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      setPending(Array.isArray(data) ? data : []);
+    } catch {
+      // A missing or failing endpoint just means no marker; never break the shell.
+    }
+  }, [enabled]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  return { pending, refresh };
 }

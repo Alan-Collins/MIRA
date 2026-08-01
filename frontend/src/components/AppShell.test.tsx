@@ -336,3 +336,42 @@ describe('AppShell — tour nav drawer on phone', () => {
     expect(container.querySelector('.sidebar')!.classList.contains('sidebar--open')).toBe(false);
   });
 });
+
+function mockPendingSummaries(items: unknown[]) {
+  mockFetch.mockImplementation((url: string) =>
+    String(url).includes('pending-summaries')
+      ? makeResponse(items)
+      : makeResponse({ unread_count: 0 })
+  );
+}
+
+describe('AppShell — awaiting-summary button', () => {
+  it('is absent when nothing is awaiting summary', async () => {
+    mockPendingSummaries([]);
+    await renderShell();
+    await waitFor(() => expect(screen.getByLabelText(/replay tour/i)).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /awaiting summary/i })).toBeNull();
+  });
+
+  it('appears above Replay tour once sessions are queued', async () => {
+    mockPendingSummaries([
+      { conv_id: 'office_hours-1', kind: 'student', exercise_title: 'PCR', ended_at: null },
+    ]);
+    await renderShell();
+    const btn = await screen.findByRole('button', { name: /awaiting summary/i });
+    expect(btn).toBeInTheDocument();
+
+    // Order matters: it sits above the replay-tour control.
+    const replay = screen.getByLabelText(/replay tour/i);
+    expect(btn.compareDocumentPosition(replay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('opens the pending-summaries list when clicked', async () => {
+    mockPendingSummaries([
+      { conv_id: 'office_hours-1', kind: 'student', exercise_title: 'PCR', ended_at: null },
+    ]);
+    await renderShell();
+    await userEvent.click(await screen.findByRole('button', { name: /awaiting summary/i }));
+    expect(await screen.findByRole('dialog', { name: /awaiting summary/i })).toBeInTheDocument();
+  });
+});

@@ -734,6 +734,36 @@ class SqliteRepository:
             rows = await cur.fetchall()
         return [(row[0], row[1], row[2]) for row in rows]
 
+    async def list_user_sessions_awaiting_summary(self, user_id: str) -> list[tuple]:
+        """(conv_id, kind, exercise_title, ended_at) for this user's queued sessions.
+
+        Newest first, keyed off the last message rather than session creation:
+        "ended at" is when the student actually stopped working, which is what
+        the awaiting-summary list shows.
+
+        Mentor popups are excluded — they are summarised as part of their parent
+        session and were never opened as a session in their own right, so
+        listing them would be noise a student cannot act on.
+        """
+        async with self._conn.execute(
+            """
+            SELECT s.conv_id, s.kind, e.title AS exercise_title,
+                   MAX(m.ts) AS ended_at
+            FROM sessions s
+            LEFT JOIN messages m ON m.conv_id = s.conv_id
+            LEFT JOIN exercises e ON e.id = s.exercise_id
+            WHERE s.user_id = ?
+              AND s.pipeline_status = 'queued'
+              AND s.kind != 'mentor'
+              AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
+            GROUP BY s.conv_id
+            ORDER BY ended_at DESC
+            """,
+            (user_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [(r[0], r[1], r[2], r[3]) for r in rows]
+
     async def count_user_sessions_awaiting_summary(self, user_id: str) -> int:
         """How many of this user's sessions are queued for a deferred summary.
 

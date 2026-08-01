@@ -255,3 +255,15 @@
     z-index: 59;
   }
 }
+
+/* "Awaiting summary": sessions whose write-up is queued on a batch job. Only
+   rendered while the count is non-zero, so it reads as a transient notice
+   rather than a permanent control. */
+.sidebar-footer__btn--awaiting {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+}
+
+.sidebar-footer__btn--awaiting:hover {
+  background: var(--warning-bg-hover);
+}
