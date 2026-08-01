@@ -337,6 +337,7 @@ class LLMService:
         max_tokens: int | None = None,
         cache: bool = False,
         user_id: int | None = None,
+        conv_id: str | None = None,
         label: str = "",
         on_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
@@ -355,6 +356,8 @@ class LLMService:
             output_config=output_config,
             cache=cache,
             reasoning_effort=reasoning_effort,
+            conv_id=conv_id,
+            user_id=user_id,
         )
         try:
             response = await provider.generate(request, on_delta=on_delta)
@@ -394,6 +397,7 @@ class LLMService:
         max_tokens: int | None = None,
         cache: bool = False,
         user_id: int | None = None,
+        conv_id: str | None = None,
         label: str = "",
         on_delta: Callable[[str], Awaitable[None]] | None = None,
         on_preamble: Callable[[str], Awaitable[None]] | None = None,
@@ -449,6 +453,8 @@ class LLMService:
                 output_config=output_config,
                 cache=cache,
                 reasoning_effort=reasoning_effort,
+                conv_id=conv_id,
+                user_id=user_id,
             )
             try:
                 response = await provider.generate(request, on_delta=on_delta)

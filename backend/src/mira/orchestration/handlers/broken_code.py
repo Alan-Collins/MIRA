@@ -68,6 +68,7 @@ class BrokenCodeHandler(PersonaHandler):
                 cache=True,
                 user_id=user_id,
                 label=svc.usage_label(conv_id, "broken_code"),
+                conv_id=conv_id,
                 on_delta=stream.on_delta,
                 on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),
                 on_tool_cycle=lambda tu, tr: persist_tool_cycle(svc, conv_id, tu, tr),

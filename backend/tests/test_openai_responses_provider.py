@@ -204,6 +204,38 @@ async def test_store_is_false(provider):
     assert _last_kwargs(fake)["store"] is False
 
 
+async def test_truncation_auto_is_requested(provider):
+    """A long transcript must degrade by dropping middle context, not 400."""
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request())
+    assert _last_kwargs(fake)["truncation"] == "auto"
+
+
+async def test_conv_id_becomes_prompt_cache_key(provider):
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(conv_id="office_hours-7-0"))
+    assert _last_kwargs(fake)["prompt_cache_key"] == "office_hours-7-0"
+
+
+async def test_user_id_becomes_safety_identifier(provider):
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(user_id=42))
+    # Stable, non-reversible per-user handle — never the raw username.
+    assert _last_kwargs(fake)["safety_identifier"] == "mira-user-42"
+
+
+async def test_cache_key_and_identifier_omitted_when_absent(provider):
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request())
+    kwargs = _last_kwargs(fake)
+    assert "prompt_cache_key" not in kwargs
+    assert "safety_identifier" not in kwargs
+
+
 async def test_no_hosted_tools_or_previous_response_id(provider):
     prov, fake = provider
     fake.responses.result = _response(output=[_message_item("hi")])

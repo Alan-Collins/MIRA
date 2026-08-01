@@ -34,6 +34,7 @@ class StudentHandler(PersonaHandler):
                 cache=True,
                 user_id=user_id,
                 label=svc.usage_label(conv_id, "student"),
+                conv_id=conv_id,
                 on_delta=json_stream.on_delta,
             )
         except MaxTokensExceededError:

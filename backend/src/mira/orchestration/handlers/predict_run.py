@@ -29,6 +29,7 @@ class PredictRunHandler(PersonaHandler):
                 cache=True,
                 user_id=user_id,
                 label=svc.usage_label(conv_id, "predict_run"),
+                conv_id=conv_id,
                 on_delta=stream.on_delta,
             )
         except MaxTokensExceededError:

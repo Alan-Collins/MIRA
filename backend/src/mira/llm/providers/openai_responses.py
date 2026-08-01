@@ -264,7 +264,19 @@ class OpenAIResponsesProvider(LLMProvider):
             # MIRA replays its own transcript and must not have OpenAI retain
             # conversation state; keeps the flow stateless / ZDR-friendly.
             "store": False,
+            # A long session eventually outgrows the context window. Dropping
+            # middle context degrades the reply; a 400 ends the session, so
+            # prefer the former.
+            "truncation": "auto",
         }
+        if request.conv_id:
+            # Steers same-prefix requests onto the same cache. Purely a routing
+            # hint — it never changes what the model sees.
+            params["prompt_cache_key"] = request.conv_id
+        if request.user_id is not None:
+            # Derived handle, not the username: enough for OpenAI to attribute
+            # abuse to one account without shipping student identities.
+            params["safety_identifier"] = f"mira-user-{request.user_id}"
         instructions = _flatten_system(request.system)
         if instructions is not None:
             params["instructions"] = instructions

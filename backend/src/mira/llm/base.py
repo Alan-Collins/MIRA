@@ -37,6 +37,19 @@ class LLMRequest:
     # ``"default"`` sentinel (which ``LLMService`` resolves to ``None``).
     # Providers whose API has no reasoning control ignore it.
     reasoning_effort: str | None = None
+    # Optional call *identity*, for providers that can use it as a routing or
+    # attribution hint. Neither affects the model's output, so a provider that
+    # ignores them behaves identically.
+    #
+    # ``conv_id`` groups calls that share a prompt prefix — one conversation.
+    # OpenAI maps it to ``prompt_cache_key`` to steer requests with the same
+    # prefix onto the same cache, which raises the hit rate once several
+    # sessions run concurrently.
+    conv_id: str | None = None
+    # ``user_id`` is MIRA's internal integer id. Providers must send a derived,
+    # non-reversible handle (never a username or email) where their API wants an
+    # end-user identifier for abuse attribution.
+    user_id: int | None = None
 
 
 @dataclass

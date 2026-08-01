@@ -848,3 +848,44 @@ async def test_directly_injected_provider_ignores_registry_path():
     svc, provider = _service([_text_response("direct")])
     assert await svc.complete(system="s", messages=[]) == "direct"
     assert len(provider.requests) == 1
+
+
+# ---------------------------------------------------------------------------
+# Call identity (conv_id / user_id -> LLMRequest, for provider routing hints)
+# ---------------------------------------------------------------------------
+
+
+async def test_complete_threads_call_identity_onto_the_request():
+    svc, provider = _service([_text_response("ok")])
+    await svc.complete(system="s", messages=[], conv_id="office_hours-3-0", user_id=9)
+    assert provider.requests[0].conv_id == "office_hours-3-0"
+    assert provider.requests[0].user_id == 9
+
+
+async def test_call_identity_defaults_to_none():
+    svc, provider = _service([_text_response("ok")])
+    await svc.complete(system="s", messages=[])
+    assert provider.requests[0].conv_id is None
+    assert provider.requests[0].user_id is None
+
+
+async def test_tool_loop_keeps_call_identity_on_every_iteration():
+    """Every iteration shares one prefix, so all must carry the same cache key."""
+    svc, provider = _service(
+        [_tool_use_response("tu-1", "t", {}), _text_response("done")],
+        config={"tool_use_loop_cap": "20"},
+    )
+
+    async def executor(name, tool_input):
+        return "r"
+
+    await svc.complete_with_tools(
+        system="s",
+        messages=[{"role": "user", "content": "go"}],
+        tools=[{"name": "t", "description": "x", "input_schema": {}}],
+        tool_executor=executor,
+        conv_id="pair-5-nav",
+        user_id=4,
+    )
+    assert [r.conv_id for r in provider.requests] == ["pair-5-nav", "pair-5-nav"]
+    assert [r.user_id for r in provider.requests] == [4, 4]

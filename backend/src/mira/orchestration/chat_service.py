@@ -735,6 +735,7 @@ class ChatService:
                 cache=True,
                 user_id=user_id,
                 label=self.usage_label(conv_id, "pair_coder"),
+                conv_id=conv_id,
                 on_delta=on_delta,
                 on_preamble=on_preamble,
                 on_tool_use=lambda name: notify_tool_use(self, conv_id, name),
@@ -746,6 +747,7 @@ class ChatService:
             cache=True,
             user_id=user_id,
             label=self.usage_label(conv_id, "pair_coder"),
+            conv_id=conv_id,
             on_delta=on_delta,
         )
 
@@ -1373,6 +1375,7 @@ class ChatService:
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "student"),
+                conv_id=conv_id,
             ))
             if raw is None:
                 return
@@ -1419,6 +1422,7 @@ class ChatService:
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "pair_coder"),
+                conv_id=conv_id,
             ))
             if raw is None:
                 return
@@ -1461,6 +1465,7 @@ class ChatService:
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "broken_code"),
+                conv_id=conv_id,
             ))
             if reply is None:
                 return
@@ -1556,6 +1561,7 @@ class ChatService:
                 cache=True,
                 user_id=self._session_uid(conv_id),
                 label=self.usage_label(conv_id, "predict_run"),
+                conv_id=conv_id,
             ))
             if reply is None:
                 return
