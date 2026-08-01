@@ -83,6 +83,7 @@ from .storage.pipeline_audit_repository import PipelineAuditRepository
 from .storage.profile_repository import ProfileRepository
 from .storage.shared_exercise_repository import SharedExerciseRepository
 from .storage.sqlite import SqliteRepository
+from .storage.batch_repository import BatchJobRepository
 from .storage.usage_repository import UsageRepository
 from .storage.user_exercise_state_repository import UserExerciseStateRepository
 from .summarization.summarizer import Summarizer
@@ -176,6 +177,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pipeline_audit_repo = PipelineAuditRepository(repo._conn)
     module_review_repo = ModuleReviewRepository(repo._conn)
     usage_repo = UsageRepository(repo._conn)
+    batch_repo = BatchJobRepository(repo._conn)
     learning_state_service = LearningStateService(
         evidence_repo=evidence_repo,
         course_repo=course_repo,
@@ -203,8 +205,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         model=settings.model,
         config_repo=config_repo,
         usage_repo=usage_repo,
+        batch_repo=batch_repo,
     )
     app.state.provider_registry = provider_registry
+    app.state.batch_repo = batch_repo
     objective_extraction_service = ObjectiveExtractionService(
         llm=llm,
         course_repo=course_repo,
@@ -386,6 +390,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.summarisation_sweep_task = sweep_task
 
+    # Batch poller: deferred LLM work (session summaries) submitted to the
+    # provider's batch API is finished here. Batch windows run to hours, so the
+    # interval is minutes — polling harder does not make a batch finish sooner.
+    from .orchestration.batch_poller import BatchPollerService, run_periodic_batch_poll
+    from .summarization.batch_handler import SessionSummaryBatchHandler
+    batch_poller = BatchPollerService(
+        repo=batch_repo,
+        provider_for=provider_registry.get,
+        handlers={
+            SessionSummaryBatchHandler.kind: SessionSummaryBatchHandler(
+                summarizer=summarizer, repo=repo,
+            ),
+        },
+    )
+    app.state.batch_poller = batch_poller
+    batch_task = asyncio.create_task(
+        run_periodic_batch_poll(
+            poller=batch_poller,
+            interval_seconds=settings.batch_poll_interval_seconds,
+        )
+    )
+    app.state.batch_poll_task = batch_task
+
     # Periodically drop expired single-use WS tickets so the process-local
     # store cannot grow unbounded (Issue 14). Spawned via the tasks helper so
     # the handle is held (B5 fix) rather than relying on a weak reference.
@@ -425,6 +452,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         lti_prune_task.cancel()
         try:
             await lti_prune_task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+        batch_task.cancel()
+        try:
+            await batch_task
         except (asyncio.CancelledError, Exception):  # noqa: BLE001
             pass
         sweep_task.cancel()

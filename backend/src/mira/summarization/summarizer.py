@@ -690,6 +690,83 @@ class Summarizer:
         )
         return extracted, audit
 
+    # ------------------------------------------------------------------
+    # Batch path: the same pipeline, split around a provider-side wait
+    # ------------------------------------------------------------------
+
+    async def prepare_batch_submission(
+        self,
+        conv_id: str,
+        user_id: int,
+        persona_name: str,
+        messages: list[Message],
+        *,
+        prior_events: list[dict] | None = None,
+    ) -> tuple[dict, dict]:
+        """Build one deferred extraction: ``(llm_kwargs, payload)``.
+
+        The payload carries everything ``apply_batch_result`` needs to finish the
+        pipeline hours later, including the transcript — the session may have
+        moved on (or the server restarted) by the time results land, so nothing
+        may be re-derived from live state.
+        """
+        count = await self._profile_repo.count_persona_sessions(user_id, persona_name)
+        session_id = f"{user_id}_{persona_name}_{count + 1}"
+        call = await self.prepare_evidence_call(
+            conv_id=conv_id,
+            user_id=user_id,
+            messages=messages,
+            persona_name=persona_name,
+            session_id=session_id,
+            scenario_description=_SCENARIO_DESCRIPTIONS.get(
+                persona_name, _DEFAULT_SCENARIO_DESCRIPTION
+            ),
+            prior_events=prior_events,
+        )
+        payload = {
+            "call": call.to_payload(),
+            # Only the fields the normalisers read; the full transcript already
+            # lives inside the rendered prompt.
+            "messages": [
+                {"role": m.role, "content": m.content, "ts": m.ts, "id": m.id}
+                for m in messages
+            ],
+        }
+        return self.evidence_llm_kwargs(call), payload
+
+    async def apply_batch_result(self, payload: dict, raw_output: str | None) -> None:
+        """Finish a deferred extraction from its batch result.
+
+        Identical to the tail of ``run_pipeline`` — the only difference between a
+        batched and a live summary is how long the model call took.
+        """
+        call = EvidenceCall.from_payload(payload["call"])
+        messages = [
+            Message(role=m["role"], content=m["content"], ts=m.get("ts", ""), id=m.get("id", 0))
+            for m in payload.get("messages", [])
+        ]
+        extracted, audit = await self.finalize_evidence(call, raw_output, messages=messages)
+        events = await self._persist_learning_evidence(
+            conv_id=call.conv_id,
+            user_id=call.user_id,
+            persona_name=call.persona_name,
+            session_id=call.session_id,
+            extracted=extracted,
+            audit_id=audit.id if audit is not None else None,
+        )
+        session_summary = self.render_markdown_debug_summary(
+            extracted=extracted,
+            session_id=call.session_id,
+            events=events,
+        )
+        await self._profile_repo.save_session_summary(
+            conv_id=call.conv_id,
+            user_id=call.user_id,
+            persona_name=call.persona_name,
+            session_id=call.session_id,
+            summary_text=session_summary,
+        )
+
     async def extract_learning_evidence(
         self,
         *,

@@ -1,0 +1,194 @@
+"""The batched session-summary path, end to end at the seams.
+
+Covers the two halves that must agree: ChatService queueing a session instead of
+summarising it live, and SessionSummaryBatchHandler finishing that session when
+results land. The invariant tying them together is that a queued session's
+watermark stays put until its summary is genuinely written — anything else lets
+unsummarised work look finished.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from mira.summarization.batch_handler import SessionSummaryBatchHandler
+from mira.llm.base import BatchResult, LLMResponse, LLMUsage
+
+
+class _FakeRepo:
+    def __init__(self) -> None:
+        self.statuses: list[tuple[str, str]] = []
+        self.watermarks: list[tuple[str, int]] = []
+
+    async def set_pipeline_status(self, conv_id, status):
+        self.statuses.append((conv_id, status))
+
+    async def set_last_summarized_message_id(self, conv_id, message_id):
+        self.watermarks.append((conv_id, message_id))
+
+
+class _FakeSummarizer:
+    def __init__(self, *, raises=False) -> None:
+        self.applied: list[tuple[dict, str]] = []
+        self.raises = raises
+
+    async def apply_batch_result(self, payload, raw_output):
+        if self.raises:
+            raise ValueError("validation failed")
+        self.applied.append((payload, raw_output))
+
+
+class _Job:
+    def __init__(self, payload) -> None:
+        self.batch_id = "batch-1"
+        self.kind = "session_summary"
+        self.payload = payload
+
+
+def _payload(conv_id="office_hours-1", max_message_id=42):
+    return {
+        "call": {"conv_id": conv_id},
+        "messages": [],
+        "max_message_id": max_message_id,
+    }
+
+
+def _ok_result(custom_id="office_hours-1", text='{"summary": "x"}'):
+    return BatchResult(
+        custom_id=custom_id,
+        response=LLMResponse(
+            content=[{"type": "text", "text": text}],
+            stop_reason="end_turn",
+            usage=LLMUsage(input_tokens=1, output_tokens=1),
+            model="gpt-test",
+        ),
+    )
+
+
+def _handler(summarizer, repo):
+    return SessionSummaryBatchHandler(summarizer=summarizer, repo=repo)
+
+
+# ---------------------------------------------------------------------------
+
+
+async def test_successful_item_summarises_and_advances_the_watermark():
+    repo, summarizer = _FakeRepo(), _FakeSummarizer()
+    job = _Job({"office_hours-1": _payload()})
+    await _handler(summarizer, repo).apply(job, [_ok_result()])
+
+    assert len(summarizer.applied) == 1
+    assert summarizer.applied[0][1] == '{"summary": "x"}'
+    assert repo.watermarks == [("office_hours-1", 42)]
+    assert repo.statuses == [("office_hours-1", "complete")]
+
+
+async def test_failed_item_leaves_the_watermark_for_a_later_retry():
+    repo, summarizer = _FakeRepo(), _FakeSummarizer()
+    job = _Job({"office_hours-1": _payload()})
+    await _handler(summarizer, repo).apply(
+        job, [BatchResult(custom_id="office_hours-1", error="rate limited")]
+    )
+
+    assert summarizer.applied == []
+    assert repo.watermarks == []
+    assert repo.statuses == [("office_hours-1", "failed")]
+
+
+async def test_write_back_error_does_not_advance_the_watermark():
+    repo, summarizer = _FakeRepo(), _FakeSummarizer(raises=True)
+    job = _Job({"office_hours-1": _payload()})
+    await _handler(summarizer, repo).apply(job, [_ok_result()])
+
+    assert repo.watermarks == []
+    assert repo.statuses == [("office_hours-1", "failed")]
+
+
+async def test_one_bad_item_does_not_sink_the_others():
+    repo, summarizer = _FakeRepo(), _FakeSummarizer()
+    job = _Job({"a": _payload("a", 1), "b": _payload("b", 2)})
+    await _handler(summarizer, repo).apply(
+        job, [BatchResult(custom_id="a", error="boom"), _ok_result("b")]
+    )
+
+    assert repo.watermarks == [("b", 2)]
+    assert ("a", "failed") in repo.statuses
+    assert ("b", "complete") in repo.statuses
+
+
+async def test_unknown_custom_id_is_skipped_not_crashed():
+    repo, summarizer = _FakeRepo(), _FakeSummarizer()
+    job = _Job({"known": _payload("known", 1)})
+    await _handler(summarizer, repo).apply(job, [_ok_result("stranger")])
+
+    assert summarizer.applied == []
+    assert repo.watermarks == []
+
+
+async def test_batch_failure_releases_every_covered_session():
+    repo, summarizer = _FakeRepo(), _FakeSummarizer()
+    job = _Job({"a": _payload("a", 1), "b": _payload("b", 2)})
+    await _handler(summarizer, repo).on_failure(job, "expired")
+
+    assert sorted(repo.statuses) == [("a", "failed"), ("b", "failed")]
+    assert repo.watermarks == []
+
+
+# ---------------------------------------------------------------------------
+# ChatService gating
+# ---------------------------------------------------------------------------
+
+
+class _Cfg:
+    def __init__(self, values) -> None:
+        self._values = values
+
+    async def get(self, key):
+        return self._values.get(key)
+
+
+class _LLM:
+    def __init__(self, supported=True) -> None:
+        self._supported = supported
+
+    async def batch_supported(self):
+        return self._supported
+
+
+class _Svc:
+    """Just enough ChatService to exercise _should_batch_summaries."""
+
+    from mira.orchestration.chat_service import ChatService
+
+    _should_batch_summaries = ChatService._should_batch_summaries
+
+    def __init__(self, config, llm) -> None:
+        self._config_repo = config
+        self._llm = llm
+
+
+@pytest.mark.parametrize("value", ["1", "true", "True", "yes", "on"])
+async def test_batching_enabled_by_truthy_config(value):
+    svc = _Svc(_Cfg({"batch_session_summaries": value}), _LLM())
+    assert await svc._should_batch_summaries() is True
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "false", "off", "maybe"])
+async def test_batching_off_by_default_and_for_falsy_config(value):
+    svc = _Svc(_Cfg({"batch_session_summaries": value}), _LLM())
+    assert await svc._should_batch_summaries() is False
+
+
+async def test_batching_inert_when_provider_cannot_batch():
+    """The toggle must not strand summaries on a provider with no batch API."""
+    svc = _Svc(_Cfg({"batch_session_summaries": "true"}), _LLM(supported=False))
+    assert await svc._should_batch_summaries() is False
+
+
+async def test_batch_probe_failure_falls_back_to_live_summarisation():
+    class _Boom:
+        async def batch_supported(self):
+            raise RuntimeError("registry down")
+
+    svc = _Svc(_Cfg({"batch_session_summaries": "true"}), _Boom())
+    assert await svc._should_batch_summaries() is False

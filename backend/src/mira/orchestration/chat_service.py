@@ -920,6 +920,16 @@ class ChatService:
             persona_name = self._personas.resolve(conv_id).name
             await self._repo.set_pipeline_status(conv_id, "running")
             try:
+                if await self._should_batch_summaries():
+                    await self._queue_pipeline_batch(
+                        conv_id, user_id, persona_name, messages,
+                        prior_events=prior_events,
+                        max_message_id=max_message_id,
+                    )
+                    # Deliberately no watermark advance and no 'complete': the
+                    # work is queued, not done. The batch handler finishes both
+                    # when results land (see summarization/batch_handler.py).
+                    return
                 await summarizer.run_pipeline(
                     conv_id, user_id, persona_name, messages,
                     prior_events=prior_events,
@@ -947,6 +957,53 @@ class ChatService:
             done = self._pipeline_done.pop(conv_id, None)
             if done is not None:
                 done.set()
+
+    async def _should_batch_summaries(self) -> bool:
+        """Whether session summaries go through the provider's batch API.
+
+        Off by default: batching trades a summary that lands in seconds for one
+        that is contractually allowed to take 24 hours, which changes what a
+        student sees when they open the mentor straight after a session. A
+        deployment opts in with the ``batch_session_summaries`` config key, and
+        the toggle is inert unless the active provider can actually batch.
+        """
+        if self._config_repo is None or self._llm is None:
+            return False
+        enabled = await self._config_repo.get("batch_session_summaries")
+        if str(enabled).lower() not in ("1", "true", "yes", "on"):
+            return False
+        try:
+            return await self._llm.batch_supported()
+        except Exception:  # noqa: BLE001 - never let a config probe break a turn
+            logger.exception("could not determine batch support; summarising live")
+            return False
+
+    async def _queue_pipeline_batch(
+        self,
+        conv_id: str,
+        user_id: int,
+        persona_name: str,
+        messages: list,
+        *,
+        prior_events: list[dict] | None,
+        max_message_id: int,
+    ) -> None:
+        """Submit this session's extraction as deferred batch work."""
+        from ..summarization.batch_handler import SESSION_SUMMARY_KIND
+
+        llm_kwargs, payload = await self._summarizer.prepare_batch_submission(
+            conv_id, user_id, persona_name, messages, prior_events=prior_events,
+        )
+        # The watermark to advance once results land, captured now so a session
+        # that keeps growing cannot have later messages marked as summarised.
+        payload["max_message_id"] = max_message_id
+        batch_id = await self._llm.submit_batch(
+            kind=SESSION_SUMMARY_KIND,
+            items=[(conv_id, llm_kwargs)],
+            payload={conv_id: payload},
+        )
+        await self._repo.set_pipeline_status(conv_id, "queued")
+        logger.info("queued batched summary for %s in batch %s", conv_id, batch_id)
 
     async def _pair_coding_tests_passed(self, conv_id: str) -> bool:
         """True if the pair-coding session's latest hidden-test run passed.
