@@ -17,14 +17,7 @@ type ProviderInfo = {
   configured: boolean;
   active: boolean;
   tiers: Record<string, string>;
-  // Whether this provider actually applies the reasoning-effort setting. Only
-  // OpenAI (Responses) does today; the others ignore it server-side.
-  supports_reasoning_effort: boolean;
 };
-
-// Placeholder value for the locked reasoning selector. Not a real effort level —
-// it never reaches the API, since saving is disabled while it is shown.
-const EFFORT_UNSUPPORTED = '__unsupported__';
 
 const PERSONALITY_OPTIONS = [
   { value: 'warm', label: 'Warm — Dr. Avery (collegial, encouraging)' },
@@ -35,10 +28,6 @@ const PERSONALITY_OPTIONS = [
 
 function formatKey(key: string): string {
   return key.replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
-}
-
-function formatEffortLevel(level: string): string {
-  return level === 'default' ? 'Default (model default)' : formatKey(level);
 }
 
 const OPTOUT_KEY = 'student_objective_optout_enabled';
@@ -91,11 +80,6 @@ export function SystemConfigView() {
   const [tierSaving, setTierSaving] = useState(false);
   const [tierError, setTierError] = useState<string | null>(null);
   const [tierOk, setTierOk] = useState(false);
-  const [effortLevels, setEffortLevels] = useState<string[]>([]);
-  const [effortDraft, setEffortDraft] = useState('');
-  const [effortSaving, setEffortSaving] = useState(false);
-  const [effortError, setEffortError] = useState<string | null>(null);
-  const [effortOk, setEffortOk] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -114,8 +98,6 @@ export function SystemConfigView() {
         setProviderDraft(active?.name ?? '');
         setTierNames(providersResp?.model_tier_names ?? []);
         setTierDraft(providersResp?.model_tier ?? '');
-        setEffortLevels(providersResp?.reasoning_effort_levels ?? []);
-        setEffortDraft(providersResp?.reasoning_effort ?? '');
         setLoading(false);
       })
       .catch((e: Error) => {
@@ -200,31 +182,6 @@ export function SystemConfigView() {
     setTierSaving(false);
   }
 
-  async function handleEffortSave() {
-    setEffortSaving(true);
-    setEffortError(null);
-    setEffortOk(false);
-    const resp = await authedFetch('/manager/config', {
-      method: 'PATCH',
-      headers: authHeaders(),
-      body: JSON.stringify({ updates: { llm_reasoning_effort: effortDraft } }),
-    });
-    if (!resp.ok) {
-      let detail = `Save failed (${resp.status})`;
-      try {
-        const data = await resp.json();
-        if (data?.detail) detail = data.detail;
-      } catch {
-        /* keep the status-only message */
-      }
-      setEffortError(detail);
-      setEffortSaving(false);
-      return;
-    }
-    setEffortOk(true);
-    setEffortSaving(false);
-  }
-
   async function handleBannerSave() {
     setBannerSaving(true);
     setBannerStatus(null);
@@ -265,9 +222,6 @@ export function SystemConfigView() {
   // The model-quality and reasoning controls preview the *drafted* provider, so
   // picking one shows what you would get before you save it.
   const selectedProvider = providers.find((p) => p.name === providerDraft);
-  // Reasoning effort is applied by some providers only (OpenAI Responses today).
-  // Where it is ignored, lock the control instead of offering an inert setting.
-  const effortSupported = selectedProvider?.supports_reasoning_effort ?? false;
 
   return (
     <div className="system-config-view">
@@ -288,13 +242,7 @@ export function SystemConfigView() {
             <select
               id="cfg-llm-provider"
               value={providerDraft}
-              onChange={(e) => {
-                setProviderDraft(e.target.value);
-                // The reasoning control may lock/unlock with the new provider —
-                // don't leave its stale "Saved." beside a changed field.
-                setEffortOk(false);
-                setEffortError(null);
-              }}
+              onChange={(e) => setProviderDraft(e.target.value)}
             >
               {providers.map((p) => (
                 <option key={p.name} value={p.name} disabled={!p.configured}>
@@ -344,47 +292,12 @@ export function SystemConfigView() {
               {tierSaving ? 'Saving…' : 'Save model quality'}
             </button>
           </div>
-          <div className="config-field">
-            <label htmlFor="cfg-llm-effort">
-              Reasoning effort
-              <HelpIcon text="Deployment-wide reasoning effort for every LLM call. 'Default (model default)' sends no reasoning setting and lets the model decide. Higher effort can improve quality on hard reasoning but costs more tokens and latency. Only APIs with a reasoning control support this — the selector locks for providers that don't, and any saved value is kept for when you switch back." />
-            </label>
-            <select
-              id="cfg-llm-effort"
-              value={effortSupported ? effortDraft : EFFORT_UNSUPPORTED}
-              onChange={(e) => setEffortDraft(e.target.value)}
-              disabled={!effortSupported}
-              title={effortSupported ? undefined : 'Not supported by this API type'}
-              aria-describedby={effortSupported ? undefined : 'cfg-llm-effort-unsupported'}
-            >
-              {effortSupported ? (
-                effortLevels.map((level) => (
-                  <option key={level} value={level}>
-                    {formatEffortLevel(level)}
-                  </option>
-                ))
-              ) : (
-                <option value={EFFORT_UNSUPPORTED}>Not supported by this provider</option>
-              )}
-            </select>
-            {!effortSupported && (
-              <p id="cfg-llm-effort-unsupported" className="config-field__hint">
-                Not supported by this API type — {selectedProvider?.display_name ?? 'this provider'}{' '}
-                ignores reasoning effort in MIRA.
-              </p>
-            )}
-          </div>
-          <div className="config-actions">
-            {effortError && <p className="alert alert--error">{effortError}</p>}
-            {effortOk && <p className="alert alert--success">Saved.</p>}
-            <button
-              className="btn-primary"
-              onClick={handleEffortSave}
-              disabled={effortSaving || !effortDraft || !effortSupported}
-            >
-              {effortSaving ? 'Saving…' : 'Save reasoning effort'}
-            </button>
-          </div>
+          {/* The reasoning-effort control is deliberately not rendered: effort is
+              pinned off deployment-wide (REASONING_EFFORT_ENABLED in
+              backend/src/mira/llm/base.py), because reasoning did not improve
+              MIRA's persona quality and costs tokens and latency. The backend
+              still reports levels and per-provider support, so restoring the
+              control here plus flipping that flag brings it back. */}
         </section>
 
         <section className="config-section">

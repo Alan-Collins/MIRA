@@ -351,75 +351,30 @@ describe('SystemConfigView — LLM provider section', () => {
     expect(screen.getByRole('option', { name: /Balanced — gpt-5.6-terra/ })).toBeInTheDocument();
   });
 
-  it('renders the reasoning-effort selector defaulting to the model default', async () => {
+  it('does not offer a reasoning-effort control', async () => {
+    // Reasoning is pinned off deployment-wide (REASONING_EFFORT_ENABLED in
+    // llm/base.py). The backend still reports levels and per-provider support,
+    // so the absence has to be asserted or the control creeps back in.
     mockFetch.mockImplementation(bothConfiguredFetch());
     await renderView();
-    await selectReasoningProvider();
-    const effortSelect = screen.getByRole('combobox', { name: /reasoning effort/i });
-    expect(effortSelect).toBeEnabled();
-    expect(effortSelect).toHaveValue('default');
-    expect(screen.getByRole('option', { name: /Low/ })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /High/ })).toBeInTheDocument();
+    await screen.findByRole('combobox', { name: /model quality/i });
+    expect(screen.queryByRole('combobox', { name: /reasoning effort/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /save reasoning effort/i })).toBeNull();
   });
 
-  it('locks the reasoning-effort selector for a provider without reasoning support', async () => {
-    // The fixture's active provider (anthropic) ignores reasoning effort, so the
-    // control must not look live — otherwise the manager sets an inert value.
-    mockFetch.mockImplementation(routedFetch());
-    await renderView();
-    const effortSelect = await screen.findByRole('combobox', { name: /reasoning effort/i });
-    expect(effortSelect).toBeDisabled();
-    expect(effortSelect).toHaveAccessibleDescription(/not supported by this api type/i);
-    expect(screen.getByRole('option', { name: /not supported by this provider/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /save reasoning effort/i })).toBeDisabled();
-  });
-
-  it('unlocks the reasoning-effort selector when the selected provider supports it', async () => {
+  it('never sends llm_reasoning_effort when saving other settings', async () => {
     mockFetch.mockImplementation(bothConfiguredFetch());
     await renderView();
-    const effortSelect = await screen.findByRole('combobox', { name: /reasoning effort/i });
-    expect(effortSelect).toBeDisabled();
+    const tierSelect = await screen.findByRole('combobox', { name: /model quality/i });
+    await userEvent.selectOptions(tierSelect, 'best');
+    await userEvent.click(screen.getByRole('button', { name: /save model quality/i }));
 
-    await selectReasoningProvider();
-    expect(screen.getByRole('combobox', { name: /reasoning effort/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /save reasoning effort/i })).toBeEnabled();
-  });
-
-  it('keeps the chosen effort when toggling through an unsupported provider', async () => {
-    // Locking the control must not destroy the saved value: switching away and
-    // back has to restore what the manager picked.
-    mockFetch.mockImplementation(bothConfiguredFetch());
-    await renderView();
-    await selectReasoningProvider();
-    await userEvent.selectOptions(
-      screen.getByRole('combobox', { name: /reasoning effort/i }),
-      'high',
-    );
-
-    const providerSelect = screen.getByRole('combobox', { name: /active llm provider/i });
-    await userEvent.selectOptions(providerSelect, 'anthropic');
-    expect(screen.getByRole('combobox', { name: /reasoning effort/i })).toBeDisabled();
-
-    await userEvent.selectOptions(providerSelect, 'openai');
-    expect(screen.getByRole('combobox', { name: /reasoning effort/i })).toHaveValue('high');
-  });
-
-  it('saves the reasoning effort via PATCH /manager/config with llm_reasoning_effort', async () => {
-    mockFetch.mockImplementation(bothConfiguredFetch());
-    await renderView();
-    await selectReasoningProvider();
-    const effortSelect = screen.getByRole('combobox', { name: /reasoning effort/i });
-    await userEvent.selectOptions(effortSelect, 'high');
-
-    const saveBtn = screen.getByRole('button', { name: /save reasoning effort/i });
-    await userEvent.click(saveBtn);
-
-    const patchCall = mockFetch.mock.calls.find(
+    const patches = mockFetch.mock.calls.filter(
       ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
     );
-    expect(patchCall).toBeDefined();
-    const body = JSON.parse(patchCall![1].body as string);
-    expect(body.updates.llm_reasoning_effort).toBe('high');
+    for (const [, opts] of patches) {
+      expect(JSON.parse(opts.body as string).updates).not.toHaveProperty('llm_reasoning_effort');
+    }
   });
 
   it('saves the tier via PATCH /manager/config with llm_model_tier', async () => {
