@@ -186,6 +186,11 @@ async def create_ws_ticket(
 
 class PipelineStatusResponse(BaseModel):
     is_running: bool
+    # Sessions queued for a *deferred* (batch) summary. Unlike is_running, this
+    # is not a reason to block the mentor — a batch window runs to hours, so the
+    # UI warns that the mentor may not yet see those sessions and lets the
+    # student proceed.
+    awaiting_summary: int = 0
 
 
 @router.get("/me/pipeline-status", response_model=PipelineStatusResponse)
@@ -195,7 +200,8 @@ async def pipeline_status(
 ) -> PipelineStatusResponse:
     repo = request.app.state.repo
     is_running = await repo.get_user_running_pipeline(current_user.id)
-    return PipelineStatusResponse(is_running=is_running)
+    awaiting = await repo.count_user_sessions_awaiting_summary(current_user.id)
+    return PipelineStatusResponse(is_running=is_running, awaiting_summary=awaiting)
 
 
 @router.post("/logout")

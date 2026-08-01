@@ -678,6 +678,36 @@ class SqliteRepository:
             rows = await cur.fetchall()
         return [r[0] for r in rows]
 
+    async def count_sessions_by_kind_and_pipeline_status(self) -> list[tuple[str, str, int]]:
+        """(session kind, pipeline status, count) across all non-archived sessions.
+
+        Feeds the manager's summarisation-backlog panel. Sessions never put
+        through the pipeline carry a NULL status, reported as 'none' so the
+        panel can show untouched work rather than silently omitting it.
+        """
+        async with self._conn.execute(
+            """SELECT kind, COALESCE(pipeline_status, 'none') AS status, COUNT(*)
+               FROM sessions
+               WHERE COALESCE(archived, 0) = 0
+               GROUP BY kind, status
+               ORDER BY kind, status"""
+        ) as cur:
+            rows = await cur.fetchall()
+        return [(row[0], row[1], row[2]) for row in rows]
+
+    async def count_user_sessions_awaiting_summary(self, user_id: str) -> int:
+        """How many of this user's sessions are queued for a deferred summary.
+
+        Distinct from ``get_user_running_pipeline``: a queued session is waiting
+        on a batch window measured in hours, so the UI warns rather than blocks.
+        """
+        async with self._conn.execute(
+            "SELECT COUNT(*) FROM sessions WHERE user_id = ? AND pipeline_status = 'queued'",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else 0
+
     async def get_user_running_pipeline(self, user_id: str) -> bool:
         """Return True if any session for this user currently has pipeline_status='running'."""
         async with self._conn.execute(

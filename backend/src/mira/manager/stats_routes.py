@@ -654,3 +654,69 @@ async def get_user_detail(
             for r in session_rows
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# Batch (deferred LLM work)
+# ---------------------------------------------------------------------------
+
+
+class BatchTurnaroundRow(BaseModel):
+    kind: str
+    count: int
+    median_seconds: int
+    p90_seconds: int
+    max_seconds: int
+
+
+class BatchPendingRow(BaseModel):
+    kind: str
+    items: int
+
+
+class SummarisationRow(BaseModel):
+    session_kind: str
+    status: str
+    sessions: int
+
+
+class BatchStatsResponse(BaseModel):
+    """What deferred work is outstanding, and how long it has been taking."""
+
+    turnaround: list[BatchTurnaroundRow]
+    pending_items: list[BatchPendingRow]
+    summarisation: list[SummarisationRow]
+
+
+@router.get("/batch", response_model=BatchStatsResponse)
+async def batch_stats(
+    request: Request,
+    _: User = Depends(require_role("manager")),
+) -> BatchStatsResponse:
+    """Batch turnaround plus the summarisation backlog by session type.
+
+    Turnaround is measured provider-side (submit → terminal), which is the
+    number worth watching: the batch API's contractual window is 24h, so a
+    deployment needs to see what it is actually getting before relying on it.
+    """
+    batch_repo = getattr(request.app.state, "batch_repo", None)
+    turnaround: list[BatchTurnaroundRow] = []
+    pending: list[BatchPendingRow] = []
+    if batch_repo is not None:
+        stats = await batch_repo.turnaround_stats()
+        turnaround = [
+            BatchTurnaroundRow(kind=kind, **row) for kind, row in sorted(stats.items())
+        ]
+        counts = await batch_repo.pending_item_counts()
+        pending = [
+            BatchPendingRow(kind=kind, items=items) for kind, items in sorted(counts.items())
+        ]
+
+    repo = request.app.state.repo
+    summarisation = [
+        SummarisationRow(session_kind=kind, status=status, sessions=count)
+        for kind, status, count in await repo.count_sessions_by_kind_and_pipeline_status()
+    ]
+    return BatchStatsResponse(
+        turnaround=turnaround, pending_items=pending, summarisation=summarisation
+    )
