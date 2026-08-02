@@ -1,12 +1,16 @@
-"""Manager user endpoints: GET /manager/users, PATCH /manager/users/{id}."""
+"""Manager user endpoints: GET /manager/users, PATCH /manager/users/{id},
+POST /manager/users/{id}/reset-password."""
 
 from __future__ import annotations
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from ..auth.middleware import require_role
 from ..auth.models import User
+from ..auth.password import hash_password
+from ..auth.password_gen import generate_passphrase
 
 router = APIRouter(prefix="/manager/users")
 
@@ -17,6 +21,14 @@ class UserResponse(BaseModel):
     role: str
     preferred_name: str | None = None
     created_at: str
+
+
+class ResetPasswordResponse(BaseModel):
+    username: str
+    # Shown once. MIRA holds no student email by design, so this hand-off — the
+    # manager reading the new password to the student — is the whole recovery
+    # path for a forgotten password.
+    password: str
 
 
 class UserPatchRequest(BaseModel):
@@ -71,3 +83,43 @@ async def update_user(
         id=updated[0], username=updated[1], role=updated[2],
         preferred_name=updated[3], created_at=updated[4],
     )
+
+
+@router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)
+async def reset_password(
+    user_id: int,
+    request: Request,
+    current_user: User = Depends(require_role("manager")),
+) -> ResetPasswordResponse:
+    """Issue a fresh generated password for a student who has lost theirs."""
+    user_repo = request.app.state.user_repo
+    async with request.app.state.repo._conn.execute(
+        "SELECT username, hashed_password FROM users WHERE id = ?", (user_id,)
+    ) as cur:
+        row = await cur.fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    username, hashed = row
+    if user_id == current_user.id:
+        # Not a safety rail so much as a correctness one: this bumps
+        # token_version, so resetting yourself here would log you straight out
+        # mid-roster. Managers change their own password via /auth/change-password.
+        raise HTTPException(
+            status_code=400,
+            detail="Use Settings → change password to change your own password",
+        )
+    if not hashed:
+        # An LTI account authenticates through Canvas and has no MIRA password.
+        # Setting one would quietly create a way around the Canvas login.
+        raise HTTPException(
+            status_code=400,
+            detail="Password login is not enabled for this account (Canvas/LTI)",
+        )
+
+    password = generate_passphrase()
+    new_hashed = await anyio.to_thread.run_sync(hash_password, password)
+    await user_repo.update_password(user_id, new_hashed)
+    # Revoke live sessions: a browser left logged in on a shared lab machine
+    # must not outlive the reset.
+    await user_repo.bump_token_version(user_id)
+    return ResetPasswordResponse(username=username, password=password)

@@ -142,15 +142,32 @@ class UserRepository:
     async def create_user(self, username: str, password: str, role: str) -> User:
         if len(password) < 12:
             raise ValueError("Password must be at least 12 characters")
-        hashed = hash_password(password)
+        return await self.create_user_prehashed(username, hash_password(password), role)
+
+    async def create_user_prehashed(
+        self,
+        username: str,
+        hashed_password: str,
+        role: str,
+        preferred_name: str | None = None,
+    ) -> User:
+        """Insert a password account whose hash the caller has already computed.
+
+        bcrypt at 12 rounds costs ~300 ms of blocking CPU per hash, so a batch
+        caller hashes off the event loop (``anyio.to_thread``) and hands the
+        result here — otherwise creating a 30-student roster stalls every live
+        student's WebSocket turn for ten seconds.
+        """
+        clean_name = sanitize_preferred_name(preferred_name)
         created_at = _now_iso()
         async with self._conn.execute(
-            "INSERT INTO users (username, hashed_password, role, created_at) VALUES (?, ?, ?, ?)",
-            (username, hashed, role, created_at),
+            "INSERT INTO users (username, hashed_password, role, preferred_name, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (username, hashed_password, role, clean_name, created_at),
         ) as cur:
             user_id = cur.lastrowid
         await self._conn.commit()
-        return User(id=user_id, username=username, role=role)
+        return User(id=user_id, username=username, role=role, preferred_name=clean_name)
 
     async def create_external_user(
         self, username: str, role: str, preferred_name: str | None = None

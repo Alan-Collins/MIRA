@@ -143,3 +143,58 @@
   color: var(--text-muted);
   font-size: 13px;
 }
+
+/* Batch account creation */
+.batch-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 560px;
+}
+
+.batch-create-form textarea {
+  font-family: var(--font-code);
+  resize: vertical;
+  min-height: 140px;
+}
+
+.batch-results {
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.batch-results-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Generated credentials: monospace so a passphrase can be transcribed without
+   ambiguity, and selectable as one unit for copying. */
+.credential {
+  font-family: var(--font-code);
+  font-size: 13px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 6px;
+  user-select: all;
+}
+
+.credential-callout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.badge--created { color: var(--success); background: var(--success-bg); border: 1px solid var(--success-border); }
+.badge--skipped { color: var(--text-muted); background: var(--surface2); border: 1px solid var(--border); }
+.badge--invalid { color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); }
+
+.row-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}

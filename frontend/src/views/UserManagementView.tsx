@@ -9,6 +9,38 @@ type UserRecord = {
   created_at: string;
 };
 
+type BatchResult = {
+  username: string;
+  status: 'created' | 'skipped' | 'invalid';
+  password: string | null;
+  preferred_name: string | null;
+  detail: string | null;
+};
+
+type BatchEntry = { username: string; preferred_name: string | null };
+
+/** Parse a pasted roster: one username per line, optionally `username, Preferred Name`. */
+export function parseRoster(text: string): BatchEntry[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const comma = line.indexOf(',');
+      if (comma === -1) return { username: line, preferred_name: null };
+      const name = line.slice(comma + 1).trim();
+      return { username: line.slice(0, comma).trim(), preferred_name: name || null };
+    });
+}
+
+function credentialsCsv(results: BatchResult[]): string {
+  const escape = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  const rows = results
+    .filter((r) => r.status === 'created' && r.password)
+    .map((r) => [r.username, r.preferred_name ?? '', r.password ?? ''].map(escape).join(','));
+  return ['username,preferred_name,password', ...rows].join('\n');
+}
+
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
 }
@@ -40,6 +72,19 @@ export function UserManagementView() {
   const [role, setRole] = useState<'user' | 'manager'>('user');
   const [createError, setCreateError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  // batch create state
+  const [roster, setRoster] = useState('');
+  const [batchRole, setBatchRole] = useState<'user' | 'manager'>('user');
+  const [batchResults, setBatchResults] = useState<BatchResult[] | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  // password reset state
+  const [resetTarget, setResetTarget] = useState<UserRecord | null>(null);
+  const [resetResult, setResetResult] = useState<{ username: string; password: string } | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
 
   const loadUsers = useCallback(async () => {
     try {
@@ -111,6 +156,70 @@ export function UserManagementView() {
     void loadUsers();
   }
 
+  async function handleBatchCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setBatchError(null);
+
+    const entries = parseRoster(roster);
+    if (entries.length === 0) {
+      setBatchError('Enter at least one username.');
+      return;
+    }
+
+    setBatchBusy(true);
+    const resp = await authedFetch('/users/batch', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ entries, role: batchRole }),
+    });
+    setBatchBusy(false);
+    if (!resp.ok) {
+      const data = await resp.json();
+      const detail = data.detail;
+      const msg = Array.isArray(detail)
+        ? (detail[0]?.msg ?? 'Batch create failed').replace(/^Value error,\s*/i, '')
+        : (detail ?? 'Batch create failed');
+      setBatchError(msg);
+      return;
+    }
+    const data: { results: BatchResult[] } = await resp.json();
+    setBatchResults(data.results);
+    setRoster('');
+    void loadUsers();
+  }
+
+  function downloadCsv() {
+    if (!batchResults) return;
+    const blob = new Blob([credentialsCsv(batchResults)], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'mira-credentials.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleResetConfirm() {
+    if (!resetTarget) return;
+    const target = resetTarget;
+    setResetTarget(null);
+    setResetError(null);
+    setResetResult(null);
+
+    setResetBusy(true);
+    const resp = await authedFetch(`/manager/users/${target.id}/reset-password`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    setResetBusy(false);
+    if (!resp.ok) {
+      const data = await resp.json();
+      setResetError(data.detail ?? 'Password reset failed');
+      return;
+    }
+    setResetResult(await resp.json());
+  }
+
   function startEditName(user: UserRecord) {
     setEditingNameId(user.id);
     setNameDraft(user.preferred_name ?? '');
@@ -158,8 +267,24 @@ export function UserManagementView() {
           {error && <p className="alert alert--error">{error}</p>}
           {deleteError && <p className="alert alert--error">{deleteError}</p>}
           {nameError && <p className="alert alert--error">{nameError}</p>}
+          {resetError && <p className="alert alert--error">{resetError}</p>}
+          {resetResult && (
+            <div className="alert alert--success credential-callout" role="status">
+              <p>
+                New password for <strong>{resetResult.username}</strong>:{' '}
+                <code className="credential">{resetResult.password}</code>
+              </p>
+              <p className="muted">
+                Shown only once — MIRA stores just a hash. Pass it to the student, then
+                dismiss. If it is lost, reset again.
+              </p>
+              <button className="btn-secondary btn-sm" onClick={() => setResetResult(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {!loading && !error && (
-            <table className="user-table">
+            <table className="user-table" data-testid="accounts-table">
               <thead>
                 <tr>
                   <th>Username</th>
@@ -213,12 +338,21 @@ export function UserManagementView() {
                     </td>
                     <td>{formatDate(u.created_at)}</td>
                     <td>
-                      <button
-                        className="btn-danger btn-sm"
-                        onClick={() => { setDeleteTarget(u.username); setDeleteError(null); }}
-                      >
-                        Delete
-                      </button>
+                      <div className="row-actions">
+                        <button
+                          className="btn-secondary btn-sm"
+                          onClick={() => { setResetTarget(u); setResetError(null); }}
+                          disabled={resetBusy}
+                        >
+                          Reset password
+                        </button>
+                        <button
+                          className="btn-danger btn-sm"
+                          onClick={() => { setDeleteTarget(u.username); setDeleteError(null); }}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -267,7 +401,115 @@ export function UserManagementView() {
             <button type="submit" className="btn-primary">Create Account</button>
           </form>
         </section>
+
+        {/* Batch create from a pasted roster */}
+        <section className="user-mgmt-section">
+          <h2>Create Accounts in Bulk</h2>
+          <form className="batch-create-form" onSubmit={handleBatchCreate}>
+            <div className="form-field">
+              {/* Deliberately not worded "…username per line": the single-account
+                  form above already owns the "Username" label, and two matching
+                  labels make the field ambiguous to screen readers and tests alike. */}
+              <label htmlFor="batch-roster">Class roster (one per line)</label>
+              <textarea
+                id="batch-roster"
+                rows={8}
+                value={roster}
+                onChange={(e) => setRoster(e.target.value)}
+                spellCheck={false}
+                aria-describedby="batch-roster-hint"
+                placeholder={'jsmith\nadoe, Alex\nrpatel'}
+              />
+              <p id="batch-roster-hint" className="muted">
+                A password is generated for each account. Add a comma and a display name
+                to set what the AI personas call the student — e.g. <code>adoe, Alex</code>.
+                Usernames that already exist are skipped, so you can fix a bad line and
+                paste the whole list again.
+              </p>
+            </div>
+            <div className="form-field">
+              <label htmlFor="batch-role">Role</label>
+              <select
+                id="batch-role"
+                value={batchRole}
+                onChange={(e) => setBatchRole(e.target.value as 'user' | 'manager')}
+              >
+                <option value="user">Student</option>
+                <option value="manager">Manager</option>
+              </select>
+            </div>
+            {batchError && <p className="alert alert--error">{batchError}</p>}
+            {/* Not "Create Accounts" — too close to the single-account form's
+                "Create Account" to tell apart by name alone. */}
+            <button type="submit" className="btn-primary" disabled={batchBusy}>
+              {batchBusy ? 'Creating…' : 'Create All Accounts'}
+            </button>
+          </form>
+
+          {batchResults && (
+            <div className="batch-results" data-testid="batch-results">
+              <div className="alert alert--warning">
+                These passwords are shown only once — MIRA stores just a hash, so they
+                cannot be looked up later. Copy them or download the CSV now; if one is
+                lost, use <strong>Reset password</strong> on that account.
+              </div>
+              <div className="batch-results-actions">
+                <button className="btn-secondary btn-sm" onClick={downloadCsv}>
+                  Download CSV
+                </button>
+                <button className="btn-secondary btn-sm" onClick={() => setBatchResults(null)}>
+                  Dismiss
+                </button>
+              </div>
+              <table className="user-table">
+                <thead>
+                  <tr>
+                    <th>Username</th>
+                    <th>Result</th>
+                    <th>Password</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {batchResults.map((r, i) => (
+                    <tr key={`${r.username}-${i}`}>
+                      <td>{r.username}</td>
+                      <td>
+                        <span className={`badge badge--${r.status}`}>{r.status}</span>
+                        {r.detail && <span className="muted"> {r.detail}</span>}
+                      </td>
+                      <td>
+                        {r.password ? (
+                          <code className="credential">{r.password}</code>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       </main>
+
+      {/* Reset confirmation dialog */}
+      {resetTarget && (
+        <div className="modal-overlay" role="dialog" aria-modal="true">
+          <div className="modal">
+            <p>
+              Generate a new password for <strong>{resetTarget.username}</strong>? Their
+              current password stops working immediately and any open session is signed out.
+            </p>
+            <div className="modal-actions">
+              <button className="btn-primary" onClick={handleResetConfirm}>Confirm</button>
+              <button className="btn-secondary" onClick={() => setResetTarget(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete confirmation dialog */}
       {deleteTarget && (

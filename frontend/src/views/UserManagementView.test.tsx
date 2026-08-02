@@ -334,3 +334,216 @@ describe('UserManagementView — navigation', () => {
     expect(screen.queryByRole('button', { name: /back/i })).not.toBeInTheDocument();
   });
 });
+
+describe('UserManagementView — batch account creation', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  async function openBatchWithRoster(roster: string) {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('alice'));
+    await userEvent.type(screen.getByLabelText(/class roster/i), roster);
+  }
+
+  it('posts one entry per non-empty line', async () => {
+    await openBatchWithRoster('carol\ndave\n\n  erin  \n');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ results: [], created: 0, skipped: 0, invalid: 0 }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse(USERS)); // post-batch list refresh
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    await waitFor(() => expect(mockFetch.mock.calls.length).toBeGreaterThan(1));
+    expect(mockFetch.mock.calls[1][0]).toBe('/users/batch');
+    const body = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(body.entries).toEqual([
+      { username: 'carol', preferred_name: null },
+      { username: 'dave', preferred_name: null },
+      { username: 'erin', preferred_name: null },
+    ]);
+    expect(body.role).toBe('user');
+  });
+
+  it('parses an optional preferred name after a comma', async () => {
+    await openBatchWithRoster('carol, Caro\ndave');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ results: [], created: 0, skipped: 0, invalid: 0 }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse(USERS)); // post-batch list refresh
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    await waitFor(() => expect(mockFetch.mock.calls.length).toBeGreaterThan(1));
+    const body = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(body.entries[0]).toEqual({ username: 'carol', preferred_name: 'Caro' });
+    expect(body.entries[1]).toEqual({ username: 'dave', preferred_name: null });
+  });
+
+  it('shows the generated credentials and the per-row status', async () => {
+    await openBatchWithRoster('carol\nalice\nno');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        results: [
+          { username: 'carol', status: 'created', password: 'harbor-cactus-violin-mesa-42', preferred_name: null, detail: null },
+          { username: 'alice', status: 'skipped', password: null, preferred_name: null, detail: 'username already exists' },
+          { username: 'no', status: 'invalid', password: null, preferred_name: null, detail: 'username must be at least 3 characters' },
+        ],
+        created: 1,
+        skipped: 1,
+        invalid: 1,
+      }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText('harbor-cactus-violin-mesa-42')).toBeInTheDocument(),
+    );
+    const results = screen.getByTestId('batch-results');
+    expect(within(results).getByText(/already exists/i)).toBeInTheDocument();
+    expect(within(results).getByText(/at least 3 characters/i)).toBeInTheDocument();
+  });
+
+  it('warns that the passwords cannot be recovered later', async () => {
+    await openBatchWithRoster('carol');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        results: [{ username: 'carol', status: 'created', password: 'pw-one-two-three-11', preferred_name: null, detail: null }],
+        created: 1,
+        skipped: 0,
+        invalid: 0,
+      }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    await waitFor(() => screen.getByTestId('batch-results'));
+    expect(screen.getByText(/shown only once/i)).toBeInTheDocument();
+  });
+
+  it('offers a CSV download of the created credentials', async () => {
+    await openBatchWithRoster('carol');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        results: [{ username: 'carol', status: 'created', password: 'pw-one-two-three-11', preferred_name: null, detail: null }],
+        created: 1,
+        skipped: 0,
+        invalid: 0,
+      }),
+    );
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    await waitFor(() => screen.getByTestId('batch-results'));
+    expect(screen.getByRole('button', { name: /download csv/i })).toBeInTheDocument();
+  });
+
+  it('refreshes the account list after a successful batch', async () => {
+    await openBatchWithRoster('carol');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        results: [{ username: 'carol', status: 'created', password: 'pw-one-two-three-11', preferred_name: null, detail: null }],
+        created: 1,
+        skipped: 0,
+        invalid: 0,
+      }),
+    );
+    mockFetch.mockReturnValueOnce(
+      makeResponse([...USERS, { id: 4, username: 'carol', role: 'user', preferred_name: null, created_at: '2026-01-04T00:00:00Z' }]),
+    );
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    // Scoped to the accounts table — "carol" also appears in the credentials
+    // panel, so an unscoped query would pass without the list ever reloading.
+    await waitFor(() =>
+      expect(within(screen.getByTestId('accounts-table')).getByText('carol')).toBeInTheDocument(),
+    );
+  });
+
+  it('does not submit an empty roster', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('alice'));
+
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/enter at least one username/i)).toBeInTheDocument();
+  });
+
+  it('surfaces a server error', async () => {
+    await openBatchWithRoster('carol');
+
+    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Nope' }, false, 500));
+    await userEvent.click(screen.getByRole('button', { name: /create all accounts/i }));
+
+    await waitFor(() => expect(screen.getByText(/nope/i)).toBeInTheDocument());
+  });
+});
+
+describe('UserManagementView — password reset', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  async function clickResetFor(username: string) {
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText(username));
+    const row = screen.getByText(username).closest('tr') as HTMLElement;
+    await userEvent.click(within(row).getByRole('button', { name: /reset password/i }));
+  }
+
+  it('asks for confirmation before resetting', async () => {
+    await clickResetFor('alice');
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledTimes(1); // still just the initial list load
+  });
+
+  it('posts to the reset endpoint and shows the new password once confirmed', async () => {
+    await clickResetFor('alice');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ username: 'alice', password: 'silver-otter-maple-quill-07' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText('silver-otter-maple-quill-07')).toBeInTheDocument(),
+    );
+    expect(mockFetch.mock.calls[1][0]).toBe('/manager/users/2/reset-password');
+    expect(mockFetch.mock.calls[1][1].method).toBe('POST');
+  });
+
+  it('does not reset when the dialog is cancelled', async () => {
+    await clickResetFor('alice');
+
+    await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
+
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('surfaces a rejected reset', async () => {
+    await clickResetFor('alice');
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ detail: 'Password login is not enabled for this account (Canvas/LTI)' }, false, 400),
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^confirm$/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/password login is not enabled/i)).toBeInTheDocument(),
+    );
+  });
+});

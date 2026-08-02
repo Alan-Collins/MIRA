@@ -1,5 +1,38 @@
 # Progress
 
+## ✅ Roster batch account creation + manager password reset (2026-08-02)
+
+There was no recovery path for a forgotten password, and creating a class of students meant
+running the single-account form once per student. Both now covered without collecting any new
+student data — MIRA still stores no email, so recovery is a manager hand-off, not a mail flow.
+
+**`POST /users/batch`** takes a pasted roster (`username` per line, optional `, Preferred Name`)
+and generates each password. Deliberately **partial-success**: a bad or already-taken line is
+reported per row rather than rejecting the roster, so the manager fixes those lines and re-pastes
+the *same* list — existing usernames are skipped, not errors. Capped at 200 entries.
+
+**`POST /manager/users/{id}/reset-password`** issues a fresh generated password. Bumps
+`token_version` so a session left open on a shared machine dies with the reset. Refuses
+passwordless LTI accounts (setting a password there would be a quiet Canvas-login bypass) and
+refuses self-reset (it would sign the manager out mid-roster; `/auth/change-password` is the path).
+
+**`auth/password_gen.py`** — hyphenated word passphrases (`harbor-cactus-violin-mesa-42`, ~42 bits
+from a 460-word 4-6 letter list) rather than character soup, because these get read off an email
+and typed by hand. `secrets`, not `random`.
+
+**bcrypt off the event loop.** Hashing is ~300 ms of blocking CPU at 12 rounds; a 30-student roster
+would otherwise stall every live student's WebSocket turn for ~10 s. Both new endpoints hash via
+`anyio.to_thread.run_sync`, which needed `create_user_prehashed()` on `UserRepository` (the
+existing `create_user` hashes inline).
+
+UI: a "Create Accounts in Bulk" section plus a per-row "Reset password" button, both showing
+credentials once with an explicit *cannot be recovered* warning, and a CSV download for mail merge.
+Two naming collisions with the existing form had to be avoided — the batch label can't contain
+"username" and the submit button can't read "Create Accounts", or the fields/buttons become
+ambiguous to screen readers and queries alike.
+
+Backend 2369 passed, frontend 1597 passed.
+
 ## ✅ Docker pool: sibling pools in one process reaped each other's containers (2026-08-01)
 
 `test_lti_routes.py::test_jwks_forged_host_header_does_not_affect_response` errored in the full
