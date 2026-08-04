@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ Modules sort by section; section filter on the exercise page (2026-08-04)
+
+**The interleaving.** Modules listed as "Bash 1", "Python 1", "Bash 2", "Python 2" instead of
+grouping by section. `position` is scoped to its **section** — each section restarts at 0 — but
+`CourseRepository.list_modules` ordered the whole run by `ORDER BY position, slug`. Every
+section's first module tied at position 0 and the slug broke the tie alphabetically, so the
+listing round-robined the sections. `CourseConfigView` re-sorted client-side with the same
+`position || slug.localeCompare` rule, so both surfaces agreed on the wrong answer.
+
+**The ordering.** `list_modules` now joins `course_sections` and orders
+`s.position, s.slug, m.position, m.id` — sections in the same order `list_sections` reports,
+then position within the section, with `id` (creation order) as the tiebreak. Titles and slugs
+no longer enter module ordering at all. The dropdown on the exercise page reads straight from
+this endpoint, so it was fixed by the backend change alone.
+
+`lib/moduleOrder.ts` (`sortModulesBySection`) mirrors the rule for the client-side re-sorts in
+`CourseConfigView`. Two ordering-dependent behaviours had to follow it: **module reordering** is
+now confined to the module's own section (a cross-section swap would have written each module a
+rank belonging to the other section's numbering), with ▲/▼ disabled at section boundaries; and a
+new module's default position counts its **section's** modules, not the run's, re-derived when
+the modal's section select changes.
+
+**Section filter.** `ExerciseConfigView` gains a "Filter by section" dropdown ahead of "Filter by
+module" (shown only when the run has 2+ sections). It scopes the module dropdown; picking a
+section drops a module selection outside it. The choice persists in the existing
+`mira:exercise-config-filter` localStorage record (new `sectionId` field, `'all'` default), so a
+manager working in their second section isn't re-scoped to the first on every visit. A remembered
+section that no longer exists in the run falls back to "All sections", and switching course run
+resets it — sections belong to a run.
+
+Backend 2370 passed, frontend 1623 passed, `tsc --noEmit` clean.
+
 ## ✅ Course config module cards: one-line date window (2026-08-04)
 
 Second pass on the module card height. With the actions down to two rows, the card was sized by

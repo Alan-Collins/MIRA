@@ -206,6 +206,41 @@ async def test_create_get_list_update_course_run_and_modules(repo: CourseReposit
     assert updated_module.title == "Week 1: Values"
 
 
+async def test_list_modules_groups_by_section_order(repo: CourseRepository) -> None:
+    """Modules come back section by section, in each section's own order.
+
+    Module ``position`` is per-section, so ordering the flat list by position
+    alone interleaves the sections ("Bash 1", "Python 1", "Bash 2", ...).
+    Titles/slugs never enter the ordering — only the section's position and the
+    module's position within it.
+    """
+    run = await repo.create_run(
+        run_uid="run-order", template_id=None, slug="order-run", title="Order Run"
+    )
+    # "Python" is the *first* section despite sorting after "Bash" by name.
+    python = await repo.create_section(
+        section_uid="sec-python", course_run_id=run.id, slug="python", title="Python", position=0,
+    )
+    bash = await repo.create_section(
+        section_uid="sec-bash", course_run_id=run.id, slug="bash", title="Bash", position=1,
+    )
+    # Created out of order, and each section restarts its module positions at 0.
+    for section, slug, title, position in (
+        (bash, "bash-2", "Bash 2", 1),
+        (python, "python-2", "Python 2", 1),
+        (bash, "bash-1", "Bash 1", 0),
+        (python, "python-1", "Python 1", 0),
+    ):
+        await repo.create_module(
+            module_uid=f"mod-{slug}", course_run_id=run.id, section_id=section.id,
+            slug=slug, title=title, position=position,
+        )
+
+    assert [m.title for m in await repo.list_modules(run.id)] == [
+        "Python 1", "Python 2", "Bash 1", "Bash 2",
+    ]
+
+
 async def test_section_and_module_language(repo: CourseRepository) -> None:
     run = await repo.create_run(
         run_uid="run-lang", template_id=None, slug="lang-run", title="Lang Run"

@@ -268,6 +268,8 @@ _RUN_COLS = (
 )
 _SECTION_COLS = "id, section_uid, course_run_id, slug, title, position, created_at, updated_at, language"
 _MODULE_COLS = "id, module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at, language"
+# Same columns, qualified for the section join `list_modules` uses to order by.
+_MODULE_COLS_M = ", ".join(f"m.{col}" for col in _MODULE_COLS.split(", "))
 _MATERIAL_COLS = (
     "id, material_uid, course_run_id, module_id, slug, title, content_type, body,"
     " status, available_from, available_until, archived_at, created_at, updated_at"
@@ -832,8 +834,19 @@ class CourseRepository:
         )
 
     async def list_modules(self, course_run_id: int) -> list[CourseModule]:
+        """Modules grouped by section, in each section's own order.
+
+        ``position`` is per-section, so ordering the flat list by it alone
+        interleaves the sections ("Bash 1", "Python 1", "Bash 2", ...). Sections
+        lead in the same order `list_sections` reports; within a section, module
+        position decides, with `id` (creation order) as a stable tiebreak. Titles
+        and slugs never enter the ordering.
+        """
         return await self._fetch_all(
-            f"SELECT {_MODULE_COLS} FROM course_modules WHERE course_run_id = ? ORDER BY position, slug",
+            f"SELECT {_MODULE_COLS_M} FROM course_modules m"
+            " JOIN course_sections s ON s.id = m.section_id"
+            " WHERE m.course_run_id = ?"
+            " ORDER BY s.position, s.slug, m.position, m.id",
             (course_run_id,),
             _module,
         )

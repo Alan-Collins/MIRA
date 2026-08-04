@@ -13,6 +13,7 @@ import {
   isoToLocalInput,
   localInputToIso,
 } from '../lib/datetime';
+import { sortModulesBySection } from '../lib/moduleOrder';
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
 import { slugify } from '../lib/slugify';
@@ -1552,8 +1553,12 @@ export function CourseConfigView() {
 
   async function moveModule(module: CourseModule, direction: 'up' | 'down') {
     if (!detail) return;
-    const ordered = [...detail.modules].sort((a, b) =>
-      a.position - b.position || a.slug.localeCompare(b.slug),
+    // `position` is scoped to the section, so a module only ever trades places
+    // with a sibling in the same section — swapping across a boundary would
+    // scramble both sections' orders.
+    const ordered = sortModulesBySection(
+      detail.modules.filter((m) => m.section_id === module.section_id),
+      detail.sections,
     );
     const index = ordered.findIndex((m) => m.id === module.id);
     if (index === -1) return;
@@ -2344,14 +2349,20 @@ export function CourseConfigView() {
       sectionFilterId == null
         ? detail.modules
         : detail.modules.filter((m) => m.section_id === sectionFilterId);
-    return [...modules].sort((a, b) =>
-      a.position - b.position || a.slug.localeCompare(b.slug),
-    );
+    return sortModulesBySection(modules, detail.sections);
   }, [detail, sectionFilterId]);
 
   const filterSection = useMemo(
     () => detail?.sections.find((s) => s.id === sectionFilterId) ?? null,
     [detail, sectionFilterId],
+  );
+
+  // A new module lands at the end of *its section* — positions are per-section,
+  // so counting the whole run would leave gaps and duplicate ranks.
+  const nextPositionInSection = useCallback(
+    (sectionId: number | null | undefined) =>
+      detail?.modules.filter((m) => m.section_id === sectionId).length ?? 0,
+    [detail],
   );
 
   const selectedModule = useMemo(
@@ -3021,7 +3032,7 @@ export function CourseConfigView() {
                         type="button"
                         className="btn-secondary btn-sm"
                         aria-label={`Move module ${module.title} up`}
-                        disabled={index === 0}
+                        disabled={orderedModules[index - 1]?.section_id !== module.section_id}
                         onClick={() => moveModule(module, 'up')}
                       >
                         ▲
@@ -3038,7 +3049,7 @@ export function CourseConfigView() {
                         type="button"
                         className="btn-secondary btn-sm"
                         aria-label={`Move module ${module.title} down`}
-                        disabled={index === orderedModules.length - 1}
+                        disabled={orderedModules[index + 1]?.section_id !== module.section_id}
                         onClick={() => moveModule(module, 'down')}
                       >
                         ▼
@@ -3077,11 +3088,12 @@ export function CourseConfigView() {
                 type="button"
                 className="btn-primary"
                 onClick={() => {
+                  // Pre-select the scoped section so building a section's
+                  // modules doesn't require re-picking it each time.
+                  const sectionId = sectionFilterId ?? detail.sections[0]?.id ?? 0;
                   setModuleForm({
                     ...EMPTY_MODULE_MODAL,
-                    position: orderedModules.length,
-                    // Pre-select the scoped section so building a section's
-                    // modules doesn't require re-picking it each time.
+                    position: nextPositionInSection(sectionId),
                     section_id: sectionFilterId ?? 0,
                   });
                   setShowAddModuleModal(true);
@@ -4027,7 +4039,15 @@ export function CourseConfigView() {
                 Section
                 <select
                   value={moduleForm.section_id || detail?.sections?.[0]?.id || ''}
-                  onChange={(e) => setModuleForm((f) => ({ ...f, section_id: Number(e.target.value) }))}
+                  onChange={(e) => {
+                    const sectionId = Number(e.target.value);
+                    // Positions are per-section, so re-home the default rank.
+                    setModuleForm((f) => ({
+                      ...f,
+                      section_id: sectionId,
+                      position: nextPositionInSection(sectionId),
+                    }));
+                  }}
                   required
                 >
                   {(detail?.sections ?? [])

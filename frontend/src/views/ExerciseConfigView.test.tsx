@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EditorView } from '@codemirror/view';
 
@@ -2319,6 +2319,162 @@ describe('ExerciseConfigView — module filter', () => {
     expect(screen.getByText('Lists Exercise')).toBeInTheDocument();
     expect(screen.getByText('Orphan Exercise')).toBeInTheDocument();
     expect(screen.queryByLabelText(/filter by module/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('ExerciseConfigView — section filter', () => {
+  // Two sections, each with two modules whose positions restart at 0 — the
+  // shape a manager building a second section works in every day.
+  const RUN = { id: 10, slug: 'intro-python-spring-2027', title: 'Intro Python Spring 2027' };
+  const DETAIL = {
+    run: RUN,
+    sections: [
+      { id: 1, slug: 'python', title: 'Python', position: 0, language: 'python' },
+      { id: 2, slug: 'bash', title: 'Bash', position: 1, language: 'bash' },
+    ],
+    // Backend order: section-first.
+    modules: [
+      { id: 20, course_run_id: 10, section_id: 1, slug: 'python-1', title: 'Python 1', position: 0, language: null },
+      { id: 21, course_run_id: 10, section_id: 1, slug: 'python-2', title: 'Python 2', position: 1, language: null },
+      { id: 22, course_run_id: 10, section_id: 2, slug: 'bash-1', title: 'Bash 1', position: 0, language: null },
+      { id: 23, course_run_id: 10, section_id: 2, slug: 'bash-2', title: 'Bash 2', position: 1, language: null },
+    ],
+    objectives: [],
+  };
+  const EXERCISES = [
+    { id: 1, kind: 'ta_office_hours', title: 'Python 1 Exercise', ta_topics: [], status: 'available',
+      module_id: 20, course_run_id: 10, objective_references: [],
+      created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' },
+    { id: 2, kind: 'ta_office_hours', title: 'Bash 1 Exercise', ta_topics: [], status: 'available',
+      module_id: 22, course_run_id: 10, objective_references: [],
+      created_at: '2026-01-02T00:00:00Z', updated_at: '2026-01-02T00:00:00Z' },
+  ];
+
+  function mockCourse() {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse(EXERCISES);
+      if (url === '/courses') return makeResponse([RUN]);
+      if (url === `/courses/${RUN.slug}`) return makeResponse(DETAIL);
+      if (url === `/courses/${RUN.slug}/coverage`) return makeResponse({ objectives: [] });
+      return makeResponse([]);
+    });
+  }
+
+  const moduleOptions = () =>
+    Array.from((screen.getByLabelText(/filter by module/i) as HTMLSelectElement).options).map(
+      (o) => o.text,
+    );
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    localStorage.clear();
+  });
+
+  it('lists every section and shows all modules until a section is picked', async () => {
+    mockCourse();
+    await renderView();
+    const sectionSelect = (await screen.findByLabelText(/filter by section/i)) as HTMLSelectElement;
+
+    expect(Array.from(sectionSelect.options).map((o) => o.text)).toEqual([
+      'All sections',
+      'Python',
+      'Bash',
+    ]);
+    expect(sectionSelect.value).toBe('all');
+    expect(moduleOptions()).toEqual([
+      '— Select a module —',
+      'Python 1',
+      'Python 2',
+      'Bash 1',
+      'Bash 2',
+      'No module',
+    ]);
+  });
+
+  it('narrows the module dropdown to the chosen section', async () => {
+    const user = userEvent.setup();
+    mockCourse();
+    await renderView();
+    await screen.findByLabelText(/filter by section/i);
+
+    await user.selectOptions(screen.getByLabelText(/filter by section/i), '2');
+
+    expect(moduleOptions()).toEqual(['— Select a module —', 'Bash 1', 'Bash 2', 'No module']);
+  });
+
+  it('clears a module selection that falls outside the newly chosen section', async () => {
+    const user = userEvent.setup();
+    mockCourse();
+    await renderView();
+    await screen.findByLabelText(/filter by section/i);
+
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+    expect(screen.getByText('Python 1 Exercise')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText(/filter by section/i), '2');
+
+    expect((screen.getByLabelText(/filter by module/i) as HTMLSelectElement).value).toBe('');
+    expect(screen.queryByText('Python 1 Exercise')).not.toBeInTheDocument();
+  });
+
+  it('keeps a module selection that belongs to the newly chosen section', async () => {
+    const user = userEvent.setup();
+    mockCourse();
+    await renderView();
+    await screen.findByLabelText(/filter by section/i);
+
+    await user.selectOptions(screen.getByLabelText(/filter by module/i), '22');
+    await user.selectOptions(screen.getByLabelText(/filter by section/i), '2');
+
+    expect((screen.getByLabelText(/filter by module/i) as HTMLSelectElement).value).toBe('22');
+    expect(screen.getByText('Bash 1 Exercise')).toBeInTheDocument();
+  });
+
+  it('restores the section chosen on a previous visit', async () => {
+    const user = userEvent.setup();
+    mockCourse();
+    await renderView();
+    await screen.findByLabelText(/filter by section/i);
+    await user.selectOptions(screen.getByLabelText(/filter by section/i), '2');
+
+    // Remount as if the manager navigated away and came back.
+    cleanup();
+    mockCourse();
+    await renderView();
+
+    const sectionSelect = (await screen.findByLabelText(/filter by section/i)) as HTMLSelectElement;
+    expect(sectionSelect.value).toBe('2');
+    expect(moduleOptions()).toEqual(['— Select a module —', 'Bash 1', 'Bash 2', 'No module']);
+  });
+
+  it('falls back to all sections when the remembered one is gone from the run', async () => {
+    localStorage.setItem(
+      'mira:exercise-config-filter',
+      JSON.stringify({ courseRunId: '10', moduleId: '', sectionId: '99' }),
+    );
+    mockCourse();
+    await renderView();
+
+    const sectionSelect = (await screen.findByLabelText(/filter by section/i)) as HTMLSelectElement;
+    expect(sectionSelect.value).toBe('all');
+    expect(moduleOptions()).toHaveLength(6);
+  });
+
+  it('hides the section dropdown when the run has only one section', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse(EXERCISES);
+      if (url === '/courses') return makeResponse([RUN]);
+      if (url === `/courses/${RUN.slug}`) {
+        return makeResponse({ ...DETAIL, sections: [DETAIL.sections[0]] });
+      }
+      if (url === `/courses/${RUN.slug}/coverage`) return makeResponse({ objectives: [] });
+      return makeResponse([]);
+    });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByLabelText(/filter by module/i)).toBeInTheDocument());
+    expect(screen.queryByLabelText(/filter by section/i)).not.toBeInTheDocument();
   });
 });
 

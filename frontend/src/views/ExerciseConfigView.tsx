@@ -89,6 +89,7 @@ type CourseModule = {
 
 type CourseSection = {
   id: number;
+  title: string;
   language: string;
 };
 
@@ -384,18 +385,27 @@ function dropStashEntry(key: string): void {
 // The exercise-list module filter is remembered so a manager building a course
 // one module at a time stays scoped to that module across visits and tab
 // switches. moduleId '' = none chosen yet, 'unassigned' = the no-module bucket.
+// sectionId narrows the module dropdown; 'all' = every section. It is remembered
+// too, so a manager deep in their second section isn't re-scoped to the first on
+// every visit.
 const FILTER_KEY = 'mira:exercise-config-filter';
 
-type FilterSelection = { courseRunId: string; moduleId: string };
+type FilterSelection = { courseRunId: string; moduleId: string; sectionId: string };
+
+const NO_FILTER: FilterSelection = { courseRunId: '', moduleId: '', sectionId: 'all' };
 
 function readFilterSelection(): FilterSelection {
   try {
     const raw = localStorage.getItem(FILTER_KEY);
-    if (!raw) return { courseRunId: '', moduleId: '' };
+    if (!raw) return NO_FILTER;
     const parsed = JSON.parse(raw) as Partial<FilterSelection>;
-    return { courseRunId: parsed.courseRunId ?? '', moduleId: parsed.moduleId ?? '' };
+    return {
+      courseRunId: parsed.courseRunId ?? '',
+      moduleId: parsed.moduleId ?? '',
+      sectionId: parsed.sectionId ?? 'all',
+    };
   } catch {
-    return { courseRunId: '', moduleId: '' };
+    return NO_FILTER;
   }
 }
 
@@ -570,11 +580,13 @@ export function ExerciseConfigView() {
   const initialFilter = useRef<FilterSelection>(readFilterSelection()).current;
   const [filterRuns, setFilterRuns] = useState<CourseRun[]>([]);
   const [filterModules, setFilterModules] = useState<CourseModule[]>([]);
+  const [filterSections, setFilterSections] = useState<CourseSection[]>([]);
   // Objectives of the filtered run, kept only so the cards can name an
   // exercise's targets by label — targeting itself is stored by slug.
   const [filterObjectives, setFilterObjectives] = useState<CourseObjective[]>([]);
   const [filterCourseRunId, setFilterCourseRunId] = useState(initialFilter.courseRunId);
   const [filterModuleId, setFilterModuleId] = useState(initialFilter.moduleId);
+  const [filterSectionId, setFilterSectionId] = useState(initialFilter.sectionId);
   // Coverage for the *filtered* run, feeding the objectives reference panel. Kept
   // apart from `coverage` (which follows the open form's course run) so browsing
   // the list never disturbs the form's picker, and vice versa.
@@ -615,6 +627,28 @@ export function ExerciseConfigView() {
   // course with none has nothing to narrow, so everything shows (legacy path).
   const filterHasModules = filterModules.length > 0;
   const filterModuleChosen = filterModuleId !== '';
+
+  // The section dropdown scopes the module dropdown; 'all' leaves it whole. The
+  // module list keeps the backend's section-then-position order either way.
+  const visibleFilterModules = useMemo(
+    () =>
+      filterSectionId === 'all'
+        ? filterModules
+        : filterModules.filter((m) => String(m.section_id) === filterSectionId),
+    [filterModules, filterSectionId],
+  );
+
+  // Switching section abandons a module that isn't in it — the alternative is a
+  // module dropdown showing a value it no longer lists.
+  function handleFilterSectionChange(sectionId: string) {
+    setFilterSectionId(sectionId);
+    if (sectionId === 'all' || filterModuleId === '' || filterModuleId === 'unassigned') return;
+    const stillListed = filterModules.some(
+      (m) => String(m.id) === filterModuleId && String(m.section_id) === sectionId,
+    );
+    if (!stillListed) setFilterModuleId('');
+  }
+
   const visibleExercises = useMemo(() => {
     if (!filterHasModules) return exercises;
     if (!filterModuleChosen) return [];
@@ -717,8 +751,12 @@ export function ExerciseConfigView() {
 
   // Remember the filter selection across visits and tab switches.
   useEffect(() => {
-    writeFilterSelection({ courseRunId: filterCourseRunId, moduleId: filterModuleId });
-  }, [filterCourseRunId, filterModuleId]);
+    writeFilterSelection({
+      courseRunId: filterCourseRunId,
+      moduleId: filterModuleId,
+      sectionId: filterSectionId,
+    });
+  }, [filterCourseRunId, filterModuleId, filterSectionId]);
 
   useEffect(() => {
     localStorage.setItem(PANEL_OPEN_KEY, panelOpen ? '1' : '0');
@@ -797,6 +835,7 @@ export function ExerciseConfigView() {
       setFilterRuns(runs);
       if (runs.length === 0) {
         setFilterModules([]);
+        setFilterSections([]);
         setFilterObjectives([]);
         return;
       }
@@ -804,16 +843,29 @@ export function ExerciseConfigView() {
       setFilterCourseRunId(String(chosen.id));
       const detail = await fetchCourseDetail(chosen.slug);
       const mods = Array.isArray(detail.modules) ? detail.modules : [];
+      const secs = Array.isArray(detail.sections) ? detail.sections : [];
       setFilterModules(mods);
+      setFilterSections(secs);
       setFilterObjectives(Array.isArray(detail.objectives) ? detail.objectives : []);
       setFilterCoverage(await fetchCoverage(chosen.slug));
-      // Drop a remembered module that no longer exists in this run.
+      // Drop a remembered section that no longer exists in this run, then a
+      // remembered module the surviving section no longer lists.
+      const sectionId = secs.some((s) => String(s.id) === filterSectionId) ? filterSectionId : 'all';
+      setFilterSectionId(sectionId);
       setFilterModuleId((prev) =>
-        prev === '' || prev === 'unassigned' || mods.some((m) => String(m.id) === prev) ? prev : '',
+        prev === '' ||
+        prev === 'unassigned' ||
+        mods.some(
+          (m) =>
+            String(m.id) === prev && (sectionId === 'all' || String(m.section_id) === sectionId),
+        )
+          ? prev
+          : '',
       );
     } catch {
       setFilterRuns([]);
       setFilterModules([]);
+      setFilterSections([]);
       setFilterObjectives([]);
       setFilterCoverage([]);
     }
@@ -822,18 +874,23 @@ export function ExerciseConfigView() {
   async function handleFilterRunChange(runId: string) {
     setFilterCourseRunId(runId);
     setFilterModuleId('');
+    // Sections belong to a run, so a remembered one can't survive the switch.
+    setFilterSectionId('all');
     const run = filterRuns.find((r) => String(r.id) === runId);
     if (!run) {
       setFilterModules([]);
+      setFilterSections([]);
       setFilterObjectives([]);
       return;
     }
     try {
       const detail = await fetchCourseDetail(run.slug);
       setFilterModules(Array.isArray(detail.modules) ? detail.modules : []);
+      setFilterSections(Array.isArray(detail.sections) ? detail.sections : []);
       setFilterObjectives(Array.isArray(detail.objectives) ? detail.objectives : []);
     } catch {
       setFilterModules([]);
+      setFilterSections([]);
       setFilterObjectives([]);
     }
   }
@@ -1800,11 +1857,25 @@ export function ExerciseConfigView() {
                 </select>
               </label>
             )}
+            {filterSections.length > 1 && (
+              <label>
+                Filter by section
+                <select
+                  value={filterSectionId}
+                  onChange={(e) => handleFilterSectionChange(e.target.value)}
+                >
+                  <option value="all">All sections</option>
+                  {filterSections.map((section) => (
+                    <option key={section.id} value={section.id}>{section.title}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               Filter by module
               <select value={filterModuleId} onChange={(e) => setFilterModuleId(e.target.value)}>
                 <option value="">— Select a module —</option>
-                {filterModules.map((module) => (
+                {visibleFilterModules.map((module) => (
                   <option key={module.id} value={module.id}>{module.title}</option>
                 ))}
                 <option value="unassigned">No module</option>

@@ -262,6 +262,89 @@ describe('CourseConfigView', () => {
     expect(within(sidebar).getByText('Week 3')).toBeInTheDocument();
   });
 
+  // Two sections whose module positions both restart at 0 — the shape that used
+  // to render interleaved ("Bash 1", "Python 1", "Bash 2", "Python 2") because
+  // the flat list was sorted by position alone.
+  const PY_SECTION = { ...SECTION, id: 7, section_uid: 'sec_py', slug: 'python', title: 'Python', position: 0 };
+  const SH_SECTION = { ...SECTION, id: 8, section_uid: 'sec_sh', slug: 'bash', title: 'Bash', position: 1 };
+  const TWO_SECTION_DETAIL = {
+    ...FULL_DETAIL,
+    sections: [PY_SECTION, SH_SECTION],
+    modules: [
+      { ...MODULE_1, id: 30, module_uid: 'mod_bash_1', section_id: 8, slug: 'bash-1', title: 'Bash 1', position: 0 },
+      { ...MODULE_1, id: 31, module_uid: 'mod_py_1', section_id: 7, slug: 'python-1', title: 'Python 1', position: 0 },
+      { ...MODULE_1, id: 32, module_uid: 'mod_bash_2', section_id: 8, slug: 'bash-2', title: 'Bash 2', position: 1 },
+      { ...MODULE_1, id: 33, module_uid: 'mod_py_2', section_id: 7, slug: 'python-2', title: 'Python 2', position: 1 },
+    ],
+    materials: [],
+    assignments: [],
+    objectives: [],
+    objective_candidates: [],
+  };
+
+  function moduleTitlesIn(sidebar: HTMLElement): string[] {
+    return Array.from(sidebar.querySelectorAll('.module-row__select strong')).map(
+      (el) => el.textContent ?? '',
+    );
+  }
+
+  it('lists modules grouped by section order rather than interleaving them', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(TWO_SECTION_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    const sidebar = await screen.findByLabelText(/module list/i);
+    await waitFor(() => expect(within(sidebar).getByText('Bash 1')).toBeInTheDocument());
+
+    // Python leads because its *section* is first, not because of any name.
+    expect(moduleTitlesIn(sidebar)).toEqual(['Python 1', 'Python 2', 'Bash 1', 'Bash 2']);
+  });
+
+  it('keeps module reordering within the module\'s own section', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(TWO_SECTION_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    const sidebar = await screen.findByLabelText(/module list/i);
+    await waitFor(() => expect(within(sidebar).getByText('Bash 1')).toBeInTheDocument());
+
+    // Last of the Python section: no "down" into the Bash section.
+    expect(screen.getByRole('button', { name: /move module python 2 down/i })).toBeDisabled();
+    // First of the Bash section: no "up" into the Python section.
+    expect(screen.getByRole('button', { name: /move module bash 1 up/i })).toBeDisabled();
+    // Within a section the moves stay live.
+    expect(screen.getByRole('button', { name: /move module python 2 up/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /move module bash 1 down/i })).toBeEnabled();
+  });
+
+  it('swaps positions with the section neighbour when a module is moved', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(TWO_SECTION_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValue(makeResponse(TWO_SECTION_DETAIL));
+
+    await renderView();
+    const sidebar = await screen.findByLabelText(/module list/i);
+    await waitFor(() => expect(within(sidebar).getByText('Bash 1')).toBeInTheDocument());
+
+    await userEvent.click(screen.getByRole('button', { name: /move module bash 1 down/i }));
+
+    await waitFor(() => {
+      const puts = mockFetch.mock.calls.filter(
+        ([, opts]) => (opts as RequestInit)?.method === 'PUT',
+      );
+      // Bash 1 (id 30) and Bash 2 (id 32) trade positions; no Python module is touched.
+      expect(puts.map(([url]) => String(url))).toEqual([
+        '/courses/cs1-spring/modules/30',
+        '/courses/cs1-spring/modules/32',
+      ]);
+      const bodies = puts.map(([, opts]) => JSON.parse(String((opts as RequestInit).body)));
+      expect(bodies.map((b) => b.position)).toEqual([1, 0]);
+    });
+  });
+
   it('switching tabs renders the matching panel without re-fetching the course detail', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
