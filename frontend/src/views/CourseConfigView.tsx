@@ -3010,11 +3010,27 @@ export function CourseConfigView() {
                       <button
                         type="button"
                         className="btn-secondary btn-sm"
+                        aria-label={`Edit module ${module.title}`}
+                        onClick={() => openEditModule(module)}
+                      >
+                        ✎
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
                         aria-label={`Move module ${module.title} up`}
                         disabled={index === 0}
                         onClick={() => moveModule(module, 'up')}
                       >
                         ▲
+                      </button>
+                      <button
+                        type="button"
+                        className="record-delete-btn"
+                        aria-label={`Delete module ${module.title}`}
+                        onClick={() => requestDelete({ kind: 'module', id: module.id, label: module.title })}
+                      >
+                        ×
                       </button>
                       <button
                         type="button"
@@ -3024,22 +3040,6 @@ export function CourseConfigView() {
                         onClick={() => moveModule(module, 'down')}
                       >
                         ▼
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        aria-label={`Edit module ${module.title}`}
-                        onClick={() => openEditModule(module)}
-                      >
-                        ✎
-                      </button>
-                      <button
-                        type="button"
-                        className="record-delete-btn"
-                        aria-label={`Delete module ${module.title}`}
-                        onClick={() => requestDelete({ kind: 'module', id: module.id, label: module.title })}
-                      >
-                        ×
                       </button>
                     </div>
                   </div>

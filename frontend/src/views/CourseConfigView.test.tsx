@@ -755,6 +755,29 @@ describe('CourseConfigView', () => {
     });
   });
 
+  it('lays out the module row actions as edit/up over delete/down', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    const actions = screen
+      .getByRole('button', { name: /edit module week 1/i })
+      .closest('.module-row__actions');
+    expect(actions).toBeTruthy();
+    const labels = Array.from(actions!.querySelectorAll('button')).map((b) =>
+      b.getAttribute('aria-label'),
+    );
+    expect(labels).toEqual([
+      'Edit module Week 1',
+      'Move module Week 1 up',
+      'Delete module Week 1',
+      'Move module Week 1 down',
+    ]);
+  });
+
   it('edits a module title and slug via the ✎ button, issuing a PUT', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

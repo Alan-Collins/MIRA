@@ -226,13 +226,16 @@
 }
 
 .module-row__actions {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, auto);
   gap: 2px;
+  align-content: start;
 }
 
 .module-row__actions button {
+  min-width: 24px;
   min-height: 22px;
+  margin: 0;
   padding: 0 6px;
   font-size: 11px;
 }

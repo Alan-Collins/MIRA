@@ -1,5 +1,22 @@
 # Progress
 
+## ✅ Course config module cards: 2×2 action grid (2026-08-04)
+
+The module cards in the course configuration sidebar were taller than their content warranted.
+The action column was the cause: four buttons stacked vertically (up, down, edit, delete) forced
+a ~94 px floor on every card regardless of how little text the card held.
+
+`.module-row__actions` is now a two-column grid and the JSX order is **edit, up / delete, down**,
+so the actions occupy two rows (~46 px) instead of four. `.module-row__actions button` also gets
+`margin: 0` and `min-width: 24px` to override `.record-delete-btn`'s `margin-left: auto` and
+32 px min-width, which would otherwise misalign the delete cell inside the grid.
+
+With the actions no longer the tallest element, the card height is now set by the select column
+— title plus the two `Starts:` / `Ends:` lines (~59 px). That's the next lever if more shrinking
+is wanted.
+
+Frontend 1598 passed.
+
 ## ✅ Roster batch account creation + manager password reset (2026-08-02)
 
 There was no recovery path for a forgotten password, and creating a class of students meant
