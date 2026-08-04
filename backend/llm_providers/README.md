@@ -128,10 +128,13 @@ does nothing. The saved value is left untouched, so it comes back if the manager
 provider that does support it. `mira/llm/providers/openai_responses.py` is the reference
 (`reasoning_effort` → `reasoning.effort`, omitted when `None`).
 
-**Escape hatch:** the `MIRA_MODEL` env var pins one exact model id for the whole deployment
-and bypasses tiers entirely (debugging / forcing a specific build). When it's set, every
-call's `request.model` is that pinned id regardless of the selected tier. You don't have to
-do anything to support it — it arrives as `request.model` like any other.
+**Escape hatch:** a provider may offer its *own* exact-model pin, bypassing tiers (debugging /
+forcing a specific build). Read the id from your own env var in `create()` and store it as
+`self._model_pin`; the inherited `model_for_tier` then returns it for every tier, so
+`request.model` is that id while your provider is the active one. Keep the pin provider-scoped —
+there is deliberately no deployment-wide model setting, because a model id means nothing to a
+provider that doesn't own it and would survive an in-app provider switch. See
+`MIRA_ANTHROPIC_MODEL` / `MIRA_OPENAI_MODEL` / `LOCAL_LLM_MODEL` in the built-ins.
 
 ---
 

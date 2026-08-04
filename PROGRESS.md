@@ -1,5 +1,32 @@
 # Progress
 
+## ✅ Exact-model pins are provider-scoped; `MIRA_MODEL` removed (2026-08-04)
+
+Selecting the OpenAI (Responses) provider in-app still sent `claude-sonnet-4-6` to OpenAI —
+`400 model_not_found` on every exercise turn. Cause: `MIRA_MODEL` was a **provider-agnostic**
+deployment-wide exact-model pin. `LLMService._resolve_model` returned it ahead of the tier, so it
+survived the in-app provider switch and handed one vendor's model id to another vendor's API.
+
+- **`MIRA_MODEL` is gone** — removed from `Settings`, from the seven `model=settings.model` wirings
+  in `server.py`, and from `LLMService.__init__`. The service now resolves a model one way only:
+  `provider.model_for_tier(llm_model_tier)` on the *active* provider, so the in-app selection is
+  authoritative. `server.py` logs a WARNING at startup if `MIRA_MODEL` is still in the environment.
+- **Pins moved to the provider that owns the id.** `AnthropicProvider.create()` reads
+  `MIRA_ANTHROPIC_MODEL` into `_model_pin` (parity with `MIRA_OPENAI_MODEL` / `LOCAL_LLM_MODEL`),
+  so a pin bypasses the tier while its provider is active and is ignored while another one is.
+  A single call can still override the model via the `model=` argument.
+- **The three `scripts/*.py` CLIs no longer hardcode `AnthropicProvider`** — they build the
+  `LLMService` from the registry + `MIRA_LLM_PROVIDER` like the server does, so a background
+  extraction run follows the same provider selection as the app.
+- Docs updated: `backend/CLAUDE.md`, `backend/.env.example`, `llm_providers/README.md`, and the
+  plugin skeleton. Local `.env` had both pins commented out, so the in-app quality tier now
+  actually governs (verified against the live DB: resolves to `gpt-5.6-terra` at `balanced`).
+
+Tests: new `MIRA_ANTHROPIC_MODEL` pin tests in `test_anthropic_provider.py`; in
+`test_llm_service.py`, `test_exact_model_pin_overrides_tier` is replaced by
+`test_service_takes_no_cross_provider_model_pin` + `test_provider_model_pin_survives_a_provider_switch`.
+Full backend suite green.
+
 ## ✅ Modules sort by section; section filter on the exercise page (2026-08-04)
 
 **The interleaving.** Modules listed as "Bash 1", "Python 1", "Bash 2", "Python 2" instead of

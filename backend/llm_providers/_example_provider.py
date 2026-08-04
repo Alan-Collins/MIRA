@@ -73,8 +73,9 @@ class ExampleProvider(LLMProvider):
     # (fast/balanced/best, system-config key ``llm_model_tier``); the manager
     # never picks a raw model. You SHOULD define all three. If you omit this
     # map entirely, every tier falls back to ``default_model`` (a minimal plugin
-    # is allowed to do that). ``MIRA_MODEL`` can pin one exact model, bypassing
-    # tiers — the escape hatch for debugging.
+    # is allowed to do that). For a debugging escape hatch, read your own env var
+    # in ``create()`` into ``self._model_pin`` — that pins one exact model of
+    # YOURS, bypassing tiers while this provider is active.
     MODEL_TIERS: ClassVar[dict[str, str]] = {
         "fast": "acme-small",       # TODO: cheapest/fastest
         "balanced": "acme-medium",  # TODO: == default_model

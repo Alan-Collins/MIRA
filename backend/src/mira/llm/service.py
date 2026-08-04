@@ -90,7 +90,6 @@ class LLMService:
         provider: LLMProvider | None = None,
         registry: "ProviderRegistry | None" = None,
         env_provider: str | None = None,
-        model: str | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         config_repo: "ConfigRepository | None" = None,
         usage_repo: "UsageRepository | None" = None,
@@ -101,7 +100,6 @@ class LLMService:
         self._provider = provider
         self._registry = registry
         self._env_provider = env_provider
-        self._model = model
         self._max_tokens = max_tokens
         self._config_repo = config_repo
         self._usage_repo = usage_repo
@@ -186,13 +184,16 @@ class LLMService:
         return value
 
     async def _resolve_model(self, provider: LLMProvider) -> str:
-        """Concrete model for a call: exact-model pin, else the active tier.
+        """Concrete model for a call: the active tier, on the active provider.
 
-        ``self._model`` (from ``MIRA_MODEL``) is an optional deployment-wide
-        exact-model pin that bypasses tiers; when unset, the active provider maps
-        the selected tier to one of its models.
+        The service holds no exact-model pin of its own: a model id is only ever
+        meaningful to the provider that owns it, so a deployment-wide pin would
+        outlive an in-app provider switch and send (say) a Claude id to OpenAI.
+        Pins therefore live on the provider (``model_for_tier`` honours an env
+        override such as ``MIRA_ANTHROPIC_MODEL``), and a single call can still
+        override the model explicitly via the ``model`` argument.
         """
-        return self._model or provider.model_for_tier(await self._resolve_tier())
+        return provider.model_for_tier(await self._resolve_tier())
 
     async def current_model(self) -> str:
         """Resolve the concrete model a call would use right now.
@@ -292,7 +293,7 @@ class LLMService:
         request: LLMRequest | None = None,
     ) -> None:
         usage = response.usage
-        model = response.model or self._model
+        model = response.model
         cache_read = usage.cache_read_input_tokens or 0
         cache_create = usage.cache_creation_input_tokens or 0
         # reasoning is a subset of out, logged separately so a deployment can

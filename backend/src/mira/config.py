@@ -54,11 +54,13 @@ class Settings(BaseSettings):
         ),
         alias="MIRA_ALLOWED_ORIGINS",
     )
-    # Optional exact-model pin. Normally unset: the model is chosen by the
-    # `llm_model_tier` system-config key (fast/balanced/best), mapped to a
-    # concrete model by the active provider. Set MIRA_MODEL only to force one
-    # exact model id for every call, bypassing tiers.
-    model: str | None = Field(default=None, alias="MIRA_MODEL")
+    # There is deliberately no deployment-wide model setting: the model is chosen
+    # by the `llm_model_tier` system-config key (fast/balanced/best), mapped to a
+    # concrete model by the *active* provider. An exact-model pin belongs to the
+    # provider that owns the id, and each provider reads its own env var
+    # (MIRA_ANTHROPIC_MODEL / MIRA_OPENAI_MODEL / LOCAL_LLM_MODEL) so switching
+    # providers in-app can never carry another vendor's model id along.
+    #
     # Deployment-wide active LLM provider. The system-config store's
     # `llm_provider` key takes precedence; this env var is the next fallback,
     # then "anthropic". Resolved per-call by LLMService (no restart to switch).

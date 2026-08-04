@@ -132,8 +132,11 @@ class AnthropicProvider(LLMProvider):
         "best": "claude-opus-4-8",
     }
 
-    def __init__(self, *, api_key: str) -> None:
+    def __init__(self, *, api_key: str, model: str | None = None) -> None:
         self._client = AsyncAnthropic(api_key=api_key)
+        # An exact-model pin (MIRA_ANTHROPIC_MODEL) overrides every quality tier
+        # while this provider is the active one — see ``LLMProvider.model_for_tier``.
+        self._model_pin = model or None
 
     @classmethod
     def is_configured(cls) -> bool:
@@ -141,7 +144,10 @@ class AnthropicProvider(LLMProvider):
 
     @classmethod
     def create(cls) -> "LLMProvider":
-        return cls(api_key=os.environ["ANTHROPIC_API_KEY"])
+        return cls(
+            api_key=os.environ["ANTHROPIC_API_KEY"],
+            model=os.environ.get("MIRA_ANTHROPIC_MODEL"),
+        )
 
     async def generate(
         self,

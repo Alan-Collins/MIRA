@@ -4,7 +4,7 @@ import argparse
 import asyncio
 
 from mira.config import get_settings
-from mira.llm.providers import AnthropicProvider
+from mira.llm.registry import get_default_registry
 from mira.llm.service import LLMService
 from mira.storage.config_repository import ConfigRepository
 from mira.storage.course_repository import CourseRepository
@@ -40,8 +40,8 @@ async def run(argv: list[str] | None = None, *, llm=None) -> int:
             return 1
 
         llm_client = llm or LLMService(
-            provider=AnthropicProvider(api_key=settings.anthropic_api_key),
-            model=settings.model,
+            registry=get_default_registry(),
+            env_provider=settings.llm_provider,
             config_repo=ConfigRepository(repo._conn),
             usage_repo=UsageRepository(repo._conn),
         )
@@ -53,7 +53,6 @@ async def run(argv: list[str] | None = None, *, llm=None) -> int:
             exercise_repo=ExerciseRepository(repo._conn),
             course_repo=CourseRepository(repo._conn),
             audit_repo=PipelineAuditRepository(repo._conn),
-            model=settings.model,
         )
         messages = await repo.list_messages(args.conv_id)
         await summarizer.run_pipeline(args.conv_id, session.user_id, session.kind, messages)

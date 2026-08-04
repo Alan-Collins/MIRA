@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -130,7 +131,16 @@ def _warn_once_if_missing_proxy_headers(request) -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_file)
-    logger.info("starting mira backend — db=%s model=%s", settings.db_path, settings.model)
+    logger.info("starting mira backend — db=%s", settings.db_path)
+    if os.environ.get("MIRA_MODEL"):
+        # Removed: a provider-agnostic pin outlived an in-app provider switch and
+        # sent one vendor's model id to another's API. Pins are per-provider now.
+        logger.warning(
+            "MIRA_MODEL is set but no longer used — the model comes from the "
+            "in-app quality tier on the active provider. For an exact-model pin, "
+            "use that provider's own variable (MIRA_ANTHROPIC_MODEL, "
+            "MIRA_OPENAI_MODEL, LOCAL_LLM_MODEL)."
+        )
 
     repo = SqliteRepository(settings.db_path)
     await repo.connect()
@@ -202,7 +212,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     llm = LLMService(
         registry=provider_registry,
         env_provider=settings.llm_provider,
-        model=settings.model,
         config_repo=config_repo,
         usage_repo=usage_repo,
         batch_repo=batch_repo,
@@ -214,7 +223,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
         prompt_loader=PromptLoader(settings.prompts_dir),
-        model=settings.model,
         config_repo=config_repo,
     )
     material_indexing_service = MaterialIndexingService(
@@ -222,7 +230,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
         prompt_loader=PromptLoader(settings.prompts_dir),
-        model=settings.model,
         config_repo=config_repo,
     )
     assignment_digest_service = AssignmentDigestService(
@@ -230,7 +237,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
         prompt_loader=PromptLoader(settings.prompts_dir),
-        model=settings.model,
         config_repo=config_repo,
     )
     summarizer = Summarizer(
@@ -241,7 +247,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         exercise_repo=exercise_repo,
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
-        model=settings.model,
         config_repo=config_repo,
     )
 
@@ -265,7 +270,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         llm=llm,
         loader=PromptLoader(settings.prompts_dir),
         course_repo=course_repo,
-        model=settings.model,
         runner=runner,
     )
     # Constructed after the runner so the module review's sandbox-setup check can prepare
@@ -278,7 +282,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         audit_repo=pipeline_audit_repo,
         llm=llm,
         prompt_loader=PromptLoader(settings.prompts_dir),
-        model=settings.model,
         config_repo=config_repo,
         runner=runner,
         file_store=exercise_file_store,

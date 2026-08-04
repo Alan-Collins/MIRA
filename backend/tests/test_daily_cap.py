@@ -50,6 +50,10 @@ class FakeProvider:
 
     name = "fake"
     display_name = "Fake"
+    default_model = "claude-test"
+
+    def model_for_tier(self, tier: str) -> str:
+        return self.default_model
 
     def __init__(self, *, response: LLMResponse | None = None, responses=None) -> None:
         self._response = response
@@ -133,7 +137,6 @@ def client_with_repos():
     provider = FakeProvider(response=_response())
     svc = LLMService(
         provider=provider,
-        model="claude-test",
         config_repo=config_repo,
         usage_repo=usage_repo,
     )
@@ -276,7 +279,6 @@ async def test_daily_cap_weights_overridable_via_config():
     provider = FakeProvider(response=_response("ok", input_tokens=1, output_tokens=1))
     svc = LLMService(
         provider=provider,
-        model="claude-test",
         config_repo=config_repo,
         usage_repo=usage_repo,
     )
@@ -332,7 +334,6 @@ async def test_tool_loop_cap_terminates():
     provider = FakeProvider(response=_tool_response())
     svc = LLMService(
         provider=provider,
-        model="claude-test",
         config_repo=config_repo,
         usage_repo=usage_repo,
     )
@@ -356,7 +357,7 @@ async def test_tool_loop_cap_terminates():
 async def test_tool_loop_cap_default_is_twenty():
     """Without config, tool-use loop cap defaults to 20."""
     provider = FakeProvider(response=_tool_response())
-    svc = LLMService(provider=provider, model="claude-test")
+    svc = LLMService(provider=provider)
 
     async def tool_executor(name, tool_input):
         return "result"

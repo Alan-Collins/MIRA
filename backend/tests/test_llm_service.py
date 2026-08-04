@@ -86,6 +86,10 @@ class FakeProvider:
     name = "fake"
     display_name = "Fake"
     SUPPORTS_BATCH = False
+    default_model = "fake-balanced"
+
+    def model_for_tier(self, tier: str) -> str:
+        return {"fast": "fake-fast", "best": "fake-best"}.get(tier, self.default_model)
 
     def __init__(self, responses) -> None:
         self._responses = list(responses)
@@ -106,6 +110,10 @@ class FakeProvider:
 class RaisingProvider:
     name = "fake"
     display_name = "Fake"
+    default_model = "fake-balanced"
+
+    def model_for_tier(self, tier: str) -> str:
+        return self.default_model
 
     def __init__(self, error: LLMProviderError) -> None:
         self._error = error
@@ -152,12 +160,10 @@ class RecordingUsageRepo:
         return (effective, out)
 
 
-def _service(responses, *, model="claude-default", max_tokens=8096, config=None,
-             usage_repo=None, provider_cls=None):
+def _service(responses, *, max_tokens=8096, config=None, usage_repo=None, provider_cls=None):
     provider = (provider_cls or FakeProvider)(responses)
     svc = LLMService(
         provider=provider,
-        model=model,
         max_tokens=max_tokens,
         config_repo=FakeConfigRepo(config) if config is not None else None,
         usage_repo=usage_repo,
@@ -216,14 +222,15 @@ async def test_complete_builds_request_from_args():
 
 
 async def test_complete_resolves_default_model_and_max_tokens():
-    svc, provider = _service([_text_response("ok")], model="claude-default", max_tokens=4096)
+    """With no per-call model, the active provider maps the tier (default balanced)."""
+    svc, provider = _service([_text_response("ok")], max_tokens=4096)
     await svc.complete(system="sys", messages=[])
-    assert provider.requests[0].model == "claude-default"
+    assert provider.requests[0].model == "fake-balanced"
     assert provider.requests[0].max_tokens == 4096
 
 
 async def test_complete_applies_model_and_max_tokens_override():
-    svc, provider = _service([_text_response("ok")], model="claude-default", max_tokens=4096)
+    svc, provider = _service([_text_response("ok")], max_tokens=4096)
     await svc.complete(
         system="sys", messages=[], model="claude-override", max_tokens=123
     )
@@ -266,7 +273,7 @@ async def test_complete_logs_provider_error_and_reraises(caplog):
     error = LLMProviderError(
         "Internal server error", status_code=500, error_type="api_error", request_id="req_test_123"
     )
-    svc = LLMService(provider=RaisingProvider(error), model="claude-test")
+    svc = LLMService(provider=RaisingProvider(error))
     with caplog.at_level(logging.ERROR, logger="mira.llm.service"):
         with pytest.raises(LLMProviderError):
             await svc.complete(
@@ -477,7 +484,7 @@ async def test_complete_with_tools_rechecks_cap_each_iteration():
 
 async def test_complete_with_tools_logs_provider_error_with_iteration(caplog):
     error = LLMProviderError("Overloaded", status_code=529, error_type="overloaded_error")
-    svc = LLMService(provider=RaisingProvider(error), model="claude-test")
+    svc = LLMService(provider=RaisingProvider(error))
     with caplog.at_level(logging.ERROR, logger="mira.llm.service"):
         with pytest.raises(LLMProviderError):
             await svc.complete_with_tools(
@@ -545,7 +552,6 @@ async def test_resolution_config_beats_env_and_default():
     svc = LLMService(
         registry=reg,
         env_provider="env_provider",
-        model="m",
         config_repo=FakeConfigRepo({"llm_provider": "cfg_provider"}),
     )
     result = await svc.complete(system="s", messages=[])
@@ -563,7 +569,6 @@ async def test_resolution_env_beats_default_when_no_config():
     svc = LLMService(
         registry=reg,
         env_provider="env_provider",
-        model="m",
         config_repo=FakeConfigRepo({}),
     )
     assert await svc.complete(system="s", messages=[]) == "from-env"
@@ -573,7 +578,7 @@ async def test_resolution_falls_back_to_anthropic_default():
     p_anthropic = FakeProvider([_text_response("default-anthropic")])
     reg = ProviderRegistry()
     reg.register(_provider_class("anthropic", p_anthropic))
-    svc = LLMService(registry=reg, model="m", config_repo=FakeConfigRepo({}))
+    svc = LLMService(registry=reg, config_repo=FakeConfigRepo({}))
     assert await svc.complete(system="s", messages=[]) == "default-anthropic"
 
 
@@ -586,7 +591,6 @@ async def test_resolution_unconfigured_selection_falls_back_and_logs(caplog):
     reg.register(_provider_class("plugin_x", p_unconfigured, configured=False))
     svc = LLMService(
         registry=reg,
-        model="m",
         config_repo=FakeConfigRepo({"llm_provider": "plugin_x"}),
     )
     with caplog.at_level(logging.ERROR, logger="mira.llm.service"):
@@ -602,7 +606,6 @@ async def test_resolution_unknown_selection_falls_back():
     reg.register(_provider_class("anthropic", p_configured))
     svc = LLMService(
         registry=reg,
-        model="m",
         config_repo=FakeConfigRepo({"llm_provider": "ghost_provider"}),
     )
     assert await svc.complete(system="s", messages=[]) == "fallback"
@@ -611,7 +614,7 @@ async def test_resolution_unknown_selection_falls_back():
 async def test_resolution_raises_when_no_provider_configured():
     reg = ProviderRegistry()
     reg.register(_provider_class("anthropic", FakeProvider([]), configured=False))
-    svc = LLMService(registry=reg, model="m", config_repo=FakeConfigRepo({}))
+    svc = LLMService(registry=reg, config_repo=FakeConfigRepo({}))
     with pytest.raises(LLMProviderError) as exc_info:
         await svc.complete(system="s", messages=[])
     assert "ANTHROPIC_API_KEY" in str(exc_info.value)
@@ -650,11 +653,22 @@ class _TierProvider(LLMProvider):
         return _text_response("ok", model=request.model)
 
 
+class _PinnedProvider(_TierProvider):
+    """Same tiers, but carrying its own exact-model pin (an env override)."""
+
+    name = "pinnedprov"
+    display_name = "Pinned Prov"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._model_pin = "pinned-exact"
+
+
 def _tier_service(tier_value=None):
     reg = ProviderRegistry()
     reg.register(_TierProvider)
     config = {"llm_model_tier": tier_value} if tier_value is not None else {}
-    svc = LLMService(registry=reg, model=None, config_repo=FakeConfigRepo(config))
+    svc = LLMService(registry=reg, config_repo=FakeConfigRepo(config))
     return svc, reg
 
 
@@ -687,16 +701,38 @@ async def test_current_model_reports_resolved_tier_model():
     assert await svc.current_model() == "best-model"
 
 
-async def test_exact_model_pin_overrides_tier():
+async def test_service_takes_no_cross_provider_model_pin():
+    """The service must not carry a provider-agnostic exact-model pin.
+
+    A deployment-wide pin survives an in-app provider switch and then sends one
+    vendor's model id to another vendor's API (400 model_not_found). Exact-model
+    pins belong to the provider that owns the id (e.g. MIRA_ANTHROPIC_MODEL).
+    """
     reg = ProviderRegistry()
     reg.register(_TierProvider)
+    with pytest.raises(TypeError):
+        LLMService(
+            registry=reg, model="pinned-exact",
+            config_repo=FakeConfigRepo({"llm_model_tier": "best"}),
+        )
+
+
+async def test_provider_model_pin_survives_a_provider_switch():
+    """A provider's own pin applies only while that provider is selected."""
+    reg = ProviderRegistry()
+    reg.register(_TierProvider)
+    reg.register(_PinnedProvider)
     svc = LLMService(
-        registry=reg, model="pinned-exact",
-        config_repo=FakeConfigRepo({"llm_model_tier": "best"}),
+        registry=reg,
+        config_repo=FakeConfigRepo({"llm_provider": "pinnedprov", "llm_model_tier": "best"}),
     )
-    await svc.complete(system="s", messages=[])
-    assert reg.get("tierprov").requests[0].model == "pinned-exact"
     assert await svc.current_model() == "pinned-exact"
+
+    svc = LLMService(
+        registry=reg,
+        config_repo=FakeConfigRepo({"llm_provider": "tierprov", "llm_model_tier": "best"}),
+    )
+    assert await svc.current_model() == "best-model"
 
 
 async def test_per_call_model_arg_beats_tier():
@@ -825,7 +861,6 @@ async def test_resolution_once_per_call_across_tool_loop():
     # read) — resolution must have latched p1 for the whole loop.
     svc = LLMService(
         registry=reg,
-        model="m",
         config_repo=MutatingConfigRepo(
             ["p1", "p2", "p2", "p2"],
             other={"tool_use_loop_cap": "20"},

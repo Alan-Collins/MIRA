@@ -465,3 +465,24 @@ def test_messages_with_cache_marks_last_block_of_list_content():
 def test_messages_with_cache_noop_for_single_message():
     msgs = [{"role": "user", "content": "only"}]
     assert _messages_with_cache(msgs) == msgs
+
+
+# ---------------------------------------------------------------------------
+# Exact-model pin (MIRA_ANTHROPIC_MODEL) — provider-scoped, wins over the tier
+# ---------------------------------------------------------------------------
+
+
+def test_create_reads_model_pin_from_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("MIRA_ANTHROPIC_MODEL", "claude-custom")
+    prov = AnthropicProvider.create()
+    assert prov.model_for_tier("balanced") == "claude-custom"
+    assert prov.model_for_tier("best") == "claude-custom"
+
+
+def test_unpinned_provider_resolves_tier_models(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.delenv("MIRA_ANTHROPIC_MODEL", raising=False)
+    prov = AnthropicProvider.create()
+    assert prov.model_for_tier("best") == "claude-opus-4-8"
+    assert prov.model_for_tier("fast") == "claude-haiku-4-5"
