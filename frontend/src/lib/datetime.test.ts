@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatDateRangeCompact,
   formatDateTime,
   isoToLocalInput,
   localInputToIso,
@@ -78,6 +79,58 @@ describe('formatDateTime', () => {
   it('returns null for empty input', () => {
     expect(formatDateTime(null, 'America/New_York')).toBeNull();
     expect(formatDateTime('', 'America/New_York')).toBeNull();
+  });
+});
+
+describe('formatDateRangeCompact', () => {
+  const TZ = 'America/New_York';
+
+  it('renders a same-year range with the year only on the end date', () => {
+    expect(
+      formatDateRangeCompact('2026-09-01T12:00:00+00:00', '2026-12-12T12:00:00+00:00', TZ),
+    ).toBe('Sep 1 → Dec 12 26');
+  });
+
+  it('does not zero-pad single-digit days', () => {
+    expect(
+      formatDateRangeCompact('2026-09-05T12:00:00+00:00', '2026-09-09T12:00:00+00:00', TZ),
+    ).toBe('Sep 5 → Sep 9 26');
+  });
+
+  it('repeats the year on the start date when the range crosses a year boundary', () => {
+    expect(
+      formatDateRangeCompact('2026-12-28T12:00:00+00:00', '2027-01-15T12:00:00+00:00', TZ),
+    ).toBe('Dec 28 26 → Jan 15 27');
+  });
+
+  it('carries the year on the start date when there is no end date', () => {
+    expect(formatDateRangeCompact('2026-09-01T12:00:00+00:00', null, TZ)).toBe(
+      'Sep 1 26 → not set',
+    );
+  });
+
+  it('shows "not set" for a missing start date', () => {
+    expect(formatDateRangeCompact(null, '2026-12-12T12:00:00+00:00', TZ)).toBe(
+      'not set → Dec 12 26',
+    );
+  });
+
+  it('returns null when neither date is set', () => {
+    expect(formatDateRangeCompact(null, null, TZ)).toBeNull();
+    expect(formatDateRangeCompact('', '', TZ)).toBeNull();
+  });
+
+  it('resolves the day in the target timezone, not UTC', () => {
+    // 03:00 UTC on Sep 2 is still Sep 1 in New York.
+    expect(formatDateRangeCompact('2026-09-02T03:00:00+00:00', null, TZ)).toBe(
+      'Sep 1 26 → not set',
+    );
+  });
+
+  it('treats an unparseable timestamp as unset', () => {
+    expect(formatDateRangeCompact('not-a-date', '2026-12-12T12:00:00+00:00', TZ)).toBe(
+      'not set → Dec 12 26',
+    );
   });
 });
 

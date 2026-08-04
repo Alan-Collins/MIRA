@@ -119,6 +119,59 @@ export function isoToLocalInput(iso: string | null | undefined, timeZone: string
   return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}`;
 }
 
+/** Calendar date parts of an ISO timestamp as observed in `timeZone`. */
+function calendarParts(
+  iso: string | null | undefined,
+  timeZone: string,
+): { month: string; day: string; year: string } | null {
+  if (!iso) return null;
+  const instant = new Date(hasOffset(iso) ? iso : `${iso}Z`);
+  if (Number.isNaN(instant.getTime())) return null;
+  const map: Record<string, string> = {};
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: '2-digit',
+    month: 'short',
+    day: 'numeric',
+  });
+  for (const part of dtf.formatToParts(instant)) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  return { month: map.month, day: map.day, year: map.year };
+}
+
+/**
+ * One-line rendering of a module's start/end window, e.g. `Sep 1 → Dec 12 26`.
+ *
+ * Deliberately drops the time-of-day and timezone that `formatDateTime` carries:
+ * this is the at-a-glance form for the course-config module cards, where two
+ * full timestamps cost more vertical space than they earn. The precise values
+ * stay available in the edit modal (and in the card's hover title).
+ *
+ * The two-digit year rides on the *end* date so an imported course whose dates
+ * were never updated is obvious at a glance. It is repeated on the start date
+ * only when the window straddles a year boundary — otherwise a spring semester
+ * would read as if it began and ended in the same year.
+ *
+ * Returns null when neither endpoint is set, leaving the caller to decide how to
+ * word a fully unscheduled module.
+ */
+export function formatDateRangeCompact(
+  startIso: string | null | undefined,
+  endIso: string | null | undefined,
+  timeZone: string,
+): string | null {
+  const start = calendarParts(startIso, timeZone);
+  const end = calendarParts(endIso, timeZone);
+  if (!start && !end) return null;
+  // The year is implied by the end date, so the start only needs its own when
+  // they disagree — or when there is no end date to imply it.
+  const startNeedsYear = !end || start?.year !== end.year;
+  const render = (parts: typeof start, withYear: boolean): string =>
+    parts ? `${parts.month} ${parts.day}${withYear ? ` ${parts.year}` : ''}` : 'not set';
+  return `${render(start, startNeedsYear)} → ${render(end, true)}`;
+}
+
 /**
  * Human-readable rendering of an ISO timestamp in `timeZone`, including the
  * timezone abbreviation. Offset-less strings are treated as UTC. Null for empty.

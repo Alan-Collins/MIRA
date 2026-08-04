@@ -7,7 +7,12 @@ import { TargetingIndicator } from '../components/TargetingIndicator';
 import { criterionState, objectiveTargetingState } from '../lib/criterionTargeting';
 import { renderMarkdown } from '../lib/markdown';
 import { getToken, authedFetch } from '../lib/auth';
-import { formatDateTime, isoToLocalInput, localInputToIso } from '../lib/datetime';
+import {
+  formatDateRangeCompact,
+  formatDateTime,
+  isoToLocalInput,
+  localInputToIso,
+} from '../lib/datetime';
 import { navigate } from '../lib/navigate';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
 import { slugify } from '../lib/slugify';
@@ -2984,19 +2989,16 @@ export function CourseConfigView() {
                       onClick={() => { setSelectedModuleId(module.id); setUnassignedSelected(false); }}
                     >
                       <strong>{module.title}</strong>
-                      <span className="module-row__dates">
-                        {module.starts_at || module.ends_at ? (
-                          <>
-                            <span>
-                              Starts: {formatDateTime(module.starts_at, detail.run.timezone) ?? 'not set'}
-                            </span>
-                            <span>
-                              Ends: {formatDateTime(module.ends_at, detail.run.timezone) ?? 'not set'}
-                            </span>
-                          </>
-                        ) : (
-                          <span>No start/end dates</span>
-                        )}
+                      <span
+                        className="module-row__dates"
+                        title={
+                          formatDateRangeCompact(module.starts_at, module.ends_at, detail.run.timezone)
+                            ? `Starts: ${formatDateTime(module.starts_at, detail.run.timezone) ?? 'not set'}\nEnds: ${formatDateTime(module.ends_at, detail.run.timezone) ?? 'not set'}`
+                            : undefined
+                        }
+                      >
+                        {formatDateRangeCompact(module.starts_at, module.ends_at, detail.run.timezone)
+                          ?? 'No start/end dates'}
                       </span>
                       {moduleNeedsAttention(module.id) && (
                         <span

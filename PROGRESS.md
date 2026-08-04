@@ -1,5 +1,25 @@
 # Progress
 
+## ✅ Course config module cards: one-line date window (2026-08-04)
+
+Second pass on the module card height. With the actions down to two rows, the card was sized by
+the two stacked `Starts:` / `Ends:` timestamp lines, so those collapse to one: `May 10 → Jun 21 26`
+via a new `formatDateRangeCompact()` in `lib/datetime.ts`.
+
+The two-digit year rides on the **end** date, on the theory that an imported course whose dates
+were never updated should be obvious at a glance. It is repeated on the start date only when the
+window crosses a year boundary — otherwise a spring semester reads as if it started and ended in
+the same year. Days are not zero-padded. A missing endpoint renders `not set` on that side; a
+module with neither still reads `No start/end dates`.
+
+The compact form drops the time-of-day and timezone abbreviation that `formatDateTime` carries,
+so the span gets a `title` holding both full timestamps — the precise values stay one hover (and
+one modal) away rather than costing 15 px on every card.
+
+Cards are now ~56 px, down from ~106 px before this pair of changes.
+
+Frontend 1607 passed, `tsc --noEmit` clean.
+
 ## ✅ Course config module cards: 2×2 action grid (2026-08-04)
 
 The module cards in the course configuration sidebar were taller than their content warranted.

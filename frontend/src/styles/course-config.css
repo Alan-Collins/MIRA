@@ -218,11 +218,9 @@
 }
 
 .module-row__dates {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
   font-size: 11px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .module-row__actions {

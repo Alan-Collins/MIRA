@@ -839,8 +839,30 @@ describe('CourseConfigView', () => {
     );
   });
 
-  it('shows module start/end dates on the module card, formatted in the course timezone', async () => {
+  it('shows the module date window as one compact line in the course timezone', async () => {
     // 16:00 UTC == 12:00 EDT (America/New_York, May → DST).
+    const datedModule = {
+      ...MODULE_1,
+      starts_at: '2026-05-10T16:00:00+00:00',
+      ends_at: '2026-06-21T16:00:00+00:00',
+    };
+    const detail = { ...FULL_DETAIL, modules: [datedModule, MODULE_2] };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+
+    expect(screen.getByText('May 10 → Jun 21 26')).toBeInTheDocument();
+    // The full timestamps stay reachable on hover.
+    expect(screen.getByText('May 10 → Jun 21 26')).toHaveAttribute(
+      'title',
+      expect.stringContaining('Starts'),
+    );
+  });
+
+  it('surfaces an unset end date as "not set" on the module card', async () => {
     const datedModule = { ...MODULE_1, starts_at: '2026-05-10T16:00:00+00:00', ends_at: null };
     const detail = { ...FULL_DETAIL, modules: [datedModule, MODULE_2] };
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
@@ -850,10 +872,7 @@ describe('CourseConfigView', () => {
     await renderView();
     await waitFor(() => screen.getByText('Week 1'));
 
-    expect(screen.getByText(/Starts:/)).toHaveTextContent('May');
-    expect(screen.getByText(/Starts:/)).toHaveTextContent('2026');
-    // ends_at unset for this module is surfaced as "not set".
-    expect(screen.getByText(/Ends:/)).toHaveTextContent('not set');
+    expect(screen.getByText('May 10 26 → not set')).toBeInTheDocument();
   });
 
   it('pre-fills the edit modal date pickers and PUTs offset-bearing ISO dates', async () => {
