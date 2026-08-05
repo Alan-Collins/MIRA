@@ -422,7 +422,15 @@ class DockerCodeRunner:
                     container.kill()
                 except Exception:
                     pass  # container may have exited between wait-timeout and kill
-                return RunResult(stdout="", stderr="Execution timed out.", exit_code=1)
+                # The run that most needs its runtime reported is the one that
+                # hit the limit: report the limit itself, which is how long it
+                # was allowed to run before being killed.
+                return RunResult(
+                    stdout="",
+                    stderr="Execution timed out.",
+                    exit_code=1,
+                    duration_ms=timeout_s * 1000 if collect_metrics else None,
+                )
 
             duration_ms = int((time.monotonic() - started_at) * 1000)
             exit_code = result.get("StatusCode", 1)

@@ -1758,6 +1758,117 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     expect(within(result).getByText('0')).toBeInTheDocument();
   });
 
+  it('reports what the test run cost against the exercise limits', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises/debug/hidden-tests' && opts?.method === 'POST') {
+        return makeResponse({
+          status: 'passed',
+          exit_code: 0,
+          stdout: 'ok\n',
+          stderr: '',
+          language: 'python',
+          resources: {
+            peak_mem_mb: 128.5,
+            mem_limit_mb: 512,
+            mem_pct: 25.1,
+            duration_ms: 2400,
+            timeout_s: 12,
+            time_pct: 20.0,
+            oom_killed: false,
+            warnings: [],
+          },
+        });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    setCodeField(/candidate solution/i, 'def solve():\n    return 42\n');
+    await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
+
+    const result = await screen.findByLabelText(/hidden tests result/i);
+    // Both measurements, each against the limit it will be judged by.
+    expect(within(result).getByText(/128.5 MB/)).toBeInTheDocument();
+    expect(within(result).getByText(/512 MB/)).toBeInTheDocument();
+    expect(within(result).getByText(/2.4 s/)).toBeInTheDocument();
+    expect(within(result).getByText(/12 s/)).toBeInTheDocument();
+  });
+
+  it('warns when the run nearly exhausts a limit', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises/debug/hidden-tests' && opts?.method === 'POST') {
+        return makeResponse({
+          status: 'passed',
+          exit_code: 0,
+          stdout: '',
+          stderr: '',
+          language: 'python',
+          resources: {
+            peak_mem_mb: 500.0,
+            mem_limit_mb: 512,
+            mem_pct: 97.7,
+            duration_ms: 1000,
+            timeout_s: 12,
+            time_pct: 8.3,
+            oom_killed: false,
+            warnings: ['Peak memory reached 97.7% of the 512 MB limit. Raise this exercise\'s memory limit.'],
+          },
+        });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    setCodeField(/candidate solution/i, 'x = 1');
+    await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
+
+    const warning = await screen.findByRole('alert');
+    expect(warning).toHaveTextContent(/97.7% of the 512 MB limit/);
+  });
+
+  it('renders the result unchanged when the backend reports no measurements', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === '/exercises/debug/hidden-tests' && opts?.method === 'POST') {
+        return makeResponse({
+          status: 'passed', exit_code: 0, stdout: '', stderr: '', language: 'python',
+        });
+      }
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    setCodeField(/candidate solution/i, 'x = 1');
+    await user.click(screen.getByRole('button', { name: /^run hidden tests$/i }));
+
+    const result = await screen.findByLabelText(/hidden tests result/i);
+    expect(within(result).getByText('passed')).toBeInTheDocument();
+    expect(within(result).queryByText(/MB/)).not.toBeInTheDocument();
+  });
+
   it('surfaces an error from the debug endpoint', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {

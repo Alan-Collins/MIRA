@@ -573,3 +573,18 @@ async def test_run_duration_is_measured_whenever_metrics_are_collected(
     result = await runner.run("x = 1", "python", collect_metrics=True)
     assert result.duration_ms is not None
     assert result.duration_ms >= 0
+
+
+async def test_a_timed_out_run_still_reports_how_long_it_ran(monkeypatch) -> None:
+    """The run that most needs a runtime figure is the one that hit the limit."""
+    container = FakeContainer(wait_raises=True)
+    client = FakeClient(container)
+    monkeypatch.setattr("mira.execution.docker_runner.docker.from_env", lambda: client)
+    runner = DockerCodeRunner(image="mira-runner:1")
+    runner._client = client
+
+    result = await runner.run("while True: pass", "python", timeout_s=5,
+                              collect_metrics=True)
+
+    assert "timed out" in result.stderr.lower()
+    assert result.duration_ms == 5000

@@ -180,10 +180,13 @@
   min-width: 0;
 }
 
+/* The editor carries its own max height (see DockerfileEditor) and scrolls
+   inside it, so this wrapper only needs to not add a second scrollbar. */
 .dockerfile-editor {
   flex: 1;
   min-height: 300px;
-  overflow: auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .build-log {

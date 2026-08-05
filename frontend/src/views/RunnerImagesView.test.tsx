@@ -284,6 +284,17 @@ describe('RunnerImagesView', () => {
         expect(screen.getByLabelText('Dockerfile')).toHaveValue('FROM ubuntu:24.04\n')
       );
     });
+
+    it('does not filter the file picker by extension', async () => {
+      // A Dockerfile conventionally has no extension at all, so any `accept`
+      // filter greys the real file out in the OS picker.
+      const user = userEvent.setup();
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN]))]]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      expect(screen.getByLabelText(/upload dockerfile/i)).not.toHaveAttribute('accept');
+    });
   });
 
   describe('building', () => {

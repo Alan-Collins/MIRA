@@ -7,6 +7,7 @@ import { CodeField } from '../components/code/CodeField';
 import type { Language } from '../lib/protocol';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
 import { SandboxFilesSection } from '../components/SandboxFilesSection';
+import { RunResourceReport, type RunResources } from '../components/RunResourceReport';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
 import {
   ObjectivesReferencePanel,
@@ -215,6 +216,9 @@ type HiddenTestsDebugResult = {
   stdout: string;
   stderr: string;
   language: string;
+  // Measured cost of this run against the exercise's limits. Optional so a
+  // run whose resources could not be measured still renders its output.
+  resources?: RunResources;
 };
 
 type SnippetDebugResult = {
@@ -223,6 +227,7 @@ type SnippetDebugResult = {
   stderr: string;
   language: string;
   setup_failed: boolean;
+  resources?: RunResources;
 };
 
 function makeTaTopic(): TaTopic {
@@ -2358,6 +2363,9 @@ export function ExerciseConfigView() {
                                 <div><dt>Exit code</dt><dd>{snippetResults[item.uid].exit_code}</dd></div>
                                 <div><dt>Stdout</dt><dd><pre>{snippetResults[item.uid].stdout || '(empty)'}</pre></dd></div>
                                 <div><dt>Stderr</dt><dd><pre>{snippetResults[item.uid].stderr || '(empty)'}</pre></dd></div>
+                                {snippetResults[item.uid].resources && (
+                                  <RunResourceReport resources={snippetResults[item.uid].resources!} />
+                                )}
                               </dl>
                             )}
                           </div>
@@ -2473,6 +2481,9 @@ export function ExerciseConfigView() {
                         <div><dt>Language</dt><dd>{hiddenTestsResult.language}</dd></div>
                         <div><dt>Stdout</dt><dd><pre>{hiddenTestsResult.stdout || '(empty)'}</pre></dd></div>
                         <div><dt>Stderr</dt><dd><pre>{hiddenTestsResult.stderr || '(empty)'}</pre></dd></div>
+                        {hiddenTestsResult.resources && (
+                          <RunResourceReport resources={hiddenTestsResult.resources} />
+                        )}
                       </dl>
                     )}
                   </div>

@@ -394,9 +394,12 @@ export function RunnerImagesView() {
               {editable && (
                 <label className="upload-field">
                   <span>Upload Dockerfile</span>
+                  {/* Deliberately unfiltered: a Dockerfile is conventionally
+                      named `Dockerfile` with no extension, and macOS greys out
+                      extensionless files against any `accept` list. The server
+                      validates the contents anyway. */}
                   <input
                     type="file"
-                    accept=".dockerfile,text/plain,application/octet-stream"
                     onChange={(e) => void handleUpload(e.target.files?.[0])}
                   />
                   <small>Seeds the editor below; the text there is what gets built.</small>

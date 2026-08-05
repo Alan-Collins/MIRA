@@ -15,10 +15,19 @@ const maxLengthExtension = EditorState.changeFilter.of(
 
 const ariaExtension = EditorView.contentAttributes.of({ 'aria-label': 'Dockerfile' });
 
+// The editor is bounded rather than free-growing: a pasted Dockerfile is
+// arbitrarily long, and CodeMirror sized to its content pushed the page's
+// layout past the viewport. With a max height it scrolls internally instead,
+// which is what an editor should do. Expressed here rather than in CSS because
+// CodeMirror needs the bound on `.cm-editor` itself to hand scrolling to its
+// own scroller; a max-height on the wrapper alone would just clip.
+const DEFAULT_MAX_HEIGHT = '55vh';
+
 export interface DockerfileEditorProps {
   value: string;
   onChange: (next: string) => void;
   readOnly?: boolean;
+  maxHeight?: string;
 }
 
 /**
@@ -29,11 +38,17 @@ export interface DockerfileEditorProps {
  * edit → build → read-log → fix loop is the whole workflow, so forcing a
  * re-upload per typo would be hostile.
  */
-export function DockerfileEditor({ value, onChange, readOnly = false }: DockerfileEditorProps) {
+export function DockerfileEditor({
+  value,
+  onChange,
+  readOnly = false,
+  maxHeight = DEFAULT_MAX_HEIGHT,
+}: DockerfileEditorProps) {
   return (
     <CodeMirror
       value={value}
       height="100%"
+      maxHeight={maxHeight}
       theme={miraTheme}
       editable={!readOnly}
       readOnly={readOnly}

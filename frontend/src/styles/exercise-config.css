@@ -539,6 +539,23 @@
   padding: 6px 8px;
 }
 
+/* Resource verdict: the one row in the debug details that is advice rather
+   than raw output, so it spans the grid and carries the warning colour. */
+.debug-details .resource-warning {
+  grid-column: 1 / -1;
+  color: var(--warning, #d29922);
+  border-left: 2px solid var(--warning, #d29922);
+  padding-left: 8px;
+}
+
+.debug-details .resource-warning p {
+  margin: 0 0 4px;
+}
+
+.debug-details .resource-warning p:last-child {
+  margin-bottom: 0;
+}
+
 .hidden-tests-debug {
   display: flex;
   flex-direction: column;
