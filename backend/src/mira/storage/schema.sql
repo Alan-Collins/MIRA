@@ -123,6 +123,11 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- NULL means use the global runner defaults.
     run_mem_limit_mb INTEGER,
     run_timeout_s INTEGER,
+    -- The image this exercise's code runs in. Concrete, not inherited at run
+    -- time: the authoring form copies the module/section default down at save
+    -- (the `language` precedent), so an exercise validated against an image
+    -- keeps it until someone deliberately changes it. NULL = default image.
+    runner_image_id INTEGER REFERENCES runner_images(id),
     -- "Test exercise" support: is_test_draft marks a scratch row that holds the
     -- manager's in-progress config so a test session can run against it. For a
     -- draft cloned from an already-saved exercise, test_draft_source_id points at
@@ -211,6 +216,11 @@ CREATE TABLE IF NOT EXISTS course_sections (
     -- module may override it, an exercise may then override the module). Sections
     -- are already used as language groupings (e.g. "Bash", "Python").
     language TEXT NOT NULL DEFAULT 'python',
+    -- Default sandbox image for exercises authored under this section, mirroring
+    -- `language` above: a concrete value the exercise form copies down (a module
+    -- may override it, an exercise may then override the module). NULL means the
+    -- deployment-wide default image.
+    runner_image_id INTEGER REFERENCES runner_images(id),
     UNIQUE(course_run_id, slug),
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id)
 );
@@ -233,6 +243,9 @@ CREATE TABLE IF NOT EXISTS course_modules (
     -- Optional per-module language override; NULL means inherit the section's
     -- language. Only set when a section deliberately mixes languages.
     language TEXT,
+    -- Optional per-module sandbox image override; NULL means inherit the
+    -- section's image. Same rule as `language` directly above.
+    runner_image_id INTEGER REFERENCES runner_images(id),
     UNIQUE(course_run_id, slug),
     FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
     FOREIGN KEY (section_id) REFERENCES course_sections(id)
@@ -855,3 +868,46 @@ CREATE INDEX IF NOT EXISTS idx_llm_batch_jobs_open
     ON llm_batch_jobs(status, submitted_at);
 CREATE INDEX IF NOT EXISTS idx_llm_batch_jobs_kind
     ON llm_batch_jobs(kind, completed_at);
+
+-- Manager-supplied code-execution images. MIRA builds each from `dockerfile`
+-- (the source of truth — the uploaded file is never re-read) and owns the tag,
+-- so a manager can never point the runner at an arbitrary registry image.
+--
+-- `description` + `packages_json` are what the mentor persona is told about the
+-- environment; the Dockerfile itself is deliberately not shown to the model
+-- (noisy, token-hungry, and pins versions the manager may not have meant to
+-- advertise). They are seeded by parsing the Dockerfile at upload time as an
+-- editable suggestion, not as ground truth.
+--
+-- `default_mem_limit_mb` is the image's memory floor. The global 64m default
+-- OOMs any scientific-Python image (numpy alone is ~40-60MB RSS, pandas
+-- ~90-120MB), so an image that needs more declares it here; a per-exercise
+-- `run_mem_limit_mb` still wins when set.
+--
+-- `image_digest` is what the daemon actually holds. It feeds the sandbox-listing
+-- fingerprint: a rebuild leaves the tag unchanged but the content different, so
+-- keying cached listings on the tag alone would leave them stale.
+CREATE TABLE IF NOT EXISTS runner_images (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    image_uid            TEXT NOT NULL UNIQUE,
+    slug                 TEXT NOT NULL UNIQUE,
+    title                TEXT NOT NULL,
+    description          TEXT NOT NULL DEFAULT '',
+    packages_json        TEXT NOT NULL DEFAULT '[]',
+    dockerfile           TEXT NOT NULL DEFAULT '',
+    tag                  TEXT NOT NULL,
+    status               TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'building', 'ready',
+                          'build_failed', 'smoke_failed', 'missing')),
+    default_mem_limit_mb INTEGER,
+    is_builtin           INTEGER NOT NULL DEFAULT 0,
+    build_log            TEXT NOT NULL DEFAULT '',
+    built_at             TEXT,
+    image_digest         TEXT,
+    size_bytes           INTEGER,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_runner_images_status
+    ON runner_images(status);

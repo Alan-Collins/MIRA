@@ -41,9 +41,27 @@ class Settings(BaseSettings):
     admin_password: str | None = Field(default=None, alias="MIRA_ADMIN_PASSWORD")
     docker_runner_image: str = Field(default="mira-runner:1", alias="MIRA_DOCKER_IMAGE")
     docker_host: str | None = Field(default=None, alias="DOCKER_HOST")
-    docker_pool_size: int = Field(default=3, alias="MIRA_DOCKER_POOL_SIZE")
-    docker_queue_max: int = Field(default=8, alias="MIRA_DOCKER_QUEUE_MAX")
+    # Maximum containers executing at once. This is the real protection for the
+    # host; the former pre-warm pool was measured at ~20ms of a ~236ms run (it
+    # pre-created containers but never pre-*started* them), so it was removed in
+    # favour of an explicit concurrency bound that also works across many images.
+    docker_max_concurrent: int = Field(default=8, alias="MIRA_DOCKER_MAX_CONCURRENT")
     docker_queue_timeout: float = Field(default=5.0, alias="MIRA_DOCKER_QUEUE_TIMEOUT")
+    # Whether managers may build their own runner images in-app. A Dockerfile
+    # build is root-level code execution on the host daemon with network access —
+    # a step up from a `before_script`, which only ever runs inside the locked
+    # down sandbox. Runtime isolation is unaffected by Dockerfile content (the
+    # runner forces user=nobody, cap_drop=ALL, no-new-privileges and
+    # network_disabled at create time regardless), but a deployment whose
+    # managers are not trusted as root should turn this off.
+    allow_image_builds: bool = Field(default=True, alias="MIRA_ALLOW_IMAGE_BUILDS")
+    # Ceiling on how long one `docker build` may run before it is abandoned.
+    image_build_timeout_s: float = Field(
+        default=600.0, alias="MIRA_IMAGE_BUILD_TIMEOUT_S"
+    )
+    # Cap on manager-authored images. Each is GB-scale on disk, so an unbounded
+    # count fills the volume the DB and LLM traces also live on.
+    max_runner_images: int = Field(default=10, alias="MIRA_MAX_RUNNER_IMAGES")
     allowed_origins: str = Field(
         # Dev defaults cover both loopback spellings: with the WS now proxied
         # through Vite, the backend sees the browser's real Origin, which may be

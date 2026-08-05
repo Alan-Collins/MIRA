@@ -254,8 +254,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         runner = DockerCodeRunner(
             image=settings.docker_runner_image,
             docker_host=settings.docker_host,
-            pool_size=settings.docker_pool_size,
-            queue_max=settings.docker_queue_max,
+            max_concurrent=settings.docker_max_concurrent,
             queue_timeout=settings.docker_queue_timeout,
         )
         runner._client.images.get(settings.docker_runner_image)

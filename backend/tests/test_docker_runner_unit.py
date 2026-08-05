@@ -413,7 +413,7 @@ def _make_runner(monkeypatch, client):
     monkeypatch.setattr(
         "mira.execution.docker_runner.docker.from_env", lambda: client
     )
-    r = DockerCodeRunner(image="mira-runner:1", pool_size=1)
+    r = DockerCodeRunner(image="mira-runner:1", max_concurrent=1)
     r._client = client
     return r
 
@@ -447,13 +447,25 @@ async def test_created_containers_carry_the_owner_label(monkeypatch) -> None:
     assert container.labels[_OWNER_LABEL] == _PROCESS_ID
 
 
-async def test_stop_tolerates_already_removed_container(monkeypatch) -> None:
-    """Shutdown must not error when a pooled container is already gone."""
-    client = _ReapClient([])
+async def test_stop_removes_this_processes_in_flight_containers(monkeypatch) -> None:
+    """Shutdown mid-run must clean up the container that run was using."""
+    from mira.execution.docker_runner import _OWNER_LABEL, _PROCESS_ID
+
+    in_flight = _LabelledContainer({_OWNER_LABEL: _PROCESS_ID})
+    client = _ReapClient([in_flight])
     runner = _make_runner(monkeypatch, client)
-    gone = _LabelledContainer({}, remove_raises=True)
-    await runner._pool.put(gone)
+
+    await runner.stop()
+
+    assert in_flight.removed
+
+
+async def test_stop_tolerates_an_already_removed_container(monkeypatch) -> None:
+    """Shutdown must not error when the container is already gone."""
+    from mira.execution.docker_runner import _OWNER_LABEL, _PROCESS_ID
+
+    gone = _LabelledContainer({_OWNER_LABEL: _PROCESS_ID}, remove_raises=True)
+    client = _ReapClient([gone])
+    runner = _make_runner(monkeypatch, client)
 
     await runner.stop()  # must not raise
-
-    assert runner._pool.empty()

@@ -1,12 +1,28 @@
-"""Docker-based code runner: pre-warmed container pool, one container per execution.
+"""Docker-based code runner: one throwaway container per execution.
 
-Build the runner image before starting the backend:
+Build the default runner image before starting the backend:
     docker build -t mira-runner:1 backend/docker/mira-runner/
 
-Strategy: maintain a pool of idle created-but-not-started containers. On each
-run request, acquire one container from the pool, inject the script via
-put_archive, start the container, collect output, then destroy it. A
-replacement is created asynchronously to keep the pool full.
+Strategy: for each run, create a container from the requested image, inject the
+script via put_archive, start it, collect output, then destroy it. Concurrency
+is bounded by a semaphore (``max_concurrent``); a caller that cannot get a slot
+within ``queue_timeout`` is told the runner is busy.
+
+There is deliberately **no pre-warmed container pool**. An earlier version kept
+three created-but-not-started containers ready. Measured against a real daemon,
+``containers.create`` costs ~20ms of a ~236ms end-to-end run — and it is flat
+across image size (19.5ms for a 371MB image, 20.8ms for a 10.7GB one) because
+the expensive half is ``start`` plus interpreter boot, which a pool of *created*
+containers never avoided. Removing it costs ~8% of a code run (invisible beside
+the multi-second LLM turn the student is really waiting on) and buys the ability
+to run every exercise in its own manager-supplied image without maintaining a
+pool per image, or leaving a freshly built image cold.
+
+Which image a run uses is chosen per call (``run(..., image=...)``), resolved
+from the exercise's ``runner_image_id`` upstream. ``entrypoint=[]`` is passed on
+every create: ``command=`` overrides an image's CMD but is appended as arguments
+to its ENTRYPOINT, so a manager's Dockerfile declaring one would otherwise
+silently swallow the student's script.
 
 The read-only rootfs flag is omitted because the Docker daemon rejects
 put_archive for read-only containers at the API level (daemon/archive.go).
@@ -35,7 +51,6 @@ from concurrent.futures import ThreadPoolExecutor
 import docker
 import docker.errors
 
-from ..tasks import spawn
 from .types import (
     SETUP_FAILED_MARKER,
     RunResult,
@@ -68,49 +83,57 @@ class DockerCodeRunner:
     def __init__(
         self,
         image: str,
-        pool_size: int = 3,
-        queue_max: int = 8,
+        max_concurrent: int = 8,
         queue_timeout: float = 5.0,
         docker_host: str | None = None,
     ) -> None:
         self._image = image
-        self._pool_size = pool_size
-        self._queue_max = queue_max
+        self._max_concurrent = max_concurrent
         self._queue_timeout = queue_timeout
         self._client = (
             docker.DockerClient(base_url=docker_host) if docker_host else docker.from_env()
         )
         effective_host = docker_host or "default (system socket)"
         logger.info("docker runner connecting to: %s", effective_host)
-        self._pool: asyncio.Queue = asyncio.Queue()
-        self._waiters = 0
-        self._waiters_lock = asyncio.Lock()
+        # The single concurrency bound: how many containers may execute at once.
+        # Previously this was implied by a pool size plus a waiter count, which
+        # bounded *waiters* rather than running containers.
+        self._slots = asyncio.Semaphore(max_concurrent)
         self._started = False
 
     async def start(self) -> None:
-        """Reap orphaned containers from prior crashes, then fill the idle pool."""
+        """Reap containers left behind by a previous crashed process."""
         await asyncio.get_event_loop().run_in_executor(None, self._reap_orphans)
         self._started = True
-        await asyncio.gather(*[self._add_to_pool() for _ in range(self._pool_size)])
-        logger.info("docker pool ready with %d containers", self._pool.qsize())
+        logger.info("docker runner ready (max %d concurrent)", self._max_concurrent)
 
     async def stop(self) -> None:
-        """Drain and remove all idle containers from the pool."""
-        while not self._pool.empty():
-            try:
-                container = self._pool.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-            def _remove(c=container) -> None:
-                # The container may already be gone (docker prune, a daemon
-                # restart, an older-version reap). Shutdown must not fail on that.
-                try:
-                    c.remove(force=True)
-                except docker.errors.NotFound:
-                    pass
+        """Remove any container this runner still has in flight.
 
-            await asyncio.get_event_loop().run_in_executor(None, _remove)
-        logger.info("docker pool shut down")
+        With no idle pool there is usually nothing to do — every container is
+        removed in the ``finally`` of its own run. This covers a shutdown that
+        interrupts a run mid-flight, which would otherwise leak a container that
+        the next process's orphan reap has to clean up.
+        """
+        await asyncio.get_event_loop().run_in_executor(None, self._reap_own)
+        logger.info("docker runner shut down")
+
+    def _reap_own(self) -> None:
+        """Remove containers stamped with *this* process's owner label."""
+        try:
+            mine = self._client.containers.list(
+                all=True, filters={"label": f"{_OWNER_LABEL}={_PROCESS_ID}"}
+            )
+        except Exception as exc:
+            logger.warning("shutdown container sweep failed: %s", exc)
+            return
+        for c in mine:
+            try:
+                c.remove(force=True)
+            except docker.errors.NotFound:
+                pass
+            except Exception as exc:
+                logger.warning("failed to remove container %s: %s", c.short_id, exc)
 
     def _reap_orphans(self) -> None:
         """Remove containers with the mira-runner label left from previous crashes."""
@@ -130,17 +153,25 @@ class DockerCodeRunner:
         except Exception as exc:
             logger.warning("orphan reap failed: %s", exc)
 
-    async def _create_idle_container(self, mem_limit: str = "64m"):
+    async def _create_idle_container(self, mem_limit: str = "64m", image: str | None = None):
         """Create one idle (not yet started) container in the thread pool.
 
-        ``mem_limit`` defaults to the global cap; an exercise with a per-exercise
-        resource override creates a dedicated (non-pooled) container with a
-        larger limit so data-heavy code does not OOM.
+        ``image`` defaults to the deployment's default runner image; an exercise
+        selecting a manager-supplied image passes its tag. ``mem_limit`` defaults
+        to the global cap; an image or exercise needing more (any scientific
+        Python stack does — numpy alone is ~40-60MB RSS) raises it.
         """
+        target_image = image or self._image
+
         def _sync():
             return self._client.containers.create(
-                self._image,
+                target_image,
                 command=["bash", "/sandbox/run.sh"],
+                # An image is free to declare ENTRYPOINT; `command` would then be
+                # passed to it as arguments instead of being executed, silently
+                # breaking every run. Clearing it makes the runner independent of
+                # whatever a manager's Dockerfile declares.
+                entrypoint=[],
                 network_disabled=True,
                 mem_limit=mem_limit,
                 memswap_limit=mem_limit,
@@ -159,39 +190,13 @@ class DockerCodeRunner:
             )
         return await asyncio.get_event_loop().run_in_executor(None, _sync)
 
-    async def _add_to_pool(self) -> None:
+    async def _acquire_slot(self) -> bool:
+        """Take a concurrency slot, or report the runner busy after the timeout."""
         try:
-            container = await self._create_idle_container()
-            await self._pool.put(container)
-        except Exception as exc:
-            logger.error("failed to add container to pool: %s", exc)
-
-    async def _acquire_container(self):
-        """Return an idle container, respecting queue_max and queue_timeout."""
-        async with self._waiters_lock:
-            if self._waiters >= self._queue_max:
-                raise RuntimeError("code runner busy — queue full")
-            self._waiters += 1
-        try:
-            # Fast path: pool already has a container.
-            try:
-                return self._pool.get_nowait()
-            except asyncio.QueueEmpty:
-                pass
-
-            if not self._started:
-                # Degraded mode (e.g. tests that skip lifespan): create on-demand.
-                return await self._create_idle_container()
-
-            try:
-                return await asyncio.wait_for(
-                    self._pool.get(), timeout=self._queue_timeout
-                )
-            except asyncio.TimeoutError:
-                raise RuntimeError("code runner busy — queue full")
-        finally:
-            async with self._waiters_lock:
-                self._waiters -= 1
+            await asyncio.wait_for(self._slots.acquire(), timeout=self._queue_timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
 
     async def run(
         self,
@@ -202,6 +207,7 @@ class DockerCodeRunner:
         data_files: list[tuple[str, str]] | None = None,
         mem_limit_mb: int | None = None,
         timeout_s: int | None = None,
+        image: str | None = None,
     ) -> RunResult:
         if language not in _INTERPRETER:
             return RunResult(stdout="", stderr=f"Unsupported language: {language}", exit_code=1)
@@ -211,39 +217,41 @@ class DockerCodeRunner:
         except ValueError as exc:
             return RunResult(stdout="", stderr=f"Invalid arguments: {exc}", exit_code=1)
 
-        # An exercise with a memory override gets a dedicated container at that
-        # limit; pooled containers are fixed at the global cap at create time, so
-        # they cannot serve a larger limit. Exercises with only data files keep
-        # using the fast pool (overlay storage does not affect the mem limit).
-        if mem_limit_mb is not None:
-            try:
-                container = await self._create_idle_container(mem_limit=f"{mem_limit_mb}m")
-            except Exception as exc:
-                logger.error("docker runner error creating override container: %s", exc)
-                return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
-        else:
-            try:
-                container = await self._acquire_container()
-            except RuntimeError as exc:
-                return RunResult(stdout="", stderr=str(exc), exit_code=1)
-            if self._started:
-                spawn(self._add_to_pool())
-
-        interpreter = _INTERPRETER[language]
-        script_name = f"script{_SUFFIX[language]}"
-        effective_timeout = timeout_s if timeout_s is not None else _TIMEOUT_S
+        # Bound concurrency *before* creating anything: a rejected run must not
+        # leave a container behind, and the daemon should never be asked to hold
+        # more than max_concurrent at once.
+        if not await self._acquire_slot():
+            return RunResult(
+                stdout="", stderr="code runner busy — queue full", exit_code=1
+            )
 
         try:
-            loop = asyncio.get_event_loop()
-            return await loop.run_in_executor(
-                _executor,
-                self._run_in_container,
-                container, script, script_name, interpreter, cmd_args,
-                before_script, data_files, effective_timeout,
-            )
-        except Exception as exc:
-            logger.error("docker runner error: %s", exc)
-            return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
+            mem_limit = f"{mem_limit_mb}m" if mem_limit_mb is not None else "64m"
+            try:
+                container = await self._create_idle_container(
+                    mem_limit=mem_limit, image=image or None
+                )
+            except Exception as exc:
+                logger.error("docker runner error creating container: %s", exc)
+                return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
+
+            interpreter = _INTERPRETER[language]
+            script_name = f"script{_SUFFIX[language]}"
+            effective_timeout = timeout_s if timeout_s is not None else _TIMEOUT_S
+
+            try:
+                loop = asyncio.get_event_loop()
+                return await loop.run_in_executor(
+                    _executor,
+                    self._run_in_container,
+                    container, script, script_name, interpreter, cmd_args,
+                    before_script, data_files, effective_timeout,
+                )
+            except Exception as exc:
+                logger.error("docker runner error: %s", exc)
+                return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
+        finally:
+            self._slots.release()
 
     def _run_in_container(
         self,

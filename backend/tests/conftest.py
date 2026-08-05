@@ -143,15 +143,12 @@ def _stub_docker_runner_when_unavailable():
     import asyncio
     from unittest.mock import MagicMock
 
-    def _fake_init(self, image, pool_size=3, queue_max=8, queue_timeout=5.0, docker_host=None):
+    def _fake_init(self, image, max_concurrent=8, queue_timeout=5.0, docker_host=None):
         self._image = image
-        self._pool_size = pool_size
-        self._queue_max = queue_max
+        self._max_concurrent = max_concurrent
         self._queue_timeout = queue_timeout
         self._client = MagicMock()
-        self._pool = asyncio.Queue()
-        self._waiters = 0
-        self._waiters_lock = asyncio.Lock()
+        self._slots = asyncio.Semaphore(max_concurrent)
         self._started = False
 
     with patch(

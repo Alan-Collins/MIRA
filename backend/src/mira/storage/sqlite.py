@@ -45,9 +45,11 @@ class SqliteRepository:
 
     async def _post_connect_setup(self) -> None:
         await self._add_missing_batch_job_columns()
+        await self._add_missing_runner_image_columns()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
         await self._seed_system_config()
+        await self._seed_builtin_runner_image()
 
     async def _backfill_exercise_uids(self) -> None:
         """Mint a stable uid for legacy exercises created before uids were assigned.
@@ -94,6 +96,44 @@ class SqliteRepository:
                 added = True
         if added:
             await self._db.commit()
+
+    async def _add_missing_runner_image_columns(self) -> None:
+        """Add the runner-image selection columns to tables that predate them.
+
+        ``schema.sql`` runs with ``CREATE TABLE IF NOT EXISTS``, so tables an
+        earlier version already created never pick up new columns. Same shape as
+        ``_add_missing_batch_job_columns``: SQLite has no ``ADD COLUMN IF NOT
+        EXISTS``, so compare against ``PRAGMA table_info``.
+
+        The columns are plain nullable INTEGERs rather than declared REFERENCES:
+        ``ALTER TABLE ... ADD COLUMN`` cannot add a foreign key in SQLite, so a
+        fresh DB (which gets the FK from schema.sql) and a migrated one would
+        otherwise disagree. NULL means "inherit / use the default" everywhere.
+        """
+        wanted = {
+            "course_sections": {"runner_image_id": "INTEGER"},
+            "course_modules": {"runner_image_id": "INTEGER"},
+            "exercises": {"runner_image_id": "INTEGER"},
+        }
+        added = False
+        for table, columns in wanted.items():
+            async with self._db.execute(f"PRAGMA table_info({table})") as cur:
+                existing = {row[1] for row in await cur.fetchall()}
+            if not existing:  # table absent entirely; schema.sql handles it
+                continue
+            for column, decl in columns.items():
+                if column not in existing:
+                    await self._db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {column} {decl}"
+                    )
+                    added = True
+        if added:
+            await self._db.commit()
+
+    async def _seed_builtin_runner_image(self) -> None:
+        from .runner_image_repository import seed_builtin_image
+
+        await seed_builtin_image(self._db)
 
     async def _reset_stale_pipeline_statuses(self) -> None:
         """Reset any pipeline_status='running' left over from a previous server crash."""
