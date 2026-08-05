@@ -43,6 +43,23 @@ npm run dev                   # Vite dev server on http://localhost:5173
 
 Dependencies: `uv` for Python (`backend/`), `npm` for Node (`frontend/`). Tests: `cd backend && uv run pytest` / `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`.
 
+### Sandbox images
+
+Exercises run student code in a Docker image. MIRA ships one (`mira-runner:1`,
+built from `backend/docker/mira-runner/`), and managers can add their own under
+**System → Runner Images**: paste or upload a Dockerfile, and MIRA builds it,
+smoke-tests that it can run Python and Bash, and makes it selectable by sections,
+modules, exercises and the code playground.
+
+A Dockerfile build is root-level code execution on the host daemon, so it is
+gated on `MIRA_ALLOW_IMAGE_BUILDS` (default on) as well as the manager role.
+Isolation of *student* code is unaffected either way — the runner forces
+`user=nobody`, `cap_drop=ALL`, `no-new-privileges`, `network_disabled` and
+`entrypoint=[]` at container-create time regardless of what a Dockerfile says.
+
+Scope is Python + Bash: an image can add packages and CLI tools, not new
+languages (`Language` is `Literal["python","bash"]` end to end).
+
 ### Using a different LLM provider
 
 MIRA ships with three built-in providers: **Anthropic** (default, `ANTHROPIC_API_KEY`), **OpenAI**

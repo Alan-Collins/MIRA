@@ -1,5 +1,53 @@
 # Progress
 
+## ✅ Manager-supplied sandbox images: build, verify, and select per exercise (2026-08-05)
+
+One hardcoded `mira-runner:1` served every exercise, so adding a package for one objective meant
+replacing the application-wide image — under a name that gave no hint it had changed. Managers can
+now author Dockerfiles in-app (System → Runner Images); MIRA builds each, verifies it, and makes it
+selectable by sections, modules, exercises and the code playground. Design: `.scratch/runner_images/design.md`.
+
+- **The pre-warm pool is gone.** Measured against the real daemon, `containers.create` is ~20 ms of
+  a ~236 ms run and *flat* across image size (19.5 ms at 371 MB, 20.8 ms at 10.7 GB) — the expensive
+  half is `start` plus interpreter boot, which a pool of *created* containers never pre-warmed. So
+  it bought ~8% of a code run, invisible beside the multi-second LLM turn, while being the one thing
+  that made multi-image hard. Replaced by an `asyncio.Semaphore` over running containers, which is
+  the bound that actually protects the host (`queue_max` counted *waiters*).
+- **Builds stage, then promote.** A build goes to `mira-runner-<slug>:building` and is retagged to
+  the live tag only after a smoke test proves the image runs python3, bash, and every package it
+  declares *at its own memory limit*. A failed rebuild therefore leaves the working image untouched
+  — verified end-to-end. The memory check matters: the global 64 MB default OOMs any scientific
+  Python stack (pandas is ~90–120 MB RSS), which is the first thing a manager will try.
+- **Two failures the real-daemon tests caught.** `pull=True` hangs on a base image that only exists
+  locally (`mira-runner:1` itself is a natural base), and a host whose default platform differs from
+  the base image fails with an opaque "no match for platform in manifest" — so builds now pin to the
+  default image's platform. Every container also gets `entrypoint=[]`: `command=` overrides CMD but
+  is appended as *arguments* to an ENTRYPOINT, so an image declaring one would swallow the student's
+  script.
+- **Selection copies down, like `language`.** The section → module → exercise chain resolves at
+  authoring time and the exercise row stores a concrete FK, so editing a module's image cannot
+  silently re-point exercises already validated against a different one; `.../apply-image` is the
+  explicit, previewable sweep that moves them. `build_run_kwargs` resolves the tag and memory floor,
+  so every path through it lands in the right image. Anything unbuilt or missing degrades to the
+  default rather than killing the exercise.
+- **The mentor never picks an image.** Objectives carry a NOT NULL `module_id`, so a mentor-created
+  exercise inherits its module's image through the same chain — correct by construction, with no
+  tool parameter to hallucinate. It is told what the environment provides via the manager-authored
+  description and package tags, never the Dockerfile (noisy, token-hungry in the cached prefix, and
+  it pins versions the manager may not have meant to advertise).
+- **Build is gated separately from the manager role** (`MIRA_ALLOW_IMAGE_BUILDS`), because
+  `docker build` is root-level execution on the host daemon — a step up from a `before_script`,
+  which only ever runs inside the locked-down sandbox. Student-code isolation is unaffected by
+  Dockerfile content either way.
+- Course packages carry images as *recipes*: slug, description, packages, memory floor and
+  Dockerfile text, never GB of image bytes. Imports arrive as drafts for the importing manager to
+  build; an existing slug is reused, never overwritten.
+
+Tests: 2561 backend (new `test_runner_image_repository`, `test_image_build_service`,
+`test_image_build_docker` (real daemon), `test_runner_image_routes`, `test_runner_image_inheritance`,
+`test_runner_image_course_routes`, `test_playground_image`, `test_mentor_runner_image`,
+`test_runner_image_packages`, `test_docker_runner_images`), 1661 frontend.
+
 ## ✅ My Skills shows the real progress dots; dot tooltips appear in 0.5 s (2026-08-05)
 
 **The false tick.** Each exercise under an objective in My Skills rendered `✓` (green) or `○`, from

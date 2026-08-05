@@ -6,14 +6,14 @@ See the root `CLAUDE.md` for the TDD workflow, commit conventions, and architect
 
 `frontend/src/`
 - `App.tsx` — Custom event-based router (`mira:navigate`); no React Router library
-- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `OfficeHoursView` (TA office hours), `PairCodingView`, `MentorStandaloneView`, `MentorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `ReportingView`, `SettingsView`, `ExerciseListView` (exercise selector with custom-exercise badge), `PersonaSelectView` (per-topic TA persona chooser), `ModeSelectView` (driver/navigator chooser)
+- `views/` — `LoginView`, `UserHomeView`, `ManagerHomeView`, `OfficeHoursView` (TA office hours), `PairCodingView`, `MentorStandaloneView`, `MentorView` (popup), `ExerciseConfigView`, `UserManagementView`, `SystemConfigView`, `RunnerImagesView` (build and manage sandbox images; upload seeds the editor, the stored text is the source of truth, and the build log polls `/build-log?since=` at 1 s), `ReportingView`, `SettingsView`, `ExerciseListView` (exercise selector with custom-exercise badge), `PersonaSelectView` (per-topic TA persona chooser), `ModeSelectView` (driver/navigator chooser)
 - `hooks/useWebSocket.ts` — WebSocket with 3 s auto-reconnect; token passed as URL query param
 - `hooks/useChatHistory.ts` — Chat message state; `seedFromHistory`, `appendUniqueSystem`
 - `lib/protocol.ts` — TypeScript discriminated unions mirroring `ws/protocol.py`
 - `lib/auth.ts` — localStorage token/role/username helpers
 - `lib/convId.ts` — localStorage session ID management (see convId selection rules below)
 - `lib/navigate.ts` — `navigate(route, state?)` dispatches `mira:navigate` custom event; `App.tsx` reads `routeState` and passes it to views as a prop
-- `components/` — `AppShell` (persistent sidebar layout wrapping non-full-screen routes; nav config in `appShellNav.ts`), `TopBar` (full-screen live-session chrome), `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `ExerciseDataFileList` (student Files panel — the exercise's sandbox working directory, shown beneath the terminal in every code view), `SandboxFilesSection` (the manager-side view of that same listing, with per-file notes), `mentor/` (MentorButton, ConversationSidebar)
+- `components/` — `AppShell` (persistent sidebar layout wrapping non-full-screen routes; nav config in `appShellNav.ts`), `TopBar` (full-screen live-session chrome), `ManagerBanner`, `code/` (CodePanel, EditableCodePanel, DiffView, SourceView), `chat/` (ChatPanel, MessageList, MessageBubble, ChatInput), `terminal/TerminalPanel`, `ExerciseDataFileList` (student Files panel — the exercise's sandbox working directory, shown beneath the terminal in every code view), `SandboxFilesSection` (the manager-side view of that same listing, with per-file notes), `RunnerImagePicker` (sandbox-image selector; only *ready* images are ever offered, since a draft would silently fall back to the default at run time), `mentor/` (MentorButton, ConversationSidebar)
 - `styles/` — Per-view CSS files all imported in `index.css`; design tokens in `tokens.css`
 
 ## convId Selection Rules
