@@ -147,9 +147,12 @@
   color: var(--text-muted);
 }
 
-.objective-card__exercises li { padding: 0.1rem 0; }
-.ex-done { color: var(--success); }
-.ex-todo { color: var(--text-muted); }
+.objective-card__exercises li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.1rem 0;
+}
 
 .objective-card__exercise-link {
   background: none;

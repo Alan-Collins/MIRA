@@ -232,6 +232,75 @@ describe('ObjectivesView', () => {
     expect(screen.queryByText(/do you want to go to/i)).not.toBeInTheDocument();
   });
 
+  describe('exercise progress indicators', () => {
+    function responseWithExercise(overrides: Record<string, unknown>) {
+      const response = makeResponse();
+      response.sections[0].modules[0].objectives[0].targeting_exercises = [
+        { exercise_id: 1, title: 'File Drill', kind: 'pair_coding', student_completed: false, ...overrides },
+      ] as never;
+      return response;
+    }
+
+    async function fillsFor(overrides: Record<string, unknown>) {
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(responseWithExercise(overrides)) });
+      const { container } = await renderView();
+      await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+      const scope = container.querySelector('.objective-card__exercises')!;
+      return {
+        self: scope.querySelector('.progress-dot--self')!.getAttribute('data-fill'),
+        criteria: scope.querySelector('.progress-dot--criteria')!.getAttribute('data-fill'),
+      };
+    }
+
+    it('fills the criteria dot only when every completion criterion is met', async () => {
+      const fills = await fillsFor({
+        state: 'finished',
+        completion: { state: 'met', met_count: 3, total_count: 3 },
+      });
+      expect(fills).toEqual({ self: 'full', criteria: 'full' });
+    });
+
+    it('half-fills both dots for a partly completed exercise', async () => {
+      const fills = await fillsFor({
+        state: 'in_progress',
+        completion: { state: 'partial', met_count: 1, total_count: 3 },
+      });
+      expect(fills).toEqual({ self: 'half', criteria: 'half' });
+    });
+
+    it('shows an opened-then-abandoned exercise as in progress, not complete', async () => {
+      // The old green check appeared as soon as a session existed. Now opening
+      // an exercise can only reach the half-filled "in progress" dot, and the
+      // assessed dot stays empty until criteria are actually met.
+      const fills = await fillsFor({
+        state: 'in_progress',
+        student_completed: true,
+        completion: { state: 'none', met_count: 0, total_count: 3 },
+      });
+      expect(fills).toEqual({ self: 'half', criteria: 'empty' });
+    });
+
+    it('leaves both dots empty for an exercise the student has never opened', async () => {
+      const fills = await fillsFor({
+        state: 'not_started',
+        completion: { state: 'none', met_count: 0, total_count: 3 },
+      });
+      expect(fills).toEqual({ self: 'empty', criteria: 'empty' });
+    });
+
+    it('renders no completion tick', async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(
+          responseWithExercise({ state: 'finished', completion: { state: 'met', met_count: 1, total_count: 1 } }),
+        ),
+      });
+      const { container } = await renderView();
+      await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+      expect(container.textContent).not.toContain('✓');
+    });
+  });
+
   it('shows no opt-out controls when the feature is disabled', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(makeResponse(false)) });
     await renderView();

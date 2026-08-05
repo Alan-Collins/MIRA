@@ -63,6 +63,8 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
                   title: 'Count mismatches',
                   kind: 'pair_coding',
                   student_completed: true,
+                  state: 'finished',
+                  completion: { state: 'partial', met_count: 2, total_count: 3 },
                 },
               ],
               criteria: [
@@ -88,6 +90,8 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
                   title: 'Count mismatches',
                   kind: 'pair_coding',
                   student_completed: true,
+                  state: 'finished',
+                  completion: { state: 'partial', met_count: 2, total_count: 3 },
                 },
               ],
               criteria: [
@@ -113,6 +117,8 @@ export const TOUR_OBJECTIVES: ObjectivesResponse = {
                   title: 'Count mismatches',
                   kind: 'pair_coding',
                   student_completed: true,
+                  state: 'finished',
+                  completion: { state: 'partial', met_count: 2, total_count: 3 },
                 },
               ],
               criteria: [

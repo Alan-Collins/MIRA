@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Any
 
 from ..course.visibility import assignment_solution_visible, is_window_visible
+from ..exercise.completion_service import ExerciseCompletionResolver
+from ..exercise.state_aggregation import aggregate_state
 from ..storage.course_repository import CourseAssignment, CourseRepository
 from ..storage.evidence_repository import EvidenceRepository
 from ..storage.exercise_repository import ExerciseRepository
@@ -158,12 +160,18 @@ async def build_objective_entries(
     run: Any,
     at: datetime,
     opted_out_ids: set[int] | None = None,
+    state_repo: Any | None = None,
 ) -> list[ObjectiveEntry]:
     """Approved, non-excluded objectives whose module has started, with student state.
 
     The student's state is ``"untouched"`` when there is no evidence. Excluded and
     not-yet-taught (future-module) objectives are omitted, so neither mentor
     recommendations nor the student view surface future material.
+
+    Each targeting exercise carries the same two signals its card shows — the
+    student's own ``state`` and the assessed ``completion`` — so "My Skills"
+    reads exactly like the exercise list. ``state_repo`` supplies the first;
+    without it every exercise reports ``not_started``.
     """
     coverage = await course_repo.objective_coverage(run.id, exercise_repo=exercise_repo)
     module_starts = {m.id: m.starts_at for m in await course_repo.list_modules(run.id)}
@@ -177,6 +185,13 @@ async def build_objective_entries(
     completed_exercise_ids = {
         ex["id"] for ex in await profile_repo.list_exercises_with_sessions(user_id)
     }
+    completion = await ExerciseCompletionResolver.build(
+        course_repo=course_repo, evidence_repo=evidence_repo, user_id=user_id
+    )
+    state_rows_by_exercise: dict[int, list] = {}
+    if state_repo is not None:
+        for row in await state_repo.list_for_user(user_id):
+            state_rows_by_exercise.setdefault(row.exercise_id, []).append(row)
 
     entries: list[ObjectiveEntry] = []
     for c in coverage:
@@ -192,7 +207,12 @@ async def build_objective_entries(
                 "exercise_id": ex.id,
                 "title": ex.title,
                 "kind": ex.kind,
+                # "has the student ever been here", not "did they finish it" —
+                # kept for recommendation ordering only. `state` and
+                # `completion` are what a surface should render.
                 "student_completed": ex.id in completed_exercise_ids,
+                "state": aggregate_state(ex, state_rows_by_exercise.get(ex.id, [])),
+                "completion": vars(await completion.summarize(ex)),
             }
             for ex in c.targeting_exercises
         ]

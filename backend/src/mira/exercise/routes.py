@@ -19,8 +19,12 @@ from ..course.visibility import is_window_visible
 from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
+from .completion_service import (
+    ExerciseCompletionResolver,
+    completion_uids_from_exercise as _completion_uids_from_exercise,
+    targeted_criterion_uids as _targeted_criterion_uids,
+)
 from .state_aggregation import aggregate_state as _aggregate_state
-from .state_aggregation import completion_summary as _completion_summary
 from .state_aggregation import latest_attempt_conv_id as _latest_attempt_conv_id
 from .state_aggregation import topic_uids_from_exercise as _topic_uids_from_exercise
 from ..storage.user_exercise_state_repository import (
@@ -180,40 +184,6 @@ def _references_to_storage(
         json.dumps(slugs, separators=(",", ":")),
         json.dumps(criterion_uids, separators=(",", ":"), sort_keys=True),
     )
-
-
-def _completion_uids_from_exercise(ex: Exercise) -> list[str]:
-    try:
-        uids = json.loads(ex.completion_criterion_uids_json or "[]")
-    except json.JSONDecodeError:
-        return []
-    return [str(uid) for uid in uids] if isinstance(uids, list) else []
-
-
-async def _targeted_criterion_uids(
-    *,
-    course_repo: CourseRepository,
-    course_run_id: int | None,
-    refs: list[ObjectiveReference] | None,
-) -> set[str]:
-    """The set of criterion uids the exercise's objective references target.
-
-    A reference with a non-empty ``criterion_uids`` targets exactly those; one with
-    an empty list targets the whole objective rubric (all of its criteria).
-    """
-    allowed: set[str] = set()
-    for ref in refs or []:
-        slug = ref.objective_slug.strip()
-        if not slug:
-            continue
-        if ref.criterion_uids:
-            allowed.update(ref.criterion_uids)
-        elif course_run_id is not None:
-            objective = await course_repo.get_objective_by_slug(course_run_id, slug)
-            if objective is not None:
-                for crit in await course_repo.list_criteria_for_objective(objective.id):
-                    allowed.add(crit.criterion_uid)
-    return allowed
 
 
 def _dedupe_uids(completion_uids: list[str]) -> list[str]:
@@ -736,14 +706,6 @@ class DebriefSummaryResponse(BaseModel):
     show_review_badge: bool = False
 
 
-def _decode_json_list(raw: str | None) -> list:
-    try:
-        value = json.loads(raw or "[]")
-    except json.JSONDecodeError:
-        return []
-    return value if isinstance(value, list) else []
-
-
 class CompletionSummaryResponse(BaseModel):
     """The assessed half of the card's two completion indicators.
 
@@ -847,45 +809,11 @@ async def get_student_list(
     # Assessed-completion inputs, fetched once for the whole list rather than
     # per card: one events query for this student, then a uid→criterion cache
     # shared across exercises that tick the same criteria.
-    events_by_exercise: dict[int, list] = {}
-    try:
-        for event in await _evidence_repo(request).list_events(user_id=str(user.id)):
-            if event.exercise_id is not None:
-                events_by_exercise.setdefault(event.exercise_id, []).append(event)
-    except AttributeError:
-        # Evidence repo not wired (minimal test apps) — every card falls back to
-        # 'not_applicable', which renders as an absent signal rather than a lie.
-        events_by_exercise = {}
-    criterion_id_by_uid: dict[str, int | None] = {}
-    targeted_uids_by_exercise: dict[int, set[str]] = {}
-
-    async def _ids_for_uids(uids) -> set[int]:
-        ids: set[int] = set()
-        for uid in uids:
-            if not isinstance(uid, str) or not uid:
-                continue
-            if uid not in criterion_id_by_uid:
-                criterion = await course_repo.get_criterion_by_uid(uid)
-                criterion_id_by_uid[uid] = criterion.id if criterion else None
-            resolved = criterion_id_by_uid[uid]
-            if resolved is not None:
-                ids.add(resolved)
-        return ids
-
-    async def _targeted_ids(ex: Exercise) -> set[int]:
-        """Every criterion the exercise's primary objectives target.
-
-        The fallback completion definition for exercises that configure none of
-        their own — reuses the same resolution the create/update routes validate
-        completion ticks against, so the two can't drift.
-        """
-        if ex.id not in targeted_uids_by_exercise:
-            targeted_uids_by_exercise[ex.id] = await _targeted_criterion_uids(
-                course_repo=course_repo,
-                course_run_id=ex.course_run_id,
-                refs=_references_from_exercise(ex),
-            )
-        return await _ids_for_uids(targeted_uids_by_exercise[ex.id])
+    completion = await ExerciseCompletionResolver.build(
+        course_repo=course_repo,
+        evidence_repo=getattr(request.app.state, "evidence_repo", None),
+        user_id=str(user.id),
+    )
 
     active: list[StudentExerciseListItem] = []
     archived: list[StudentExerciseListItem] = []
@@ -919,20 +847,9 @@ async def get_student_list(
                 original_title=ex.title,
                 state=_aggregate_state(ex, state_rows),
                 completion=CompletionSummaryResponse(
-                    **vars(
-                        _completion_summary(
-                            ex,
-                            events_by_exercise.get(ex.id, []),
-                            selected_criterion_ids=await _ids_for_uids(
-                                _decode_json_list(ex.completion_criterion_uids_json)
-                            ),
-                            targeted_criterion_ids=await _targeted_ids(ex),
-                        )
-                    )
+                    **vars(await completion.summarize(ex))
                 ),
-                latest_conv_id=_latest_attempt_conv_id(
-                    events_by_exercise.get(ex.id, [])
-                ),
+                latest_conv_id=_latest_attempt_conv_id(completion.events_for(ex.id)),
                 manual_status=parent.manual_status if parent is not None else None,
                 pinned=parent.pinned if parent is not None else False,
                 topic_states=[

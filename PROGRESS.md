@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ My Skills shows the real progress dots; dot tooltips appear in 0.5 s (2026-08-05)
+
+**The false tick.** Each exercise under an objective in My Skills rendered `✓` (green) or `○`, from
+`targeting_exercises[].student_completed` — which is just "does a session row exist". Opening an
+exercise and leaving immediately ticked it, and a tick reads as completed. It also disagreed with
+the rest of the app, where progress is empty / half-filled / filled circles.
+
+- **Both real signals now travel with each targeting exercise.** `build_objective_entries`
+  (shared by the mentor's overview tool and the student view) adds `state` — the student's own
+  `aggregate_state` from `user_exercise_states` — and `completion`, the assessed verdict against
+  the manager's completion definition. `student_completed` stays, but only as the recommendation
+  sort key it always was; nothing renders it now.
+- **`ExerciseCompletionResolver` (`exercise/completion_service.py`) is the new shared preamble.**
+  `completion_summary` is pure and needs resolved criterion *ids*; the uid→id resolution, the
+  targeted-criteria fallback and the one-query-per-student evidence fetch used to live inline in
+  the student-list route. Both surfaces now go through the resolver, so the dot on an exercise
+  card and the dot next to the same exercise under an objective cannot drift.
+- **My Skills renders `<ProgressDots>` itself** — the exact component the exercise cards use, so
+  the two pages are the same vocabulary rather than two dialects of it. `.ex-done` / `.ex-todo`
+  are gone; help copy for the page describes the two circles.
+- **Dot hover text is ours, not the browser's.** `Dot` wrapped its glyph in `title=`, leaving the
+  ~2 s native delay in charge. It now uses the shared `Tooltip` at a 500 ms delay; `aria-label`
+  is unchanged, so the accessible name is untouched.
+
+Tests: two new backend cases in `test_student_objectives_view.py` (per-exercise `state` +
+`completion`, and the no-`state_repo` path the mentor tool uses); frontend cases in
+`ObjectivesView.test.tsx` for each fill combination — including "opened then abandoned" reading as
+half/empty rather than complete — plus a fake-timer test in `ProgressDots.test.tsx` asserting the
+500 ms tooltip and the absence of a native `title`. Full backend (2375) and frontend (1629) suites
+green.
+
 ## ✅ Exact-model pins are provider-scoped; `MIRA_MODEL` removed (2026-08-04)
 
 Selecting the OpenAI (Responses) provider in-app still sent `claude-sonnet-4-6` to OpenAI —

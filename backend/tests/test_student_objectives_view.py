@@ -14,6 +14,7 @@ from mira.storage.evidence_repository import EvidenceRepository
 from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.profile_repository import ProfileRepository
 from mira.storage.sqlite import SqliteRepository
+from mira.storage.user_exercise_state_repository import UserExerciseStateRepository
 
 from .conftest import seed_users
 
@@ -184,6 +185,104 @@ async def test_student_objectives_view_includes_visible_criterion_breakdown(
     }
     # The student view never exposes a criterion description field (the rubric text).
     assert all("description" not in c for c in criteria)
+
+
+async def test_student_objectives_view_reports_progress_and_completion_per_exercise(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    """Each targeting exercise carries the same two signals its card shows.
+
+    A session alone must never read as completed — that was the bug behind the
+    old green tick in My Skills.
+    """
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+    state_repo = UserExerciseStateRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-comp", template_id=None, slug="comp-run", title="Completion Run"
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-comp", course_run_id=run.id, module_id=None,
+        slug="loops", label="Loops",
+    )
+    first = await course_repo.create_criterion(obj.id, position=0, label="Write a loop")
+    await course_repo.create_criterion(obj.id, position=1, label="Trace a loop")
+
+    started = await exercise_repo.create(
+        kind="pair_coding", title="Loop Drill", course_run_id=run.id,
+        objective_ids_json='["loops"]', starter_code_language="python",
+    )
+    untouched = await exercise_repo.create(
+        kind="pair_coding", title="Loop Extra", course_run_id=run.id,
+        objective_ids_json='["loops"]', starter_code_language="python",
+    )
+
+    # The student opened `started` and demonstrated one of its two targeted
+    # criteria; they have never opened `untouched`.
+    await _mark_completed(sqlite_repo, started.id)
+    await state_repo.set_status(
+        user_id=USER, exercise_id=started.id, topic_uid="", status="in_progress"
+    )
+    await evidence_repo.append_event(
+        event_uid="ev-comp-1", user_id=USER, course_run_id=run.id, objective_id=obj.id,
+        criterion_id=first.id, exercise_id=started.id, conv_id="pair-1", session_id="s1",
+        status="partial", evidence_kind="objective_evidence", evidence_excerpt="x",
+        interpretation="y", confidence="high",
+    )
+
+    result = await get_student_objectives_view(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        state_repo=state_repo,
+        user_id=USER, course_run_slug="comp-run", at=NOW,
+    )
+
+    entry = result["sections"][0]["modules"][0]["objectives"][0]
+    by_title = {t["title"]: t for t in entry["targeting_exercises"]}
+
+    # Opened, one of two criteria met: in progress on both axes, never "finished".
+    assert by_title["Loop Drill"]["state"] == "in_progress"
+    assert by_title["Loop Drill"]["completion"] == {
+        "state": "partial", "met_count": 1, "total_count": 2,
+    }
+
+    assert by_title["Loop Extra"]["state"] == "not_started"
+    assert by_title["Loop Extra"]["completion"] == {
+        "state": "none", "met_count": 0, "total_count": 2,
+    }
+
+
+async def test_student_objectives_view_without_state_repo_omits_progress(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    """The mentor's shared entry builder still works with no exercise-state repo."""
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    run = await course_repo.create_run(
+        run_uid="run-nostate", template_id=None, slug="nostate-run", title="No State"
+    )
+    await course_repo.create_objective(
+        objective_uid="obj-nostate", course_run_id=run.id, module_id=None,
+        slug="loops", label="Loops",
+    )
+    await exercise_repo.create(
+        kind="pair_coding", title="Loop Drill", course_run_id=run.id,
+        objective_ids_json='["loops"]',
+    )
+
+    result = await get_student_objectives_view(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=EvidenceRepository(sqlite_repo._conn),
+        profile_repo=ProfileRepository(sqlite_repo._conn),
+        user_id=USER, course_run_slug="nostate-run", at=NOW,
+    )
+
+    targeting = result["sections"][0]["modules"][0]["objectives"][0]["targeting_exercises"][0]
+    assert targeting["state"] == "not_started"
+    assert targeting["completion"]["state"] == "not_applicable"
 
 
 async def test_student_objectives_view_unknown_run_returns_error(

@@ -55,6 +55,7 @@ async def my_objectives(
         at=datetime.now(timezone.utc),
         optout_repo=app_state.optout_repo,
         config_repo=app_state.config_repo,
+        state_repo=app_state.user_exercise_state_repo,
     )
 
 
@@ -92,6 +93,7 @@ async def my_stats(
             at=now,
             optout_repo=app_state.optout_repo,
             config_repo=app_state.config_repo,
+            state_repo=app_state.user_exercise_state_repo,
         )
         objectives = summarize_objective_mastery(view)
 

@@ -6,6 +6,7 @@ import { createTestoutConvId } from '../lib/convId';
 import { launchExerciseById } from '../lib/launchExercise';
 import { loadCollapseState, saveCollapseState } from '../lib/collapseState';
 import { HelpButton } from '../components/HelpButton';
+import { ProgressDots, type Completion, type ProgressState } from '../components/ProgressDots';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -17,7 +18,12 @@ export type TargetingExercise = {
   exercise_id: number;
   title: string;
   kind: string;
+  // "Has the student ever opened it" — kept because the backend orders
+  // objectives by it. Never render it as completion: the two dots below are the
+  // progress signals, and they are the same pair the exercise cards show.
   student_completed: boolean;
+  state?: ProgressState;
+  completion?: Completion | null;
 };
 
 export type CriterionItem = {
@@ -276,9 +282,10 @@ export function ObjectivesView() {
                         <ul className="objective-card__exercises">
                           {item.targeting_exercises.map((ex) => (
                             <li key={ex.exercise_id}>
-                              <span className={ex.student_completed ? 'ex-done' : 'ex-todo'}>
-                                {ex.student_completed ? '✓' : '○'}
-                              </span>{' '}
+                              <ProgressDots
+                                state={ex.state ?? 'not_started'}
+                                completion={ex.completion}
+                              />
                               <button
                                 type="button"
                                 className="objective-card__exercise-link"

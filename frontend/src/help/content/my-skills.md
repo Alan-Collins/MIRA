@@ -22,9 +22,12 @@ module first. Each objective shows:
   see your state on each one — *Mastered*, *In progress*, *Needs work*, or *Not observed* (you
   haven't demonstrated it yet). The objective only reads as *Mastered* once you've mastered every
   criterion, so this is the quickest way to see exactly what's left to cover.
-- **The exercises that practise it** — with a ✓ next to ones you've already done, so you can find
-  available exercises to work on topics you want to. If There are no exercises available that you
-  haven't already completed, you can ask the [Mentor](#mentor-chat) to make one for you.
+- **The exercises that practise it** — each with the same pair of progress circles its card shows in
+  the exercise list: your own progress (empty = not started, half-filled = in progress, filled =
+  you marked it finished) and, next to it, how much of the exercise's completion criteria you've
+  actually met (empty, half-filled, or filled). Hover over a circle to see what it means. That makes
+  it easy to find exercises to work on for topics you want to. If there are no exercises available
+  that you haven't already completed, you can ask the [Mentor](#mentor-chat) to make one for you.
 
 Only objectives from modules that have already started are shown. When new modules start, you will
 see their learning objectives appear on this page.

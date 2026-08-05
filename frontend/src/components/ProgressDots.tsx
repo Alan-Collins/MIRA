@@ -14,6 +14,12 @@
  * without colour.
  */
 
+import { Tooltip } from './Tooltip';
+
+// Fast enough that a passing hover explains the dot, slow enough that dragging
+// the pointer across a row of cards doesn't flash tooltips.
+const HOVER_DELAY_MS = 500;
+
 export type ProgressState = 'not_started' | 'in_progress' | 'finished';
 export type CompletionState = 'not_applicable' | 'none' | 'partial' | 'met';
 
@@ -62,30 +68,33 @@ function criteriaLabel(completion: Completion): string {
 
 function Dot({ kind, fill, label }: { kind: 'self' | 'criteria'; fill: Fill; label: string }) {
   return (
-    <span
-      className={`progress-dot progress-dot--${kind}`}
-      data-fill={fill}
-      role="img"
-      aria-label={label}
-      title={label}
-    >
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-        {kind === 'criteria' && (
-          <circle className="progress-dot__target" cx="8" cy="8" r="7" />
-        )}
-        {fill === 'none' ? (
-          <line className="progress-dot__na" x1="4.5" y1="8" x2="11.5" y2="8" />
-        ) : (
-          <>
-            <circle className="progress-dot__ring" cx="8" cy="8" r="4.5" />
-            {fill === 'half' && (
-              <path className="progress-dot__fill" d="M8 3.5 A4.5 4.5 0 0 1 8 12.5 Z" />
-            )}
-            {fill === 'full' && <circle className="progress-dot__fill" cx="8" cy="8" r="4.5" />}
-          </>
-        )}
-      </svg>
-    </span>
+    // Our own tooltip rather than a native `title`: the browser sits on a title
+    // for a second or two, long enough that the dots read as unexplained.
+    <Tooltip text={label} delay={HOVER_DELAY_MS}>
+      <span
+        className={`progress-dot progress-dot--${kind}`}
+        data-fill={fill}
+        role="img"
+        aria-label={label}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+          {kind === 'criteria' && (
+            <circle className="progress-dot__target" cx="8" cy="8" r="7" />
+          )}
+          {fill === 'none' ? (
+            <line className="progress-dot__na" x1="4.5" y1="8" x2="11.5" y2="8" />
+          ) : (
+            <>
+              <circle className="progress-dot__ring" cx="8" cy="8" r="4.5" />
+              {fill === 'half' && (
+                <path className="progress-dot__fill" d="M8 3.5 A4.5 4.5 0 0 1 8 12.5 Z" />
+              )}
+              {fill === 'full' && <circle className="progress-dot__fill" cx="8" cy="8" r="4.5" />}
+            </>
+          )}
+        </svg>
+      </span>
+    </Tooltip>
   );
 }
 

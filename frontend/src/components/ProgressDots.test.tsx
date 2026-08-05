@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { ProgressDots } from './ProgressDots';
 
 describe('ProgressDots', () => {
@@ -80,5 +80,24 @@ describe('ProgressDots', () => {
     );
     expect(container.querySelector('.progress-dot--self')!.getAttribute('data-fill')).toBe('full');
     expect(container.querySelector('.progress-dot--criteria')!.getAttribute('data-fill')).toBe('empty');
+  });
+
+  describe('hover text', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('shows each dot\'s label half a second after hover, not via a native title', () => {
+      const { container } = render(
+        <ProgressDots state="in_progress" completion={{ state: 'partial', met_count: 1, total_count: 3 }} />,
+      );
+      const dot = container.querySelector('.progress-dot--criteria')!;
+      // A native title attribute would leave the browser's ~2 s delay in charge.
+      expect(dot.getAttribute('title')).toBeNull();
+
+      fireEvent.mouseEnter(dot.parentElement!);
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(screen.getByRole('tooltip')).toHaveTextContent(/completion criteria/i);
+    });
   });
 });

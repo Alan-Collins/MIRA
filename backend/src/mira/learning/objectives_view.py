@@ -54,6 +54,7 @@ async def get_student_objectives_view(
     at: datetime,
     optout_repo: Any | None = None,
     config_repo: Any | None = None,
+    state_repo: Any | None = None,
 ) -> dict[str, Any]:
     """Objectives grouped into module sections for the student's "My Skills" view.
 
@@ -81,8 +82,9 @@ async def get_student_objectives_view(
         run=run,
         at=at,
         opted_out_ids=opted_out_ids,
+        state_repo=state_repo,
     )
-    modules = {m.id: m for m in await course_repo.list_modules(run.id)}
+    modules ={m.id: m for m in await course_repo.list_modules(run.id)}
     sections = {s.id: s for s in await course_repo.list_sections(run.id)}
 
     grouped: dict[int | None, list[ObjectiveEntry]] = {}
