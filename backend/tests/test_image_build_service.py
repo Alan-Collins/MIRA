@@ -10,6 +10,7 @@ import pytest
 
 from mira.execution.image_build import (
     DOCKERFILE_MAX_BYTES,
+    SMOKE_MARKER_PY,
     ImageBuildService,
     parse_packages_from_dockerfile,
     validate_dockerfile,
@@ -337,6 +338,53 @@ async def test_the_smoke_test_runs_at_the_images_memory_limit(repo):
     runner = FakeRunner()
     await _service(repo, runner=runner).build(img.id)
     assert all(c["mem_limit_mb"] == 512 for c in runner.calls)
+
+
+async def test_the_smoke_test_measures_what_the_image_costs_at_rest(repo):
+    """The build knows the image's baseline; only an exercise knows its own data."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    await repo.update(img.id, default_mem_limit_mb=512, packages=["pandas"])
+    runner = FakeRunner()
+    await _service(repo, runner=runner).build(img.id)
+    py_call = next(c for c in runner.calls if c["language"] == "python")
+    assert py_call["collect_metrics"] is True
+
+
+async def test_the_baseline_memory_is_reported_in_the_build_log(repo):
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    await repo.update(img.id, default_mem_limit_mb=512, packages=["pandas"])
+    runner = FakeRunner([
+        RunResult(stdout=SMOKE_MARKER_PY + "\n", stderr="", exit_code=0,
+                  peak_mem_mb=180.0, duration_ms=900),
+    ])
+    await _service(repo, runner=runner).build(img.id)
+    log = (await repo.get(img.id)).build_log
+    assert "180" in log
+    assert "512" in log
+
+
+async def test_a_baseline_that_nearly_fills_the_limit_warns_in_the_build_log(repo):
+    """Importing the packages alone eating the cap leaves nothing for student code."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    await repo.update(img.id, default_mem_limit_mb=512, packages=["pandas"])
+    runner = FakeRunner([
+        RunResult(stdout=SMOKE_MARKER_PY + "\n", stderr="", exit_code=0,
+                  peak_mem_mb=500.0, duration_ms=900),
+    ])
+    await _service(repo, runner=runner).build(img.id)
+    log = (await repo.get(img.id)).build_log
+    assert "memory limit" in log.lower()
+    assert (await repo.get(img.id)).status == "ready", "a tight baseline is a warning, not a failure"
+
+
+async def test_an_unmeasurable_baseline_is_simply_not_reported(repo):
+    """No peak reading (older kernel) must not add a bogus 0 MB line."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    runner = FakeRunner()
+    await _service(repo, runner=runner).build(img.id)
+    fresh = await repo.get(img.id)
+    assert fresh.status == "ready"
+    assert "peak memory" not in fresh.build_log.lower()
 
 
 async def test_the_smoke_test_imports_the_declared_packages(repo):

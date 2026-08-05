@@ -16,6 +16,7 @@ from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..code_change import split_code_change
 from ..course.visibility import is_window_visible
+from ..execution.resource_report import build_resource_report
 from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
@@ -1574,13 +1575,18 @@ async def _run_hidden_tests_debug(
         run_kwargs["before_script"] = before_script
     else:
         run_kwargs.pop("before_script", None)
-    result = await runner.run(script, language, "", **run_kwargs)
+    result = await runner.run(script, language, "", collect_metrics=True, **run_kwargs)
     return {
         "status": hidden_test_status(result, nonce=nonce),
         "exit_code": result.exit_code,
         "stdout": strip_setup_marker(strip_sentinel(result.stdout, nonce)),
         "stderr": strip_setup_marker(strip_sentinel(result.stderr, nonce)),
         "language": language,
+        "resources": build_resource_report(
+            result,
+            mem_limit_mb=run_kwargs.get("mem_limit_mb"),
+            timeout_s=run_kwargs.get("timeout_s"),
+        ),
     }
 
 
@@ -1669,13 +1675,18 @@ async def debug_predict_run_snippet(
     else:
         run_kwargs.pop("before_script", None)
     runner = request.app.state.runner
-    result = await runner.run(body.code, language, "", **run_kwargs)
+    result = await runner.run(body.code, language, "", collect_metrics=True, **run_kwargs)
     return {
         "exit_code": result.exit_code,
         "stdout": strip_setup_marker(result.stdout),
         "stderr": strip_setup_marker(result.stderr),
         "language": language,
         "setup_failed": is_setup_failure(result),
+        "resources": build_resource_report(
+            result,
+            mem_limit_mb=run_kwargs.get("mem_limit_mb"),
+            timeout_s=run_kwargs.get("timeout_s"),
+        ),
     }
 
 

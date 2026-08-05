@@ -21,10 +21,13 @@ from mira.execution.docker_runner import DockerCodeRunner
 
 class FakeContainer:
     def __init__(self, exit_code: int = 0, wait_raises: bool = False,
-                 kill_raises: bool = False) -> None:
+                 kill_raises: bool = False, stdout: bytes = b"",
+                 stderr: bytes = b"") -> None:
         self.exit_code = exit_code
         self.wait_raises = wait_raises
         self.kill_raises = kill_raises
+        self.stdout = stdout
+        self.stderr = stderr
         self.put_archive_calls: list[tuple[str, bytes]] = []
         self.started = False
         self.killed = False
@@ -50,7 +53,7 @@ class FakeContainer:
             raise Exception("container already exited")
 
     def logs(self, stdout=False, stderr=False) -> bytes:
-        return b""
+        return self.stdout if stdout else self.stderr
 
     def remove(self, force=False) -> None:
         self.removed = True
@@ -469,3 +472,104 @@ async def test_stop_tolerates_an_already_removed_container(monkeypatch) -> None:
     runner = _make_runner(monkeypatch, client)
 
     await runner.stop()  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# Resource metrics (collect_metrics)
+# ---------------------------------------------------------------------------
+
+async def test_metrics_are_off_by_default_so_student_runs_are_unchanged(
+    runner, fake_container
+) -> None:
+    result = await runner.run('print("hi")', "python")
+    files = _extract_tar(fake_container.put_archive_calls[0][1])
+    run_sh = files["sandbox/run.sh"].decode()
+    assert "cgroup" not in run_sh
+    assert result.peak_mem_mb is None
+
+
+async def test_collect_metrics_reads_the_cgroup_peak_after_the_student_script(
+    runner, fake_container
+) -> None:
+    from mira.execution.types import METRICS_MARKER
+
+    await runner.run('print("hi")', "python", collect_metrics=True)
+    files = _extract_tar(fake_container.put_archive_calls[0][1])
+    run_sh = files["sandbox/run.sh"].decode()
+    # The peak is only final once the script has finished, so the command must
+    # not be exec'd away — run.sh has to survive it to read the cgroup.
+    assert "exec python3 /sandbox/script.py" not in run_sh
+    assert "python3 /sandbox/script.py" in run_sh
+    assert "/sys/fs/cgroup/memory.peak" in run_sh
+    assert METRICS_MARKER in run_sh
+
+
+async def test_collect_metrics_preserves_the_scripts_exit_code(
+    monkeypatch, fake_container
+) -> None:
+    """Instrumenting the run must not swallow a failing exit status."""
+    fake_container.exit_code = 3
+    client = FakeClient(fake_container)
+    monkeypatch.setattr("mira.execution.docker_runner.docker.from_env", lambda: client)
+    runner = DockerCodeRunner(image="mira-runner:1")
+    runner._client = client
+
+    result = await runner.run("import sys; sys.exit(3)", "python", collect_metrics=True)
+
+    files = _extract_tar(fake_container.put_archive_calls[0][1])
+    run_sh = files["sandbox/run.sh"].decode()
+    assert 'exit "$__mira_status"' in run_sh
+    assert result.exit_code == 3
+
+
+async def test_collect_metrics_works_alongside_a_before_script(
+    runner, fake_container
+) -> None:
+    await runner.run("x = 1", "python", before_script="echo setup",
+                     collect_metrics=True)
+    files = _extract_tar(fake_container.put_archive_calls[0][1])
+    run_sh = files["sandbox/run.sh"].decode()
+    assert "sandbox/before.sh" in files
+    assert "/sys/fs/cgroup/memory.peak" in run_sh
+
+
+async def test_the_peak_reading_is_parsed_off_stderr_and_stripped(monkeypatch) -> None:
+    from mira.execution.types import METRICS_MARKER
+
+    peak_bytes = 268_435_456  # 256 MB
+    container = FakeContainer(
+        stderr=f"boom\n{METRICS_MARKER}{peak_bytes}\n".encode()
+    )
+    client = FakeClient(container)
+    monkeypatch.setattr("mira.execution.docker_runner.docker.from_env", lambda: client)
+    runner = DockerCodeRunner(image="mira-runner:1")
+    runner._client = client
+
+    result = await runner.run("x = 1", "python", collect_metrics=True)
+
+    assert result.peak_mem_mb == 256.0
+    assert METRICS_MARKER not in result.stderr
+    assert result.stderr.strip() == "boom"
+
+
+async def test_an_unreadable_cgroup_leaves_the_peak_unknown(monkeypatch) -> None:
+    """A kernel without memory.peak must degrade, not fail the run."""
+    container = FakeContainer(stdout=b"hi\n", stderr=b"")
+    client = FakeClient(container)
+    monkeypatch.setattr("mira.execution.docker_runner.docker.from_env", lambda: client)
+    runner = DockerCodeRunner(image="mira-runner:1")
+    runner._client = client
+
+    result = await runner.run("x = 1", "python", collect_metrics=True)
+
+    assert result.peak_mem_mb is None
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "hi"
+
+
+async def test_run_duration_is_measured_whenever_metrics_are_collected(
+    runner
+) -> None:
+    result = await runner.run("x = 1", "python", collect_metrics=True)
+    assert result.duration_ms is not None
+    assert result.duration_ms >= 0

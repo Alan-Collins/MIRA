@@ -648,6 +648,11 @@ class _StubRunner:
                 stdout=_echo_sentinel(script, self.result.stdout),
                 stderr=self.result.stderr,
                 exit_code=0,
+                # Carried through so a test can stage measured usage on the
+                # canned result and assert what the endpoint reports.
+                duration_ms=self.result.duration_ms,
+                peak_mem_mb=self.result.peak_mem_mb,
+                oom_killed=self.result.oom_killed,
             )
         return self.result
 
@@ -1054,6 +1059,118 @@ def test_adhoc_debug_hidden_tests_unknown_exercise_id_404(client: TestClient):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Resource reporting on the authoring diagnostics
+# ---------------------------------------------------------------------------
+
+def test_adhoc_debug_hidden_tests_asks_the_runner_to_measure_resources(client: TestClient):
+    """The author's own test run is the only place the real cost is observable."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(client, RunResult(stdout="", stderr="", exit_code=0))
+    try:
+        client.post(
+            "/exercises/debug/hidden-tests",
+            json={
+                "hidden_tests": "assert solve() == 42",
+                "candidate_solution": "def solve():\n    return 42\n",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert stub.kwargs[0]["collect_metrics"] is True
+
+
+def test_adhoc_debug_hidden_tests_reports_usage_against_the_default_limits(client: TestClient):
+    from mira.execution.types import DEFAULT_MEM_LIMIT_MB, RunResult
+    token = _manager_token(client)
+    _install_runner(
+        client,
+        RunResult(stdout="", stderr="", exit_code=0, duration_ms=1200, peak_mem_mb=32.0),
+    )
+    resp = client.post(
+        "/exercises/debug/hidden-tests",
+        json={
+            "hidden_tests": "assert solve() == 42",
+            "candidate_solution": "def solve():\n    return 42\n",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    resources = resp.json()["resources"]
+    assert resources["peak_mem_mb"] == 32.0
+    assert resources["duration_ms"] == 1200
+    assert resources["mem_limit_mb"] == DEFAULT_MEM_LIMIT_MB
+    assert resources["warnings"] == []
+
+
+def test_debug_hidden_tests_reports_usage_against_the_exercises_own_limits(client: TestClient):
+    """Percentages must be against the limits this exercise really runs at."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(
+        client, token, run_mem_limit_mb=512, run_timeout_s=30,
+    )
+    _install_runner(
+        client,
+        RunResult(stdout="", stderr="", exit_code=0, duration_ms=3000, peak_mem_mb=256.0),
+    )
+    resp = client.post(
+        f"/exercises/{ex_id}/debug/hidden-tests",
+        json={"candidate_solution": "def solve():\n    return 42\n"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    resources = resp.json()["resources"]
+    assert resources["mem_limit_mb"] == 512
+    assert resources["timeout_s"] == 30
+    assert resources["mem_pct"] == 50.0
+    assert resources["time_pct"] == 10.0
+    assert resources["warnings"] == []
+
+
+def test_debug_hidden_tests_warns_when_the_run_nearly_exhausts_the_memory_limit(
+    client: TestClient,
+):
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    ex_id = _create_pair_with_hidden_tests(client, token, run_mem_limit_mb=512)
+    _install_runner(
+        client,
+        RunResult(stdout="", stderr="", exit_code=0, duration_ms=1000, peak_mem_mb=500.0),
+    )
+    resp = client.post(
+        f"/exercises/{ex_id}/debug/hidden-tests",
+        json={"candidate_solution": "def solve():\n    return 42\n"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    warnings = resp.json()["resources"]["warnings"]
+    assert len(warnings) == 1
+    assert "memory" in warnings[0].lower()
+
+
+def test_debug_predict_run_snippet_reports_resource_usage(client: TestClient):
+    """Predict-run snippets run student-visible code too, so they cost the same."""
+    from mira.execution.types import RunResult
+    token = _manager_token(client)
+    stub, original = _install_runner(
+        client,
+        RunResult(stdout="ok\n", stderr="", exit_code=0, duration_ms=800, peak_mem_mb=48.0),
+    )
+    try:
+        resp = client.post(
+            "/exercises/debug/predict-run-snippet",
+            json={"code": "print('ok')", "language": "python"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.runner = original
+    assert resp.status_code == 200, resp.text
+    assert stub.kwargs[0]["collect_metrics"] is True
+    assert resp.json()["resources"]["peak_mem_mb"] == 48.0
 
 
 def test_debug_predict_run_snippet_runs_code_and_returns_output(client: TestClient):

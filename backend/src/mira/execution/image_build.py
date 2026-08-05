@@ -43,6 +43,8 @@ from ..storage.runner_image_repository import (
     RunnerImageRepository,
     staging_tag_for_slug,
 )
+from .resource_report import RESOURCE_WARN_RATIO
+from .types import DEFAULT_MEM_LIMIT_MB
 
 if TYPE_CHECKING:  # pragma: no cover
     from .base import CodeRunner
@@ -375,8 +377,10 @@ class ImageBuildService:
         py_script = f"{imports}print('{SMOKE_MARKER_PY}')\n"
 
         result = await self._runner.run(
-            py_script, "python", "", mem_limit_mb=mem, image=staging
+            py_script, "python", "", mem_limit_mb=mem, image=staging,
+            collect_metrics=True,
         )
+        await self._report_baseline_memory(image, result, mem)
         if SMOKE_MARKER_PY not in result.stdout:
             detail = (result.stderr or result.stdout).strip()
             if image.packages and "ModuleNotFoundError" in detail:
@@ -407,6 +411,34 @@ class ImageBuildService:
                 f"alpine base images often do not).\n{detail}"
             )
         return None
+
+    async def _report_baseline_memory(
+        self, image: RunnerImage, result, mem: int | None
+    ) -> None:
+        """Log what the image costs before any exercise code runs.
+
+        This is the half of the memory question the build *can* answer: importing
+        the declared packages is a floor every run of this image pays. It cannot
+        answer the other half — what a given exercise's data costs on top — which
+        is why the exercise-level diagnostic measures the real solution too. A
+        baseline that already crowds the limit is a warning, not a build failure:
+        the image works, it just leaves student code no room.
+        """
+        peak = getattr(result, "peak_mem_mb", None)
+        if peak is None:
+            return
+        limit = mem or DEFAULT_MEM_LIMIT_MB
+        pct = round(peak / limit * 100)
+        lines = [
+            f"Baseline peak memory: {peak} MB of the {limit} MB limit ({pct}%) — "
+            "importing the declared packages, before any exercise code runs.\n"
+        ]
+        if peak >= limit * RESOURCE_WARN_RATIO:
+            lines.append(
+                f"WARNING: that leaves under {100 - pct}% of the memory limit for "
+                "student code. Raise this image's memory limit.\n"
+            )
+        await self._repo.append_build_log(image.id, "".join(lines))
 
     async def _promote(self, image: RunnerImage, staging: str, built) -> None:
         """Retag the proven staged image as the live one and drop the staging tag."""

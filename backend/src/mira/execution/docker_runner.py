@@ -45,6 +45,7 @@ import io
 import logging
 import shlex
 import tarfile
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -52,8 +53,12 @@ import docker
 import docker.errors
 
 from .types import (
+    DEFAULT_MEM_LIMIT_MB,
+    DEFAULT_TIMEOUT_S,
+    METRICS_MARKER,
     SETUP_FAILED_MARKER,
     RunResult,
+    extract_metrics,
     is_setup_failure,  # noqa: F401  re-exported for callers/tests
     strip_setup_marker,  # noqa: F401  re-exported for callers/tests
 )
@@ -63,7 +68,18 @@ logger = logging.getLogger(__name__)
 _INTERPRETER = {"python": "python3", "bash": "bash"}
 _SUFFIX = {"python": ".py", "bash": ".sh"}
 _MIRA_LABEL = "mira-runner"
-_TIMEOUT_S = 12
+_TIMEOUT_S = DEFAULT_TIMEOUT_S
+
+# Read the container's own peak memory from its cgroup once the script has
+# finished. cgroup v2 exposes memory.peak (Linux 5.19+); the v1 path is the
+# fallback. Both are world-readable, so this works as nobody. When neither
+# exists the marker is omitted and the peak is simply reported as unknown —
+# a metrics read must never be able to fail a run.
+_PEAK_READ = (
+    "__mira_peak=$(cat /sys/fs/cgroup/memory.peak 2>/dev/null "
+    "|| cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null)\n"
+    '[ -n "$__mira_peak" ] && echo "' + METRICS_MARKER + '${__mira_peak}" 1>&2\n'
+)
 
 # Orphan reaping keys off the mira-runner label, but that label alone cannot tell
 # "left behind by a crashed previous process" from "in active use by another pool
@@ -208,6 +224,7 @@ class DockerCodeRunner:
         mem_limit_mb: int | None = None,
         timeout_s: int | None = None,
         image: str | None = None,
+        collect_metrics: bool = False,
     ) -> RunResult:
         if language not in _INTERPRETER:
             return RunResult(stdout="", stderr=f"Unsupported language: {language}", exit_code=1)
@@ -226,7 +243,10 @@ class DockerCodeRunner:
             )
 
         try:
-            mem_limit = f"{mem_limit_mb}m" if mem_limit_mb is not None else "64m"
+            mem_limit = (
+                f"{mem_limit_mb}m" if mem_limit_mb is not None
+                else f"{DEFAULT_MEM_LIMIT_MB}m"
+            )
             try:
                 container = await self._create_idle_container(
                     mem_limit=mem_limit, image=image or None
@@ -245,13 +265,26 @@ class DockerCodeRunner:
                     _executor,
                     self._run_in_container,
                     container, script, script_name, interpreter, cmd_args,
-                    before_script, data_files, effective_timeout,
+                    before_script, data_files, effective_timeout, collect_metrics,
                 )
             except Exception as exc:
                 logger.error("docker runner error: %s", exc)
                 return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
         finally:
             self._slots.release()
+
+    @staticmethod
+    def _read_oom_flag(container) -> bool:
+        """Ask the daemon whether the memory cap killed anything in this run.
+
+        Best-effort: the container is about to be removed, so a lost race here
+        must degrade to "not OOM" rather than fail the run.
+        """
+        try:
+            container.reload()
+            return bool(container.attrs.get("State", {}).get("OOMKilled"))
+        except Exception:
+            return False
 
     def _run_in_container(
         self,
@@ -263,6 +296,7 @@ class DockerCodeRunner:
         before_script: str | None = None,
         data_files: list[tuple[str, str]] | None = None,
         timeout_s: int = _TIMEOUT_S,
+        collect_metrics: bool = False,
     ) -> RunResult:
         """Inject script, start container, collect output. Always removes container."""
         try:
@@ -302,9 +336,20 @@ class DockerCodeRunner:
                 script_info.mode = 0o755
                 tar.addfile(script_info, io.BytesIO(script_data))
 
-                student_cmd = f"exec {interpreter} /sandbox/{script_name}"
+                # Normally the student command replaces run.sh outright (exec),
+                # which is one process cheaper and keeps signals simple. When
+                # metrics are asked for, run.sh has to survive the command: the
+                # cgroup's peak is only final once the script has exited, and
+                # only run.sh is left to read it. The exit status is captured
+                # and re-raised so instrumenting a run cannot change its verdict.
+                run_word = "" if collect_metrics else "exec "
+                student_cmd = f"{run_word}{interpreter} /sandbox/{script_name}"
                 if args:
                     student_cmd += " " + " ".join(shlex.quote(a) for a in args)
+                if collect_metrics:
+                    student_cmd += (
+                        "\n__mira_status=$?\n" + _PEAK_READ + 'exit "$__mira_status"'
+                    )
 
                 # Both before.sh and the student script run with /sandbox/data as
                 # the working directory: data files land there (so open("foo.csv")
@@ -365,6 +410,9 @@ class DockerCodeRunner:
 
             buf.seek(0)
             container.put_archive("/", buf)
+            # Time from start to exit — the same window the timeout applies to,
+            # so a reported runtime is directly comparable to the limit.
+            started_at = time.monotonic()
             container.start()
 
             try:
@@ -376,10 +424,32 @@ class DockerCodeRunner:
                     pass  # container may have exited between wait-timeout and kill
                 return RunResult(stdout="", stderr="Execution timed out.", exit_code=1)
 
-            stdout = container.logs(stdout=True, stderr=False).decode(errors="replace")
-            stderr = container.logs(stdout=False, stderr=True).decode(errors="replace")
+            duration_ms = int((time.monotonic() - started_at) * 1000)
             exit_code = result.get("StatusCode", 1)
-            return RunResult(stdout=stdout, stderr=stderr, exit_code=exit_code)
+            oom_killed = self._read_oom_flag(container) if collect_metrics else False
+            # Logs are fetched defensively: a container the daemon has already
+            # started tearing down (which is what an OOM kill can look like)
+            # answers /logs with a 409, and losing the exit code to that would
+            # turn "out of memory" into an unexplained "Runner error".
+            try:
+                stdout = container.logs(stdout=True, stderr=False).decode(errors="replace")
+                stderr = container.logs(stdout=False, stderr=True).decode(errors="replace")
+            except Exception as exc:
+                logger.warning("could not read container logs: %s", exc)
+                stdout, stderr = "", ""
+            # Always strip: a marker must never reach a caller's output, even
+            # if one is somehow present on a run that didn't ask for metrics.
+            stderr, peak_bytes = extract_metrics(stderr)
+            return RunResult(
+                stdout=stdout,
+                stderr=stderr,
+                exit_code=exit_code,
+                duration_ms=duration_ms if collect_metrics else None,
+                peak_mem_mb=(
+                    round(peak_bytes / (1024 * 1024), 1) if peak_bytes is not None else None
+                ),
+                oom_killed=oom_killed,
+            )
         except Exception as exc:
             logger.error("docker runner error: %s", exc)
             return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)

@@ -322,3 +322,64 @@ async def test_mem_limit_override_allows_larger_allocation() -> None:
     raised = await _runner().run(code, "python", mem_limit_mb=256)
     assert raised.exit_code == 0, raised.stderr
     assert raised.stdout.strip() == str(120 * 1024 * 1024)
+
+
+# ---------------------------------------------------------------------------
+# Resource metrics against a real daemon
+# ---------------------------------------------------------------------------
+
+async def test_collect_metrics_reports_a_real_peak_and_duration() -> None:
+    result = await _runner().run(
+        'print("hi")', "python", mem_limit_mb=256, collect_metrics=True
+    )
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "hi"
+    assert result.stderr == "", "the metrics marker leaked into the caller's stderr"
+    assert result.peak_mem_mb is not None
+    assert 0 < result.peak_mem_mb < 256
+    assert result.duration_ms is not None and result.duration_ms > 0
+
+
+async def test_peak_memory_tracks_what_the_script_actually_allocates() -> None:
+    """A run that allocates must report a visibly larger peak than one that doesn't."""
+    idle = await _runner().run("x = 1", "python", mem_limit_mb=512, collect_metrics=True)
+    hungry = await _runner().run(
+        "buf = bytearray(200 * 1024 * 1024)\nprint(len(buf))\n",
+        "python",
+        mem_limit_mb=512,
+        collect_metrics=True,
+    )
+    assert hungry.exit_code == 0
+    assert hungry.peak_mem_mb > idle.peak_mem_mb + 100
+
+
+async def test_a_run_that_exceeds_its_memory_limit_is_reported_as_oom() -> None:
+    """Neither signal is dependable alone, so assert what the report concludes.
+
+    Depending on how far the daemon has torn the container down by the time we
+    look, an OOM shows up as exit 137 with the state already gone, or as the
+    OOMKilled flag on a container that exited 0 because only a child was killed.
+    ``build_resource_report`` takes either.
+    """
+    from mira.execution.resource_report import build_resource_report
+
+    result = await _runner().run(
+        "buf = bytearray(300 * 1024 * 1024)\n",
+        "python",
+        mem_limit_mb=128,
+        collect_metrics=True,
+    )
+    report = build_resource_report(result, mem_limit_mb=128, timeout_s=None)
+    assert report["oom_killed"] is True
+    assert any("memory" in w.lower() for w in report["warnings"])
+
+
+async def test_a_healthy_run_is_not_reported_as_oom() -> None:
+    from mira.execution.resource_report import build_resource_report
+
+    result = await _runner().run(
+        'print("hi")', "python", mem_limit_mb=256, collect_metrics=True
+    )
+    report = build_resource_report(result, mem_limit_mb=256, timeout_s=None)
+    assert report["oom_killed"] is False
+    assert report["warnings"] == []
