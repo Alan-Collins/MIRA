@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Sandbox limits made visible: measured memory and runtime on authoring test runs (2026-08-05)
+
+Two usability fixes on the new Runner Images page, and the answer to "how would a manager ever know
+the memory limit is too low?" — measure it on the author's own test run.
+
+- **The upload input no longer filters by extension.** A Dockerfile conventionally has no extension,
+  and macOS greys out extensionless files against any `accept` list, so the filter hid exactly the
+  file it was asking for. Contents are validated server-side regardless.
+- **The Dockerfile editor is bounded (55vh) and scrolls inside itself.** It was sized to its content
+  with no height of its own, so pasting a real Dockerfile grew it past the viewport and took the
+  page layout with it. The bound has to live on `.cm-editor` for CodeMirror to hand scrolling to its
+  own scroller — a max-height on the wrapper alone just clips.
+- **`collect_metrics` on the runner.** run.sh reads the container's own cgroup peak
+  (v2 `memory.peak`, v1 fallback) after the script exits, and the host times start-to-exit — the
+  same window the timeout applies to, so the figure is directly comparable to the limit. Off by
+  default: student runs still `exec` the script away and are byte-identical to before.
+- **OOM needs both signals.** Measured against the real daemon, an OOM shows up either as exit 137
+  with the container's state already gone, *or* as `State.OOMKilled` on a container that exited 0
+  because only a child was killed. `build_resource_report` takes either. The same test run exposed a
+  live bug: a 409 from a container the daemon was already tearing down lost the exit code and turned
+  "out of memory" into an opaque "Runner error" — log reads are now defensive.
+- **Reported where the author is already looking.** Both hidden-test diagnostics and the predict-run
+  snippet diagnostic return a `resources` block (peak/limit, runtime/timeout, percentages), rendered
+  beside the run's stdout, with a warning past 90% of either limit naming the setting to raise. A
+  timed-out run reports the limit as its runtime rather than nothing.
+- **The build measures the other half.** The smoke test now logs the image's baseline — what
+  importing the declared packages costs before any exercise code runs — and warns when that alone
+  crowds the image's limit. That is genuinely all the build *can* know: lazily-imported libraries and
+  the exercise's own data files only show up on a real run, which is why the per-exercise measurement
+  exists too. A tight baseline is a warning, never a build failure.
+
 ## ✅ Manager-supplied sandbox images: build, verify, and select per exercise (2026-08-05)
 
 One hardcoded `mira-runner:1` served every exercise, so adding a package for one objective meant

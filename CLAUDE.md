@@ -60,6 +60,15 @@ Isolation of *student* code is unaffected either way — the runner forces
 Scope is Python + Bash: an image can add packages and CLI tools, not new
 languages (`Language` is `Literal["python","bash"]` end to end).
 
+**Knowing whether the limits fit.** A sandbox's memory cap and timeout are
+invisible until they bite, and they bite in a student's session. Two
+measurements answer that, because neither alone can: the **build** logs the
+image's baseline (importing the declared packages, before any exercise code),
+and the **exercise form's** test runs measure the real solution — a lazily
+imported library or a data file loaded at runtime only shows up there. Both use
+`CodeRunner.run(..., collect_metrics=True)`; anything past 90% of a limit
+(`execution/resource_report.py`) is flagged with the setting to raise.
+
 ### Using a different LLM provider
 
 MIRA ships with three built-in providers: **Anthropic** (default, `ANTHROPIC_API_KEY`), **OpenAI**
