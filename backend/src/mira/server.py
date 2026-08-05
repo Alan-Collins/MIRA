@@ -49,6 +49,7 @@ from .manager.banner_routes import router as banner_router
 from .manager.config_routes import llm_router as manager_llm_router
 from .manager.config_routes import router as manager_config_router
 from .manager.issue_routes import router as manager_issue_router
+from .manager.runner_image_routes import router as manager_runner_image_router
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
@@ -531,6 +532,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_analytics_router)
     app.include_router(manager_calibration_router)
     app.include_router(manager_issue_router)
+    app.include_router(manager_runner_image_router)
     app.include_router(learning_router)
     app.include_router(mentor_router)
     app.include_router(lti_router)

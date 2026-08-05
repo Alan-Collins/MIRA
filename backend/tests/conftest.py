@@ -277,6 +277,13 @@ def _read_admin_hash(db_path: Path) -> str:
 
 def _reset_db(db_path: str, admin_hash: str) -> None:
     from mira.storage.config_repository import CONFIG_DEFAULTS
+    from mira.storage.runner_image_repository import (
+        BUILTIN_IMAGE_DESCRIPTION,
+        BUILTIN_IMAGE_SLUG,
+        BUILTIN_IMAGE_TAG,
+        BUILTIN_IMAGE_TITLE,
+        new_image_uid,
+    )
 
     now = datetime.now(timezone.utc).isoformat()
     con = sqlite3.connect(db_path)
@@ -307,6 +314,24 @@ def _reset_db(db_path: str, admin_hash: str) -> None:
                 " VALUES (?, ?, ?)",
                 (key, value, now),
             )
+        # The built-in runner image is seeded at connect(); the wipe above drops
+        # it, and without it every image picker (and the image fallback the
+        # runner relies on) has nothing to resolve to.
+        con.execute(
+            "INSERT OR IGNORE INTO runner_images"
+            " (image_uid, slug, title, description, packages_json, dockerfile, tag,"
+            "  status, is_builtin, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, '[]', '', ?, 'ready', 1, ?, ?)",
+            (
+                new_image_uid(),
+                BUILTIN_IMAGE_SLUG,
+                BUILTIN_IMAGE_TITLE,
+                BUILTIN_IMAGE_DESCRIPTION,
+                BUILTIN_IMAGE_TAG,
+                now,
+                now,
+            ),
+        )
         con.commit()
     finally:
         con.close()
