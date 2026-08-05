@@ -217,6 +217,7 @@ class ChatService:
         exercise_repo: ExerciseRepository | None = None,
         exercise_file_store: "ExerciseFileStore | None" = None,
         exercise_sandbox_repo: Any | None = None,
+        runner_image_repo: Any | None = None,
         user_exercise_state_repo: UserExerciseStateRepository | None = None,
         config_repo: ConfigRepository | None = None,
         profile_repo: ProfileRepository | None = None,
@@ -237,6 +238,7 @@ class ChatService:
         self._exercise_repo = exercise_repo
         self._file_store = exercise_file_store
         self._sandbox_repo = exercise_sandbox_repo
+        self._image_repo = runner_image_repo
         self._user_state_repo = user_exercise_state_repo
         self._config_repo = config_repo
         self._profile_repo = profile_repo
@@ -1138,6 +1140,7 @@ class ChatService:
             evidence_repo=self._evidence_repo,
             conv_repo=self._repo,
             file_store=self._file_store,
+            image_repo=self._image_repo,
         )
 
         async def _run(tool_name: str, tool_input: dict) -> str:
@@ -1278,7 +1281,7 @@ class ChatService:
             return
 
         exercise = self._session_exercise.get(conv_id)
-        run_kwargs = await build_run_kwargs(exercise, self._file_store)
+        run_kwargs = await build_run_kwargs(exercise, self._file_store, self._image_repo)
         result = await self._runner.run(content, language, args, **run_kwargs)
         if result.exit_code != 0 and "code runner busy" in result.stderr:
             await self._broadcast(
@@ -1671,7 +1674,7 @@ class ChatService:
         language = item.get("language") or "python"
         code = item.get("code") or ""
         exercise = self._session_exercise.get(conv_id)
-        run_kwargs = await build_run_kwargs(exercise, self._file_store)
+        run_kwargs = await build_run_kwargs(exercise, self._file_store, self._image_repo)
         # Predict-run setup is per-snippet: each item's own before_script is the
         # authoritative setup run before that snippet, overriding any
         # exercise-level default so snippets stay independently contrived.

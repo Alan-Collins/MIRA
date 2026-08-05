@@ -24,16 +24,24 @@ from ..execution.sandbox_listing import SandboxFile, compute_sandbox_listing
 logger = logging.getLogger(__name__)
 
 
-async def listing_fingerprint(exercise, file_store) -> str:
+async def listing_fingerprint(exercise, file_store, image_repo=None) -> str:
     """Identity of the inputs a listing is derived from.
 
-    Covers the setup script and every data file's content hash, so replacing a
-    file's contents under the same name still invalidates the cached listing.
+    Covers the setup script, every data file's content hash, and the sandbox
+    image's digest, so replacing a file's contents under the same name — or
+    rebuilding the image under the same tag — still invalidates the cached
+    listing. The digest matters because a rebuild changes what the setup script
+    finds in the sandbox while leaving the tag (and the exercise row) identical.
     """
     parts: list[str] = [getattr(exercise, "before_script", None) or ""]
     if file_store is not None:
         for rec in await file_store.list(exercise.id):
             parts.append(f"{rec.filename}:{rec.content_sha256}")
+    if image_repo is not None:
+        options = await image_repo.run_options(
+            getattr(exercise, "runner_image_id", None)
+        )
+        parts.append(f"image:{options.tag}:{options.digest or ''}")
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
 
@@ -52,6 +60,7 @@ async def refresh_exercise_listing(
     runner,
     file_store,
     sandbox_repo,
+    image_repo=None,
     force: bool = False,
 ):
     """Recompute and store the exercise's sandbox listing; return the stored row.
@@ -64,7 +73,7 @@ async def refresh_exercise_listing(
     if exercise is None or sandbox_repo is None:
         return None
 
-    fingerprint = await listing_fingerprint(exercise, file_store)
+    fingerprint = await listing_fingerprint(exercise, file_store, image_repo)
     existing = await sandbox_repo.get(exercise.id)
     # An `unknown` listing is a failure, not an answer — never cache it away.
     if not force and existing is not None and existing.known and existing.fingerprint == fingerprint:
@@ -74,7 +83,10 @@ async def refresh_exercise_listing(
         files = await _files_from_store(exercise, file_store)
     else:
         files = await compute_sandbox_listing(
-            runner=runner, exercise=exercise, file_store=file_store
+            runner=runner,
+            exercise=exercise,
+            file_store=file_store,
+            image_repo=image_repo,
         )
         if files is None:
             logger.info(

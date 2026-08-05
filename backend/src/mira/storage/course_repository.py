@@ -60,6 +60,9 @@ class CourseSection:
     updated_at: str
     # Concrete default code language for exercises authored under this section.
     language: str = "python"
+    # Default sandbox image for exercises authored under this section, on the
+    # same copy-down rule as `language`. None = the deployment's default image.
+    runner_image_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,8 @@ class CourseModule:
     updated_at: str
     # Optional language override; None means inherit the section's language.
     language: str | None = None
+    # Optional sandbox-image override; None means inherit the section's image.
+    runner_image_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -266,8 +271,14 @@ _RUN_COLS = (
     "id, run_uid, template_id, slug, title, starts_at, ends_at, timezone,"
     " published, published_at, created_at, updated_at"
 )
-_SECTION_COLS = "id, section_uid, course_run_id, slug, title, position, created_at, updated_at, language"
-_MODULE_COLS = "id, module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at, language"
+_SECTION_COLS = (
+    "id, section_uid, course_run_id, slug, title, position, created_at, updated_at,"
+    " language, runner_image_id"
+)
+_MODULE_COLS = (
+    "id, module_uid, course_run_id, section_id, slug, title, position, starts_at,"
+    " ends_at, created_at, updated_at, language, runner_image_id"
+)
 # Same columns, qualified for the section join `list_modules` uses to order by.
 _MODULE_COLS_M = ", ".join(f"m.{col}" for col in _MODULE_COLS.split(", "))
 _MATERIAL_COLS = (
@@ -704,13 +715,16 @@ class CourseRepository:
         title: str,
         position: int = 0,
         language: str = "python",
+        runner_image_id: int | None = None,
     ) -> CourseSection:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO course_sections"
-            " (section_uid, course_run_id, slug, title, position, created_at, updated_at, language)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (section_uid, course_run_id, slug, title, position, now, now, language),
+            " (section_uid, course_run_id, slug, title, position, created_at, updated_at,"
+            "  language, runner_image_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (section_uid, course_run_id, slug, title, position, now, now, language,
+             runner_image_id),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -742,7 +756,7 @@ class CourseRepository:
             "course_sections",
             section_id,
             fields,
-            {"slug", "title", "position", "language"},
+            {"slug", "title", "position", "language", "runner_image_id"},
             self.get_section,
         )
 
@@ -809,13 +823,16 @@ class CourseRepository:
         starts_at: str | None = None,
         ends_at: str | None = None,
         language: str | None = None,
+        runner_image_id: int | None = None,
     ) -> CourseModule:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO course_modules"
-            " (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, created_at, updated_at, language)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (module_uid, course_run_id, section_id, slug, title, position, starts_at, ends_at, now, now, language),
+            " (module_uid, course_run_id, section_id, slug, title, position, starts_at,"
+            "  ends_at, created_at, updated_at, language, runner_image_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (module_uid, course_run_id, section_id, slug, title, position, starts_at,
+             ends_at, now, now, language, runner_image_id),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -856,7 +873,10 @@ class CourseRepository:
             "course_modules",
             module_id,
             fields,
-            {"section_id", "slug", "title", "position", "starts_at", "ends_at", "language"},
+            {
+                "section_id", "slug", "title", "position", "starts_at", "ends_at",
+                "language", "runner_image_id",
+            },
             self.get_module,
         )
 

@@ -330,6 +330,7 @@ class ModuleReviewService:
         config_repo: "ConfigRepository | None" = None,
         runner: "CodeRunner | None" = None,
         file_store: "ExerciseFileStore | None" = None,
+        image_repo=None,
     ) -> None:
         self._review_repo = review_repo
         self._course_repo = course_repo
@@ -340,6 +341,7 @@ class ModuleReviewService:
         self._model = model
         self._config_repo = config_repo
         self._runner = runner
+        self._image_repo = image_repo
         self._file_store = file_store
         self._running_modules: set[tuple[str, str]] = set()
         self._running_guard = asyncio.Lock()
@@ -1004,7 +1006,7 @@ class ModuleReviewService:
 
         if self._runner is None:
             return _SandboxSnapshot(ran=False)
-        run_kwargs = await build_run_kwargs(exercise, self._file_store)
+        run_kwargs = await build_run_kwargs(exercise, self._file_store, self._image_repo)
         before = run_kwargs.get("before_script")
         data_files = run_kwargs.get("data_files") or []
         if not before and not data_files:

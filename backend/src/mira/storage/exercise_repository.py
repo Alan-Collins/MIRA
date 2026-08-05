@@ -65,6 +65,11 @@ class Exercise:
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
+    # The image this exercise's code runs in. Concrete, not inherited at run
+    # time: the authoring form copies the module/section default down at save,
+    # so an exercise validated against an image keeps it until someone changes
+    # it deliberately. NULL = the deployment's default image.
+    runner_image_id: int | None = None
     is_test_draft: bool = False
     test_draft_source_id: int | None = None
 
@@ -92,7 +97,7 @@ _SELECT_COLS = (
     " created_by_user_id, target_user_id, before_script,"
     " run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id,"
     " objective_criteria_uids_json, completion_criterion_uids_json,"
-    " prediction_items_json"
+    " prediction_items_json, runner_image_id"
 )
 
 
@@ -140,6 +145,7 @@ def _row_to_exercise(row: tuple) -> Exercise:
         prediction_items_json=(
             row[35] if len(row) > 35 and row[35] is not None else "[]"
         ),
+        runner_image_id=row[36] if len(row) > 36 else None,
     )
 
 
@@ -179,6 +185,7 @@ class ExerciseRepository:
         before_script: str | None = None,
         run_mem_limit_mb: int | None = None,
         run_timeout_s: int | None = None,
+        runner_image_id: int | None = None,
         is_test_draft: bool = False,
         test_draft_source_id: int | None = None,
     ) -> Exercise:
@@ -194,8 +201,9 @@ class ExerciseRepository:
             "  objective_criteria_uids_json, completion_criterion_uids_json,"
             "  completion_criteria, hidden_tests, prediction_items_json, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
-            "  before_script, run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  before_script, run_mem_limit_mb, run_timeout_s, runner_image_id,"
+            "  is_test_draft, test_draft_source_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
@@ -204,7 +212,7 @@ class ExerciseRepository:
                 completion_criteria, hidden_tests, prediction_items_json, now, now, mode,
                 focus, starter_code, starter_code_language, int(allow_student_reset),
                 persona_names, before_script, run_mem_limit_mb, run_timeout_s,
-                int(is_test_draft), test_draft_source_id,
+                runner_image_id, int(is_test_draft), test_draft_source_id,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -321,6 +329,21 @@ class ExerciseRepository:
             rows = await cur.fetchall()
         return [_row_to_exercise(r) for r in rows]
 
+    async def list_by_module(self, module_id: int) -> list[Exercise]:
+        """Every real exercise filed under a module (test drafts excluded).
+
+        Test drafts are scratch rows holding a manager's in-progress config, so
+        a bulk operation over "the module's exercises" must not touch them.
+        """
+        async with self._conn.execute(
+            f"SELECT {_SELECT_COLS} FROM exercises"
+            " WHERE module_id = ? AND COALESCE(is_test_draft, 0) = 0"
+            " ORDER BY slug, id",
+            (module_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_exercise(r) for r in rows]
+
     async def list_by_course_run(self, course_run_id: int) -> list[Exercise]:
         async with self._conn.execute(
             f"SELECT {_SELECT_COLS} FROM exercises"
@@ -340,7 +363,7 @@ class ExerciseRepository:
             "objective_criteria_uids_json",
             "completion_criterion_uids_json",
             "completion_criteria", "hidden_tests", "prediction_items_json", "before_script",
-            "run_mem_limit_mb", "run_timeout_s",
+            "run_mem_limit_mb", "run_timeout_s", "runner_image_id",
             "is_test_draft", "test_draft_source_id",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}

@@ -422,6 +422,9 @@ class ExerciseResponse(BaseModel):
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
+    # The sandbox image this exercise runs in. Concrete, copied down from the
+    # module/section at save; None = the deployment's default image.
+    runner_image_id: int | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -459,6 +462,7 @@ class ExerciseResponse(BaseModel):
             before_script=ex.before_script,
             run_mem_limit_mb=ex.run_mem_limit_mb,
             run_timeout_s=ex.run_timeout_s,
+            runner_image_id=ex.runner_image_id,
         )
 
 
@@ -569,6 +573,7 @@ class CreateExerciseRequest(BaseModel):
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
+    runner_image_id: int | None = None
     # When a brand-new exercise was test-driven before its first save, the test
     # draft holding its pre-save test sessions is linked to the new row so those
     # sessions remain visible when the exercise is edited later.
@@ -601,10 +606,32 @@ class UpdateExerciseRequest(BaseModel):
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
+    runner_image_id: int | None = None
 
 
 def _exercise_repo(request: Request):
     return request.app.state.exercise_repo
+
+
+def _runner_image_repo(request: Request):
+    """The image repository, when wired. Optional so route tests that build a
+    partial app still resolve to the runner's default image."""
+    return getattr(request.app.state, "runner_image_repo", None)
+
+
+async def _check_runner_image(request: Request, image_id: int | None) -> None:
+    """Reject a selection naming an image this deployment does not have.
+
+    A dangling FK would silently fall back to the default image at run time,
+    which reads as the picker having lied rather than as a misconfiguration.
+    """
+    if image_id is None:
+        return
+    repo = _runner_image_repo(request)
+    if repo is None:
+        return
+    if await repo.get(image_id) is None:
+        raise HTTPException(status_code=422, detail="Runner image not found")
 
 
 def _exercise_file_store(request: Request):
@@ -1040,6 +1067,7 @@ async def create_exercise(
         _validate_prediction_items(body.prediction_items)
     topics = body.topics
     ta_topics_json = "[]"
+    await _check_runner_image(request, body.runner_image_id)
     persona_names = _assign_persona_names(body.topics)
     if body.kind == "ta_office_hours":
         if body.topics is not None:
@@ -1095,6 +1123,7 @@ async def create_exercise(
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
+        runner_image_id=body.runner_image_id,
     )
     if body.adopt_test_draft_id is not None:
         draft = await repo.get(body.adopt_test_draft_id)
@@ -1137,6 +1166,8 @@ async def update_exercise(
     existing = await repo.get(exercise_id)
     if existing is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
+    if "runner_image_id" in fields:
+        await _check_runner_image(request, fields["runner_image_id"])
     next_kind = fields.get("kind", existing.kind)
     if existing.kind == "broken_code":
         if "starter_code" in fields and not (fields["starter_code"] or "").strip():
@@ -1247,6 +1278,7 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
     shown to students)."""
     topics = body.topics
     ta_topics_json = "[]"
+    await _check_runner_image(request, body.runner_image_id)
     persona_names = _assign_persona_names(body.topics)
     if body.kind == "ta_office_hours":
         objective_ids_json, objective_criteria_uids_json = (
@@ -1297,6 +1329,7 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
+        runner_image_id=body.runner_image_id,
     )
 
 
@@ -1534,7 +1567,9 @@ async def _run_hidden_tests_debug(
     # is supplied explicitly (so the ad-hoc path can use the editor's unsaved
     # text). ``build_run_kwargs`` may add the exercise's stored before_script —
     # override it with the caller's value so the two paths behave identically.
-    run_kwargs = await build_run_kwargs(exercise, _exercise_file_store(request))
+    run_kwargs = await build_run_kwargs(
+        exercise, _exercise_file_store(request), _runner_image_repo(request)
+    )
     if before_script:
         run_kwargs["before_script"] = before_script
     else:
@@ -1626,7 +1661,9 @@ async def debug_predict_run_snippet(
     # Data files + resource overrides come from the saved exercise (if any); the
     # setup script is supplied explicitly so the editor's unsaved per-snippet
     # text overrides any exercise-level before_script build_run_kwargs adds.
-    run_kwargs = await build_run_kwargs(exercise, _exercise_file_store(request))
+    run_kwargs = await build_run_kwargs(
+        exercise, _exercise_file_store(request), _runner_image_repo(request)
+    )
     if body.before_script and body.before_script.strip():
         run_kwargs["before_script"] = body.before_script
     else:
@@ -1858,6 +1895,7 @@ async def _refresh_sandbox_listing(
         runner=getattr(request.app.state, "runner", None),
         file_store=_exercise_file_store(request),
         sandbox_repo=_exercise_sandbox_repo(request),
+        image_repo=_runner_image_repo(request),
         force=force,
     )
 

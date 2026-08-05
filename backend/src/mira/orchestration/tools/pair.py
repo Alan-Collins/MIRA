@@ -17,6 +17,7 @@ from ...execution.hidden_tests import (
     format_hidden_test_result,
 )
 from ...storage.base import ConversationRepository
+from ...exercise.file_service import build_run_kwargs
 from ...storage.evidence_repository import EvidenceRepository
 from ...storage.exercise_repository import Exercise
 
@@ -81,11 +82,13 @@ class PairToolExecutor:
         evidence_repo: EvidenceRepository | None,
         conv_repo: ConversationRepository,
         file_store=None,
+        image_repo=None,
     ) -> None:
         self._runner = runner
         self._evidence_repo = evidence_repo
         self._repo = conv_repo
         self._file_store = file_store
+        self._image_repo = image_repo
 
     async def execute(
         self,
@@ -125,6 +128,9 @@ class PairToolExecutor:
             if self._file_store is not None
             else None
         )
+        # Same sandbox as the student's own runs, so a test that imports one of
+        # the image's packages passes or fails for the right reason.
+        run_kwargs = await build_run_kwargs(exercise, None, self._image_repo)
         try:
             run = await HiddenTestExecutor(
                 runner=self._runner,
@@ -139,8 +145,9 @@ class PairToolExecutor:
                     language=language,
                     before_script=exercise.before_script,
                     data_files=data_files or None,
-                    mem_limit_mb=exercise.run_mem_limit_mb,
+                    mem_limit_mb=run_kwargs.get("mem_limit_mb"),
                     timeout_s=exercise.run_timeout_s,
+                    image=run_kwargs.get("image"),
                 )
             )
         except Exception as exc:

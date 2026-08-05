@@ -36,6 +36,7 @@ from ..course.module_review_service import (
     ModuleReviewAlreadyRunning,
     ModuleReviewService,
 )
+from ..course.runner_image_defaults import resolve_image_for
 from ..course.objective_extraction_service import (
     ObjectiveExtractionAlreadyRunning,
     ObjectiveExtractionService,
@@ -139,6 +140,21 @@ async def _check_section(repo: CourseRepository, course_run_id: int, section_id:
         raise HTTPException(status_code=404, detail="Section not found for course run")
 
 
+async def _check_runner_image(request: Request, image_id: int | None) -> None:
+    """Reject a selection that names an image this deployment does not have.
+
+    A dangling FK would silently fall back to the default image at run time,
+    which reads as the picker having lied rather than as a misconfiguration.
+    """
+    if image_id is None:
+        return
+    repo = getattr(request.app.state, "runner_image_repo", None)
+    if repo is None:
+        return
+    if await repo.get(image_id) is None:
+        raise HTTPException(status_code=422, detail="Runner image not found")
+
+
 def _dump(record: Any) -> dict[str, Any]:
     return asdict(record)
 
@@ -214,6 +230,10 @@ class SectionRequest(BaseModel):
     title: Annotated[str, Field(max_length=200)]
     position: int = 0
     language: CodeLanguage = "python"
+    # Default sandbox image for exercises authored under this section. None =
+    # the deployment default. Copied down at save like `language`, never
+    # resolved at run time.
+    runner_image_id: int | None = None
 
 
 class SectionUpdateRequest(BaseModel):
@@ -221,6 +241,7 @@ class SectionUpdateRequest(BaseModel):
     title: Annotated[str | None, Field(max_length=200)] = None
     position: int | None = None
     language: CodeLanguage | None = None
+    runner_image_id: int | None = None
 
 
 class SectionReorderRequest(BaseModel):
@@ -236,6 +257,8 @@ class ModuleRequest(BaseModel):
     ends_at: str | None = None
     # None = inherit the section's language.
     language: CodeLanguage | None = None
+    # None = inherit the section's image.
+    runner_image_id: int | None = None
 
 
 class ModuleUpdateRequest(BaseModel):
@@ -246,6 +269,7 @@ class ModuleUpdateRequest(BaseModel):
     starts_at: str | None = None
     ends_at: str | None = None
     language: CodeLanguage | None = None
+    runner_image_id: int | None = None
 
 
 class MaterialRequest(BaseModel):
@@ -706,6 +730,7 @@ async def create_section(
 ) -> dict[str, Any]:
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
+    await _check_runner_image(request, body.runner_image_id)
     try:
         section = await repo.create_section(
             section_uid=_uid("section"),
@@ -714,6 +739,7 @@ async def create_section(
             title=body.title,
             position=body.position,
             language=body.language,
+            runner_image_id=body.runner_image_id,
         )
     except aiosqlite.IntegrityError as exc:
         raise HTTPException(
@@ -763,6 +789,8 @@ async def update_section(
     section = await repo.get_section(section_id)
     if section is None or section.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Section not found")
+    if "runner_image_id" in body.model_fields_set:
+        await _check_runner_image(request, body.runner_image_id)
     try:
         updated = await repo.update_section(section_id, **body.model_dump(exclude_unset=True))
     except aiosqlite.IntegrityError as exc:
@@ -813,6 +841,7 @@ async def create_module(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     await _check_section(repo, run.id, body.section_id)
+    await _check_runner_image(request, body.runner_image_id)
     module = await repo.create_module(
         module_uid=_uid("module"),
         course_run_id=run.id,
@@ -823,6 +852,7 @@ async def create_module(
         starts_at=body.starts_at,
         ends_at=body.ends_at,
         language=body.language,
+        runner_image_id=body.runner_image_id,
     )
     return _dump(module)
 
@@ -868,6 +898,8 @@ async def update_module(
         raise HTTPException(status_code=404, detail="Module not found")
     if body.section_id is not None:
         await _check_section(repo, run.id, body.section_id)
+    if "runner_image_id" in body.model_fields_set:
+        await _check_runner_image(request, body.runner_image_id)
     try:
         updated = await repo.update_module(module_id, **body.model_dump(exclude_unset=True))
     except aiosqlite.IntegrityError as exc:
@@ -876,6 +908,90 @@ async def update_module(
             detail="Module slug already exists. Rename to a unique slug.",
         ) from exc
     return _dump(updated)
+
+
+@router.get("/{run_slug}/modules/{module_id}/default-image")
+async def get_module_default_image(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    """The image a new exercise under this module should inherit.
+
+    The exercise form pre-fills from this and shows ``source`` as provenance
+    ("from section 'Data Analysis'"), so a manager can see whether they are
+    accepting an inherited default or overriding one. Resolution happens here,
+    at authoring time — nothing walks the chain on a student's turn.
+    """
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    resolved = await resolve_image_for(repo, module_id=module_id)
+    return {"runner_image_id": resolved.image_id, "source": resolved.source}
+
+
+@router.get("/{run_slug}/modules/{module_id}/apply-image")
+async def preview_module_image_sweep(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    """How many of this module's exercises the sweep would re-image."""
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    resolved = await resolve_image_for(repo, module_id=module_id)
+    stale = await _exercises_needing_image(request, module_id, resolved.image_id)
+    return {
+        "runner_image_id": resolved.image_id,
+        "source": resolved.source,
+        "would_change": len(stale),
+        "titles": [ex.title for ex in stale[:20]],
+    }
+
+
+@router.post("/{run_slug}/modules/{module_id}/apply-image")
+async def apply_module_image_sweep(
+    run_slug: str,
+    module_id: int,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    """Copy this module's image onto every exercise under it.
+
+    Because images are copied down at save rather than resolved at run time,
+    changing a module's image does not move the exercises already authored
+    beneath it — deliberately, so an exercise validated against an image keeps
+    it. This is the explicit opt-in that moves them, after the manager has seen
+    the preview count.
+    """
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    module = await repo.get_module(module_id)
+    if module is None or module.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Module not found")
+    resolved = await resolve_image_for(repo, module_id=module_id)
+    stale = await _exercises_needing_image(request, module_id, resolved.image_id)
+    exercise_repo = request.app.state.exercise_repo
+    for exercise in stale:
+        await exercise_repo.update(exercise.id, runner_image_id=resolved.image_id)
+    return {"runner_image_id": resolved.image_id, "changed": len(stale)}
+
+
+async def _exercises_needing_image(request: Request, module_id: int, image_id: int | None):
+    """This module's exercises whose stored image differs from the resolved one."""
+    exercise_repo = request.app.state.exercise_repo
+    return [
+        ex
+        for ex in await exercise_repo.list_by_module(module_id)
+        if ex.runner_image_id != image_id
+    ]
 
 
 @router.delete("/{run_slug}/modules/{module_id}", status_code=204)

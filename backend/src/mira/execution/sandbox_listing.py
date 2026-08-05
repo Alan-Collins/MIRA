@@ -137,6 +137,7 @@ async def compute_sandbox_listing(
     runner,
     exercise,
     file_store,
+    image_repo=None,
     before_script: str | None = None,
     timeout_s: float = LISTING_TIMEOUT_S,
 ) -> list[SandboxFile] | None:
@@ -149,7 +150,7 @@ async def compute_sandbox_listing(
     """
     if runner is None:
         return None
-    run_kwargs = await build_run_kwargs(exercise, file_store)
+    run_kwargs = await build_run_kwargs(exercise, file_store, image_repo)
     if before_script is not None:
         if before_script.strip():
             run_kwargs["before_script"] = before_script

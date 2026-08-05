@@ -97,12 +97,22 @@ class ExerciseFileStore:
         return pairs
 
 
-async def build_run_kwargs(exercise, file_store: "ExerciseFileStore | None") -> dict:
+async def build_run_kwargs(
+    exercise,
+    file_store: "ExerciseFileStore | None",
+    image_repo=None,
+) -> dict:
     """Assemble ``CodeRunner.run`` kwargs for an exercise.
 
-    Bundles the exercise's ``before_script``, its mounted data files, and any
-    per-exercise resource overrides. Safe when ``exercise`` or ``file_store`` is
-    ``None`` (returns only what is available), so callers can use it uniformly.
+    Bundles the exercise's ``before_script``, its mounted data files, its sandbox
+    image, and any per-exercise resource overrides. Safe when ``exercise``,
+    ``file_store`` or ``image_repo`` is ``None`` (returns only what is
+    available), so callers can use it uniformly.
+
+    Memory resolves in three tiers, most specific first: the exercise's own
+    ``run_mem_limit_mb``, then the image's ``default_mem_limit_mb`` (a
+    scientific-Python image OOMs at the global 64MB default, so it declares its
+    own floor), then the runner's global default.
     """
     kwargs: dict = {}
     if exercise is None:
@@ -113,6 +123,20 @@ async def build_run_kwargs(exercise, file_store: "ExerciseFileStore | None") -> 
         files = await file_store.files_for_run(exercise.id)
         if files:
             kwargs["data_files"] = files
+
+    if image_repo is not None:
+        # The exercise row holds a concrete image id (copied down at save), so
+        # this is one indexed lookup, not a walk up the course tree. An image
+        # that is missing or not yet built resolves to the default rather than
+        # failing: a half-configured image must degrade to "runs in the default
+        # environment", never to "this exercise is dead".
+        options = await image_repo.run_options(
+            getattr(exercise, "runner_image_id", None)
+        )
+        kwargs["image"] = options.tag
+        if options.mem_limit_mb is not None:
+            kwargs["mem_limit_mb"] = options.mem_limit_mb
+
     if getattr(exercise, "run_mem_limit_mb", None) is not None:
         kwargs["mem_limit_mb"] = exercise.run_mem_limit_mb
     if getattr(exercise, "run_timeout_s", None) is not None:

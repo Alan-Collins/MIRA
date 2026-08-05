@@ -115,6 +115,10 @@ class HiddenTestRequest:
     data_files: list[tuple[str, str]] | None = None
     mem_limit_mb: int | None = None
     timeout_s: int | None = None
+    # Tag of the exercise's sandbox image. Hidden tests must run in the same
+    # environment as the student's code, or a test importing a package the
+    # image provides would fail for the wrong reason.
+    image: str | None = None
 
 
 class HiddenTestExecutor:
@@ -139,6 +143,8 @@ class HiddenTestExecutor:
             run_kwargs["mem_limit_mb"] = request.mem_limit_mb
         if request.timeout_s is not None:
             run_kwargs["timeout_s"] = request.timeout_s
+        if request.image:
+            run_kwargs["image"] = request.image
         result = await self._runner.run(script, request.language, "", **run_kwargs)
         return await self._evidence_repo.create_hidden_test_run(
             run_uid=f"htr_{uuid4().hex}",
