@@ -9,6 +9,7 @@ import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { Tooltip } from '../components/Tooltip';
+import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -21,11 +22,17 @@ const RUNNABLE_LANGUAGES: { value: Language; label: string }[] = [
 /**
  * Manager-only code playground: a pair-coding-style editor + terminal with no
  * chat and no LLM. Managers use it to confirm the Docker execution environment
- * works and to experiment freely. Code runs in the same sandboxed container
- * pool as every other code execution in MIRA.
+ * works and to experiment freely. Code runs in the same sandboxed container as
+ * every other code execution in MIRA.
+ *
+ * With no exercise to inherit from, the image is chosen here — which makes this
+ * the fastest way to sanity-check a freshly built image. The backend validates
+ * the slug against the image table, so nothing arbitrary can reach Docker.
  */
 export function CodePlaygroundView() {
   const [convId, setConvId] = useState('');
+  const [images, setImages] = useState<RunnerImageSummary[]>([]);
+  const [imageSlug, setImageSlug] = useState('');
   const [codeValue, setCodeValue] = useState('');
   const [codeLanguage, setCodeLanguage] = useState<Language>('python');
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
@@ -48,6 +55,17 @@ export function CodePlaygroundView() {
     getOrCreatePlaygroundConvId().then((id) => {
       if (!cancelled) setConvId(id);
     });
+    return () => { cancelled = true; };
+  }, []);
+
+  // Which sandbox images this deployment can run in. Best-effort: the
+  // playground's job is to prove the sandbox works, so a failed fetch leaves the
+  // picker empty rather than blocking the Run button.
+  useEffect(() => {
+    let cancelled = false;
+    fetchSelectableImages()
+      .then((list) => { if (!cancelled) setImages(list); })
+      .catch(() => { /* picker stays on the default image */ });
     return () => { cancelled = true; };
   }, []);
 
@@ -82,7 +100,17 @@ export function CodePlaygroundView() {
 
   const handleRunCode = () => {
     if (!convId || !codeValue.trim()) return;
-    send({ type: 'run_code', conv_id: convId, code: { language: codeLanguage, content: codeValue, args: '' } });
+    send({
+      type: 'run_code',
+      conv_id: convId,
+      code: {
+        language: codeLanguage,
+        content: codeValue,
+        args: '',
+        // Omitted for the default image so the backend's own default applies.
+        ...(imageSlug ? { image_slug: imageSlug } : {}),
+      },
+    });
   };
 
   return (
@@ -105,6 +133,23 @@ export function CodePlaygroundView() {
             ))}
           </select>
         </label>
+        {images.length > 1 && (
+          <label className="playground-lang">
+            <span>Image</span>
+            <select
+              aria-label="Runner image"
+              value={imageSlug}
+              onChange={(e) => setImageSlug(e.target.value)}
+            >
+              <option value="">Default</option>
+              {images
+                .filter((image) => !image.is_builtin)
+                .map((image) => (
+                  <option key={image.id} value={image.slug}>{image.title}</option>
+                ))}
+            </select>
+          </label>
+        )}
         <Tooltip text="Run the code in a sandboxed container." placement="below">
           <button className="btn-primary" onClick={handleRunCode} disabled={!convId}>Run</button>
         </Tooltip>

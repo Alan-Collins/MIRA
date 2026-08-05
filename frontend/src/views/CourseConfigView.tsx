@@ -15,6 +15,7 @@ import {
 } from '../lib/datetime';
 import { sortModulesBySection } from '../lib/moduleOrder';
 import { navigate } from '../lib/navigate';
+import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
 import { slugify } from '../lib/slugify';
 import {
@@ -53,6 +54,9 @@ type CourseSection = {
   created_at: string;
   updated_at: string;
   language: string;
+  // Default sandbox image for exercises authored under this section; null = the
+  // deployment default. Copied down at save like `language`.
+  runner_image_id: number | null;
 };
 
 type CourseModule = {
@@ -68,6 +72,8 @@ type CourseModule = {
   created_at: string;
   updated_at: string;
   language: string | null;
+  // null = inherit the section's image.
+  runner_image_id: number | null;
 };
 
 type CourseMaterial = {
@@ -1019,6 +1025,7 @@ export function CourseConfigView() {
   const [courses, setCourses] = useState<CourseRun[]>([]);
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
   const [detail, setDetail] = useState<CourseDetail | null>(null);
+  const [runnerImages, setRunnerImages] = useState<RunnerImageSummary[]>([]);
   const [coverage, setCoverage] = useState<CourseCoverage | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
 
@@ -1118,6 +1125,18 @@ export function CourseConfigView() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Selectable sandbox images for the section/module pickers. Declared before
+  // loadCourses so this request is deterministically the page's first, and
+  // best-effort: a failed fetch leaves the pickers offering only the default
+  // rather than blocking the whole course-configuration page.
+  useEffect(() => {
+    let cancelled = false;
+    fetchSelectableImages()
+      .then((list) => { if (!cancelled) setRunnerImages(list); })
+      .catch(() => { /* pickers fall back to the default image */ });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     loadCourses();
@@ -1430,6 +1449,22 @@ export function CourseConfigView() {
     });
     if (!resp.ok) {
       setError(`Set section language failed (${resp.status}).`);
+      return;
+    }
+    await loadDetail(selectedSlug);
+  }
+
+  async function changeSectionImage(section: CourseSection, imageId: number | null) {
+    if (!selectedSlug) return;
+    const resp = await authedFetch(`/courses/${selectedSlug}/sections/${section.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      // Explicit null, not an omitted key: the section is being set *back* to
+      // the deployment default, which an absent field would not express.
+      body: JSON.stringify({ runner_image_id: imageId }),
+    });
+    if (!resp.ok) {
+      setError(`Set section image failed (${resp.status}).`);
       return;
     }
     await loadDetail(selectedSlug);
@@ -2907,6 +2942,24 @@ export function CourseConfigView() {
                         >
                           <option value="python">Python</option>
                           <option value="bash">Bash</option>
+                        </select>
+                        <select
+                          className="section-row__lang"
+                          aria-label={`Image for section ${section.title}`}
+                          value={section.runner_image_id ?? ''}
+                          onChange={(e) =>
+                            changeSectionImage(
+                              section,
+                              e.target.value === '' ? null : Number(e.target.value)
+                            )
+                          }
+                        >
+                          <option value="">Default image</option>
+                          {runnerImages
+                            .filter((image) => !image.is_builtin)
+                            .map((image) => (
+                              <option key={image.id} value={image.id}>{image.title}</option>
+                            ))}
                         </select>
                         <button
                           type="button"

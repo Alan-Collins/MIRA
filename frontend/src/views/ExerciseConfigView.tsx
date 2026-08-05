@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getToken, getUsername, authedFetch } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
+import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
 import { CodeField } from '../components/code/CodeField';
 import type { Language } from '../lib/protocol';
 import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection';
@@ -56,6 +57,7 @@ type Exercise = {
   hidden_tests?: string | null;
   prediction_items?: PredictionItemDraft[];
   run_mem_limit_mb?: number | null;
+  runner_image_id?: number | null;
   run_timeout_s?: number | null;
 };
 
@@ -85,12 +87,16 @@ type CourseModule = {
   title: string;
   // null = inherit the section's language.
   language: string | null;
+  // null = inherit the section's sandbox image.
+  runner_image_id: number | null;
 };
 
 type CourseSection = {
   id: number;
   title: string;
   language: string;
+  // null = the deployment's default sandbox image.
+  runner_image_id: number | null;
 };
 
 type CourseObjective = {
@@ -197,6 +203,8 @@ type PairFormState = {
   before_script: string;
   // Optional sandbox resource overrides, held as raw input strings ('' = default).
   run_mem_limit_mb: string;
+  // '' = the module/section default. Stored concretely on save (copy-down).
+  runner_image_id: string;
   run_timeout_s: string;
   allow_student_reset: boolean;
 };
@@ -233,7 +241,7 @@ const EMPTY_PAIR_FORM: PairFormState = {
   title: '', description: '', manager_prompt: '',
   intended_behavior: '', the_bug: '', the_fix: '',
   mode: 'driver', focus: 'medium', starter_code: '', starter_code_language: 'python', before_script: '',
-  run_mem_limit_mb: '', run_timeout_s: '', allow_student_reset: true,
+  run_mem_limit_mb: '', run_timeout_s: '', runner_image_id: '', allow_student_reset: true,
 };
 
 // Broken-code answer key is authored as three fields plus optional coaching
@@ -495,6 +503,7 @@ export function ExerciseConfigView() {
   const restored = restoredStash?.snapshot ?? null;
   const [activeTab, setActiveTab] = useState<TabKind>(restored?.activeTab ?? 'ta_office_hours');
   const [exercises, setExercises] = useState<Exercise[]>([]);
+  const [runnerImages, setRunnerImages] = useState<RunnerImageSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(restored != null);
@@ -510,6 +519,7 @@ export function ExerciseConfigView() {
   // Whether the author has explicitly chosen the starter-code language. Until they
   // do, a new exercise's language follows its module/section default (copy-down).
   const [langOverridden, setLangOverridden] = useState(restored != null);
+  const [imageOverridden, setImageOverridden] = useState(restored != null);
   // Bumped after a data-file upload/delete so the derived working-directory
   // listing beside the upload controls reloads.
   const [sandboxReloadToken, setSandboxReloadToken] = useState(0);
@@ -695,6 +705,29 @@ export function ExerciseConfigView() {
     return section?.language ?? 'python';
   }, [safeModules, selectedModuleId, courseDetail]);
 
+  // Copy-down sandbox image, on exactly the same rule as the language above: a
+  // module override wins, else the module's section image, else the deployment
+  // default. Resolved here at authoring time and written concretely onto the
+  // exercise, so changing a module's image later never silently re-points an
+  // exercise that was already built and tested against a different one.
+  const resolvedDefaultImageId = useMemo(() => {
+    const mod = safeModules.find((m) => m.id === selectedModuleId);
+    if (mod?.runner_image_id != null) return String(mod.runner_image_id);
+    const section = courseDetail?.sections?.find((s) => s.id === mod?.section_id);
+    return section?.runner_image_id != null ? String(section.runner_image_id) : '';
+  }, [safeModules, selectedModuleId, courseDetail]);
+
+  // Only for a *new* exercise, and only until the author picks their own: an
+  // existing exercise keeps whatever image it was saved with.
+  useEffect(() => {
+    if (editingId !== null || imageOverridden) return;
+    setPairForm((f) =>
+      f.runner_image_id === resolvedDefaultImageId
+        ? f
+        : { ...f, runner_image_id: resolvedDefaultImageId },
+    );
+  }, [resolvedDefaultImageId, editingId, imageOverridden]);
+
   useEffect(() => {
     if (editingId !== null || langOverridden) return;
     setPairForm((f) =>
@@ -747,6 +780,17 @@ export function ExerciseConfigView() {
   useEffect(() => {
     void loadFilterData(initialFilter.courseRunId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Selectable sandbox images for the exercise's image picker. Best-effort and
+  // last, so it cannot disturb the ordering of the fetches above: a failure
+  // leaves the picker offering only the default rather than blocking authoring.
+  useEffect(() => {
+    let cancelled = false;
+    fetchSelectableImages()
+      .then((list) => { if (!cancelled) setRunnerImages(list); })
+      .catch(() => { /* picker falls back to the default image */ });
+    return () => { cancelled = true; };
   }, []);
 
   // Remember the filter selection across visits and tab switches.
@@ -935,6 +979,7 @@ export function ExerciseConfigView() {
   function openCreate() {
     setEditingId(null);
     setLangOverridden(false);
+    setImageOverridden(false);
     setSlugEdited(false);
     setTaForm(emptyTaForm());
     setOpenTopicUid(undefined);
@@ -1012,6 +1057,7 @@ export function ExerciseConfigView() {
         starter_code_language: ex.starter_code_language ?? 'python',
         before_script: ex.before_script ?? '',
         run_mem_limit_mb: ex.run_mem_limit_mb != null ? String(ex.run_mem_limit_mb) : '',
+        runner_image_id: ex.runner_image_id != null ? String(ex.runner_image_id) : '',
         run_timeout_s: ex.run_timeout_s != null ? String(ex.run_timeout_s) : '',
         allow_student_reset: ex.allow_student_reset ?? true,
       });
@@ -1145,6 +1191,7 @@ export function ExerciseConfigView() {
           starter_code_language: pairForm.starter_code_language,
           before_script: pairForm.before_script || null,
           run_mem_limit_mb: pairForm.run_mem_limit_mb ? Number(pairForm.run_mem_limit_mb) : null,
+          runner_image_id: pairForm.runner_image_id ? Number(pairForm.runner_image_id) : null,
           run_timeout_s: pairForm.run_timeout_s ? Number(pairForm.run_timeout_s) : null,
           allow_student_reset: pairForm.allow_student_reset,
           ...schedule,
@@ -2459,6 +2506,27 @@ export function ExerciseConfigView() {
                 </label>
                 )}
                 <div className="resource-overrides">
+                  <label>
+                    <span className="label-header">Sandbox image <HelpIcon text="Which environment this exercise's code runs in. Leave on the default unless the exercise needs packages the default image lacks. Only built, verified images appear here — manage them under System → Runner Images." /></span>
+                    <select
+                      aria-label="Sandbox image"
+                      value={pairForm.runner_image_id}
+                      onChange={(e) => {
+                        setImageOverridden(true);
+                        setPairForm((f) => ({ ...f, runner_image_id: e.target.value }));
+                      }}
+                    >
+                      <option value="">Default image</option>
+                      {runnerImages
+                        .filter((image) => !image.is_builtin)
+                        .map((image) => (
+                          <option key={image.id} value={image.id}>
+                            {image.title}
+                            {image.packages.length > 0 ? ` — ${image.packages.join(', ')}` : ''}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
                   <label>
                     <span className="label-header">Memory limit (MB) <HelpIcon text="Optional. Raises the sandbox memory cap for this exercise (default 64 MB). Needed when student code loads large data files into memory. Leave blank to use the default." /></span>
                     <input

@@ -906,6 +906,7 @@ describe('ExerciseConfigView — delete flow', () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
     mockFetch.mockReturnValueOnce(makeResponse([])); // mount filter: no course runs
+    mockFetch.mockReturnValueOnce(makeResponse({ images: [] })); // sandbox-image picker
     mockFetch.mockReturnValueOnce(makeResponse(null, true, 204));
     mockFetch.mockReturnValueOnce(makeResponse([EXERCISES[1]]));
     await renderView();
@@ -934,9 +935,9 @@ describe('ExerciseConfigView — delete flow', () => {
     expect(screen.getByText(/this cannot be undone/i)).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: /cancel/i })[0]);
     expect(screen.queryByText(/this cannot be undone/i)).not.toBeInTheDocument();
-    // No DELETE should fire — only the initial exercises GET and the mount
-    // filter's course-runs GET.
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    // No DELETE should fire — only the three mount GETs: exercises, the
+    // filter's course runs, and the sandbox-image picker's list.
+    expect(mockFetch).toHaveBeenCalledTimes(3);
     expect(mockFetch.mock.calls.some((c) => (c[1] as RequestInit)?.method === 'DELETE')).toBe(false);
   });
 });

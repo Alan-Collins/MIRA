@@ -56,6 +56,7 @@ const SECTION = {
   position: 0,
   created_at: '',
   updated_at: '',
+  runner_image_id: null,
 };
 
 const MODULE_1 = {
@@ -193,6 +194,12 @@ describe('CourseConfigView', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
+    // The view's first request is the selectable runner-image list (used by the
+    // section image pickers). Answer it here so each test's own queued
+    // responses line up with the course fetches it cares about.
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ images: [], builds_allowed: true, max_images: 10 })
+    );
     vi.stubGlobal('URL', {
       createObjectURL: vi.fn(() => 'blob:course-package'),
       revokeObjectURL: vi.fn(),
@@ -2503,6 +2510,11 @@ describe('CourseConfigView', () => {
 describe('CourseConfigView — copy objectives as markdown', () => {
   beforeEach(() => {
     mockFetch.mockReset();
+    // The view's first request is the selectable runner-image list; answer it
+    // so the course fetches below line up (see the top-level beforeEach).
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ images: [], builds_allowed: true, max_images: 10 })
+    );
     // Note: no vi.unstubAllGlobals() — it would also drop the file-level
     // `fetch` stub these tests depend on.
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
@@ -2553,5 +2565,112 @@ describe('CourseConfigView — copy objectives as markdown', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /copy as markdown/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /copied/i })).toBeInTheDocument());
+  });
+});
+
+
+// Sandbox images follow the same copy-down rule as `language`: a section names a
+// default, and exercises authored beneath it inherit that at save time.
+describe('CourseConfigView — section runner image', () => {
+  const IMAGES = {
+    images: [
+      {
+        id: 1, slug: 'default', title: 'Default (Python 3.12 + Bash)', description: '',
+        packages: [], tag: 'mira-runner:1', status: 'ready', default_mem_limit_mb: null,
+        is_builtin: true, built_at: null, size_bytes: null,
+      },
+      {
+        id: 2, slug: 'pandas-lab', title: 'Pandas Lab', description: 'pandas',
+        packages: ['pandas'], tag: 'mira-runner-pandas-lab:1', status: 'ready',
+        default_mem_limit_mb: 512, is_builtin: false, built_at: null, size_bytes: null,
+      },
+    ],
+    builds_allowed: true,
+    max_images: 10,
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockFetch.mockReturnValueOnce(makeResponse(IMAGES));
+  });
+
+  it('offers the deployment images for a section', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+
+    const picker = await screen.findByLabelText(/image for section Unit 1/i);
+    expect(within(picker).getByRole('option', { name: /Pandas Lab/ })).toBeInTheDocument();
+  });
+
+  it('omits the built-in image, which is what "Default" already means', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+
+    const picker = await screen.findByLabelText(/image for section Unit 1/i);
+    expect(within(picker).queryByRole('option', { name: /Python 3.12 \+ Bash/ })).toBeNull();
+    expect(within(picker).getByRole('option', { name: /Default image/ })).toBeInTheDocument();
+  });
+
+  it('saves the selected image against the section', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValue(makeResponse(FULL_DETAIL));
+
+    await renderView();
+    const picker = await screen.findByLabelText(/image for section Unit 1/i);
+    await userEvent.selectOptions(picker, '2');
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([url, init]) => init?.method === 'PUT' && String(url).includes('/sections/5')
+      );
+      expect(put).toBeTruthy();
+      expect(fetchBody(put)).toEqual({ runner_image_id: 2 });
+    });
+  });
+
+  it('sends an explicit null when a section goes back to the default image', async () => {
+    // Not an omitted key: the section is being set *back* to the deployment
+    // default, which an absent field would not express.
+    const withImage = {
+      ...FULL_DETAIL,
+      sections: [{ ...SECTION, runner_image_id: 2 }],
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(withImage));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValue(makeResponse(withImage));
+
+    await renderView();
+    const picker = await screen.findByLabelText(/image for section Unit 1/i);
+    expect(picker).toHaveValue('2');
+
+    await userEvent.selectOptions(picker, '');
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([url, init]) => init?.method === 'PUT' && String(url).includes('/sections/5')
+      );
+      expect(fetchBody(put)).toEqual({ runner_image_id: null });
+    });
+  });
+
+  it('still renders the sections when the image list cannot be loaded', async () => {
+    mockFetch.mockReset();
+    mockFetch.mockReturnValueOnce(makeResponse({}, false, 500));
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+
+    expect(await screen.findByLabelText(/image for section Unit 1/i)).toBeInTheDocument();
   });
 });

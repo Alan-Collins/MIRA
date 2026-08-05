@@ -83,8 +83,11 @@ export async function fetchRunnerImages(): Promise<RunnerImageList> {
 export async function fetchSelectableImages(): Promise<RunnerImageSummary[]> {
   const resp = await authedFetch('/manager/runner-images/selectable', { headers: authHeaders() });
   if (!resp.ok) return [];
-  const body: RunnerImageList = await resp.json();
-  return body.images;
+  // Always an array: callers render straight from this, so a response missing
+  // `images` (an older backend, a proxy error page that still parses as JSON)
+  // must degrade to "no custom images" rather than crash the page.
+  const body: Partial<RunnerImageList> = await resp.json().catch(() => ({}));
+  return Array.isArray(body?.images) ? body.images : [];
 }
 
 export function formatSize(bytes: number | null): string {
