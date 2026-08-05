@@ -1,0 +1,496 @@
+"""Building, validating and reconciling manager-supplied runner images.
+
+Flow for one build:
+
+    validate → build to a *staging* tag → smoke test the staged image
+             → promote to the live tag (or discard it)
+
+The staging tag is the important part. A rebuild that went straight to the live
+tag would let one typo in a Dockerfile break every exercise already using that
+image; building to ``mira-runner-<slug>:building`` and promoting only after the
+smoke test passes means a failed rebuild leaves the working image untouched.
+
+The smoke test runs the *real* runner harness against the staged image, with the
+real hardening flags. It is what turns "docker build succeeded" into "this can
+actually execute a student's code", and it catches the failure a manager is most
+likely to hit first: the 64MB default memory limit, which OOMs any scientific
+Python stack (numpy alone is ~40-60MB RSS, pandas ~90-120MB).
+
+Security note: ``docker build`` is root-level code execution on the host daemon
+with network access, which is a step up from a ``before_script`` (that only ever
+runs inside the locked-down sandbox). It is gated on ``allow_builds``
+(``MIRA_ALLOW_IMAGE_BUILDS``) on top of the manager role. Runtime isolation of
+student code is unaffected by anything a Dockerfile declares — the runner forces
+``user=nobody``, ``cap_drop=ALL``, ``no-new-privileges``, ``network_disabled``
+and ``entrypoint=[]`` at container-create time regardless.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import re
+import tarfile
+from typing import TYPE_CHECKING
+
+import docker
+import docker.errors
+
+from ..storage.runner_image_repository import (
+    RunnerImage,
+    RunnerImageRepository,
+    staging_tag_for_slug,
+)
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .base import CodeRunner
+
+logger = logging.getLogger(__name__)
+
+# A Dockerfile is prose-sized. The cap exists so an accidental paste of a binary
+# or a whole repo is rejected at the edge rather than stored and shipped to the
+# daemon.
+DOCKERFILE_MAX_BYTES = 64_000
+
+# Printed by the smoke scripts; seeing it on stdout is what proves the
+# interpreter ran the injected script rather than the image's own entrypoint.
+SMOKE_MARKER_PY = "__MIRA_SMOKE_PY__"
+SMOKE_MARKER_SH = "__MIRA_SMOKE_SH__"
+
+# Instructions that can only refer to the build context, which MIRA never
+# provides. Docker would fail these anyway, but a clear message up front beats a
+# confusing daemon error three minutes into a build.
+_CONTEXT_ONLY = re.compile(r"^\s*(COPY|ADD)\s+(.*)$", re.IGNORECASE)
+_URL_SOURCE = re.compile(r"^(https?|git)://", re.IGNORECASE)
+
+_PIP_INSTALL = re.compile(
+    r"(?:pip3?|python3?\s+-m\s+pip)\s+install\s+(.*)", re.IGNORECASE
+)
+_APT_INSTALL = re.compile(r"apt(?:-get)?\s+install\s+(.*)", re.IGNORECASE)
+
+
+def validate_dockerfile(text: str) -> None:
+    """Reject a Dockerfile MIRA structurally cannot build, with a clear reason.
+
+    Deliberately *not* a security control — a Dockerfile that passes here can
+    still run arbitrary root commands during the build, which is exactly why
+    building is gated on ``MIRA_ALLOW_IMAGE_BUILDS``. This only catches shapes
+    that would fail confusingly or produce an unusable image.
+    """
+    if not text.strip():
+        raise ValueError("The Dockerfile is empty.")
+    if len(text.encode("utf-8")) > DOCKERFILE_MAX_BYTES:
+        raise ValueError(
+            f"The Dockerfile is too large (limit {DOCKERFILE_MAX_BYTES} bytes)."
+        )
+
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not any(ln.strip().upper().startswith("FROM") for ln in lines):
+        raise ValueError("The Dockerfile must start with a FROM instruction.")
+
+    for line in lines:
+        match = _CONTEXT_ONLY.match(line)
+        if not match:
+            continue
+        instruction, rest = match.group(1).upper(), match.group(2)
+        sources = [a for a in rest.split() if not a.startswith("--")]
+        # The last argument is the destination; everything before it is a source.
+        if len(sources) >= 2 and not any(_URL_SOURCE.match(s) for s in sources[:-1]):
+            raise ValueError(
+                f"{instruction} cannot be used: images are built with no build context, "
+                "so there are no local files to copy in. Create files with a RUN "
+                "heredoc instead, or attach them to the exercise as data files."
+            )
+
+
+def parse_packages_from_dockerfile(text: str) -> list[str]:
+    """Best-effort guess at the packages a Dockerfile installs.
+
+    Seeds the manager's package tags at upload time as an **editable
+    suggestion**. The tags are what the mentor persona is told about the
+    environment, so they must end up manager-confirmed rather than
+    regex-derived — this only saves typing.
+    """
+    # Join line continuations so a multi-line `pip install \` is one string.
+    joined = re.sub(r"\\\s*\n\s*", " ", text)
+    found: set[str] = set()
+    for line in joined.splitlines():
+        if line.strip().startswith("#"):
+            continue
+        for pattern in (_PIP_INSTALL, _APT_INSTALL):
+            match = pattern.search(line)
+            if not match:
+                continue
+            for token in match.group(1).split():
+                if token.startswith("-") or token in {"&&", "\\", ";", "|"}:
+                    continue
+                if token.startswith("$") or "/" in token:
+                    continue
+                # Strip a version pin: pandas==2.2 / numpy>=1.0 / jq=1.6-2
+                name = re.split(r"[=<>!~\[]", token)[0].strip()
+                if name and re.fullmatch(r"[A-Za-z0-9._+-]+", name):
+                    found.add(name)
+            break
+    return sorted(found)
+
+
+def _dockerfile_context(text: str) -> io.BytesIO:
+    """A tar stream holding just the Dockerfile — i.e. an empty build context.
+
+    docker-py's ``fileobj`` accepts a bare Dockerfile, but a one-entry tar keeps
+    ``custom_context`` semantics explicit and makes it obvious at the call site
+    that no host directory is ever handed to the daemon.
+    """
+    buf = io.BytesIO()
+    data = text.encode("utf-8")
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        info = tarfile.TarInfo(name="Dockerfile")
+        info.size = len(data)
+        info.mode = 0o644
+        tar.addfile(info, io.BytesIO(data))
+    buf.seek(0)
+    return buf
+
+
+def _log_line(chunk: dict) -> str:
+    """Render one docker build stream chunk as terminal text."""
+    if "stream" in chunk:
+        return str(chunk["stream"])
+    if "error" in chunk:
+        return str(chunk["error"])
+    if "status" in chunk:
+        progress = chunk.get("progress") or ""
+        return f"{chunk['status']} {progress}".rstrip() + "\n"
+    return ""
+
+
+class ImageBuildService:
+    def __init__(
+        self,
+        *,
+        repo: RunnerImageRepository,
+        docker_client,
+        runner: "CodeRunner",
+        allow_builds: bool = True,
+        build_timeout_s: float = 600.0,
+        default_image: str | None = None,
+    ) -> None:
+        self._repo = repo
+        self._client = docker_client
+        self._runner = runner
+        self._allow_builds = allow_builds
+        self._build_timeout_s = build_timeout_s
+        self._default_image = default_image
+        # One build at a time: concurrent apt/pip runs make the log panel
+        # unreadable and thrash the daemon for no throughput gain.
+        self._build_lock = asyncio.Lock()
+
+    @property
+    def builds_allowed(self) -> bool:
+        return self._allow_builds
+
+    # -- build ------------------------------------------------------------
+
+    async def build(self, image_id: int) -> RunnerImage:
+        """Build, smoke-test and promote one image. Never raises on build failure.
+
+        A failing build is a normal outcome the manager reads in the log panel,
+        so it is recorded on the row rather than raised. Refusals (builds
+        disabled, built-in image, another build in flight) *are* raised — they
+        are caller errors, not build results.
+        """
+        image = await self._repo.get(image_id)
+        if image is None:
+            raise ValueError("Image not found.")
+        if image.is_builtin:
+            raise ValueError(
+                "The built-in image is built outside MIRA and cannot be rebuilt here."
+            )
+        if not self._allow_builds:
+            raise PermissionError(
+                "In-app image builds are disabled on this deployment "
+                "(MIRA_ALLOW_IMAGE_BUILDS)."
+            )
+        if self._build_lock.locked():
+            raise RuntimeError("A build is already running. Wait for it to finish.")
+
+        async with self._build_lock:
+            return await self._run_build(image)
+
+    async def _run_build(self, image: RunnerImage) -> RunnerImage:
+        staging = staging_tag_for_slug(image.slug)
+        await self._repo.mark_building(image.id)
+
+        try:
+            validate_dockerfile(image.dockerfile)
+        except ValueError as exc:
+            await self._repo.mark_failed(
+                image.id, status="build_failed", message=f"Invalid Dockerfile: {exc}"
+            )
+            return await self._repo.get(image.id)
+
+        await self._repo.append_build_log(
+            image.id, f"Building {image.tag} (staging as {staging})\n"
+        )
+
+        try:
+            built = await asyncio.wait_for(
+                self._build_to_staging(image, staging),
+                timeout=self._build_timeout_s,
+            )
+        except asyncio.TimeoutError:
+            await self._discard(staging)
+            await self._repo.mark_failed(
+                image.id,
+                status="build_failed",
+                message=(
+                    f"Build exceeded the {int(self._build_timeout_s)}s time limit "
+                    "and was abandoned."
+                ),
+            )
+            return await self._repo.get(image.id)
+        except docker.errors.BuildError as exc:
+            await self._discard(staging)
+            await self._repo.mark_failed(
+                image.id, status="build_failed", message=f"Build failed: {exc}"
+            )
+            return await self._repo.get(image.id)
+        except Exception as exc:  # daemon down, bad base image, transport error
+            logger.error("image build failed for %s: %s", image.slug, exc)
+            await self._discard(staging)
+            await self._repo.mark_failed(
+                image.id, status="build_failed", message=f"Build failed: {exc}"
+            )
+            return await self._repo.get(image.id)
+
+        failure = await self._smoke_test(image, staging)
+        if failure is not None:
+            await self._discard(staging)
+            await self._repo.mark_failed(
+                image.id, status="smoke_failed", message=failure
+            )
+            return await self._repo.get(image.id)
+
+        await self._promote(image, staging, built)
+        await self._repo.append_build_log(
+            image.id, f"\nSmoke test passed. {image.tag} is ready.\n"
+        )
+        return await self._repo.get(image.id)
+
+    def _build_platform(self) -> str | None:
+        """Build for the same platform as the deployment's default runner image.
+
+        Without this, a host whose default platform differs from the base image
+        the manager picked fails with an opaque "no match for platform in
+        manifest" — which is exactly what happens on an arm64 machine running an
+        amd64 ``mira-runner:1``, a natural base for a manager extending the
+        default environment. Matching the default image also guarantees a
+        manager's image runs under the same emulation (or lack of it) as
+        everything else MIRA executes.
+
+        Best-effort: if the default image can't be inspected, let the daemon
+        choose, which is the correct behaviour on a single-architecture host.
+        """
+        if not self._default_image:
+            return None
+        try:
+            attrs = self._client.images.get(self._default_image).attrs
+            os_name = attrs.get("Os")
+            arch = attrs.get("Architecture")
+        except Exception:
+            return None
+        if not os_name or not arch:
+            return None
+        variant = attrs.get("Variant")
+        return f"{os_name}/{arch}/{variant}" if variant else f"{os_name}/{arch}"
+
+    async def _build_to_staging(self, image: RunnerImage, staging: str):
+        """Run docker build in a worker thread, streaming the log to the row."""
+        loop = asyncio.get_event_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+        platform = await loop.run_in_executor(None, self._build_platform)
+        if platform:
+            await self._repo.append_build_log(image.id, f"Platform: {platform}\n")
+
+        def _sync():
+            try:
+                built, stream = self._client.images.build(
+                    fileobj=_dockerfile_context(image.dockerfile),
+                    custom_context=True,
+                    tag=staging,
+                    rm=True,
+                    forcerm=True,
+                    platform=platform,
+                    # Deliberately no pull=True. Forcing a registry pull of the
+                    # base image breaks two real cases: a FROM that only exists
+                    # locally (including mira-runner:1 itself, a natural base for
+                    # a manager extending the default environment), and a host
+                    # with no outbound registry access — both hang or fail rather
+                    # than using the perfectly good local layer. Docker's default
+                    # already pulls when the base is absent.
+                )
+                for chunk in stream:
+                    if isinstance(chunk, (bytes, str)):
+                        try:
+                            chunk = json.loads(chunk)
+                        except (TypeError, ValueError):
+                            chunk = {"stream": str(chunk)}
+                    text = _log_line(chunk)
+                    if text:
+                        loop.call_soon_threadsafe(queue.put_nowait, text)
+                return built
+            finally:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+
+        task = loop.run_in_executor(None, _sync)
+
+        while True:
+            text = await queue.get()
+            if text is None:
+                break
+            await self._repo.append_build_log(image.id, text)
+
+        return await task
+
+    async def _smoke_test(self, image: RunnerImage, staging: str) -> str | None:
+        """Prove the staged image can actually run MIRA's harness.
+
+        Returns a failure message, or ``None`` when the image is usable. Runs
+        with the image's own memory limit so an under-provisioned scientific
+        image fails here — with an explanation — rather than on a student's
+        first run with an opaque OOM.
+        """
+        await self._repo.append_build_log(
+            image.id, "\nRunning smoke test (python3, bash, declared packages)...\n"
+        )
+        mem = image.default_mem_limit_mb
+
+        imports = "".join(
+            f"import {pkg.replace('-', '_')}\n"
+            for pkg in image.packages
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", pkg)
+        )
+        py_script = f"{imports}print('{SMOKE_MARKER_PY}')\n"
+
+        result = await self._runner.run(
+            py_script, "python", "", mem_limit_mb=mem, image=staging
+        )
+        if SMOKE_MARKER_PY not in result.stdout:
+            detail = (result.stderr or result.stdout).strip()
+            if image.packages and "ModuleNotFoundError" in detail:
+                return (
+                    "Smoke test failed: a package listed on this image could not be "
+                    f"imported. Either install it in the Dockerfile or remove it from "
+                    f"the package list.\n{detail}"
+                )
+            if not detail:
+                detail = (
+                    "the script produced no output — the image may not have exited "
+                    "cleanly, or may have run out of memory"
+                )
+            return (
+                "Smoke test failed: the image could not run a Python script. It must "
+                "provide python3 on PATH and enough memory for the packages it "
+                f"declares (currently {mem or 64}MB).\n{detail}"
+            )
+
+        result = await self._runner.run(
+            f"echo {SMOKE_MARKER_SH}\n", "bash", "", mem_limit_mb=mem, image=staging
+        )
+        if SMOKE_MARKER_SH not in result.stdout:
+            detail = (result.stderr or result.stdout).strip()
+            return (
+                "Smoke test failed: the image could not run a Bash script. MIRA runs "
+                "every sandbox through bash, so the image must provide it (slim and "
+                f"alpine base images often do not).\n{detail}"
+            )
+        return None
+
+    async def _promote(self, image: RunnerImage, staging: str, built) -> None:
+        """Retag the proven staged image as the live one and drop the staging tag."""
+        def _sync():
+            built.tag(f"mira-runner-{image.slug}", tag="1", force=True)
+            try:
+                self._client.images.remove(staging, force=False)
+            except docker.errors.ImageNotFound:
+                pass
+
+        await asyncio.get_event_loop().run_in_executor(None, _sync)
+
+        digest = getattr(built, "id", None)
+        size = (getattr(built, "attrs", {}) or {}).get("Size")
+        await self._repo.mark_ready(image.id, digest=digest, size_bytes=size)
+
+    async def _discard(self, staging: str) -> None:
+        """Drop a staging tag after a failed build or smoke test."""
+        def _sync():
+            try:
+                self._client.images.remove(staging, force=True)
+            except Exception:
+                pass  # never built, already gone, or in use — nothing to clean
+
+        await asyncio.get_event_loop().run_in_executor(None, _sync)
+
+    # -- lifecycle --------------------------------------------------------
+
+    async def delete(self, image_id: int) -> None:
+        """Remove an image from the daemon and its row from the DB."""
+        image = await self._repo.get(image_id)
+        if image is None:
+            return
+        await self._repo.delete(image_id)  # raises for the built-in
+
+        def _sync():
+            for tag in (image.tag, staging_tag_for_slug(image.slug)):
+                try:
+                    self._client.images.remove(tag, force=True)
+                except Exception:
+                    pass
+
+        await asyncio.get_event_loop().run_in_executor(None, _sync)
+
+    async def reconcile(self) -> list[str]:
+        """Align DB status with what the daemon actually holds, at startup.
+
+        The DB can outlive the daemon's image store (a prune, a rebuilt daemon, a
+        moved host). An image the daemon has lost is flagged ``missing`` so the
+        manager sees it and can rebuild deliberately; one that has come back is
+        restored to ``ready``.
+
+        Deliberately never rebuilds. A 404 from the daemon more often means
+        Docker is wedged than that the image is genuinely gone, and an automatic
+        rebuild would silently discard a customised image.
+
+        Returns the slugs newly flagged missing, for the startup log.
+        """
+        newly_missing: list[str] = []
+
+        def _present(tag: str) -> bool:
+            try:
+                self._client.images.get(tag)
+                return True
+            except Exception:
+                return False
+
+        loop = asyncio.get_event_loop()
+        for image in await self._repo.list():
+            if image.status not in ("ready", "missing"):
+                continue
+            present = await loop.run_in_executor(None, _present, image.tag)
+            if present and image.status == "missing":
+                await self._repo.mark_ready(
+                    image.id, digest=image.image_digest, size_bytes=image.size_bytes
+                )
+            elif not present and image.status == "ready":
+                await self._repo.mark_missing(image.id)
+                newly_missing.append(image.slug)
+
+        if newly_missing:
+            logger.warning(
+                "runner images missing from the Docker daemon: %s — rebuild them from "
+                "the Runner Images page (not rebuilt automatically)",
+                ", ".join(newly_missing),
+            )
+        return newly_missing

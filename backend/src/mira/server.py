@@ -34,6 +34,7 @@ from .course.module_review_service import ModuleReviewService
 from .course.objective_extraction_service import ObjectiveExtractionService
 from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
+from .execution.image_build import ImageBuildService
 from .exercise.routes import router as exercise_router
 from .learning.state_service import LearningStateService
 from .llm.registry import get_default_registry
@@ -72,6 +73,7 @@ from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.course_repository import CourseRepository
 from .storage.module_review_repository import ModuleReviewRepository
+from .storage.runner_image_repository import RunnerImageRepository
 from .exercise.drafter import ExerciseDrafter
 from .storage.exercise_repository import ExerciseRepository
 from .storage.exercise_file_repository import ExerciseFileRepository
@@ -186,6 +188,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     shared_exercise_repo = SharedExerciseRepository(repo._conn)
     pipeline_audit_repo = PipelineAuditRepository(repo._conn)
     module_review_repo = ModuleReviewRepository(repo._conn)
+    runner_image_repo = RunnerImageRepository(repo._conn)
     usage_repo = UsageRepository(repo._conn)
     batch_repo = BatchJobRepository(repo._conn)
     learning_state_service = LearningStateService(
@@ -264,6 +267,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             f"Docker code runner unavailable: {exc}. "
             "Build the runner image with: docker build -t mira-runner:1 backend/docker/mira-runner/"
         ) from exc
+
+    # Manager-supplied images. Unlike the default image above, a missing or
+    # broken manager image must never stop the server: it is flagged on the
+    # Runner Images page and its exercises fall back to the default.
+    image_build_service = ImageBuildService(
+        repo=runner_image_repo,
+        docker_client=runner._client,
+        runner=runner,
+        allow_builds=settings.allow_image_builds,
+        build_timeout_s=settings.image_build_timeout_s,
+        default_image=settings.docker_runner_image,
+    )
 
     exercise_drafter = ExerciseDrafter(
         llm=llm,
@@ -361,6 +376,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.learning_state_service = learning_state_service
     app.state.summarizer = summarizer
     app.state.runner = runner
+    app.state.runner_image_repo = runner_image_repo
+    app.state.image_build_service = image_build_service
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
     app.state.ws_handler = ws_handler
@@ -368,6 +385,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.prompt_loader = PromptLoader(settings.prompts_dir)
 
     await runner.start()
+
+    # Align image rows with what the daemon actually holds. Never rebuilds:
+    # a 404 more often means Docker is wedged than that a rebuild is wanted.
+    await image_build_service.reconcile()
 
     # Any module review still `running` predates this process (single-process app), so
     # it was interrupted by the restart — fail it so the poll surface never hangs.
