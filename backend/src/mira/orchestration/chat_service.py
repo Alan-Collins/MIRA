@@ -1081,7 +1081,37 @@ class ChatService:
         self._session_preferred_name.pop(conv_id, None)
         self._session_is_test.pop(conv_id, None)
 
-    async def on_run_code(self, *, conv_id: str, language: str, content: str, args: str = "", user: UserRef | None = None) -> None:
+    @staticmethod
+    async def resolve_playground_image(image_repo, slug: str | None) -> dict:
+        """Resolve a client-supplied playground image slug to runner kwargs.
+
+        The playground is the only session with no exercise, so its image comes
+        from the client. The slug is therefore **looked up**, never used as a
+        tag: passing a client string through to ``containers.create`` would let
+        a hand-rolled client run any image on the host. Anything unknown or not
+        yet built resolves to the default rather than failing the run, so a
+        stale picker selection still executes somewhere sensible.
+        """
+        if image_repo is None or not slug:
+            return {}
+        image = await image_repo.get_by_slug(slug)
+        if image is None or not image.is_usable:
+            return {}
+        kwargs: dict = {"image": image.tag}
+        if image.default_mem_limit_mb is not None:
+            kwargs["mem_limit_mb"] = image.default_mem_limit_mb
+        return kwargs
+
+    async def on_run_code(
+        self,
+        *,
+        conv_id: str,
+        language: str,
+        content: str,
+        args: str = "",
+        image_slug: str | None = None,
+        user: UserRef | None = None,
+    ) -> None:
         if not await self._require_owner(conv_id, user):
             return
         if kind_for_conv_id(conv_id) == "predict_run":
@@ -1102,6 +1132,7 @@ class ChatService:
             language=self._run_language(conv_id, language),
             content=content,
             args=args,
+            image_slug=image_slug,
         )
 
     def _run_language(self, conv_id: str, client_language: str) -> str:
@@ -1252,7 +1283,14 @@ class ChatService:
             )
 
     async def _handle_code_emission(
-        self, conv_id: str, *, language: str, content: str, args: str, run: bool = True
+        self,
+        conv_id: str,
+        *,
+        language: str,
+        content: str,
+        args: str,
+        run: bool = True,
+        image_slug: str | None = None,
     ) -> None:
         filename = "solution.py" if language == "python" else "solution.sh"
         prior = self._code_state.get(conv_id)
@@ -1282,6 +1320,12 @@ class ChatService:
 
         exercise = self._session_exercise.get(conv_id)
         run_kwargs = await build_run_kwargs(exercise, self._file_store, self._image_repo)
+        if exercise is None:
+            # Playground: no exercise to inherit from, so the client picks. Every
+            # other session ignores image_slug — the exercise is the authority.
+            run_kwargs.update(
+                await self.resolve_playground_image(self._image_repo, image_slug)
+            )
         result = await self._runner.run(content, language, args, **run_kwargs)
         if result.exit_code != 0 and "code runner busy" in result.stderr:
             await self._broadcast(

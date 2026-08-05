@@ -74,6 +74,7 @@ async def test_run_code_allowed_in_pair_coder_session():
         language="python",
         content="print(1)",
         args="",
+        image_slug=None,
         user=UserRef(id=1, username="alice"),
     )
 
@@ -100,6 +101,7 @@ async def test_run_code_allowed_in_playground_session():
         language="python",
         content="print(1)",
         args="",
+        image_slug=None,
         user=UserRef(id=1, username="alice"),
     )
 

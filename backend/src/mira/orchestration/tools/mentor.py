@@ -46,6 +46,7 @@ from ...learning.state_service import LearningStateService
 from ...llm.service import LLMService
 from ...personas.prompt_loader import PromptLoader
 from ...storage.base import ConversationRepository
+from ...course.runner_image_defaults import resolve_image_for
 from ...storage.course_repository import CourseRepository
 from ...storage.evidence_repository import EvidenceRepository
 from ...storage.exercise_repository import ExerciseRepository
@@ -671,6 +672,52 @@ class MentorPopupToolExecutor:
         return "Error: unknown tool."
 
 
+# Modules that are always importable, so an import of one is never a missing
+# package. Derived from the interpreter rather than hand-listed, so it tracks
+# whatever Python the deployment runs.
+def _stdlib_names() -> frozenset[str]:
+    import sys
+
+    return frozenset(getattr(sys, "stdlib_module_names", ())) | frozenset(
+        sys.builtin_module_names
+    )
+
+
+def unavailable_packages(code: str, image) -> list[str]:
+    """Third-party imports in ``code`` that ``image`` does not declare.
+
+    Advisory only — the mentor is warned, not blocked. The package list is a
+    manager-authored claim rather than an inspection of the image, so a false
+    positive (a package installed but not tagged) must never stop an exercise
+    being created. Unparseable code reports nothing: broken syntax is a
+    different problem with its own feedback.
+    """
+    if image is None or not code.strip():
+        return []
+    import ast
+
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+
+    declared = {p.lower().replace("-", "_") for p in (getattr(image, "packages", []) or [])}
+    stdlib = _stdlib_names()
+    missing: list[str] = []
+    for node in ast.walk(tree):
+        roots: list[str] = []
+        if isinstance(node, ast.Import):
+            roots = [alias.name.split(".")[0] for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            roots = [node.module.split(".")[0]]
+        for root in roots:
+            key = root.lower().replace("-", "_")
+            if root in stdlib or key in declared or key in missing:
+                continue
+            missing.append(key)
+    return sorted(missing)
+
+
 class MentorStandaloneToolExecutor:
     """The standalone mentor's exercise-authoring + learning/course toolset.
 
@@ -701,6 +748,7 @@ class MentorStandaloneToolExecutor:
         default_course_run_slug: str | None = None,
         optout_repo: Any | None = None,
         config_repo: Any | None = None,
+        image_repo: Any | None = None,
     ) -> None:
         self._conv_id = conv_id
         self._default_course_run_slug = default_course_run_slug
@@ -720,9 +768,10 @@ class MentorStandaloneToolExecutor:
         self._broadcast = broadcast
         self._set_preferred_name = set_preferred_name
         self._runner = runner
+        self._image_repo = image_repo
 
     async def _broken_code_integrity_error(
-        self, *, starter_code: str, hidden_tests: str
+        self, *, starter_code: str, hidden_tests: str, image: str | None = None
     ) -> str | None:
         """Run the hidden tests against the buggy starter; reject if they pass.
 
@@ -742,7 +791,9 @@ class MentorStandaloneToolExecutor:
         nonce = generate_nonce()
         script = build_hidden_test_script(starter_code, hidden_tests, language, nonce=nonce)
         try:
-            result = await self._runner.run(script, language, "")
+            result = await self._runner.run(
+                script, language, "", **({"image": image} if image else {})
+            )
         except Exception as exc:
             logger.error("broken_code integrity check failed to run: %s", exc)
             return None
@@ -754,7 +805,9 @@ class MentorStandaloneToolExecutor:
             )
         return None
 
-    async def _before_script_error(self, *, before_script: str) -> str | None:
+    async def _before_script_error(
+        self, *, before_script: str, image: str | None = None
+    ) -> str | None:
         """Smoke-test the setup script end to end before reporting success.
 
         Runs the before-script followed by a trivial student program and
@@ -776,6 +829,7 @@ class MentorStandaloneToolExecutor:
                 language,
                 "",
                 before_script=before_script,
+                **({"image": image} if image else {}),
             )
         except Exception as exc:
             logger.error("before_script smoke test failed to run: %s", exc)
@@ -932,6 +986,64 @@ class MentorStandaloneToolExecutor:
             return None, f"Note: {advisory.message}"
         return None, None
 
+    async def _resolve_exercise_image(self, objective_references, run_slug):
+        """The image (id, record) a mentor-created exercise should inherit.
+
+        Objectives carry a NOT NULL module_id, so the objectives the mentor
+        targets determine the module, and the module determines the image
+        through the same section → module chain the authoring form walks.
+        Returns ``(None, None)`` whenever that cannot be established, which
+        means "the deployment default" — never a failure.
+        """
+        if self._course_repo is None or not run_slug:
+            return None, None
+        try:
+            run = await self._course_repo.get_run_by_slug(run_slug)
+            if run is None:
+                return None, None
+            module_id = None
+            for ref in objective_references or []:
+                slug = (
+                    str(ref.get("objective_slug") or "").strip()
+                    if isinstance(ref, dict)
+                    else ""
+                )
+                if not slug:
+                    continue
+                objective = await self._course_repo.get_objective_by_slug(run.id, slug)
+                if objective is not None:
+                    module_id = objective.module_id
+                    break
+            resolved = await resolve_image_for(self._course_repo, module_id=module_id)
+            if resolved.image_id is None or self._image_repo is None:
+                return resolved.image_id, None
+            return resolved.image_id, await self._image_repo.get(resolved.image_id)
+        except Exception as exc:
+            logger.warning("could not resolve runner image for mentor exercise: %s", exc)
+            return None, None
+
+    def _package_warning(self, tool_input: dict, image) -> str:
+        """Advisory note when the drafted code imports what the image lacks.
+
+        Deliberately a warning appended to the success message, not a rejection:
+        the package list is a manager-authored claim rather than an inspection
+        of the image, so a false positive must not block a usable exercise.
+        """
+        if image is None:
+            return ""
+        code = "\n".join(
+            str(tool_input.get(field) or "")
+            for field in ("starter_code", "before_script", "hidden_tests")
+        )
+        missing = unavailable_packages(code, image)
+        if not missing:
+            return ""
+        return (
+            f" Note: this exercise runs in the '{image.title}' sandbox, which does not "
+            f"list {', '.join(missing)}. If the code needs {'them' if len(missing) > 1 else 'it'}, "
+            "rewrite it using what the sandbox provides."
+        )
+
     async def _create_exercise(self, tool_input: dict) -> str:
         conv_id = self._conv_id
         user_id = self._user_id
@@ -1015,12 +1127,6 @@ class MentorStandaloneToolExecutor:
                         "Error: broken_code exercises require manager_prompt stating the "
                         "code's intent, the planted bug, and the fix (the private answer key)."
                     )
-                integrity_error = await self._broken_code_integrity_error(
-                    starter_code=tool_input.get("starter_code") or "",
-                    hidden_tests=tool_input.get("hidden_tests") or "",
-                )
-                if integrity_error is not None:
-                    return integrity_error
             objective_ids_json = objective_references_to_storage(objective_references)
             run_slug = self._course_run_slug(tool_input)
             reference_error = await self._validate_objective_references(
@@ -1033,12 +1139,36 @@ class MentorStandaloneToolExecutor:
             )
             if verb_error is not None:
                 return verb_error
+            # The mentor never picks an image: it inherits the one its targeted
+            # objectives' module uses, resolved and copied down here exactly as
+            # the authoring form does. Correct by construction — an exercise for
+            # a pandas module lands in the pandas image — with no tool parameter
+            # for the model to get wrong. Resolved *before* the sandbox checks
+            # below so they validate against the environment the exercise will
+            # actually run in.
+            image_id, image = await self._resolve_exercise_image(
+                objective_references, run_slug
+            )
+            image_tag = image.tag if image is not None and image.is_usable else None
+
+            if kind == "broken_code":
+                integrity_error = await self._broken_code_integrity_error(
+                    starter_code=tool_input.get("starter_code") or "",
+                    hidden_tests=tool_input.get("hidden_tests") or "",
+                    image=image_tag,
+                )
+                if integrity_error is not None:
+                    return integrity_error
+
             # Smoke-test the setup script end to end before creating the exercise
             # so a broken sandbox is caught here, not by the first student.
             before_script = tool_input.get("before_script") or ""
-            before_error = await self._before_script_error(before_script=before_script)
+            before_error = await self._before_script_error(
+                before_script=before_script, image=image_tag
+            )
             if before_error is not None:
                 return before_error
+            package_warning = self._package_warning(tool_input, image)
             criteria_fields: dict[str, Any] = {}
             if objective_references:
                 criteria_fields["objective_ids_json"] = objective_ids_json
@@ -1050,6 +1180,7 @@ class MentorStandaloneToolExecutor:
                 criteria_fields["hidden_tests"] = tool_input.get("hidden_tests")
             exercise = await self._exercise_repo.create_user_exercise(
                 kind=kind,
+                runner_image_id=image_id,
                 title=tool_input.get("title", "Custom Exercise"),
                 description=description,
                 manager_prompt=tool_input.get("manager_prompt"),
@@ -1082,6 +1213,8 @@ class MentorStandaloneToolExecutor:
             )
             if verb_warning is not None:
                 message = f"{message} {verb_warning}"
+            if package_warning:
+                message = f"{message}{package_warning}"
             return message
         except Exception as exc:
             logger.error("Failed to create exercise via tool: %s", exc)

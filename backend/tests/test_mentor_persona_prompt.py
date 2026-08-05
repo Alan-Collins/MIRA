@@ -17,6 +17,9 @@ _EXERCISE_CONTEXT = "<exercise_context/>"
 _CURRENT_CODE = "<current_code/>"
 
 
+_SANDBOX_ENV = "Sandbox: Python 3.12 with pandas."
+
+
 def _loader() -> PromptLoader:
     return PromptLoader(PROMPTS_DIR)
 
@@ -27,6 +30,7 @@ def _render_standalone() -> str:
         personality_description=_PERSONALITY,
         student_name_block=_NAME_BLOCK,
         learning_profile=_LEARNING_PROFILE,
+        sandbox_env_block=_SANDBOX_ENV,
     )
 
 

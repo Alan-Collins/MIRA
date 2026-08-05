@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from ...course.active_assignment_policies import render_active_assignment_block
 from ...llm.base import MaxTokensExceededError
+from ...personas.sandbox_env import render_sandbox_env_block
 from ...tasks import spawn
 from ..prompt_context import with_session_context
 from ..streaming import ReplyStream
@@ -214,6 +215,23 @@ class MentorPopupHandler(PersonaHandler):
         await finalize_reply(svc, conv_id, stream, reply, "Mentor")
 
 
+async def _sandbox_env_block(svc) -> str:
+    """Describe the usable sandbox images, for the mentor's system prompt.
+
+    Best-effort: with no image repository wired, or none reachable, the block is
+    empty and the prompt simply says nothing about the environment rather than
+    failing the turn.
+    """
+    repo = getattr(svc, "_image_repo", None)
+    if repo is None:
+        return ""
+    try:
+        return render_sandbox_env_block(await repo.list_ready())
+    except Exception as exc:
+        logger.warning("could not build the sandbox environment block: %s", exc)
+        return ""
+
+
 class MentorStandaloneHandler(PersonaHandler):
     def tool_schemas(self) -> list[dict]:
         return MENTOR_STANDALONE_TOOLS
@@ -234,11 +252,16 @@ class MentorStandaloneHandler(PersonaHandler):
         if user_id is None:
             user_id = svc._session_uid(conv_id)
         sections = await _mentor_standalone_opening_sections(svc, conv_id, user_id)
+        # The mentor writes starter_code and before_script, so it must know what
+        # the sandbox provides. It is told the manager-authored description and
+        # package tags, never the Dockerfile — see personas/sandbox_env.py. The
+        # block is session-stable, so it rides in the cached prompt prefix.
         system = svc._prompts.render(
             persona.prompt_template,
             sections=sections,
             personality_description=personality_block,
             student_name_block=name_block,
+            sandbox_env_block=await _sandbox_env_block(svc),
         )
         context_parts = await build_mentor_context_parts(
             svc, user_id, brief_error_label="Failed to build mentor learning brief"
@@ -274,6 +297,7 @@ class MentorStandaloneHandler(PersonaHandler):
             default_course_run_slug=default_course_run_slug,
             optout_repo=svc._optout_repo,
             config_repo=svc._config_repo,
+            image_repo=svc._image_repo,
         )
 
         stream = ReplyStream(svc._broadcast, conv_id, "Mentor")

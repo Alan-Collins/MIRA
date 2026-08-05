@@ -14,9 +14,15 @@ from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 class FakeRunner:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
+        self.run_kwargs: list[dict] = []
 
-    async def run(self, script: str, language: str, args: str = "") -> RunResult:
+    async def run(
+        self, script: str, language: str, args: str = "", **kwargs
+    ) -> RunResult:
+        # Replays go through build_run_kwargs so they land in the exercise's own
+        # image; capture the extras rather than rejecting them.
         self.calls.append((script, language, args))
+        self.run_kwargs.append(kwargs)
         return RunResult(stdout="ran\n", stderr="", exit_code=0)
 
 

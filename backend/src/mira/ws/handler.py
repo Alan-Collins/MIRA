@@ -123,6 +123,7 @@ class WSHandler:
                 language=msg.code.language,
                 content=msg.code.content,
                 args=msg.code.args,
+                image_slug=msg.code.image_slug,
                 user=user,
             )
             return None

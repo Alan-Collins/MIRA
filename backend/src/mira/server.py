@@ -311,6 +311,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         evidence_repo=evidence_repo,
         exercise_repo=exercise_repo,
         course_repo=course_repo,
+        image_repo=runner_image_repo,
     )
     calibration_service = CalibrationService(
         conn=repo._conn,

@@ -15,6 +15,7 @@ from .identity import resolve_student_key
 from ..execution.base import CodeRunner
 from ..storage.course_repository import CourseRepository
 from ..storage.base import POPUP_MARKER_ROLE, Message
+from ..exercise.file_service import build_run_kwargs
 from ..storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
 from ..storage.exercise_repository import ExerciseRepository
 from ..storage.profile_repository import ProfileRepository
@@ -161,6 +162,7 @@ class ManagerAnalyticsService:
         evidence_repo: EvidenceRepository | None = None,
         exercise_repo: ExerciseRepository | None = None,
         course_repo: CourseRepository | None = None,
+        image_repo=None,
     ) -> None:
         self._repo = repo
         self._profile_repo = profile_repo
@@ -168,6 +170,7 @@ class ManagerAnalyticsService:
         self._evidence_repo = evidence_repo
         self._exercise_repo = exercise_repo
         self._course_repo = course_repo
+        self._image_repo = image_repo
 
     async def get_overview(
         self, *, at: datetime | None = None, module_id: int | None = None
@@ -746,7 +749,18 @@ class ManagerAnalyticsService:
             raise HTTPException(status_code=400, detail="Invalid code snapshot index")
 
         snapshot = code_history[snapshot_index]
-        result = await self._runner.run(snapshot.content, snapshot.language, snapshot.args)
+        # Replay in the exercise's own sandbox, or a snapshot that depends on an
+        # image's packages fails here for a reason that has nothing to do with
+        # the student's code.
+        exercise = (
+            await self._exercise_repo.get(session.exercise_id)
+            if session.exercise_id is not None and self._exercise_repo is not None
+            else None
+        )
+        run_kwargs = await build_run_kwargs(exercise, None, self._image_repo)
+        result = await self._runner.run(
+            snapshot.content, snapshot.language, snapshot.args, **run_kwargs
+        )
         filename = "solution.py" if snapshot.language == "python" else "solution.sh"
         interpreter = "python3" if snapshot.language == "python" else "bash"
         stdin_line = f"{interpreter} {filename} {snapshot.args}".rstrip()

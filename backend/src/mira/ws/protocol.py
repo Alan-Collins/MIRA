@@ -52,6 +52,11 @@ class CodePayload(BaseModel):
     language: Language
     content: Annotated[str, Field(max_length=32000)]
     args: Annotated[str, Field(max_length=500)] = ""
+    # Code-playground only: which runner image to execute in. Every other
+    # session takes its image from the exercise, so this is ignored there. It is
+    # a *slug*, looked up in runner_images — never a tag, so a hand-rolled
+    # client cannot name an arbitrary registry image.
+    image_slug: Annotated[str | None, Field(max_length=120)] = None
 
 
 class RunCodeRequest(BaseModel):
