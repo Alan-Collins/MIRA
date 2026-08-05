@@ -15,6 +15,7 @@ from mira.course.verbs import infer_verb
 from mira.exercise.file_service import ExerciseFileStore
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
+from mira.storage.runner_image_repository import BUILTIN_IMAGE_SLUG
 
 FORMAT_VERSION = 1
 
@@ -227,11 +228,58 @@ class CoursePackageImporter:
         course_repo: CourseRepository,
         exercise_repo: ExerciseRepository,
         file_store: "ExerciseFileStore | None" = None,
+        image_repo=None,
     ) -> None:
         self._course_repo = course_repo
         self._exercise_repo = exercise_repo
         self._file_store = file_store
+        self._image_repo = image_repo
         self._validator = CoursePackageValidator()
+
+    async def _import_runner_images(self, manifest: dict, created: list) -> dict[str, int]:
+        """Create rows for the package's images; return {slug: id} for wiring up.
+
+        Imported images arrive as **drafts**: the package carries a Dockerfile,
+        not an image, so nothing is runnable until the importing manager builds
+        it on their own host. An exercise pointing at an unbuilt image falls back
+        to the default at run time rather than failing, so the course is usable
+        immediately and gets its real environment once the build is done.
+
+        An image whose slug already exists is *reused, never overwritten* — a
+        second course sharing an image must not reset a working build back to
+        draft, or replace a Dockerfile the local manager has since edited.
+        """
+        image_id_by_slug: dict[str, int] = {}
+        if self._image_repo is None:
+            return image_id_by_slug
+
+        # Deployment-wide slugs (unlike everything else here, which is scoped to
+        # the run), so an existing one is a genuine match rather than a clash.
+        for payload in manifest.get("runner_images") or []:
+            slug = str(payload.get("slug") or "").strip()
+            if not slug:
+                continue
+            existing = await self._image_repo.get_by_slug(slug)
+            if existing is not None:
+                image_id_by_slug[slug] = existing.id
+                continue
+            image = await self._image_repo.create(
+                slug=slug,
+                title=payload.get("title") or slug,
+                dockerfile=payload.get("dockerfile") or "",
+                description=payload.get("description") or "",
+                packages=list(payload.get("packages") or []),
+                default_mem_limit_mb=payload.get("default_mem_limit_mb"),
+            )
+            image_id_by_slug[slug] = image.id
+            created.append({"kind": "runner_image", "slug": slug})
+
+        # The built-in image is never exported (every deployment has it), but a
+        # package may still reference it by slug.
+        builtin = await self._image_repo.get_by_slug(BUILTIN_IMAGE_SLUG)
+        if builtin is not None:
+            image_id_by_slug.setdefault(BUILTIN_IMAGE_SLUG, builtin.id)
+        return image_id_by_slug
 
     async def preview(self, package_bytes: bytes, options: ImportOptions) -> dict[str, Any]:
         manifest, errors = self._validator.parse(package_bytes)
@@ -358,6 +406,8 @@ class CoursePackageImporter:
         )
         created.append({"kind": "course_run", "slug": run.slug})
 
+        image_id_by_slug = await self._import_runner_images(manifest, created)
+
         section_by_slug = {}
         for section in manifest.get("sections") or []:
             created_section = await self._course_repo.create_section(
@@ -367,6 +417,7 @@ class CoursePackageImporter:
                 title=section["title"],
                 position=int(section.get("position") or 0),
                 language=section.get("language") or "python",
+                runner_image_id=image_id_by_slug.get(section.get("runner_image_slug")),
             )
             section_by_slug[created_section.slug] = created_section
             created.append({"kind": "section", "slug": created_section.slug})
@@ -386,6 +437,7 @@ class CoursePackageImporter:
                 starts_at=_shift_dt(module.get("starts_at"), options.date_shift_days),
                 ends_at=_shift_dt(module.get("ends_at"), options.date_shift_days),
                 language=module.get("language"),
+                runner_image_id=image_id_by_slug.get(module.get("runner_image_slug")),
             )
             module_by_slug[created_module.slug] = created_module
             created.append({"kind": "module", "slug": created_module.slug})
@@ -562,6 +614,7 @@ class CoursePackageImporter:
                     exercise.get("completion_criterion_uids") or [],
                     separators=(",", ":"),
                 ),
+                runner_image_id=image_id_by_slug.get(exercise.get("runner_image_slug")),
                 completion_criteria=exercise.get("completion_criteria"),
                 hidden_tests=_read_text(zf, exercise.get("hidden_tests_path"), []),
                 before_script=_read_text(zf, exercise.get("before_script_path"), []),

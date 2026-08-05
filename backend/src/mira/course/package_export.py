@@ -42,10 +42,12 @@ class CoursePackageExporter:
         course_repo: CourseRepository,
         exercise_repo: ExerciseRepository,
         file_store: ExerciseFileStore | None = None,
+        image_repo=None,
     ) -> None:
         self._course_repo = course_repo
         self._exercise_repo = exercise_repo
         self._file_store = file_store
+        self._image_repo = image_repo
 
     async def build_package(self, run_slug: str) -> bytes:
         run = await self._course_repo.get_run_by_slug(run_slug)
@@ -60,6 +62,37 @@ class CoursePackageExporter:
         assignments = await self._course_repo.list_assignments(run.id)
         objectives = await self._course_repo.list_objectives(run.id)
         exercises = await self._exercise_repo.list_by_course_run(run.id)
+
+        # Runner images travel as *recipes*, not bytes: an image tarball is
+        # GB-scale, a Dockerfile is a few hundred bytes, and building on the
+        # importing host produces an image for that host's platform. Only the
+        # images this run actually references are included, and the built-in one
+        # is skipped (every deployment already has it).
+        referenced_image_ids = {
+            record.runner_image_id
+            for record in [*sections, *modules, *exercises]
+            if getattr(record, "runner_image_id", None) is not None
+        }
+        serialized_images: list[dict] = []
+        image_slug_by_id: dict[int, str] = {}
+        if self._image_repo is not None:
+            for image_id in sorted(referenced_image_ids):
+                image = await self._image_repo.get(image_id)
+                if image is None:
+                    continue
+                image_slug_by_id[image.id] = image.slug
+                if image.is_builtin:
+                    continue
+                serialized_images.append(
+                    {
+                        "slug": image.slug,
+                        "title": image.title,
+                        "description": image.description,
+                        "packages": image.packages,
+                        "dockerfile": image.dockerfile,
+                        "default_mem_limit_mb": image.default_mem_limit_mb,
+                    }
+                )
 
         serialized_objectives = []
         for objective in objectives:
@@ -121,17 +154,33 @@ class CoursePackageExporter:
                 else {"slug": run.slug, "title": run.title, "description": None}
             ),
             "run": _clean_record(run, drop={"id", "template_id", "created_at", "updated_at"}),
+            # Recipes only — status, digest and build log describe the exporting
+            # host, not the image, and would be actively misleading on import.
+            "runner_images": serialized_images,
             "sections": [
-                _clean_record(section, drop={"id", "course_run_id", "created_at", "updated_at"})
+                {
+                    **_clean_record(
+                        section,
+                        drop={
+                            "id", "course_run_id", "created_at", "updated_at",
+                            "runner_image_id",
+                        },
+                    ),
+                    "runner_image_slug": image_slug_by_id.get(section.runner_image_id),
+                }
                 for section in sections
             ],
             "modules": [
                 {
                     **_clean_record(
                         module,
-                        drop={"id", "course_run_id", "section_id", "created_at", "updated_at"},
+                        drop={
+                            "id", "course_run_id", "section_id", "created_at",
+                            "updated_at", "runner_image_id",
+                        },
                     ),
                     "section_slug": section_slug_by_id.get(module.section_id),
+                    "runner_image_slug": image_slug_by_id.get(module.runner_image_id),
                 }
                 for module in modules
             ],
@@ -178,6 +227,7 @@ class CoursePackageExporter:
                     "completion_criteria": exercise.completion_criteria,
                     "run_mem_limit_mb": exercise.run_mem_limit_mb,
                     "run_timeout_s": exercise.run_timeout_s,
+                    "runner_image_slug": image_slug_by_id.get(exercise.runner_image_id),
                     "hidden_tests_path": (
                         _file_path("tests", f"{exercise.slug}.hidden", exercise.starter_code_language or "txt")
                         if exercise.hidden_tests is not None and exercise.slug
