@@ -215,12 +215,17 @@ export const MANAGER_SECTIONS: NavSection[] = [
     id: 'system',
     label: 'System',
     landingRoute: 'system',
-    memberRoutes: ['system', 'code-playground', 'system-config'],
+    memberRoutes: ['system', 'code-playground', 'runner-images', 'system-config'],
     items: [
       {
         label: 'Code Playground',
         route: 'code-playground',
         description: 'Run code in the sandboxed container to confirm the environment works and experiment.',
+      },
+      {
+        label: 'Runner Images',
+        route: 'runner-images',
+        description: 'Build and manage the sandbox environments exercises run code in.',
       },
       {
         label: 'System Configuration',

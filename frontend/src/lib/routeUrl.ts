@@ -39,6 +39,7 @@ const SEGMENT_BY_ROUTE: Record<AppRoute, string> = {
   testout: 'testout',
   help: 'help',
   'system-config': 'system-config',
+  'runner-images': 'runner-images',
   reporting: 'reporting',
   'issue-reports': 'issue-reports',
   'code-playground': 'code-playground',

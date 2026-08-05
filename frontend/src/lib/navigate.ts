@@ -26,6 +26,7 @@ export type AppRoute =
   | 'testout'
   | 'help'
   | 'system-config'
+  | 'runner-images'
   | 'reporting'
   | 'issue-reports'
   | 'code-playground'

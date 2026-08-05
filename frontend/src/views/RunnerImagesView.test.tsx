@@ -1,0 +1,375 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+vi.mock('../lib/navigate', () => ({ navigate: vi.fn() }));
+vi.mock('../lib/auth', () => ({
+  getToken: () => 'manager-token',
+  getUsername: () => 'admin',
+  authedFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
+}));
+
+// CodeMirror needs layout APIs jsdom lacks; the editor itself is not what these
+// tests are about, so stand in a plain textarea that keeps the same contract.
+vi.mock('../components/code/DockerfileEditor', () => ({
+  DockerfileEditor: ({ value, onChange, readOnly }: {
+    value: string; onChange: (v: string) => void; readOnly?: boolean;
+  }) => (
+    <textarea
+      aria-label="Dockerfile"
+      value={value}
+      readOnly={readOnly}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  ),
+}));
+
+import { RunnerImagesView } from './RunnerImagesView';
+
+const mockFetch = vi.fn();
+vi.stubGlobal('fetch', mockFetch);
+
+function json(body: unknown, ok = true, status = 200): Promise<Response> {
+  return Promise.resolve({ ok, status, json: () => Promise.resolve(body) } as Response);
+}
+
+const BUILTIN = {
+  id: 1,
+  slug: 'default',
+  title: 'Default (Python 3.12 + Bash)',
+  description: 'Python 3.12 and Bash, standard library only.',
+  packages: [],
+  tag: 'mira-runner:1',
+  status: 'ready',
+  default_mem_limit_mb: null,
+  is_builtin: true,
+  built_at: null,
+  size_bytes: null,
+};
+
+const PANDAS = {
+  id: 2,
+  slug: 'pandas-lab',
+  title: 'Pandas Lab',
+  description: 'Python with pandas.',
+  packages: ['pandas', 'numpy'],
+  tag: 'mira-runner-pandas-lab:1',
+  status: 'ready',
+  default_mem_limit_mb: 512,
+  is_builtin: false,
+  built_at: '2026-01-01T00:00:00Z',
+  size_bytes: 1_200_000_000,
+};
+
+const DRAFT = { ...PANDAS, id: 3, slug: 'scipy-lab', title: 'SciPy Lab', status: 'draft', built_at: null };
+
+function listResponse(images: unknown[], buildsAllowed = true) {
+  return { images, builds_allowed: buildsAllowed, max_images: 10 };
+}
+
+function detailFor(image: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+  return {
+    ...image,
+    dockerfile: 'FROM python:3.12-slim\nRUN pip install pandas\n',
+    build_log: '',
+    image_digest: 'sha256:abc',
+    ...overrides,
+  };
+}
+
+/** Route fetches by URL so tests declare data, not call order. */
+function routeFetch(handlers: Array<[RegExp | string, (url: string, init?: RequestInit) => Promise<Response>]>) {
+  mockFetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    for (const [matcher, handler] of handlers) {
+      const hit = typeof matcher === 'string' ? url.includes(matcher) : matcher.test(url);
+      if (hit) return handler(url, init);
+    }
+    return json({}, false, 404);
+  });
+}
+
+beforeEach(() => {
+  mockFetch.mockReset();
+  vi.useRealTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('RunnerImagesView', () => {
+  describe('listing', () => {
+    it('lists the built-in and manager images', async () => {
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))]]);
+      render(<RunnerImagesView />);
+
+      expect(await screen.findByText('Default (Python 3.12 + Bash)')).toBeInTheDocument();
+      expect(screen.getByText('Pandas Lab')).toBeInTheDocument();
+    });
+
+    it('shows each image status', async () => {
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN, DRAFT]))]]);
+      render(<RunnerImagesView />);
+
+      expect(await screen.findByText(/not built/i)).toBeInTheDocument();
+    });
+
+    it('marks the built-in image as not editable', async () => {
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN]))]]);
+      render(<RunnerImagesView />);
+
+      await screen.findByText('Default (Python 3.12 + Bash)');
+      expect(screen.getByText(/built in/i)).toBeInTheDocument();
+    });
+
+    it('explains when builds are disabled on this deployment', async () => {
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN], false))]]);
+      render(<RunnerImagesView />);
+
+      expect(await screen.findByText(/builds are disabled/i)).toBeInTheDocument();
+    });
+
+    it('surfaces an image the Docker daemon has lost', async () => {
+      const missing = { ...PANDAS, status: 'missing' };
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN, missing]))]]);
+      render(<RunnerImagesView />);
+
+      expect(await screen.findByText(/missing from docker/i)).toBeInTheDocument();
+    });
+
+    it('reports a load failure rather than rendering an empty list', async () => {
+      // The API's own detail is surfaced when it has one — it is more specific
+      // than any message the client could invent.
+      routeFetch([['/manager/runner-images', () => json({ detail: 'boom' }, false, 500)]]);
+      render(<RunnerImagesView />);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    });
+
+    it('falls back to its own message when the error body is not JSON', async () => {
+      mockFetch.mockImplementation(() =>
+        Promise.resolve({
+          ok: false,
+          status: 502,
+          json: () => Promise.reject(new Error('not json')),
+        } as unknown as Response)
+      );
+      render(<RunnerImagesView />);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/could not load/i);
+    });
+  });
+
+  describe('creating an image', () => {
+    it('sends the title and Dockerfile', async () => {
+      const user = userEvent.setup();
+      const posted: RequestInit[] = [];
+      routeFetch([
+        ['/manager/runner-images', (url, init) => {
+          if (init?.method === 'POST') {
+            posted.push(init);
+            return json(detailFor(PANDAS), true, 201);
+          }
+          return json(listResponse([BUILTIN]));
+        }],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      await user.type(screen.getByLabelText(/^name$/i), 'Pandas Lab');
+      await user.clear(screen.getByLabelText('Dockerfile'));
+      await user.type(screen.getByLabelText('Dockerfile'), 'FROM python:3.12-slim');
+      await user.click(screen.getByRole('button', { name: /^create$/i }));
+
+      await waitFor(() => expect(posted).toHaveLength(1));
+      const body = JSON.parse(posted[0].body as string);
+      expect(body.title).toBe('Pandas Lab');
+      expect(body.dockerfile).toContain('FROM python:3.12-slim');
+    });
+
+    it('surfaces a rejected Dockerfile', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        ['/manager/runner-images', (url, init) => {
+          if (init?.method === 'POST') {
+            return json({ detail: 'The Dockerfile must start with a FROM instruction.' }, false, 422);
+          }
+          return json(listResponse([BUILTIN]));
+        }],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      await user.type(screen.getByLabelText(/^name$/i), 'Bad');
+      await user.type(screen.getByLabelText('Dockerfile'), 'RUN pip install x');
+      await user.click(screen.getByRole('button', { name: /^create$/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/must start with a FROM/i);
+    });
+  });
+
+  describe('editing', () => {
+    it('loads the Dockerfile into an editable panel', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2$/, () => json(detailFor(PANDAS))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+
+      const editor = await screen.findByLabelText('Dockerfile');
+      expect(editor).toHaveValue('FROM python:3.12-slim\nRUN pip install pandas\n');
+      expect(editor).not.toHaveAttribute('readOnly', 'true');
+    });
+
+    it('saves an edited Dockerfile', async () => {
+      const user = userEvent.setup();
+      const patched: RequestInit[] = [];
+      routeFetch([
+        [/runner-images\/2$/, (url, init) => {
+          if (init?.method === 'PATCH') {
+            patched.push(init);
+            return json(detailFor(PANDAS));
+          }
+          return json(detailFor(PANDAS));
+        }],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      const editor = await screen.findByLabelText('Dockerfile');
+      await user.clear(editor);
+      await user.type(editor, 'FROM python:3.12-slim');
+      await user.click(screen.getByRole('button', { name: /save/i }));
+
+      await waitFor(() => expect(patched).toHaveLength(1));
+      expect(JSON.parse(patched[0].body as string).dockerfile).toContain('FROM python:3.12-slim');
+    });
+
+    it('keeps the built-in image read only', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/1$/, () => json(detailFor(BUILTIN, { dockerfile: '' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Default (Python 3.12 + Bash)'));
+
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: /^save$/i })).not.toBeInTheDocument()
+      );
+    });
+  });
+
+  describe('uploading a Dockerfile', () => {
+    it('replaces the editor contents with the uploaded file', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        ['/manager/runner-images/parse', () =>
+          json({ dockerfile: 'FROM ubuntu:24.04\n', packages: ['jq'] })],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      const file = new File(['FROM ubuntu:24.04\n'], 'Dockerfile', { type: 'text/plain' });
+      await user.upload(screen.getByLabelText(/upload dockerfile/i), file);
+
+      await waitFor(() =>
+        expect(screen.getByLabelText('Dockerfile')).toHaveValue('FROM ubuntu:24.04\n')
+      );
+    });
+  });
+
+  describe('building', () => {
+    it('streams the build log into the terminal panel', async () => {
+      const user = userEvent.setup();
+      let polls = 0;
+      routeFetch([
+        [/build-log/, () => {
+          polls += 1;
+          return polls === 1
+            ? json({ status: 'building', chunk: 'Step 1/2 : FROM python\n', offset: 26, building: true })
+            : json({ status: 'ready', chunk: 'Successfully built\n', offset: 45, building: false });
+        }],
+        [/runner-images\/2\/build$/, () => json({ status: 'building' }, true, 202)],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { status: 'draft' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.click(await screen.findByRole('button', { name: /^build$/i }));
+
+      expect(await screen.findByText(/Step 1\/2/)).toBeInTheDocument();
+      // The second chunk arrives on the next poll tick (1s), so allow for it.
+      expect(await screen.findByText(/Successfully built/, {}, { timeout: 3000 })).toBeInTheDocument();
+    });
+
+    it('stops polling once the build reaches a terminal state', async () => {
+      const user = userEvent.setup();
+      let polls = 0;
+      routeFetch([
+        [/build-log/, () => {
+          polls += 1;
+          return json({ status: 'build_failed', chunk: 'boom\n', offset: 5, building: false });
+        }],
+        [/runner-images\/2\/build$/, () => json({ status: 'building' }, true, 202)],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { status: 'draft' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.click(await screen.findByRole('button', { name: /^build$/i }));
+
+      await screen.findByText(/boom/);
+      const after = polls;
+      await new Promise((r) => setTimeout(r, 1300));
+      expect(polls).toBe(after);
+    });
+
+    it('reports a build that could not start', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2\/build$/, () =>
+          json({ detail: 'In-app image builds are disabled on this deployment.' }, false, 403)],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { status: 'draft' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.click(await screen.findByRole('button', { name: /^build$/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/disabled/i);
+    });
+  });
+
+  describe('deleting', () => {
+    it('explains when an image is still in use', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2$/, (url, init) => {
+          if (init?.method === 'DELETE') {
+            return json({ detail: 'This image is still selected by 3 exercises.' }, false, 409);
+          }
+          return json(detailFor(PANDAS));
+        }],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.click(screen.getByRole('button', { name: /delete/i }));
+      await user.click(screen.getByRole('button', { name: /confirm/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/still selected by 3 exercises/i);
+    });
+  });
+});

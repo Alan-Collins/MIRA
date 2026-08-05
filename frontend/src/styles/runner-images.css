@@ -1,0 +1,228 @@
+/* Runner Images manager page. Two columns: the image list on the left, the
+   selected image's fields + Dockerfile/build-log panels on the right. Follows
+   the card/badge conventions in course-config.css and the panel chrome in
+   code.css so the editor and log read like the rest of the app. */
+
+.runner-images-view {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.runner-images-view .view-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.runner-images-view .view-subtitle {
+  color: var(--text-muted);
+  font-size: 13px;
+  margin: 4px 0 0;
+  max-width: 68ch;
+}
+
+.runner-images-layout {
+  display: grid;
+  grid-template-columns: minmax(240px, 340px) 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .runner-images-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- image list --- */
+
+.image-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.image-row {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px 12px;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  font: inherit;
+}
+
+.image-row:hover {
+  border-color: var(--border-hi);
+}
+
+.image-row.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-glow);
+}
+
+.image-title {
+  font-weight: 600;
+}
+
+.image-status {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  align-self: center;
+  white-space: nowrap;
+}
+
+.image-status.ok { color: var(--success, #3fb950); }
+.image-status.pending { color: var(--accent); }
+.image-status.bad { color: var(--danger, #f85149); }
+.image-status.muted { color: var(--text-muted); }
+
+.image-meta,
+.image-packages {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-family: var(--font-mono, monospace);
+  overflow-wrap: anywhere;
+}
+
+.image-packages {
+  font-family: inherit;
+  font-style: italic;
+}
+
+.image-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 4px 2px;
+}
+
+/* --- detail pane --- */
+
+.image-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.image-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.image-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.image-fields label > span {
+  font-weight: 600;
+}
+
+.image-fields input {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+}
+
+.image-fields input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.image-fields small {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+/* --- Dockerfile + build log panels --- */
+
+.image-panels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 340px;
+}
+
+@media (max-width: 1100px) {
+  .image-panels {
+    grid-template-columns: 1fr;
+  }
+}
+
+.image-panel {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.dockerfile-editor {
+  flex: 1;
+  min-height: 300px;
+  overflow: auto;
+}
+
+.build-log {
+  flex: 1;
+  min-height: 300px;
+  max-height: 520px;
+  overflow: auto;
+  background: var(--bg, #0d1117);
+  padding: 8px 10px;
+}
+
+.build-log pre {
+  margin: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* --- actions --- */
+
+.image-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.image-builtin-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  max-width: 72ch;
+}
+
+.upload-field input[type='file'] {
+  padding: 4px 0;
+  border: none;
+  background: none;
+}

@@ -21,6 +21,7 @@ import { PredictRunView } from './views/PredictRunView';
 import { UserManagementView } from './views/UserManagementView';
 import { SettingsView } from './views/SettingsView';
 import { SystemConfigView } from './views/SystemConfigView';
+import { RunnerImagesView } from './views/RunnerImagesView';
 import { ExerciseListView } from './views/ExerciseListView';
 import { PersonaSelectView } from './views/PersonaSelectView';
 import { IssueReportsView } from './views/IssueReportsView';
@@ -61,6 +62,7 @@ const MANAGER_ONLY: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'reporting',
   'user-management',
   'system-config',
+  'runner-images',
   'exercise-config',
   'course-config',
   'course-packages',
@@ -163,6 +165,7 @@ function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
       return <HelpView section={s?.section} />;
     }
     case 'system-config': return <SystemConfigView />;
+    case 'runner-images': return <RunnerImagesView />;
     case 'issue-reports': return <IssueReportsView />;
     case 'code-playground': return <CodePlaygroundView />;
     case 'reporting':
