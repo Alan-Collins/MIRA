@@ -83,6 +83,24 @@ async def _join(service, repo, conns, conv_id, exercise, *, seed=True):
     return ws
 
 
+async def _work_through(service, conv_id, uids, *, user=None):
+    """Predict → run → Next for each item, i.e. one full pass of the exercise.
+
+    Next is skipped after the final item: there is nothing to advance to, and
+    the student stays on the last reveal to finish the discussion.
+    """
+    user = user or UserRef(id=1, username="alice")
+    for i, uid in enumerate(uids):
+        await service.on_chat_message(
+            conv_id=conv_id, content=f"[PREDICTION item-{uid}] guess", user=user,
+        )
+        await service.on_run_code(
+            conv_id=conv_id, language="python", content="x", user=user,
+        )
+        if i < len(uids) - 1:
+            await service.on_predict_run_next(conv_id=conv_id, user=user)
+
+
 # ---------------------------------------------------------------------------
 # Registry / routing / prompt
 # ---------------------------------------------------------------------------
@@ -175,7 +193,14 @@ async def test_prediction_for_wrong_item_rejected():
     assert not any("[PREDICTION item-i2]" in m.content for m in stored)
 
 
-async def test_prediction_then_run_reveals_and_advances():
+async def test_prediction_then_run_reveals_without_advancing():
+    """The reveal opens the reconciliation beat; it does not end the item.
+
+    Auto-advancing on the run put the next snippet's prediction form on screen
+    while the coach was still asking about the one just revealed, so the student
+    was invited to move on and to answer a follow-up at the same time. The item
+    stays current until the student presses Next.
+    """
     exercise = _predict_run_exercise()
     service, repo, conns, llm = _make_service(exercise)
     ws = await _join(service, repo, conns, "predict-run-f", exercise)
@@ -191,7 +216,7 @@ async def test_prediction_then_run_reveals_and_advances():
     assert state["current_uid"] == "i1"
 
     # Run item 1 → runner runs the STORED snippet (not client code), reveal is
-    # persisted, state advances to item 2, coach dispatched to reconcile.
+    # persisted, coach dispatched to reconcile — but item 1 is still current.
     await service.on_run_code(
         conv_id="predict-run-f", language="python", content="ignored client code",
         user=UserRef(id=1, username="alice"),
@@ -202,8 +227,102 @@ async def test_prediction_then_run_reveals_and_advances():
     assert llm.complete.await_count == 2  # ack + reconciliation
     state = [m for m in ws.sent if m.get("type") == "predict_run_state"][-1]
     assert state["ran_uids"] == ["i1"]
-    assert state["current_uid"] == "i2"
+    assert state["current_uid"] == "i1"
     assert state["complete"] is False
+
+
+async def test_next_advances_to_the_following_item():
+    exercise = _predict_run_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = await _join(service, repo, conns, "predict-run-n", exercise)
+
+    await service.on_chat_message(
+        conv_id="predict-run-n", content="[PREDICTION item-i1] it prints 4",
+        user=UserRef(id=1, username="alice"),
+    )
+    await service.on_run_code(
+        conv_id="predict-run-n", language="python", content="x",
+        user=UserRef(id=1, username="alice"),
+    )
+    calls_before = llm.complete.await_count
+
+    await service.on_predict_run_next(
+        conv_id="predict-run-n", user=UserRef(id=1, username="alice")
+    )
+
+    state = [m for m in ws.sent if m.get("type") == "predict_run_state"][-1]
+    assert state["current_uid"] == "i2"
+    assert state["ran_uids"] == ["i1"]
+    # The advance is a transcript marker, so it survives a refresh like the
+    # prediction and reveal markers do, and the coach gets a turn to introduce
+    # the next snippet.
+    stored = await repo.list_messages("predict-run-n")
+    assert any(m.content.startswith("[NEXT item-i1]") for m in stored)
+    assert llm.complete.await_count == calls_before + 1
+
+
+async def test_next_rejected_before_the_current_item_is_run():
+    exercise = _predict_run_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = await _join(service, repo, conns, "predict-run-nb", exercise)
+
+    await service.on_chat_message(
+        conv_id="predict-run-nb", content="[PREDICTION item-i1] it prints 4",
+        user=UserRef(id=1, username="alice"),
+    )
+    calls_before = llm.complete.await_count
+
+    await service.on_predict_run_next(
+        conv_id="predict-run-nb", user=UserRef(id=1, username="alice")
+    )
+
+    state = [m for m in ws.sent if m.get("type") == "predict_run_state"][-1]
+    assert state["current_uid"] == "i1"
+    stored = await repo.list_messages("predict-run-nb")
+    assert not any(m.content.startswith("[NEXT item-") for m in stored)
+    assert llm.complete.await_count == calls_before
+    systems = [m for m in ws.sent if m.get("type") == "system"]
+    assert any("run" in m["content"].lower() for m in systems)
+
+
+async def test_next_on_the_last_item_does_not_advance_past_the_end():
+    exercise = _predict_run_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = await _join(service, repo, conns, "predict-run-nl", exercise)
+
+    await _work_through(service, "predict-run-nl", ["i1", "i2"])
+    calls_before = llm.complete.await_count
+
+    await service.on_predict_run_next(
+        conv_id="predict-run-nl", user=UserRef(id=1, username="alice")
+    )
+
+    state = [m for m in ws.sent if m.get("type") == "predict_run_state"][-1]
+    assert state["current_uid"] == "i2"
+    assert state["complete"] is True
+    assert llm.complete.await_count == calls_before
+
+
+async def test_rerunning_a_revealed_item_is_rejected():
+    exercise = _predict_run_exercise()
+    service, repo, conns, llm = _make_service(exercise)
+    ws = await _join(service, repo, conns, "predict-run-rr", exercise)
+
+    await service.on_chat_message(
+        conv_id="predict-run-rr", content="[PREDICTION item-i1] it prints 4",
+        user=UserRef(id=1, username="alice"),
+    )
+    await service.on_run_code(
+        conv_id="predict-run-rr", language="python", content="x",
+        user=UserRef(id=1, username="alice"),
+    )
+    calls_before = len(service._runner.calls)
+
+    await service.on_run_code(
+        conv_id="predict-run-rr", language="python", content="x",
+        user=UserRef(id=1, username="alice"),
+    )
+    assert len(service._runner.calls) == calls_before
 
 
 async def test_run_forwards_per_item_before_script():
@@ -228,6 +347,9 @@ async def test_run_forwards_per_item_before_script():
     assert service._runner.kwargs[-1].get("before_script") == "echo seed > in.txt"
 
     # Item 2 has no setup script → no before_script passed for its run.
+    await service.on_predict_run_next(
+        conv_id="predict-run-bs", user=UserRef(id=1, username="alice"),
+    )
     await service.on_chat_message(
         conv_id="predict-run-bs", content="[PREDICTION item-i2] one",
         user=UserRef(id=1, username="alice"),
@@ -244,19 +366,13 @@ async def test_completion_after_all_items_run():
     service, repo, conns, llm = _make_service(exercise)
     ws = await _join(service, repo, conns, "predict-run-c", exercise)
 
-    for uid, code in (("i1", "print(2 + 2)"), ("i2", "print([1, 2][3])")):
-        await service.on_chat_message(
-            conv_id="predict-run-c", content=f"[PREDICTION item-{uid}] guess",
-            user=UserRef(id=1, username="alice"),
-        )
-        await service.on_run_code(
-            conv_id="predict-run-c", language="python", content="x",
-            user=UserRef(id=1, username="alice"),
-        )
+    await _work_through(service, "predict-run-c", ["i1", "i2"])
 
     state = [m for m in ws.sent if m.get("type") == "predict_run_state"][-1]
     assert state["ran_uids"] == ["i1", "i2"]
-    assert state["current_uid"] is None
+    # The last item stays current after its reveal so the closing discussion has
+    # somewhere to happen; completion is "every item run", not "nothing left".
+    assert state["current_uid"] == "i2"
     assert state["complete"] is True
 
     # Running again after completion is rejected.

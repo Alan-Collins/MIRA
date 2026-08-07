@@ -22,7 +22,12 @@ from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
 from ..course.objective_extraction_service import ObjectiveExtractionService
 from ..llm.service import LLMService
-from ..predict_run import prediction_item_uid, run_output_item_uid
+from ..predict_run import (
+    advance_item_uid,
+    advance_marker,
+    prediction_item_uid,
+    run_output_item_uid,
+)
 from ..learning.mentor_tools import truncate_summary_body
 from ..learning.state_service import LearningStateService
 from .handlers import DispatchContext
@@ -86,10 +91,11 @@ _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 
 # predict_run transcript markers (like the broken-code EDITOR_UNLOCKED breadcrumb):
 # the deterministic, refresh-safe source of truth for which items have been
-# predicted/run, defined once in `mira.predict_run` so the summarizer reuses the
-# exact same matcher when it scores predict-run completion.
+# predicted/run/left behind, defined once in `mira.predict_run` so the summarizer
+# reuses the exact same matcher when it scores predict-run completion.
 _prediction_item_uid = prediction_item_uid
 _run_output_item_uid = run_output_item_uid
+_advance_item_uid = advance_item_uid
 
 
 def _predict_run_items(exercise: Exercise | None) -> list[dict]:
@@ -1601,12 +1607,15 @@ class ChatService:
         """Derive predict-run state from the transcript (the source of truth).
 
         Returns (items, predicted_uids, ran_uids, current_uid, complete). The
-        current item is the first not-yet-run item in authoring order; complete is
-        True once every item has been run."""
+        current item is the first item the student has not pressed Next on — *not*
+        the first not-yet-run one, because the reveal opens the reconciliation beat
+        rather than closing the item. Complete is True once every item has been
+        run; the last item stays current through its closing discussion."""
         exercise = self._session_exercise.get(conv_id)
         items = _predict_run_items(exercise)
         predicted: set[str] = set()
         ran: set[str] = set()
+        advanced: set[str] = set()
         for m in await self._repo.list_messages(conv_id):
             if m.role != "user":
                 continue
@@ -1616,9 +1625,12 @@ class ChatService:
             run_uid = _run_output_item_uid(m.content)
             if run_uid is not None:
                 ran.add(run_uid)
+            next_uid = _advance_item_uid(m.content)
+            if next_uid is not None:
+                advanced.add(next_uid)
         order = [str(it.get("item_uid", "")) for it in items]
-        current = next((u for u in order if u not in ran), None)
-        complete = bool(items) and current is None
+        current = next((u for u in order if u not in advanced), None)
+        complete = bool(items) and all(u in ran for u in order)
         return items, predicted, ran, current, complete
 
     async def _build_predict_run_state(self, conv_id: str):
@@ -1706,6 +1718,14 @@ class ChatService:
                 conv_id, SystemMessage(content="You've run every snippet in this exercise.")
             )
             return
+        if current in ran:
+            # The item is already revealed and a prediction cannot be taken back,
+            # so a second run would only let a non-UI client re-roll the output.
+            await self._broadcast(
+                conv_id,
+                SystemMessage(content="You've already run this snippet."),
+            )
+            return
         if current not in predicted:
             await self._broadcast(
                 conv_id,
@@ -1764,7 +1784,15 @@ class ChatService:
         )
         await self._record_progress(conv_id, user_id, "in_progress")
         await self._broadcast_predict_run_state(conv_id)
-        history = [_history_entry(m) for m in await self._repo.list_messages(conv_id)]
+        await self._dispatch_predict_run_turn(conv_id, user_id, "reconciliation")
+
+    async def _dispatch_predict_run_turn(
+        self, conv_id: str, user_id: int | None, what: str
+    ) -> None:
+        """Give the coach a turn on a server-authored breadcrumb (a reveal or an
+        advance). Unlike a student chat turn there is no message to roll back, so a
+        failure just surfaces as a notice."""
+        history = _to_llm_history(await self._repo.list_messages(conv_id))
         try:
             await self._dispatch_llm(
                 conv_id=conv_id, kind="predict_run", history=history, user_id=user_id
@@ -1772,10 +1800,44 @@ class ChatService:
         except DailyCapExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
         except LLMProviderError:
-            logger.exception("predict_run reconciliation LLM call failed for %s", conv_id)
+            logger.exception("predict_run %s LLM call failed for %s", what, conv_id)
             await self._broadcast(
                 conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=False)
             )
+
+    async def on_predict_run_next(
+        self, conv_id: str, user: UserRef | None = None
+    ) -> None:
+        """Close the current snippet and move to the next one.
+
+        The student owns this transition, not the runner and not the coach: the
+        reveal is where the discussion starts, so ending it is a decision only the
+        student can make. Gated on the current item actually having been revealed,
+        so pressing Next can never skip a snippet.
+        """
+        if not await self._require_owner(conv_id, user):
+            return
+        if kind_for_conv_id(conv_id) != "predict_run":
+            return
+        user_id = user.id if user is not None else None
+        items, _, ran, current, _ = await self._predict_run_progress(conv_id)
+        if current is None:
+            return
+        if current not in ran:
+            await self._broadcast(
+                conv_id,
+                SystemMessage(content="Run this snippet before moving on to the next one."),
+            )
+            return
+        order = [str(it.get("item_uid", "")) for it in items]
+        if not order or order[-1] == current:
+            # Nothing to advance to — the last item stays current so the closing
+            # discussion has somewhere to live.
+            return
+        await self._repo.append_message(conv_id, "user", advance_marker(current))
+        await self._record_progress(conv_id, user_id, "in_progress")
+        await self._broadcast_predict_run_state(conv_id)
+        await self._dispatch_predict_run_turn(conv_id, user_id, "advance")
 
     async def _send_auto_assessor_greeting(self, conv_id: str) -> None:
         """Seed a hidden opening turn so the assessor introduces the test-out

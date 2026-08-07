@@ -65,6 +65,15 @@ class RunCodeRequest(BaseModel):
     code: CodePayload
 
 
+class PredictRunNextRequest(BaseModel):
+    """Predict-then-run only: the student is done with the revealed snippet and
+    wants the next one. The reveal opens the reconciliation beat, so this — not
+    the run — is what advances the exercise."""
+
+    type: Literal["predict_run_next"] = "predict_run_next"
+    conv_id: str
+
+
 class ArchiveSession(BaseModel):
     type: Literal["archive_session"] = "archive_session"
     conv_id: str
@@ -77,7 +86,15 @@ class EndSession(BaseModel):
 
 
 ClientMessage = Annotated[
-    Union[JoinMessage, ClientChatMessage, ChatCleared, RunCodeRequest, ArchiveSession, EndSession],
+    Union[
+        JoinMessage,
+        ClientChatMessage,
+        ChatCleared,
+        RunCodeRequest,
+        PredictRunNextRequest,
+        ArchiveSession,
+        EndSession,
+    ],
     Field(discriminator="type"),
 ]
 CLIENT_MESSAGE: TypeAdapter = TypeAdapter(ClientMessage)

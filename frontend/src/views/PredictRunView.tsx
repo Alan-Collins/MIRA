@@ -35,6 +35,9 @@ type Props = {
 
 const PREDICTION_RE = /^\[PREDICTION item-[^\]]+\]\s?/;
 const isRunOutput = (content: string) => /^\[RUN OUTPUT item-[^\]]+\]/.test(content);
+// Server-authored breadcrumb posted when the student presses Next: transcript
+// bookkeeping, not something the student said, so it never renders as a bubble.
+const isAdvanceMarker = (content: string) => /^\[NEXT item-[^\]]+\]/.test(content);
 const stripPrediction = (content: string) => content.replace(PREDICTION_RE, '');
 const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
 
@@ -124,6 +127,10 @@ export function PredictRunView({ routeState }: Props) {
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const lastSentRef = useRef<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
+  // True from the moment we hand the coach a turn until its reply lands. Next is
+  // withheld while it is set, so the student is never invited on to the next
+  // snippet before the question about this one has appeared.
+  const [awaitingCoach, setAwaitingCoach] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
@@ -132,7 +139,7 @@ export function PredictRunView({ routeState }: Props) {
       case 'history_snapshot':
         if (msg.conv_id === convId) {
           const displayable = msg.messages
-            .filter(m => !isRunOutput(m.content) && !isCodeChangeMessage(m.content))
+            .filter(m => !isRunOutput(m.content) && !isCodeChangeMessage(m.content) && !isAdvanceMarker(m.content))
             .map(m => ({ ...m, content: stripPrediction(m.content) }))
             .filter(m => m.content.trim() !== '');
           seedFromHistory(displayable);
@@ -145,6 +152,7 @@ export function PredictRunView({ routeState }: Props) {
         if (msg.conv_id === convId) {
           appendPeer(msg.sender || 'Prediction Coach', msg.content, msg.timestamp);
           setCanRetry(false);
+          setAwaitingCoach(false);
         }
         break;
       case 'chat_chunk':
@@ -155,7 +163,10 @@ export function PredictRunView({ routeState }: Props) {
         }
         break;
       case 'chat_done':
-        if (msg.conv_id === convId) endPeerStream(msg.ts);
+        if (msg.conv_id === convId) {
+          endPeerStream(msg.ts);
+          setAwaitingCoach(false);
+        }
         break;
       case 'terminal_output':
         setTermLines((prev) => [...prev, ...msg.lines]);
@@ -168,6 +179,9 @@ export function PredictRunView({ routeState }: Props) {
       case 'system':
         appendSystem(msg.content);
         if (msg.retryable) setCanRetry(true);
+        // A notice means no coach turn is coming — don't strand the student on a
+        // revealed snippet with no way forward.
+        setAwaitingCoach(false);
         break;
       case 'rate_limited':
         appendSystem(
@@ -176,6 +190,7 @@ export function PredictRunView({ routeState }: Props) {
             : 'Please wait a moment before sending another message.'
         );
         if (msg.reason === 'daily_cap') setCanRetry(true);
+        setAwaitingCoach(false);
         break;
     }
   }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
@@ -206,11 +221,22 @@ export function PredictRunView({ routeState }: Props) {
     ? prState.items.findIndex(i => i.item_uid === prState.current_uid)
     : -1;
   const predicted = Boolean(prState && prState.current_uid && prState.predicted_uids.includes(prState.current_uid));
-  const runUnlocked = Boolean(currentItem) && predicted;
+  const revealed = Boolean(prState && prState.current_uid && prState.ran_uids.includes(prState.current_uid));
+  // Three phases per snippet. The reveal opens the reconciliation beat rather
+  // than ending the item, so 'revealed' is where the discussion happens and the
+  // student leaves it by pressing Next — never by the run doing it for them.
+  const phase: 'predicting' | 'armed' | 'revealed' | null =
+    !currentItem ? null : !predicted ? 'predicting' : !revealed ? 'armed' : 'revealed';
+  const isLastItem = Boolean(prState && currentIndex === prState.items.length - 1);
+  const canAdvance = phase === 'revealed' && !isLastItem && !awaitingCoach;
+  const showsCompletion = phase === 'revealed' && isLastItem && Boolean(prState?.complete);
+  // The column scrolls as a unit whenever something sits below the chat.
+  const panelBelowChat = phase === 'predicting' || canAdvance || showsCompletion;
   const displayItem = currentItem ?? (prState && prState.items.length > 0 ? prState.items[prState.items.length - 1] : null);
 
   const handleSend = (text: string) => {
     setCanRetry(false);
+    setAwaitingCoach(true);
     lastSentRef.current = text;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content: text });
@@ -226,14 +252,22 @@ export function PredictRunView({ routeState }: Props) {
     if (!currentItem) return;
     const content = predictionMessage(currentItem.item_uid, text);
     setCanRetry(false);
+    setAwaitingCoach(true);
     lastSentRef.current = content;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content });
   };
 
   const handleRunCode = () => {
-    if (!runUnlocked || !currentItem) return;
+    if (phase !== 'armed' || !currentItem) return;
+    setAwaitingCoach(true);
     send({ type: 'run_code', conv_id: convId, code: { language: currentItem.language, content: currentItem.code, args: '' } });
+  };
+
+  const handleNextSnippet = () => {
+    if (!canAdvance) return;
+    setAwaitingCoach(true);
+    send({ type: 'predict_run_next', conv_id: convId });
   };
 
   const handleClearTerminal = () => setTermLines([]);
@@ -320,7 +354,7 @@ export function PredictRunView({ routeState }: Props) {
             title={routeState?.exercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
           >Start Again</button>
         </Tooltip>
-        {runUnlocked && (
+        {phase === 'armed' && (
           <button className="btn-primary" onClick={handleRunCode}>Run</button>
         )}
         <div style={{ flex: 1 }} />
@@ -343,11 +377,12 @@ export function PredictRunView({ routeState }: Props) {
             {displayItem ? (
               <>
                 <div className="predict-run-code__header">
-                  {prState?.complete
-                    ? 'All snippets complete'
-                    : currentIndex >= 0
-                      ? `Snippet ${currentIndex + 1} of ${prState?.items.length ?? 0}${predicted ? ' — predicted, press Run' : ''}`
-                      : `Snippet (${displayItem.language})`}
+                  {currentIndex >= 0
+                    ? `Snippet ${currentIndex + 1} of ${prState?.items.length ?? 0}${
+                        phase === 'armed' ? ' — predicted, press Run'
+                        : phase === 'revealed' ? ' — revealed'
+                        : ''}`
+                    : `Snippet (${displayItem.language})`}
                 </div>
                 <SourceView content={displayItem.code} language={displayItem.language === 'none' ? 'plaintext' : displayItem.language} />
               </>
@@ -369,7 +404,7 @@ export function PredictRunView({ routeState }: Props) {
           onResize={handleHorizontalResize}
         />
         <div
-          className={`right-col${!predicted && !prState?.complete ? ' right-col--diagnosis' : ''}`}
+          className={`right-col${panelBelowChat ? ' right-col--diagnosis' : ''}`}
           style={{ display: isPhone && activePanel !== 'chat' ? 'none' : 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}
         >
           <ChatPanel
@@ -378,7 +413,7 @@ export function PredictRunView({ routeState }: Props) {
             onSend={handleSend}
             onRetry={canRetry ? handleRetry : null}
           />
-          {currentItem && !predicted && (
+          {phase === 'predicting' && currentItem && (
             <PredictionPanel
               key={currentItem.item_uid}
               index={currentIndex}
@@ -387,7 +422,19 @@ export function PredictRunView({ routeState }: Props) {
               onSubmit={handleSubmitPrediction}
             />
           )}
-          {prState?.complete && (
+          {canAdvance && (
+            <div className="diagnosis-panel" role="status">
+              <h3 className="diagnosis-panel__title">Snippet {currentIndex + 1} revealed</h3>
+              <p className="diagnosis-panel__hint">
+                Talk it through with your coach for as long as you like. Move on when you're done —
+                you can't come back to this snippet.
+              </p>
+              <button className="btn-primary diagnosis-panel__submit" onClick={handleNextSnippet}>
+                Next snippet
+              </button>
+            </div>
+          )}
+          {showsCompletion && (
             <div className="diagnosis-panel" role="status">
               <h3 className="diagnosis-panel__title">You've worked through every snippet 🎉</h3>
               <p className="diagnosis-panel__hint">Wrap up the discussion with your coach, then finish the exercise from the top bar.</p>

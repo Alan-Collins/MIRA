@@ -54,7 +54,15 @@ export type EndSession = {
   status?: 'in_progress' | 'finished';
 };
 
-export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | ArchiveSession | EndSession;
+/** Predict-then-run only: the student is done discussing the revealed snippet
+ *  and wants the next one. The reveal opens the reconciliation beat, so this —
+ *  not the run — is what advances the exercise. */
+export interface PredictRunNextRequest {
+  type: 'predict_run_next';
+  conv_id: string;
+}
+
+export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | PredictRunNextRequest | ArchiveSession | EndSession;
 
 export interface HistoryMessage {
   // 'popup_marker' is a display-only row (see PopupMarker): its `content` is the
@@ -219,9 +227,14 @@ export interface PredictRunItem {
 }
 
 /** Predict-then-run only: the ordered item list plus deterministic,
- *  server-authoritative progress. `current_uid` is the first not-yet-run item
- *  (null when all are run); Run is unlocked when `current_uid` is in
- *  `predicted_uids`. Sent on join and after each prediction and run. */
+ *  server-authoritative progress. `current_uid` is the first item the student
+ *  has not pressed Next on — the reveal starts the discussion of an item rather
+ *  than ending it, so a snippet stays current after its run. Each item passes
+ *  through three phases, all derivable here: predicting (`current_uid` not in
+ *  `predicted_uids`), armed (predicted, not in `ran_uids` — Run is available),
+ *  and revealed (in `ran_uids` — Next is available). `complete` means every item
+ *  has been run; the last one stays current through its closing discussion.
+ *  Sent on join and after each prediction, run and advance. */
 export interface PredictRunState {
   type: 'predict_run_state';
   conv_id: string;

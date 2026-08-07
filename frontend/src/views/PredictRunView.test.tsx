@@ -113,18 +113,104 @@ describe('PredictRunView — deterministic predict-then-run gate', () => {
     );
   });
 
-  it('advances to the next snippet after a run and shows completion when done', () => {
+  it('shows the next snippet form once the server advances', () => {
     renderView();
     act(() => {
       capturedOnMessage(makeHistorySnapshot(CONV, []));
       capturedOnMessage(state({ predicted_uids: ['i1'], ran_uids: ['i1'], current_uid: 'i2' }));
     });
     expect(screen.getByText(/Snippet 2 of 2 — predict before you run/i)).toBeInTheDocument();
+  });
 
+  it('shows completion, and no prediction form, when every snippet is revealed', () => {
+    renderView();
     act(() => {
-      capturedOnMessage(state({ predicted_uids: ['i1', 'i2'], ran_uids: ['i1', 'i2'], current_uid: null, complete: true }));
+      capturedOnMessage(makeHistorySnapshot(CONV, []));
+      capturedOnMessage(state({
+        predicted_uids: ['i1', 'i2'], ran_uids: ['i1', 'i2'], current_uid: 'i2', complete: true,
+      }));
+      capturedOnMessage({ type: 'chat_done', conv_id: CONV, ts: 't' } as ServerMessage);
     });
     expect(screen.getByText(/worked through every snippet/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /submit prediction/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /next snippet/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('PredictRunView — the reveal opens a discussion rather than ending the item', () => {
+  const revealed = () =>
+    state({ predicted_uids: ['i1'], ran_uids: ['i1'], current_uid: 'i1' });
+
+  it('does not re-show the prediction form on the revealed snippet', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage(makeHistorySnapshot(CONV, []));
+      capturedOnMessage(revealed());
+      capturedOnMessage({ type: 'chat_done', conv_id: CONV, ts: 't' } as ServerMessage);
+    });
+    // The old bug: the run advanced current_uid, so the student was asked to
+    // predict snippet 2 while the coach was still asking about snippet 1.
+    expect(screen.queryByRole('button', { name: /submit prediction/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Snippet 1 of 2 — revealed/i)).toBeInTheDocument();
+  });
+
+  it('hides Run once the snippet has been revealed', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage(makeHistorySnapshot(CONV, []));
+      capturedOnMessage(revealed());
+      capturedOnMessage({ type: 'chat_done', conv_id: CONV, ts: 't' } as ServerMessage);
+    });
+    expect(screen.queryByRole('button', { name: /^run$/i })).not.toBeInTheDocument();
+  });
+
+  it('withholds Next until the coach has finished its post-reveal turn', async () => {
+    const user = userEvent.setup();
+    renderView();
+    act(() => {
+      capturedOnMessage(makeHistorySnapshot(CONV, []));
+      capturedOnMessage(state({ predicted_uids: ['i1'] }));
+    });
+    // Pressing Run puts the coach on the hook for a reconciliation turn, so Next
+    // must not appear alongside the reveal — that is what invited the student to
+    // move on before the question about this snippet had even arrived.
+    await user.click(screen.getByRole('button', { name: /^run$/i }));
+    act(() => {
+      capturedOnMessage(revealed());
+      capturedOnMessage({ type: 'chat_chunk', conv_id: CONV, sender: 'Prediction Coach', delta: 'You expected…' } as ServerMessage);
+    });
+    expect(screen.queryByRole('button', { name: /next snippet/i })).not.toBeInTheDocument();
+
+    act(() => {
+      capturedOnMessage({ type: 'chat_done', conv_id: CONV, ts: 't' } as ServerMessage);
+    });
+    expect(screen.getByRole('button', { name: /next snippet/i })).toBeInTheDocument();
+  });
+
+  it('sends predict_run_next when the student presses Next', async () => {
+    const user = userEvent.setup();
+    renderView();
+    act(() => {
+      capturedOnMessage(makeHistorySnapshot(CONV, []));
+      capturedOnMessage(revealed());
+      capturedOnMessage({ type: 'chat_done', conv_id: CONV, ts: 't' } as ServerMessage);
+    });
+    await user.click(screen.getByRole('button', { name: /next snippet/i }));
+    expect(mockSend).toHaveBeenCalledWith({ type: 'predict_run_next', conv_id: CONV });
+  });
+
+  it('keeps the [NEXT item-N] breadcrumb out of the chat log', () => {
+    renderView();
+    act(() => {
+      capturedOnMessage(makeHistorySnapshot(CONV, [
+        { role: 'user', content: '[PREDICTION item-i1] it prints 4', ts: 't1' },
+        { role: 'user', content: '[RUN OUTPUT item-i1]\n4', ts: 't2' },
+        { role: 'user', content: '[NEXT item-i1] The student has finished with this snippet and moved on to the next one.', ts: 't3' },
+      ]));
+      capturedOnMessage(state({ predicted_uids: ['i1'], ran_uids: ['i1'], current_uid: 'i2' }));
+    });
+    expect(screen.getByText(/it prints 4/)).toBeInTheDocument();
+    expect(screen.queryByText(/finished with this snippet/i)).not.toBeInTheDocument();
   });
 });

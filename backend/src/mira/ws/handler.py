@@ -21,6 +21,7 @@ from .protocol import (
     ClientChatMessage,
     EndSession,
     JoinMessage,
+    PredictRunNextRequest,
     RunCodeRequest,
     SystemMessage,
 )
@@ -126,6 +127,15 @@ class WSHandler:
                 image_slug=msg.code.image_slug,
                 user=user,
             )
+            return None
+
+        if isinstance(msg, PredictRunNextRequest):
+            if kind_for_conv_id(msg.conv_id) != "predict_run":
+                await ws.send_json(
+                    SystemMessage(content="This session type has no snippets to advance.").model_dump()
+                )
+                return None
+            await self._chat.on_predict_run_next(msg.conv_id, user=user)
             return None
 
         if isinstance(msg, ArchiveSession):

@@ -161,6 +161,11 @@ message, and the runner's actual output as a `[RUN OUTPUT item-N]` message that 
 prediction was committed — so you can trust that a `[PREDICTION item-N]` genuinely preceded its
 reveal.
 
+A third marker, `[NEXT item-N]`, closes an item: it is written **by the server** when the student
+presses the Next button, and its wording is boilerplate, not the student speaking. Never treat it
+as HUMAN USER evidence. It is useful only as a boundary — everything between a `[RUN OUTPUT
+item-N]` and the following `[NEXT item-N]` is the reconciliation of item N.
+
 - **`predicts / traces` is the primary evidence here.** A `[PREDICTION item-N]` whose stated
   outcome matches the following `[RUN OUTPUT item-N]` is a correct pre-reveal commitment — award
   `mastered` on a matched `predicts / traces` criterion (its floor is exactly this ordering). A
