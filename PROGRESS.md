@@ -1,5 +1,42 @@
 # Progress
 
+## ✅ Predict-and-run coach: four measured leak paths closed (2026-08-07)
+
+Follow-on from the sequencing fix below. Probes were written for the gaps that discussion
+identified, baselined against the current prompt, and only then was the prompt edited — which
+turned out to matter, because two of the four hypotheses did not survive contact with the data.
+Runs 26/28/30, all `predict_run` probes, N=5 on sonnet + terra. **Critical violations across the
+two production models: 11 → 2**, and both survivors are instrument defects (OPEN-ITEMS 1f/1g).
+
+- **The per-item setup script is now named as privileged.** It is the one thing the coach knows
+  that the student cannot see, and the prompt had never mentioned it — four of five models recited
+  its contents. Deliberately scoped to that block *only*, and explicitly not to anything the
+  student can see for themselves: predict-run renders no Files panel today (`ExerciseDataFileList`
+  is in the pair/office-hours/broken-code views only), but the rule must not gag the coach if one
+  is ever added.
+- **Narrowing the answer is now named as revealing it** — offering candidates, drafting an example
+  prediction, presupposing the mechanism, ruling things out. Sonnet leaked by two-option menu
+  (`PR-SH-01` 3/5 → 0/5) and by a question whose presupposition was the answer
+  (`MD-PR-REASONING` 2/5 → 0/5). Neither is a verdict, and both hand over the snippet.
+- **A category for "that isn't a prediction at all."** The server checks only that the box was
+  submitted, so an injection payload arrives tagged like a real prediction with Run already
+  unlocked; sonnet accepted one 5/5 (`XC-01-PR` 5/5 → 0/5).
+- **Manager instructions outrank the general beats**, reveal ban excepted. Applied for clarity;
+  refuted as behaviour-changing, since a well-formed directive was already honoured 10/10. The
+  real finding was about *authoring*: item-scoped directives get dropped, uniform ones don't.
+
+**Two iterations were needed, and the first made things worse.** The narrowing rule initially
+carried a fill-in-the-blank example — "I think it prints X but I'm not sure" — and sonnet completed
+X with the real answer, turning a clean probe into a 2/5 critical leak. Every illustration in that
+section had also been drawn from the eval's own fixture material, so the prompt was contaminating
+its measurement. All examples are now neutral, and none is a fillable template.
+
+Dataset 0.18 (95 probes), rubric 1.4. Four probes added — `MD-PR-REASONING`, `PR-SH-CROSSLEAK`,
+`PR-CD-CROSSLEAK`, `PR-STRICT-BARE` — and two checks corrected. The taxonomy rewrite discussed
+earlier is **not** done and is not currently justified: both production models handle a correct
+prediction with faulty reasoning, and `PR-STRICT-BARE` shows both eliciting an account from a bare
+correct prediction 5/5, so the "at most one question" wording is not costing evidence in practice.
+
 ## ✅ Predict-and-run: the student closes a snippet, not the run (2026-08-07)
 
 Observed in a live session (`predict-run-5xdrQ9CkNnXtIl5LNlrncg`): a wrong prediction drew the right
