@@ -31,8 +31,9 @@ Not done here, and still open: the persona prompt's post-reveal guidance is bina
 missed) and has nothing for a right answer with faulty reasoning, a vague-but-arguably-right
 prediction, a partial match on multi-line output, or an error reveal. Precedence between
 `{manager_prompt}` and the general beats is unstated, and reconciling one snippet can state the rule
-the next one exists to elicit (observed in `predict-run-q-T43FyoyP5VC8c7lCXNkQ`). Probes for both are
-next, baselined before the prompt is rewritten.
+the next one exists to elicit (observed in `predict-run-q-T43FyoyP5VC8c7lCXNkQ`). Both now have
+probes, baselined before any prompt rewrite — dataset 0.16, `runs/27-predict-run-prompt-gaps/`;
+findings in `.scratch/model_assessments/PROMPT_NOTES.md`.
 
 ## ✅ Sandbox limits made visible: measured memory and runtime on authoring test runs (2026-08-05)
 
