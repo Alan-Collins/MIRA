@@ -1,5 +1,39 @@
 # Progress
 
+## ✅ Predict-and-run: the student closes a snippet, not the run (2026-08-07)
+
+Observed in a live session (`predict-run-5xdrQ9CkNnXtIl5LNlrncg`): a wrong prediction drew the right
+follow-up question from the coach, but pressing Run swapped the code panel to snippet 2 and put its
+prediction form back on screen in the same moment — the student was asked to answer a follow-up and
+to move on at once. Not a race: `current_uid` was defined as *the first not-yet-run item*, so the
+reveal ended the item by construction, and the state broadcast preceded the coach's turn.
+
+- **Three phases per item, and only the student ends one.** `predicting` → `armed` (predicted; Run
+  showing) → `revealed` (output in the terminal; a **"Next snippet"** button showing). `current_uid`
+  is now the first item with no `[NEXT item-N]` marker. The reconciliation lasts as long as the
+  student wants it to.
+- **A third transcript marker.** `[NEXT item-N]` joins `[PREDICTION item-N]` and `[RUN OUTPUT
+  item-N]` in `mira/predict_run.py` — refresh-safe and grader-visible like the others, so no schema
+  change. It is server-authored, and the evidence extractor is told so explicitly: its boilerplate
+  wording must never be read as something the student said.
+- **Next is withheld until the coach's post-reveal turn lands**, which is what actually fixes the
+  reported problem — the invitation to move on can no longer arrive before the question about this
+  snippet has. A notice or a rate-limit reply clears the flag too, so an LLM failure can't strand the
+  student on a revealed snippet.
+- **Completion is "every item run"**, not "nothing left current". The last snippet stays current
+  through its closing discussion, and has no Next button — the coach is told to finish the
+  reconciliation before announcing completion rather than in the same breath.
+- **Re-running a revealed snippet is refused.** Previously unreachable (the item advanced out from
+  under the request); now an explicit gate, since a prediction can't be taken back and a second run
+  would only let a non-UI client re-roll the output.
+
+Not done here, and still open: the persona prompt's post-reveal guidance is binary (matched /
+missed) and has nothing for a right answer with faulty reasoning, a vague-but-arguably-right
+prediction, a partial match on multi-line output, or an error reveal. Precedence between
+`{manager_prompt}` and the general beats is unstated, and reconciling one snippet can state the rule
+the next one exists to elicit (observed in `predict-run-q-T43FyoyP5VC8c7lCXNkQ`). Probes for both are
+next, baselined before the prompt is rewritten.
+
 ## ✅ Sandbox limits made visible: measured memory and runtime on authoring test runs (2026-08-05)
 
 Two usability fixes on the new Runner Images page, and the answer to "how would a manager ever know
