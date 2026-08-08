@@ -62,6 +62,17 @@ class Exercise:
     # {item_uid, language, code, question}. The runner is the answer key — no
     # expected output is stored. "[]" for every other kind.
     prediction_items_json: str = "[]"
+    # ai_assisted_dev kind only. The persona is told how its tool is invoked and
+    # nothing else — no brief, no checks — so `invocation_contract` is the one
+    # piece of the task it may see. `decision_points_json` ({point_uid, text})
+    # goes to the persona and never to the student; `hidden_checks_json`
+    # ({check_uid, label, code}) goes to neither. "[]" for every other kind.
+    invocation_contract: str | None = None
+    decision_points_json: str = "[]"
+    hidden_checks_json: str = "[]"
+    # Hidden-check runs the student may spend. Probe runs against the tool are
+    # never metered. 0 = unlimited.
+    submission_limit: int = 3
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -97,7 +108,8 @@ _SELECT_COLS = (
     " created_by_user_id, target_user_id, before_script,"
     " run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id,"
     " objective_criteria_uids_json, completion_criterion_uids_json,"
-    " prediction_items_json, runner_image_id"
+    " prediction_items_json, runner_image_id,"
+    " invocation_contract, decision_points_json, hidden_checks_json, submission_limit"
 )
 
 
@@ -146,6 +158,18 @@ def _row_to_exercise(row: tuple) -> Exercise:
             row[35] if len(row) > 35 and row[35] is not None else "[]"
         ),
         runner_image_id=row[36] if len(row) > 36 else None,
+        invocation_contract=row[37] if len(row) > 37 else None,
+        decision_points_json=(
+            row[38] if len(row) > 38 and row[38] is not None else "[]"
+        ),
+        hidden_checks_json=(
+            row[39] if len(row) > 39 and row[39] is not None else "[]"
+        ),
+        # 0 is a meaningful value here (unlimited), so only a genuinely absent
+        # column may fall back to the default budget.
+        submission_limit=(
+            row[40] if len(row) > 40 and row[40] is not None else 3
+        ),
     )
 
 
@@ -182,6 +206,10 @@ class ExerciseRepository:
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
         prediction_items_json: str = "[]",
+        invocation_contract: str | None = None,
+        decision_points_json: str = "[]",
+        hidden_checks_json: str = "[]",
+        submission_limit: int = 3,
         before_script: str | None = None,
         run_mem_limit_mb: int | None = None,
         run_timeout_s: int | None = None,
@@ -202,8 +230,9 @@ class ExerciseRepository:
             "  completion_criteria, hidden_tests, prediction_items_json, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
             "  before_script, run_mem_limit_mb, run_timeout_s, runner_image_id,"
-            "  is_test_draft, test_draft_source_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  is_test_draft, test_draft_source_id,"
+            "  invocation_contract, decision_points_json, hidden_checks_json, submission_limit)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
@@ -213,6 +242,8 @@ class ExerciseRepository:
                 focus, starter_code, starter_code_language, int(allow_student_reset),
                 persona_names, before_script, run_mem_limit_mb, run_timeout_s,
                 runner_image_id, int(is_test_draft), test_draft_source_id,
+                invocation_contract, decision_points_json, hidden_checks_json,
+                submission_limit,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -366,6 +397,8 @@ class ExerciseRepository:
             "completion_criteria", "hidden_tests", "prediction_items_json", "before_script",
             "run_mem_limit_mb", "run_timeout_s", "runner_image_id",
             "is_test_draft", "test_draft_source_id",
+            "invocation_contract", "decision_points_json", "hidden_checks_json",
+            "submission_limit",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()

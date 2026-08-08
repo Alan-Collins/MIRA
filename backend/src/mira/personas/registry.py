@@ -47,6 +47,8 @@ def kind_for_conv_id(conv_id: str) -> str:
         return "broken_code"
     if conv_id.startswith("predict-run"):
         return "predict_run"
+    if conv_id.startswith("aidev"):
+        return "ai_assisted_dev"
     if conv_id.startswith("testout"):
         return "testout"
     if conv_id.startswith("playground"):

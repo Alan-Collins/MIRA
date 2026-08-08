@@ -108,6 +108,24 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- works through, each {item_uid, language, code, question}. The runner is the
     -- answer key — no expected output is stored. Empty for every other kind.
     prediction_items_json TEXT NOT NULL DEFAULT '[]',
+    -- ai_assisted_dev kind only. The persona is never told what to build, so the
+    -- one thing it must be told is how its tool is invoked: fixing the name and
+    -- flags here is what lets the hidden checks be authored before the tool
+    -- exists, and confines all underspecification to behaviour.
+    invocation_contract TEXT,
+    -- The points the brief deliberately leaves open, each {point_uid, text}. Given
+    -- to the persona (which resolves each one against the student's words) and
+    -- never to the student, who has to notice them. Empty for every other kind.
+    decision_points_json TEXT NOT NULL DEFAULT '[]',
+    -- Completion checks, each {check_uid, label, code}. Structured rather than one
+    -- free-text script (unlike `hidden_tests`) because this kind reports a failing
+    -- *count* and reveals one label at a time — neither is possible without
+    -- per-check granularity. Empty for every other kind.
+    hidden_checks_json TEXT NOT NULL DEFAULT '[]',
+    -- How many times the student may run the hidden checks. Running their own
+    -- probe script against the tool is always unlimited — that is the
+    -- interrogation loop. 0 means unlimited submissions.
+    submission_limit INTEGER NOT NULL DEFAULT 3,
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL,
     mode           TEXT,

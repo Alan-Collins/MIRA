@@ -46,6 +46,7 @@ class SqliteRepository:
     async def _post_connect_setup(self) -> None:
         await self._add_missing_batch_job_columns()
         await self._add_missing_runner_image_columns()
+        await self._add_missing_ai_assisted_dev_columns()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
         await self._seed_system_config()
@@ -127,6 +128,37 @@ class SqliteRepository:
                         f"ALTER TABLE {table} ADD COLUMN {column} {decl}"
                     )
                     added = True
+        if added:
+            await self._db.commit()
+
+    async def _add_missing_ai_assisted_dev_columns(self) -> None:
+        """Add the ``ai_assisted_dev`` columns to an ``exercises`` table that predates them.
+
+        Same shape as ``_add_missing_batch_job_columns``: ``schema.sql`` is applied
+        with ``CREATE TABLE IF NOT EXISTS``, so a table an earlier run created never
+        picks up new columns, and SQLite has no ``ADD COLUMN IF NOT EXISTS``.
+
+        The NOT NULL columns carry defaults, which is what lets ``ADD COLUMN``
+        backfill existing rows in one statement — every other kind reads them as
+        "absent" (empty list / the default budget) without a data migration.
+        """
+        wanted = {
+            "invocation_contract": "TEXT",
+            "decision_points_json": "TEXT NOT NULL DEFAULT '[]'",
+            "hidden_checks_json": "TEXT NOT NULL DEFAULT '[]'",
+            "submission_limit": "INTEGER NOT NULL DEFAULT 3",
+        }
+        async with self._db.execute("PRAGMA table_info(exercises)") as cur:
+            existing = {row[1] for row in await cur.fetchall()}
+        if not existing:  # table absent entirely; schema.sql handles it
+            return
+        added = False
+        for column, decl in wanted.items():
+            if column not in existing:
+                await self._db.execute(
+                    f"ALTER TABLE exercises ADD COLUMN {column} {decl}"
+                )
+                added = True
         if added:
             await self._db.commit()
 
