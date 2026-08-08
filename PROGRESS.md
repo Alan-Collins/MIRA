@@ -1,5 +1,21 @@
 # Progress
 
+## ✅ Unblocked the frontend build: unused-symbol type errors (2026-08-08)
+
+`npx tsc -b` failed on eight TS6133s under `noUnusedLocals` / `noUnusedParameters`, all in test
+files. In `RunnerImagesView.test.tsx`: a `within` import nothing used, and six `routeFetch`
+handlers taking `(url, init)` while reading only `init` — renamed to `_url`, which the compiler
+exempts, rather than reshaping the handler signature the other handlers share.
+
+`SystemConfigView.test.tsx` had a dead `selectReasoningProvider` helper. Deleting it would have
+lost the point it was written for: `does not offer a reasoning-effort control` was asserting
+absence while **anthropic** was active, and that fixture reports
+`supports_reasoning_effort: false` — the control could not have appeared regardless, so the test
+would keep passing even if the control crept back. The helper drafts **openai** (the fixture
+provider that does support it), so it is now called there and the assertion has teeth.
+
+Full suite green: 119 files, 1705 tests. `tsc -b` exits clean.
+
 ## ✅ New exercise kind `ai_assisted_dev` (2026-08-08)
 
 Replaces pair-coding **navigator** (soft-deprecated, not removed). The student holds the
