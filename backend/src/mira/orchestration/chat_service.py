@@ -17,7 +17,13 @@ from pydantic import BaseModel
 
 from ..auth.models import UserRef
 from ..code_change import extract_code_change, split_code_change
-from ..execution.aidev_sandbox import compose_before_script
+from ..execution.aidev_checks import (
+    build_check_script,
+    decode_checks,
+    generate_marker,
+    parse_check_output,
+)
+from ..execution.aidev_sandbox import compose_before_script, tool_name_from_contract
 from ..execution.base import CodeRunner
 from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
@@ -49,6 +55,7 @@ from .tools.pair import (
     has_hidden_test_tool,
 )
 from ..exercise.file_service import build_run_kwargs
+from ..personas.ai_assisted_dev import RESPONSE_OUTPUT_CONFIG as AIDEV_OUTPUT_CONFIG
 from ..personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from ..personas.pair_coder import build_pair_coder_persona
 from ..personas.prompt_loader import PromptLoader
@@ -73,6 +80,9 @@ from ..llm.base import (
     MaxTokensExceededError,
 )
 from ..ws.protocol import (
+    AidevDecision,
+    AidevRevealedCheck,
+    AidevState,
     CodeClear,
     CodeSnapshot,
     CodeUpdate,
@@ -275,6 +285,19 @@ class ChatService:
         # never reach the client: _code_state feeds CodeUpdate broadcasts, and
         # this must not. Rehydrated from the transcript on join.
         self._aidev_solution: dict[str, str] = {}
+        # conv_id → captured `--help` output for the current tool. The code
+        # surface the student reads, produced by running the tool rather than by
+        # asking the persona to describe it, so it cannot drift from what exists.
+        self._aidev_help: dict[str, str] = {}
+        # conv_id → the persona's latest decision_log, withheld until completion.
+        self._aidev_decisions: dict[str, list[dict]] = {}
+        # conv_id → submissions spent, the outcome of the last one, and which
+        # failing checks the student has spent a reveal on.
+        self._aidev_submissions: dict[str, int] = {}
+        self._aidev_last_run: dict[str, list] = {}
+        self._aidev_revealed: dict[str, list[str]] = {}
+        # Overridable in tests so a run's marker is predictable.
+        self._aidev_marker: str | None = None
         # conv_id → topic index for student persona (None means all topics).
         self._session_topic_index: dict[str, int | None] = {}
         # conv_id → the exercise's cached sandbox file listing, read once at join
@@ -492,6 +515,13 @@ class ChatService:
             state = await self._build_predict_run_state(conv_id)
             await ws.send_json(state.model_dump())
 
+        if kind == "ai_assisted_dev":
+            # The tool lives only in the transcript, so a refresh has to rebuild
+            # it from there — otherwise the student returns to a session whose
+            # tool has silently ceased to exist.
+            self._rehydrate_aidev(conv_id, stored)
+            await ws.send_json(self._build_aidev_state(conv_id).model_dump())
+
         # Trigger the auto first turn on "no assistant message yet" rather than
         # "no stored messages": a hidden seed turn (a greeting whose LLM call died,
         # or a `[SHARED EXERCISE]` marker) is not a delivered first turn, so the
@@ -506,6 +536,9 @@ class ChatService:
 
         if kind == "broken_code" and not has_assistant:
             spawn(self._send_auto_broken_code_greeting(conv_id))
+
+        if kind == "ai_assisted_dev" and not has_assistant:
+            spawn(self._send_auto_aidev_greeting(conv_id))
 
         if kind == "predict_run" and not has_assistant:
             spawn(self._send_auto_predict_run_greeting(conv_id))
@@ -1309,21 +1342,254 @@ class ChatService:
                 ),
             )
 
+        log = parsed.get("decision_log")
+        if isinstance(log, list):
+            self._aidev_decisions[conv_id] = log
+
         code = parsed.get("code") or {}
         if code.get("language") == "python" and (code.get("content") or "").strip():
             previous = self._aidev_solution.get(conv_id)
             self._aidev_solution[conv_id] = code["content"]
             if previous != code["content"]:
-                # The code surface (the tool's --help) is now stale. Without a
-                # breadcrumb the student writes probes against an interface that
-                # has already moved and loses time to a phantom bug.
+                # The code surface (the tool's --help) is now stale. Refresh it
+                # in the same turn, and drop a breadcrumb: without one the
+                # student writes probes against an interface that has already
+                # moved and loses time to a phantom bug.
+                await self._capture_aidev_help(conv_id)
                 await self._broadcast(
                     conv_id, SystemMessage(content=AIDEV_INTERFACE_CHANGED_MARKER)
                 )
+        await self._broadcast_aidev_state(conv_id)
 
     def _aidev_solution_code(self, conv_id: str) -> str | None:
         """The persona's current tool source, or None before it has written any."""
         return self._aidev_solution.get(conv_id)
+
+    # ---- ai_assisted_dev: code surface, submission, reveal -----------------
+
+    async def _capture_aidev_help(self, conv_id: str) -> None:
+        """Refresh the code surface by running the tool's own ``--help``.
+
+        Executed rather than authored: a panel the persona *describes* can drift
+        from the tool that exists, and the student has no way to tell. Running it
+        makes the surface true by construction. A tool with no working ``--help``
+        shows whatever it actually said (including an error), which is itself
+        information the student can act on.
+        """
+        solution = self._aidev_solution.get(conv_id)
+        exercise = self._session_exercise.get(conv_id)
+        tool = tool_name_from_contract(
+            exercise.invocation_contract if exercise else None
+        )
+        if not solution or not tool:
+            return
+        # The whole capture is best-effort: the surface is a convenience, and a
+        # sandbox that refuses to start must not take the conversation turn down
+        # with it. The student keeps a stale panel rather than a dead session.
+        try:
+            run_kwargs = await build_run_kwargs(
+                exercise, self._file_store, self._image_repo
+            )
+            run_kwargs["before_script"] = compose_before_script(
+                run_kwargs.get("before_script"),
+                solution,
+                exercise.invocation_contract if exercise else None,
+            )
+            result = await self._runner.run(f"{tool} --help", "bash", "", **run_kwargs)
+            text = (result.stdout or "").strip() or (result.stderr or "").strip()
+        except Exception:
+            logger.warning("aidev help capture failed on %s", conv_id, exc_info=True)
+            return
+        self._aidev_help[conv_id] = strip_setup_marker(text)
+
+    def _aidev_decisions_for_debrief(self, conv_id: str) -> list[AidevDecision]:
+        """The exercise's decision points paired with what the persona did.
+
+        Only reached once the exercise is complete. A point the persona never
+        logged still appears — "not recorded" is honest, and a missing row would
+        read as though the brief had covered it.
+        """
+        exercise = self._session_exercise.get(conv_id)
+        try:
+            points = json.loads(exercise.decision_points_json or "[]") if exercise else []
+        except json.JSONDecodeError:
+            points = []
+        logged = {
+            str(entry.get("point_uid", "")): entry
+            for entry in self._aidev_decisions.get(conv_id, [])
+            if isinstance(entry, dict)
+        }
+        decisions: list[AidevDecision] = []
+        for point in points:
+            if not isinstance(point, dict):
+                continue
+            uid = str(point.get("point_uid", ""))
+            entry = logged.get(uid, {})
+            decisions.append(AidevDecision(
+                point_uid=uid,
+                text=str(point.get("text", "")),
+                reading=str(entry.get("reading", "")) or "not recorded",
+                pinned_by_student=bool(entry.get("pinned_by_student", False)),
+            ))
+        return decisions
+
+    def _rehydrate_aidev(self, conv_id: str, stored: list) -> None:
+        """Rebuild the tool and decision log from the transcript.
+
+        The persona's replies are persisted raw, so the newest one carrying code
+        is the current tool. Reading backwards means a later turn that answered a
+        question without rewriting anything does not erase it.
+        """
+        if conv_id in self._aidev_solution:
+            return
+        for msg in reversed(stored):
+            if msg.role != "assistant":
+                continue
+            try:
+                parsed = json.loads(msg.content)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            code = (parsed.get("code") or {}).get("content") or ""
+            if code.strip():
+                self._aidev_solution[conv_id] = code
+                log = parsed.get("decision_log")
+                if isinstance(log, list):
+                    self._aidev_decisions.setdefault(conv_id, log)
+                return
+
+    async def _send_auto_aidev_greeting(self, conv_id: str) -> None:
+        """The opening turn, which inverts every other kind's.
+
+        Elsewhere the persona greets knowing the exercise. Here it opens by
+        saying it does not know what it is building and asking — which is the
+        clearest possible statement of who holds the specification.
+        """
+        greeting = "Hi."
+        if not await self._begin_auto_greeting(conv_id, greeting):
+            return
+        try:
+            raw = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(
+                system=self._render_ai_assisted_dev_system(conv_id),
+                messages=[{"role": "user", "content": greeting}],
+                output_config=AIDEV_OUTPUT_CONFIG,
+                cache=True,
+                user_id=self._session_uid(conv_id),
+                label=self.usage_label(conv_id, "ai_assisted_dev"),
+                conv_id=conv_id,
+            ))
+            if raw is None:
+                return
+            await self._repo.append_message(conv_id, "assistant", raw)
+            await self._handle_ai_assisted_dev_reply(conv_id, raw)
+        finally:
+            self._greeting_in_flight.discard(conv_id)
+
+    def _build_aidev_state(self, conv_id: str) -> AidevState:
+        exercise = self._session_exercise.get(conv_id)
+        outcomes = self._aidev_last_run.get(conv_id, [])
+        failed = [o for o in outcomes if not o.passed]
+        submitted = conv_id in self._aidev_last_run
+        complete = submitted and not failed
+        revealed_uids = self._aidev_revealed.get(conv_id, [])
+        by_uid = {o.check_uid: o for o in outcomes}
+        return AidevState(
+            conv_id=conv_id,
+            invocation_contract=(exercise.invocation_contract or "") if exercise else "",
+            help_text=self._aidev_help.get(conv_id),
+            tool_exists=bool(self._aidev_solution.get(conv_id)),
+            submissions_used=self._aidev_submissions.get(conv_id, 0),
+            submission_limit=exercise.submission_limit if exercise else 3,
+            checks_total=len(outcomes),
+            checks_failed=len(failed),
+            submitted=submitted,
+            complete=complete,
+            revealed=[
+                AidevRevealedCheck(
+                    check_uid=uid,
+                    label=by_uid[uid].label,
+                    message=by_uid[uid].message,
+                )
+                for uid in revealed_uids if uid in by_uid
+            ],
+            decisions=self._aidev_decisions_for_debrief(conv_id) if complete else [],
+        )
+
+    async def _broadcast_aidev_state(self, conv_id: str) -> None:
+        await self._broadcast(conv_id, self._build_aidev_state(conv_id))
+
+    async def on_aidev_submit(self, *, conv_id: str, user: UserRef | None = None) -> None:
+        """Spend one submission running the exercise's hidden checks.
+
+        Reports how many failed and nothing more. Handing over the failing
+        assertion here would turn the checks into the student's test suite, which
+        is the exact substitution the budget exists to prevent — the assertions
+        are reachable, one at a time, through ``on_aidev_reveal``.
+        """
+        if not await self._require_owner(conv_id, user):
+            return
+        exercise = self._session_exercise.get(conv_id)
+        solution = self._aidev_solution.get(conv_id)
+        if not solution:
+            await self._broadcast(conv_id, SystemMessage(
+                content="The AI hasn't written the tool yet — describe what you need first."
+            ))
+            await self._broadcast_aidev_state(conv_id)
+            return
+        checks = decode_checks(exercise.hidden_checks_json if exercise else None)
+        if not checks:
+            await self._broadcast(conv_id, SystemMessage(
+                content="This exercise has no checks configured. Ask your instructor."
+            ))
+            await self._broadcast_aidev_state(conv_id)
+            return
+        limit = exercise.submission_limit if exercise else 3
+        used = self._aidev_submissions.get(conv_id, 0)
+        # 0 is a real value meaning unlimited, so compare explicitly rather than
+        # treating a falsy limit as "no budget".
+        if limit > 0 and used >= limit:
+            await self._broadcast(conv_id, SystemMessage(
+                content="You have no submissions left. Keep testing the tool yourself, "
+                        "or reveal one of the failing checks."
+            ))
+            await self._broadcast_aidev_state(conv_id)
+            return
+
+        marker = self._aidev_marker or generate_marker()
+        run_kwargs = await build_run_kwargs(exercise, self._file_store, self._image_repo)
+        run_kwargs["before_script"] = compose_before_script(
+            run_kwargs.get("before_script"),
+            solution,
+            exercise.invocation_contract if exercise else None,
+        )
+        result = await self._runner.run(
+            build_check_script(checks, marker), "bash", "", **run_kwargs
+        )
+        self._aidev_submissions[conv_id] = used + 1
+        self._aidev_last_run[conv_id] = parse_check_output(result.stdout, checks, marker)
+        # A resubmission is a fresh verdict: reveals from the previous run refer
+        # to check outcomes that no longer hold.
+        self._aidev_revealed[conv_id] = []
+        await self._broadcast_aidev_state(conv_id)
+
+    async def on_aidev_reveal(self, *, conv_id: str, user: UserRef | None = None) -> None:
+        """Reveal one more failing check's message.
+
+        Unlimited and free: the budget's job is to stop the checks replacing the
+        student's own testing, not to leave a stuck student with nowhere to go.
+        The count is recorded, which makes it a difficulty signal rather than a
+        penalty.
+        """
+        if not await self._require_owner(conv_id, user):
+            return
+        outcomes = self._aidev_last_run.get(conv_id)
+        if not outcomes:
+            return
+        revealed = self._aidev_revealed.setdefault(conv_id, [])
+        for outcome in outcomes:
+            if not outcome.passed and outcome.check_uid not in revealed:
+                revealed.append(outcome.check_uid)
+                break
+        await self._broadcast_aidev_state(conv_id)
 
     async def _handle_pair_reply(
         self,

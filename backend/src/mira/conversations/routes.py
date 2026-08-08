@@ -19,6 +19,7 @@ _KIND_MAP: dict[str, tuple[str, str]] = {
     "pair_coding": ("pair_coder", "pair"),
     "broken_code": ("broken_code", "broken-code"),
     "predict_run": ("predict_run", "predict-run"),
+    "ai_assisted_dev": ("ai_assisted_dev", "aidev"),
     "mentor_standalone": ("mentor_standalone", "mentor-standalone"),
     "mentor": ("mentor", "mentor"),
     "testout": ("testout", "testout"),

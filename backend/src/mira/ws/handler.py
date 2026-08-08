@@ -21,6 +21,8 @@ from .protocol import (
     ClientChatMessage,
     EndSession,
     JoinMessage,
+    AidevRevealRequest,
+    AidevSubmitRequest,
     PredictRunNextRequest,
     RunCodeRequest,
     SystemMessage,
@@ -112,7 +114,9 @@ class WSHandler:
             return None
 
         if isinstance(msg, RunCodeRequest):
-            if kind_for_conv_id(msg.conv_id) not in ("pair_coder", "broken_code", "predict_run", "playground"):
+            if kind_for_conv_id(msg.conv_id) not in (
+                "pair_coder", "broken_code", "predict_run", "playground", "ai_assisted_dev"
+            ):
                 await ws.send_json(
                     SystemMessage(content="Code execution is not available in this session type.").model_dump()
                 )
@@ -136,6 +140,20 @@ class WSHandler:
                 )
                 return None
             await self._chat.on_predict_run_next(msg.conv_id, user=user)
+            return None
+
+        if isinstance(msg, (AidevSubmitRequest, AidevRevealRequest)):
+            if kind_for_conv_id(msg.conv_id) != "ai_assisted_dev":
+                await ws.send_json(
+                    SystemMessage(
+                        content="This session type has no checks to submit."
+                    ).model_dump()
+                )
+                return None
+            if isinstance(msg, AidevSubmitRequest):
+                await self._chat.on_aidev_submit(conv_id=msg.conv_id, user=user)
+            else:
+                await self._chat.on_aidev_reveal(conv_id=msg.conv_id, user=user)
             return None
 
         if isinstance(msg, ArchiveSession):

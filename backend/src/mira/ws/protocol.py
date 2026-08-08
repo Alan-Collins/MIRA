@@ -74,6 +74,29 @@ class PredictRunNextRequest(BaseModel):
     conv_id: str
 
 
+class AidevSubmitRequest(BaseModel):
+    """AI-assisted development only: spend one submission on the hidden checks.
+
+    Separate from ``run_code`` because the two are metered differently — probing
+    the tool is unlimited (it is the interrogation loop), while submitting for
+    checking is budgeted so the student's own verification stays the primary
+    strategy rather than the checks becoming their test suite."""
+
+    type: Literal["aidev_submit"] = "aidev_submit"
+    conv_id: str
+
+
+class AidevRevealRequest(BaseModel):
+    """Reveal one more failing check's message.
+
+    Unlimited but recorded: the point is that nobody abandons the exercise, and
+    how many reveals a student needed is a difficulty signal worth measuring
+    rather than a penalty worth charging."""
+
+    type: Literal["aidev_reveal"] = "aidev_reveal"
+    conv_id: str
+
+
 class ArchiveSession(BaseModel):
     type: Literal["archive_session"] = "archive_session"
     conv_id: str
@@ -92,6 +115,8 @@ ClientMessage = Annotated[
         ChatCleared,
         RunCodeRequest,
         PredictRunNextRequest,
+        AidevSubmitRequest,
+        AidevRevealRequest,
         ArchiveSession,
         EndSession,
     ],
@@ -284,6 +309,53 @@ class PredictRunState(BaseModel):
     complete: bool = False
 
 
+class AidevRevealedCheck(BaseModel):
+    """A failing check the student has spent a reveal on."""
+
+    check_uid: str
+    label: str
+    message: str
+
+
+class AidevDecision(BaseModel):
+    """One decision point, revealed only after the exercise is complete.
+
+    ``reading`` is what the persona actually did with it. Withheld during the
+    session — noticing what a brief leaves open is the skill — and shown at the
+    end so a student who missed two of three learns what they missed."""
+
+    point_uid: str
+    text: str
+    reading: str = ""
+    pinned_by_student: bool = False
+
+
+class AidevState(BaseModel):
+    """AI-assisted development only: everything the student may know.
+
+    Deliberately narrow. The tool's source is absent by construction — the only
+    view of it is ``help_text``, captured by actually running ``--help`` in the
+    sandbox rather than authored, so it cannot drift from the tool that exists.
+    """
+
+    type: Literal["aidev_state"] = "aidev_state"
+    conv_id: str
+    invocation_contract: str = ""
+    # None until the persona has written the tool.
+    help_text: str | None = None
+    tool_exists: bool = False
+    submissions_used: int = 0
+    # 0 means unlimited.
+    submission_limit: int = 3
+    checks_total: int = 0
+    checks_failed: int = 0
+    submitted: bool = False
+    complete: bool = False
+    revealed: list[AidevRevealedCheck] = []
+    # Populated only once complete — the end-of-exercise debrief.
+    decisions: list[AidevDecision] = []
+
+
 class AssessmentStatus(BaseModel):
     """Test-out only: signals that an independent assessment is being graded so
     the client can show an "assessing" indicator and the student knows to wait.
@@ -313,6 +385,7 @@ ServerMessage = Annotated[
         RateLimitedMessage,
         EditorUnlocked,
         PredictRunState,
+        AidevState,
         AssessmentStatus,
     ],
     Field(discriminator="type"),

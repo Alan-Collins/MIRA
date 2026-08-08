@@ -385,10 +385,22 @@ class _RecordingRunner:
         return RunResult(stdout="probe output", stderr="", exit_code=0)
 
 
+def _greeting_then_solution() -> AsyncMock:
+    """The persona's real opening turn writes no code (the prompt forbids it),
+    so a fixture that answers with the tool on turn one would hide bugs in the
+    "did the tool just change?" logic."""
+    replies = [_reply_json(code=None, message="I don't know what we're building yet.")]
+
+    async def _complete(**_kwargs):
+        return replies.pop(0) if replies else _reply_json()
+
+    return AsyncMock(side_effect=_complete)
+
+
 async def _build_session(runner):
     exercise = _exercise_with_everything()
     llm = AsyncMock()
-    llm.complete = AsyncMock(return_value=_reply_json())
+    llm.complete = _greeting_then_solution()
     service = ChatService(
         repo=_FakeConvRepo(),
         llm=llm,
@@ -419,28 +431,8 @@ async def aidev_session_with_runner():
 
 @pytest.fixture
 async def aidev_session():
-    """A joined ai_assisted_dev session whose persona always replies with SOLUTION."""
-    exercise = _exercise_with_everything()
-    llm = AsyncMock()
-    llm.complete = AsyncMock(return_value=_reply_json())
-    service = ChatService(
-        repo=_FakeConvRepo(),
-        llm=llm,
-        runner=AsyncMock(),
-        prompt_loader=PromptLoader(PROMPTS_DIR),
-        personas=build_default_registry(),
-        conn_manager=ConnectionManager(),
-        exercise_repo=_FakeExerciseRepo(exercise),
-    )
-    ws = _FakeWS()
-    await service.on_join(
-        conv_id="aidev-abc", is_popup=False, parent_conv_id=None,
-        user=None, ws=ws, exercise_id=1,
-    )
-    # on_join writes straight to the socket; everything after it goes through
-    # the connection manager, which the real ws route registers.
-    service._conns.register("aidev-abc", ws)
-    ws.sent.clear()
+    """A joined session, past its (code-less) greeting, whose next reply is SOLUTION."""
+    service, ws = await _build_session(_RecordingRunner())
     return service, ws
 
 

@@ -15,7 +15,9 @@ from ..storage.user_exercise_state_repository import UserExerciseStateRepository
 
 # The four practice exercise kinds a student progresses through. Mentor chat has
 # no completion state, so it is excluded.
-_EXERCISE_KINDS = ("ta_office_hours", "pair_coding", "broken_code", "predict_run")
+_EXERCISE_KINDS = (
+    "ta_office_hours", "pair_coding", "broken_code", "predict_run", "ai_assisted_dev",
+)
 
 
 async def get_exercise_progress(
