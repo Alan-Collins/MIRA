@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('../lib/navigate', () => ({ navigate: vi.fn() }));
@@ -167,7 +167,7 @@ describe('RunnerImagesView', () => {
       const user = userEvent.setup();
       const posted: RequestInit[] = [];
       routeFetch([
-        ['/manager/runner-images', (url, init) => {
+        ['/manager/runner-images', (_url, init) => {
           if (init?.method === 'POST') {
             posted.push(init);
             return json(detailFor(PANDAS), true, 201);
@@ -192,7 +192,7 @@ describe('RunnerImagesView', () => {
     it('surfaces a rejected Dockerfile', async () => {
       const user = userEvent.setup();
       routeFetch([
-        ['/manager/runner-images', (url, init) => {
+        ['/manager/runner-images', (_url, init) => {
           if (init?.method === 'POST') {
             return json({ detail: 'The Dockerfile must start with a FROM instruction.' }, false, 422);
           }
@@ -230,7 +230,7 @@ describe('RunnerImagesView', () => {
       const user = userEvent.setup();
       const patched: RequestInit[] = [];
       routeFetch([
-        [/runner-images\/2$/, (url, init) => {
+        [/runner-images\/2$/, (_url, init) => {
           if (init?.method === 'PATCH') {
             patched.push(init);
             return json(detailFor(PANDAS));
@@ -402,7 +402,7 @@ describe('RunnerImagesView', () => {
       const user = userEvent.setup();
       const posted: string[] = [];
       routeFetch([
-        [/runner-images\/2\/files$/, (url, init) => {
+        [/runner-images\/2\/files$/, (_url, init) => {
           posted.push(init?.method ?? '');
           return json(
             detailFor(PANDAS, {
@@ -449,7 +449,7 @@ describe('RunnerImagesView', () => {
       const user = userEvent.setup();
       const deleted: string[] = [];
       routeFetch([
-        [/runner-images\/2\/files\/setup\.sh$/, (url, init) => {
+        [/runner-images\/2\/files\/setup\.sh$/, (_url, init) => {
           deleted.push(init?.method ?? '');
           return json(detailFor(PANDAS, { files: [] }));
         }],
@@ -560,7 +560,7 @@ describe('RunnerImagesView', () => {
     it('explains when an image is still in use', async () => {
       const user = userEvent.setup();
       routeFetch([
-        [/runner-images\/2$/, (url, init) => {
+        [/runner-images\/2$/, (_url, init) => {
           if (init?.method === 'DELETE') {
             return json({ detail: 'This image is still selected by 3 exercises.' }, false, 409);
           }

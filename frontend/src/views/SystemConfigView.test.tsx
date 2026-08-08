@@ -358,6 +358,9 @@ describe('SystemConfigView — LLM provider section', () => {
     mockFetch.mockImplementation(bothConfiguredFetch());
     await renderView();
     await screen.findByRole('combobox', { name: /model quality/i });
+    // Draft the one provider that reports supports_reasoning_effort, so the
+    // absence is a real assertion rather than a vacuous one.
+    await selectReasoningProvider();
     expect(screen.queryByRole('combobox', { name: /reasoning effort/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /save reasoning effort/i })).toBeNull();
   });
