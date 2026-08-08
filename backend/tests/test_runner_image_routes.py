@@ -323,6 +323,46 @@ def test_build_is_refused_when_builds_are_disabled(client, manager_headers, monk
     assert resp.status_code == 403
 
 
+async def test_cancel_releases_an_image_stuck_building(client, manager_headers):
+    """The manager's way out of a build the process no longer has."""
+    created = _create(client, manager_headers, title="Stuck")
+    await client.app.state.runner_image_repo.mark_building(created["id"])
+
+    resp = client.post(
+        f"/manager/runner-images/{created['id']}/cancel", headers=manager_headers
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "build_failed"
+    log = client.get(
+        f"/manager/runner-images/{created['id']}/build-log", headers=manager_headers
+    ).json()
+    assert log["building"] is False
+
+
+def test_cancel_is_refused_when_the_image_is_not_building(client, manager_headers):
+    created = _create(client, manager_headers, title="Idle")
+    resp = client.post(
+        f"/manager/runner-images/{created['id']}/cancel", headers=manager_headers
+    )
+    assert resp.status_code == 409
+
+
+def test_cancel_rejects_an_unknown_image(client, manager_headers):
+    resp = client.post(
+        "/manager/runner-images/424242/cancel", headers=manager_headers
+    )
+    assert resp.status_code == 404
+
+
+def test_students_cannot_cancel_a_build(client, student_headers, manager_headers):
+    created = _create(client, manager_headers, title="Guarded")
+    resp = client.post(
+        f"/manager/runner-images/{created['id']}/cancel", headers=student_headers
+    )
+    assert resp.status_code == 403
+
+
 def test_the_max_image_count_is_enforced(client, manager_headers, monkeypatch):
     monkeypatch.setattr(client.app.state.settings, "max_runner_images", 1)
     _create(client, manager_headers, title="First")

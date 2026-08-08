@@ -539,6 +539,89 @@ describe('RunnerImagesView', () => {
       expect(polls).toBe(after);
     });
 
+    it('offers no way to cancel until a build is running', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { status: 'draft' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await screen.findByRole('button', { name: /^build$/i });
+
+      expect(screen.queryByRole('button', { name: /cancel build/i })).toBeNull();
+    });
+
+    it('cancels a running build and stops polling', async () => {
+      const user = userEvent.setup();
+      let polls = 0;
+      let cancelled = false;
+      routeFetch([
+        [/build-log/, () => {
+          polls += 1;
+          return cancelled
+            ? json({ status: 'build_failed', chunk: 'Build cancelled.\n', offset: 40, building: false })
+            : json({ status: 'building', chunk: '', offset: 20, building: true });
+        }],
+        [/runner-images\/2\/cancel$/, () => {
+          cancelled = true;
+          return json(detailFor(PANDAS, { status: 'build_failed' }));
+        }],
+        [/runner-images\/2\/build$/, () => json({ status: 'building' }, true, 202)],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { status: 'draft' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.click(await screen.findByRole('button', { name: /^build$/i }));
+      await user.click(await screen.findByRole('button', { name: /cancel build/i }));
+
+      // Cancelling has to end the poll loop, not merely relabel the button —
+      // an un-cancellable poll is the failure this whole path exists for.
+      await waitFor(() => expect(screen.queryByRole('button', { name: /cancel build/i })).toBeNull());
+      await screen.findByRole('button', { name: /^build$/i });
+      const after = polls;
+      await new Promise((r) => setTimeout(r, 1300));
+      expect(polls).toBe(after);
+    });
+
+    it('surfaces a cancel the server refused', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/build-log/, () => json({ status: 'building', chunk: '', offset: 0, building: true })],
+        [/runner-images\/2\/cancel$/, () =>
+          json({ detail: 'This image is not building.' }, false, 409)],
+        [/runner-images\/2\/build$/, () => json({ status: 'building' }, true, 202)],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { status: 'draft' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.click(await screen.findByRole('button', { name: /^build$/i }));
+      await user.click(await screen.findByRole('button', { name: /cancel build/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/not building/i);
+    });
+
+    it('offers to cancel a build left running by an earlier session', async () => {
+      /* The reason this button exists: a row still `building` with no build
+         behind it, which the manager meets on a fresh page load. */
+      const user = userEvent.setup();
+      routeFetch([
+        [/build-log/, () => json({ status: 'building', chunk: '', offset: 0, building: true })],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { status: 'building' }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+
+      expect(await screen.findByRole('button', { name: /cancel build/i })).toBeInTheDocument();
+    });
+
     it('reports a build that could not start', async () => {
       const user = userEvent.setup();
       routeFetch([

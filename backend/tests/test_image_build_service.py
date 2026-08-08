@@ -760,6 +760,123 @@ async def test_reconcile_flags_the_builtin_when_it_is_absent(repo):
     assert (await repo.get_by_slug(BUILTIN_IMAGE_SLUG)).status == "missing"
 
 
+async def test_reconcile_fails_a_build_its_process_did_not_outlive(repo):
+    """A build lives only in the process that spawned it.
+
+    A row still `building` at startup belonged to a process that is gone — a
+    reload, a crash, a restart. Left alone it stays `building` forever: the log
+    poll never terminates and `POST /build` refuses to start a replacement, so
+    the image is unusable with no in-app way out.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM x\n")
+    await repo.mark_building(img.id)
+
+    await _service(repo).reconcile()
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "build_failed"
+    assert "interrupted" in fresh.build_log.lower()
+
+
+async def test_reconcile_leaves_a_draft_alone(repo):
+    """Only `building` is swept — an unbuilt image is not a failed one."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM x\n")
+    await _service(repo).reconcile()
+    assert (await repo.get(img.id)).status == "draft"
+
+
+# ---------------------------------------------------------------------------
+# Cancelling a build
+# ---------------------------------------------------------------------------
+
+async def test_cancel_releases_the_image_while_the_build_is_still_running(repo):
+    """The row goes terminal on the manager's click, not on the daemon's schedule.
+
+    A build blocked in a long RUN step emits nothing for minutes, so waiting for
+    the worker to notice would leave the manager staring at the same stuck panel
+    the cancel was meant to escape.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    gate = threading.Event()
+    svc = _service(repo, client=FakeDockerClient(gate=gate))
+    task = asyncio.create_task(svc.build(img.id))
+    try:
+        assert await _wait_for_log(repo, img.id, "Step 1/2")
+
+        await svc.cancel(img.id)
+
+        fresh = await repo.get(img.id)
+        assert fresh.status == "build_failed"
+        assert "cancel" in fresh.build_log.lower()
+    finally:
+        gate.set()
+        await task
+
+
+async def test_a_cancelled_build_never_promotes_its_image(repo):
+    """The build that outruns its own cancellation must not win.
+
+    Cancel and completion race by construction: the daemon can finish while the
+    click is in flight. Promoting anyway would hand a manager a live image they
+    had just decided not to have.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    gate = threading.Event()
+    client = FakeDockerClient(gate=gate)
+    svc = _service(repo, client=client)
+    task = asyncio.create_task(svc.build(img.id))
+    try:
+        assert await _wait_for_log(repo, img.id, "Step 1/2")
+        await svc.cancel(img.id)
+    finally:
+        gate.set()
+        await task
+
+    assert (await repo.get(img.id)).status == "build_failed"
+    assert "mira-runner-s:1" not in client.images.present
+    assert "mira-runner-s:building" in client.images.removed
+
+
+async def test_cancel_clears_a_build_no_process_is_running(repo):
+    """The state this whole path exists for: a row orphaned by a restart.
+
+    Nothing is running, so there is nothing to interrupt — but the row still has
+    to go terminal, and the log has to say why rather than implying the manager
+    stopped a live build.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM x\n")
+    await repo.mark_building(img.id)
+
+    await _service(repo).cancel(img.id)
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "build_failed"
+    assert "no longer running" in fresh.build_log.lower()
+
+
+async def test_cancel_refuses_an_image_that_is_not_building(repo):
+    img = await repo.create(slug="s", title="T", dockerfile="FROM x\n")
+    with pytest.raises(ValueError, match="not building"):
+        await _service(repo).cancel(img.id)
+
+
+async def test_cancel_rejects_an_unknown_image(repo):
+    with pytest.raises(ValueError, match="not found"):
+        await _service(repo).cancel(4242)
+
+
+async def test_a_cancelled_image_can_be_built_again(repo):
+    """Cancelling has to leave the image buildable, or it just moves the dead end."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    await repo.mark_building(img.id)
+    svc = _service(repo)
+    await svc.cancel(img.id)
+
+    await svc.build(img.id)
+
+    assert (await repo.get(img.id)).status == "ready"
+
+
 async def test_delete_removes_the_image_from_the_daemon(repo):
     """Both the live tag and any staging tag left by a failed build are cleaned up."""
     img = await repo.create(slug="s", title="T", dockerfile="FROM x\n")

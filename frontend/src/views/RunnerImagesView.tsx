@@ -121,6 +121,10 @@ export function RunnerImagesView() {
   const logRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const offsetRef = useRef(0);
+  // Bumped whenever polling stops, so a request already in flight when the
+  // manager cancels (or opens another image) is discarded on arrival instead of
+  // appending stale output and re-arming the loop it was told to leave.
+  const pollGenRef = useRef(0);
   // The handle reports its offset from where the drag began, so the height it
   // started from has to be captured then rather than read per move.
   const dragStartHeightRef = useRef(panelHeight);
@@ -130,6 +134,7 @@ export function RunnerImagesView() {
   }, [panelHeight]);
 
   const stopPolling = useCallback(() => {
+    pollGenRef.current += 1;
     if (pollRef.current !== null) {
       clearTimeout(pollRef.current);
       pollRef.current = null;
@@ -330,14 +335,16 @@ export function RunnerImagesView() {
 
   function schedulePoll(imageId: number) {
     stopPolling();
-    pollRef.current = setTimeout(() => void pollLog(imageId), POLL_MS);
+    const gen = pollGenRef.current;
+    pollRef.current = setTimeout(() => void pollLog(imageId, gen), POLL_MS);
   }
 
-  async function pollLog(imageId: number) {
+  async function pollLog(imageId: number, gen = pollGenRef.current) {
     const resp = await authedFetch(
       `/manager/runner-images/${imageId}/build-log?since=${offsetRef.current}`,
       { headers: authHeaders() }
     );
+    if (gen !== pollGenRef.current) return;  // superseded while in flight
     if (!resp.ok) {
       setBuilding(false);
       setError(await errorDetail(resp, 'Lost contact with the build.'));
@@ -380,6 +387,29 @@ export function RunnerImagesView() {
     setBuilding(true);
     setSelected({ ...selected, status: 'building' });
     await pollLog(selected.id);
+  }
+
+  async function handleCancelBuild() {
+    if (!selected) return;
+    setError('');
+    setNotice('');
+    const resp = await authedFetch(`/manager/runner-images/${selected.id}/cancel`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    if (!resp.ok) {
+      setError(await errorDetail(resp, 'Could not cancel the build.'));
+      return;
+    }
+    // The server settles the row before it answers, so the panel is updated
+    // from this response rather than left polling for a state already decided.
+    const detail: RunnerImageDetail = await resp.json();
+    stopPolling();
+    setBuilding(false);
+    setSelected(detail);
+    setLog(detail.build_log);
+    offsetRef.current = detail.build_log.length;
+    await loadList();
   }
 
   async function handleDelete() {
@@ -649,6 +679,11 @@ export function RunnerImagesView() {
                   >
                     {selected.status === 'ready' ? 'Rebuild' : 'Build'}
                   </button>
+                  {building && (
+                    <button className="btn-secondary" onClick={() => void handleCancelBuild()}>
+                      Cancel build
+                    </button>
+                  )}
                   {confirmingDelete ? (
                     <>
                       <button className="btn-danger" onClick={() => void handleDelete()}>Confirm delete</button>

@@ -467,6 +467,24 @@ async def build_image(
     return {"status": "building"}
 
 
+@router.post("/{image_id}/cancel", response_model=RunnerImageDetail)
+async def cancel_build(
+    image_id: int, request: Request, _user: User = Depends(require_role("manager"))
+) -> RunnerImageDetail:
+    """Release an image stuck in ``building``, cancelling a live build if there is one.
+
+    Also the only way out of a row orphaned by a restart: a build does not
+    survive its process, but the status it left behind does, and it blocks both
+    the log poll and any replacement build.
+    """
+    try:
+        image = await _service(request).cancel(image_id)
+    except ValueError as exc:
+        status = 404 if "not found" in str(exc).lower() else 409
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return await _detail(request, image)
+
+
 @router.get("/{image_id}/build-log", response_model=BuildLogResponse)
 async def get_build_log(
     image_id: int,

@@ -1,5 +1,38 @@
 # Progress
 
+## ✅ A runner-image build can no longer strand its image in `building` (2026-08-08)
+
+Image 97 (`biol7200`) sat at `status='building'` for hours with 75 bytes of log — exactly the one
+header line — while the open tab polled `/build-log?since=75` once a second forever. Nothing was
+building: the process that spawned it had died (a `--reload` restart mid-build), and a build lives
+only in the process that spawned it. Cleared that row to `draft` by hand.
+
+**Why it was permanent, not merely stale.** Three things lined up. `reconcile()` skipped anything
+whose status was not `ready`/`missing`, so `building` survived every restart untouched. The
+build-log endpoint derives `building` straight from that status, so the poll never terminated. And
+`POST /build` 409s on `building`, so the manager could not start a replacement either — an image
+bricked with no in-app way out. (The one accidental escape, an edit to the Dockerfile flipping the
+row back to `draft`, is unreachable because the UI disables Save while building.)
+
+**Fix.** `reconcile()` now fails any `building` row at startup, with a message saying the build was
+interrupted; and `ImageBuildService.cancel()` + `POST /manager/runner-images/{id}/cancel` release a
+row on demand, whether a live build is behind it or nothing is.
+
+Cancel **settles the row itself** rather than asking the build to confirm. The worker only sees the
+`threading.Event` between chunks, and a long `RUN` step emits nothing for minutes — waiting for
+acknowledgement would leave the manager on the same stuck panel the cancel was meant to escape. The
+consequence is that everything downstream must defer to it: every terminal write in `_run_build`
+checks the flag first, and a build that finishes mid-cancel has its staging tag discarded rather
+than promoted, so the build that outruns its own cancellation cannot hand back a live image the
+manager had just declined.
+
+Frontend gets a **Cancel build** button whenever the image reads `building` — including the orphan
+case, which a manager meets on a plain page load. Polls now carry a generation counter bumped by
+`stopPolling`, so a request in flight when the manager cancels (or opens another image) is dropped
+on arrival instead of appending stale output and re-arming the loop it was told to leave.
+
+Backend 2736 passed, frontend 1709 passed, `npm run build` clean.
+
 ## ✅ Unblocked the frontend build: unused-symbol type errors (2026-08-08)
 
 `npx tsc -b` failed on eight TS6133s under `noUnusedLocals` / `noUnusedParameters`, all in test

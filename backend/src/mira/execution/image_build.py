@@ -33,6 +33,7 @@ import json
 import logging
 import re
 import tarfile
+import threading
 from collections.abc import Collection, Sequence
 from fnmatch import fnmatch
 from typing import TYPE_CHECKING
@@ -255,6 +256,15 @@ class _StreamRenderer:
 _BUILT_IMAGE_ID = re.compile(r"(?:^Successfully built |sha256:)([0-9a-f]+)$")
 
 
+class _BuildCancelled(Exception):
+    """Raised inside the build worker once a manager has cancelled.
+
+    Distinct from a build failure because the terminal state is already written
+    by ``cancel()`` — everything downstream must clean up and stay quiet rather
+    than record a second, contradictory outcome.
+    """
+
+
 class ImageBuildService:
     def __init__(
         self,
@@ -280,6 +290,12 @@ class ImageBuildService:
         # One build at a time: concurrent apt/pip runs make the log panel
         # unreadable and thrash the daemon for no throughput gain.
         self._build_lock = asyncio.Lock()
+        # Cancellation flags for builds this process is running, by image id. A
+        # `threading.Event` rather than an asyncio one because the half that has
+        # to read it lives in the executor thread draining the daemon's stream.
+        # Absence is meaningful: a row that says `building` with no entry here
+        # is an orphan from a process that no longer exists.
+        self._cancels: dict[int, threading.Event] = {}
 
     @property
     def builds_allowed(self) -> bool:
@@ -314,8 +330,33 @@ class ImageBuildService:
             return await self._run_build(image)
 
     async def _run_build(self, image: RunnerImage) -> RunnerImage:
+        cancel = threading.Event()
+        self._cancels[image.id] = cancel
+        try:
+            return await self._run_build_inner(image, cancel)
+        finally:
+            self._cancels.pop(image.id, None)
+
+    async def _run_build_inner(
+        self, image: RunnerImage, cancel: threading.Event
+    ) -> RunnerImage:
         staging = staging_tag_for_slug(image.slug)
         await self._repo.mark_building(image.id)
+
+        async def _fail(status: str, message: str) -> RunnerImage:
+            """Record a failure, unless a cancel already settled the outcome.
+
+            ``cancel()`` writes the terminal state the moment it is called, so
+            whatever the abandoned build reports on its way out — a torn stream,
+            a discarded tag — must not overwrite the manager's reason with a
+            derived one.
+            """
+            await self._discard(staging)
+            if not cancel.is_set():
+                await self._repo.mark_failed(
+                    image.id, status=status, message=message
+                )
+            return await self._repo.get(image.id)
 
         staged = await self._staged_files(image.id)
         try:
@@ -339,41 +380,34 @@ class ImageBuildService:
 
         try:
             built = await asyncio.wait_for(
-                self._build_to_staging(image, staging, staged),
+                self._build_to_staging(image, staging, staged, cancel),
                 timeout=self._build_timeout_s,
             )
+        except _BuildCancelled:
+            return await _fail("build_failed", "")  # cancel() owns the message
         except asyncio.TimeoutError:
-            await self._discard(staging)
-            await self._repo.mark_failed(
-                image.id,
-                status="build_failed",
-                message=(
-                    f"Build exceeded the {int(self._build_timeout_s)}s time limit "
-                    "and was abandoned."
-                ),
+            return await _fail(
+                "build_failed",
+                f"Build exceeded the {int(self._build_timeout_s)}s time limit "
+                "and was abandoned.",
             )
-            return await self._repo.get(image.id)
         except docker.errors.BuildError as exc:
-            await self._discard(staging)
-            await self._repo.mark_failed(
-                image.id, status="build_failed", message=f"Build failed: {exc}"
-            )
-            return await self._repo.get(image.id)
+            return await _fail("build_failed", f"Build failed: {exc}")
         except Exception as exc:  # daemon down, bad base image, transport error
             logger.error("image build failed for %s: %s", image.slug, exc)
-            await self._discard(staging)
-            await self._repo.mark_failed(
-                image.id, status="build_failed", message=f"Build failed: {exc}"
-            )
-            return await self._repo.get(image.id)
+            return await _fail("build_failed", f"Build failed: {exc}")
+
+        # A cancel that lands while the daemon is finishing still counts: the
+        # manager decided against this image, so the proven-but-unwanted staging
+        # tag is dropped rather than promoted.
+        if cancel.is_set():
+            return await _fail("build_failed", "")
 
         failure = await self._smoke_test(image, staging)
         if failure is not None:
-            await self._discard(staging)
-            await self._repo.mark_failed(
-                image.id, status="smoke_failed", message=failure
-            )
-            return await self._repo.get(image.id)
+            return await _fail("smoke_failed", failure)
+        if cancel.is_set():
+            return await _fail("build_failed", "")
 
         await self._promote(image, staging, built)
         await self._repo.append_build_log(
@@ -419,6 +453,7 @@ class ImageBuildService:
         image: RunnerImage,
         staging: str,
         staged: Sequence[tuple[str, bytes]] = (),
+        cancel: threading.Event | None = None,
     ):
         """Run docker build in a worker thread, streaming the log to the row."""
         loop = asyncio.get_event_loop()
@@ -459,6 +494,13 @@ class ImageBuildService:
                     # already pulls when the base is absent.
                 )
                 for chunk in stream:
+                    # Checked per chunk, which is as often as this thread is
+                    # awake: it is otherwise blocked reading the daemon's
+                    # socket. That is why cancel() writes the row itself rather
+                    # than waiting for the build to acknowledge it — a long RUN
+                    # step can emit nothing for minutes.
+                    if cancel is not None and cancel.is_set():
+                        raise _BuildCancelled()
                     if isinstance(chunk, (bytes, str)):
                         try:
                             chunk = json.loads(chunk)
@@ -610,6 +652,43 @@ class ImageBuildService:
 
     # -- lifecycle --------------------------------------------------------
 
+    async def cancel(self, image_id: int) -> RunnerImage:
+        """Release an image from ``building``, whether or not a build is running.
+
+        Two situations reach here and both need the same escape. One is a live
+        build the manager has decided against. The other is a row this process
+        never owned — a build whose process died mid-flight — which is otherwise
+        permanent: the log poll never terminates and ``build()`` refuses to
+        start a replacement while the status says ``building``.
+
+        The row is settled here rather than by the build itself, because a build
+        blocked in a long ``RUN`` step cannot be relied on to notice promptly,
+        and the manager is waiting on a stuck panel.
+        """
+        image = await self._repo.get(image_id)
+        if image is None:
+            raise ValueError("Image not found.")
+        if image.status != "building":
+            raise ValueError("This image is not building.")
+
+        event = self._cancels.get(image_id)
+        if event is not None:
+            event.set()
+            message = (
+                "Build cancelled. The previous image, if any, is untouched — "
+                "start a new build when you are ready."
+            )
+        else:
+            message = (
+                "This build was no longer running: the server restarted while it "
+                "was in flight, and a build does not survive its process. The "
+                "image has been released — start a new build when you are ready."
+            )
+        await self._repo.mark_failed(
+            image_id, status="build_failed", message=message
+        )
+        return await self._repo.get(image_id)
+
     async def delete(self, image_id: int) -> None:
         """Remove an image from the daemon, its files from disk, its row from the DB."""
         image = await self._repo.get(image_id)
@@ -638,6 +717,14 @@ class ImageBuildService:
         manager sees it and can rebuild deliberately; one that has come back is
         restored to ``ready``.
 
+        A row still marked ``building`` is failed outright. A build lives only in
+        the process that spawned it — an in-memory task streaming from the
+        daemon — so one still recorded as running at startup belonged to a
+        process that is gone (a reload, a crash, a restart). Left alone it is
+        permanent: the build-log poll never reports a terminal state, and
+        ``build()`` refuses to start a replacement, so the image is stranded with
+        no in-app way out.
+
         Deliberately never rebuilds. A 404 from the daemon more often means
         Docker is wedged than that the image is genuinely gone, and an automatic
         rebuild would silently discard a customised image.
@@ -645,6 +732,7 @@ class ImageBuildService:
         Returns the slugs newly flagged missing, for the startup log.
         """
         newly_missing: list[str] = []
+        interrupted: list[str] = []
 
         def _present(tag: str) -> bool:
             try:
@@ -655,6 +743,19 @@ class ImageBuildService:
 
         loop = asyncio.get_event_loop()
         for image in await self._repo.list():
+            if image.status == "building":
+                await self._repo.mark_failed(
+                    image.id,
+                    status="build_failed",
+                    message=(
+                        "This build was interrupted before it finished: the server "
+                        "restarted while it was running, and a build does not "
+                        "survive its process. Nothing was changed — start a new "
+                        "build when you are ready."
+                    ),
+                )
+                interrupted.append(image.slug)
+                continue
             if image.status not in ("ready", "missing"):
                 continue
             present = await loop.run_in_executor(None, _present, image.tag)
@@ -666,6 +767,12 @@ class ImageBuildService:
                 await self._repo.mark_missing(image.id)
                 newly_missing.append(image.slug)
 
+        if interrupted:
+            logger.warning(
+                "runner image builds interrupted by a restart: %s — marked failed "
+                "so they can be started again from the Runner Images page",
+                ", ".join(interrupted),
+            )
         if newly_missing:
             logger.warning(
                 "runner images missing from the Docker daemon: %s — rebuild them from "
