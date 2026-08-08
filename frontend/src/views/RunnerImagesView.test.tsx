@@ -92,6 +92,7 @@ function routeFetch(handlers: Array<[RegExp | string, (url: string, init?: Reque
 beforeEach(() => {
   mockFetch.mockReset();
   vi.useRealTimers();
+  localStorage.clear(); // the editor height is remembered there
 });
 
 afterEach(() => {
@@ -263,6 +264,92 @@ describe('RunnerImagesView', () => {
       await waitFor(() =>
         expect(screen.queryByRole('button', { name: /^save$/i })).not.toBeInTheDocument()
       );
+    });
+  });
+
+  describe('the form fields', () => {
+    async function openCreateForm() {
+      const user = userEvent.setup();
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN]))]]);
+      render(<RunnerImagesView />);
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      return user;
+    }
+
+    it('names the package field for Python packages', async () => {
+      await openCreateForm();
+      // Every entry is import-checked by the build's smoke test, so the field is
+      // Python imports — not apt packages or CLI tools.
+      expect(screen.getByLabelText(/^python packages$/i)).toBeInTheDocument();
+    });
+
+    it('keeps field help behind a ? rather than printing it under the input', async () => {
+      const user = await openCreateForm();
+      expect(screen.queryByText(/comma separated/i)).not.toBeInTheDocument();
+
+      const help = screen.getByLabelText('Help', {
+        selector: '.image-field--packages .help-icon',
+      });
+      await user.hover(help);
+      expect(await screen.findByRole('tooltip', {}, { timeout: 2000 })).toHaveTextContent(
+        /import name/i
+      );
+    });
+
+    it('explains what the memory limit does instead of judging the default', async () => {
+      const user = await openCreateForm();
+      const help = screen.getByLabelText('Help', {
+        selector: '.image-field--memory .help-icon',
+      });
+      await user.hover(help);
+      const tip = await screen.findByRole('tooltip', {}, { timeout: 2000 });
+      expect(tip).toHaveTextContent(/ceiling/i);
+      // The default itself is unchanged — the placeholder still offers it.
+      expect(screen.getByLabelText(/memory limit/i)).toHaveAttribute('placeholder', '64');
+    });
+  });
+
+  describe('sizing the editor', () => {
+    it('resizes the Dockerfile and log panels with the vertical handle', async () => {
+      const user = userEvent.setup();
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN]))]]);
+      const { container } = render(<RunnerImagesView />);
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+
+      const editor = container.querySelector('.dockerfile-editor') as HTMLElement;
+      const before = Number.parseInt(editor.style.height, 10);
+      expect(before).toBeGreaterThan(0);
+
+      // Keyboard drives the same resize as the pointer, so it stands in for a
+      // drag jsdom cannot produce.
+      const handle = screen.getByRole('separator', { name: /resize/i });
+      handle.focus();
+      await user.keyboard('{ArrowDown}');
+
+      await waitFor(() =>
+        expect(Number.parseInt(editor.style.height, 10)).toBeGreaterThan(before)
+      );
+      // Both panels stay level so the pair reads as one row.
+      const log = container.querySelector('.build-log') as HTMLElement;
+      expect(log.style.height).toBe(editor.style.height);
+    });
+
+    it('remembers the chosen height across visits', async () => {
+      const user = userEvent.setup();
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN]))]]);
+      const first = render(<RunnerImagesView />);
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      screen.getByRole('separator', { name: /resize/i }).focus();
+      await user.keyboard('{ArrowDown}{ArrowDown}');
+      const chosen = (first.container.querySelector('.dockerfile-editor') as HTMLElement)
+        .style.height;
+      first.unmount();
+
+      const second = render(<RunnerImagesView />);
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      expect(
+        (second.container.querySelector('.dockerfile-editor') as HTMLElement).style.height
+      ).toBe(chosen);
     });
   });
 

@@ -1,5 +1,39 @@
 # Progress
 
+## ✅ Runner-image builder: multi-stage COPY, page scrolling, sized editor, field help (2026-08-08)
+
+Three defects found by a manager building a real bioinformatics image (BLAST + seqtk + samtools).
+
+- **`COPY --from=<stage>` is no longer rejected.** `validate_dockerfile` stripped `--`-flags before
+  counting sources, so a multi-stage `COPY --from=builder /binaries/* /usr/local/bin/` looked
+  identical to `COPY ./app /app` and was refused with a message about the missing build context —
+  which does not apply, because `--from` reads from another *image*. Multi-stage is the normal way
+  to get a compiled tool into a slim runner, so this made a whole category of legitimate image
+  unbuildable. The line is now skipped whenever `--from=` is present (stage *or* external image),
+  and the refusal message for a genuine local path names `COPY --from` as the alternative.
+- **The page could not scroll.** `.app-shell__content` is `overflow: hidden` and
+  `.runner-images-view` never claimed the scroll, so a Dockerfile long enough to fill the editor
+  pushed Create off the bottom with no way to reach it. The view now takes `flex: 1` +
+  `overflow-y: auto` like every other shell page. On top of that the Dockerfile and build-log panels
+  are a fixed, user-chosen height (default 320px, remembered in `localStorage`) with a `ResizeHandle`
+  beneath them, rather than a `55vh` editor and a 340px minimum row — so the actions stay on screen
+  and the manager trades page room for editor room deliberately.
+- **Packages meant Python packages all along.** The build's smoke test `import`s every declared
+  tag, but `parse_packages_from_dockerfile` seeded the field from `apt-get install` lines too, so an
+  upload handed the manager `curl, jq, libgomp1` — a list guaranteed to fail its own build. Parsing
+  is now pip-only and stops at the first shell separator (`RUN pip install pandas && apt-get install
+  jq` used to yield `apt-get`, `install`, `jq` as well). The field is labelled **Python packages**.
+
+Form help moved from a caption under each input to a `?` inside it (`HelpIcon`/`Tooltip`, the
+existing pattern) — four stacked captions doubled the form's height for text wanted once. The memory
+caption was not help at all ("the 64 MB default is not enough…", editorialising about a default it
+then left in place); it now explains what the setting *does* — the per-run ceiling, an exercise can
+raise but not lower it, size it against the baseline the build log reports.
+
+Backend 2601 pass, frontend 1684 pass. Staging uploaded files into the build context — so a manager
+could ship their own scripts in an image — was raised and is **not** implemented; see the estimate
+in the session notes.
+
 ## ✅ Predict-and-run coach: four measured leak paths closed (2026-08-07)
 
 Follow-on from the sequencing fix below. Probes were written for the gaps that discussion

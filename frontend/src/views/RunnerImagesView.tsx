@@ -10,6 +10,8 @@ import {
   type RunnerImageSummary,
 } from '../lib/runnerImages';
 import { DockerfileEditor } from '../components/code/DockerfileEditor';
+import { HelpIcon } from '../components/HelpIcon';
+import { ResizeHandle } from '../components/ResizeHandle';
 
 const STARTER_DOCKERFILE = `FROM python:3.12-slim
 
@@ -24,6 +26,47 @@ RUN pip install --no-cache-dir pandas
 // How often the build log is polled. A build runs for minutes, so a one-second
 // tick reads as live while costing one small request per second.
 const POLL_MS = 1000;
+
+// The Dockerfile and build-log panels are a fixed, user-chosen height rather
+// than however tall the content wants to be. A viewport-sized editor pushed
+// Create off the bottom of the page, so the panels stay short enough to leave
+// the actions visible and scroll internally; the handle below them is how a
+// manager trades page room for editor room.
+const PANEL_HEIGHT_KEY = 'mira.runnerImages.panelHeight';
+const DEFAULT_PANEL_HEIGHT = 320;
+const MIN_PANEL_HEIGHT = 140;
+const MAX_PANEL_HEIGHT = 1200;
+
+const HELP = {
+  description:
+    'Written for the AI mentor rather than the student: this sentence and the ' +
+    'package list are all it is told about the sandbox — the Dockerfile itself is ' +
+    'never shown to it. Name the tools and libraries a student can rely on here.',
+  packages:
+    'Comma-separated Python import names, e.g. pandas, numpy. The build imports ' +
+    'each one to prove it is really in the image, so a name that cannot be ' +
+    'imported fails the build. The list is also what the AI mentor is told the ' +
+    'sandbox provides. Command-line tools installed with apt (jq, samtools, …) ' +
+    'are not Python imports — describe those in the field above instead.',
+  memory:
+    'The memory ceiling for every run in this image, in MB; a run that exceeds it ' +
+    'is killed. An exercise can raise it but never lower it, so this is the floor ' +
+    'for anything using the image. The build log reports the baseline the image ' +
+    'costs just to import its packages — set this above that, with room for the ' +
+    'data a student will load. Leave blank to use the deployment default of 64 MB.',
+  upload:
+    'Reads a Dockerfile from your machine into the editor below. Nothing is stored ' +
+    'until you create or save, and the editor text — not the file — is what gets built.',
+};
+
+function clampPanelHeight(px: number): number {
+  return Math.min(MAX_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, Math.round(px)));
+}
+
+function storedPanelHeight(): number {
+  const raw = Number.parseInt(localStorage.getItem(PANEL_HEIGHT_KEY) ?? '', 10);
+  return Number.isFinite(raw) ? clampPanelHeight(raw) : DEFAULT_PANEL_HEIGHT;
+}
 
 type Draft = {
   title: string;
@@ -60,10 +103,18 @@ export function RunnerImagesView() {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [panelHeight, setPanelHeight] = useState(storedPanelHeight);
 
   const logRef = useRef<HTMLDivElement>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const offsetRef = useRef(0);
+  // The handle reports its offset from where the drag began, so the height it
+  // started from has to be captured then rather than read per move.
+  const dragStartHeightRef = useRef(panelHeight);
+
+  useEffect(() => {
+    localStorage.setItem(PANEL_HEIGHT_KEY, String(panelHeight));
+  }, [panelHeight]);
 
   const stopPolling = useCallback(() => {
     if (pollRef.current !== null) {
@@ -343,67 +394,81 @@ export function RunnerImagesView() {
 
         {showEditor && (
           <div className="image-detail">
+            {/* Help lives behind the ? in each field rather than in a line of
+                prose under it: four stacked captions doubled the height of the
+                form for text that is only wanted once. */}
             <div className="image-fields">
-              <label>
-                <span>Name</span>
-                <input
-                  value={draft.title}
-                  disabled={!editable}
-                  onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
-                />
-              </label>
-              <label>
-                <span>What this environment provides</span>
-                <input
-                  value={draft.description}
-                  disabled={!editable}
-                  placeholder="Python 3.12 with the pandas stack"
-                  onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
-                />
-                <small>
-                  This sentence and the package list below are what the AI mentor is told about
-                  the sandbox — the Dockerfile is never shown to it.
-                </small>
-              </label>
-              <label>
-                <span>Packages</span>
-                <input
-                  value={draft.packages}
-                  disabled={!editable}
-                  placeholder="pandas, numpy, matplotlib"
-                  onChange={(e) => setDraft((d) => ({ ...d, packages: e.target.value }))}
-                />
-                <small>Comma separated. Each one is import-checked during the build.</small>
-              </label>
-              <label>
-                <span>Memory limit (MB)</span>
-                <input
-                  type="number"
-                  min={64}
-                  max={8192}
-                  value={draft.memLimit}
-                  disabled={!editable}
-                  placeholder="64"
-                  onChange={(e) => setDraft((d) => ({ ...d, memLimit: e.target.value }))}
-                />
-                <small>
-                  The 64 MB default is not enough for a scientific Python stack — pandas alone
-                  needs roughly 512 MB.
-                </small>
-              </label>
+              <div className="image-field">
+                <label htmlFor="image-name">Name</label>
+                <div className="field-input">
+                  <input
+                    id="image-name"
+                    value={draft.title}
+                    disabled={!editable}
+                    onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div className="image-field image-field--description">
+                <label htmlFor="image-description">What this environment provides</label>
+                <div className="field-input">
+                  <input
+                    id="image-description"
+                    value={draft.description}
+                    disabled={!editable}
+                    placeholder="Python 3.12 with the pandas stack"
+                    onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))}
+                  />
+                  <HelpIcon text={HELP.description} />
+                </div>
+              </div>
+              <div className="image-field image-field--packages">
+                <label htmlFor="image-packages">Python packages</label>
+                <div className="field-input">
+                  <input
+                    id="image-packages"
+                    value={draft.packages}
+                    disabled={!editable}
+                    placeholder="pandas, numpy, matplotlib"
+                    onChange={(e) => setDraft((d) => ({ ...d, packages: e.target.value }))}
+                  />
+                  <HelpIcon text={HELP.packages} />
+                </div>
+              </div>
+              <div className="image-field image-field--memory">
+                <label htmlFor="image-memory">Memory limit (MB)</label>
+                <div className="field-input">
+                  <input
+                    id="image-memory"
+                    type="number"
+                    min={64}
+                    max={8192}
+                    value={draft.memLimit}
+                    disabled={!editable}
+                    placeholder="64"
+                    onChange={(e) => setDraft((d) => ({ ...d, memLimit: e.target.value }))}
+                  />
+                  <HelpIcon text={HELP.memory} />
+                </div>
+              </div>
               {editable && (
-                <label className="upload-field">
-                  <span>Upload Dockerfile</span>
+                <div className="image-field upload-field">
+                  {/* A file input has no room for a ? inside it, so this one
+                      sits beside the label instead. */}
+                  <span className="field-label-row">
+                    <label htmlFor="image-dockerfile-upload">Upload Dockerfile</label>
+                    <HelpIcon text={HELP.upload} />
+                  </span>
                   {/* Deliberately unfiltered: a Dockerfile is conventionally
                       named `Dockerfile` with no extension, and macOS greys out
                       extensionless files against any `accept` list. The server
                       validates the contents anyway. */}
                   <input
+                    id="image-dockerfile-upload"
                     type="file"
                     onChange={(e) => void handleUpload(e.target.files?.[0])}
                   />
-                  <small>Seeds the editor below; the text there is what gets built.</small>
-                </label>
+                </div>
               )}
             </div>
 
@@ -412,10 +477,11 @@ export function RunnerImagesView() {
                 <div className="panel-header">
                   <span className="panel-title">Dockerfile</span>
                 </div>
-                <div className="dockerfile-editor">
+                <div className="dockerfile-editor" style={{ height: `${panelHeight}px` }}>
                   <DockerfileEditor
                     value={draft.dockerfile}
                     readOnly={!editable}
+                    maxHeight={`${panelHeight}px`}
                     onChange={(next) => setDraft((d) => ({ ...d, dockerfile: next }))}
                   />
                 </div>
@@ -426,7 +492,11 @@ export function RunnerImagesView() {
                   <span className="panel-title">Build log</span>
                   {building && <span className="term-status">building…</span>}
                 </div>
-                <div className="build-log" ref={logRef}>
+                <div
+                  className="build-log"
+                  ref={logRef}
+                  style={{ height: `${panelHeight}px` }}
+                >
                   {log ? (
                     <pre>{log}</pre>
                   ) : (
@@ -437,6 +507,14 @@ export function RunnerImagesView() {
                 </div>
               </section>
             </div>
+
+            <ResizeHandle
+              direction="vertical"
+              onDragStart={() => { dragStartHeightRef.current = panelHeight; }}
+              onResize={(delta) =>
+                setPanelHeight(clampPanelHeight(dragStartHeightRef.current + delta))
+              }
+            />
 
             <div className="image-actions">
               {creating && (

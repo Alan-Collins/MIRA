@@ -161,6 +161,33 @@ def test_validate_rejects_add_from_the_build_context():
         validate_dockerfile("FROM python:3.12-slim\nADD data.csv /data.csv\n")
 
 
+def test_validate_rejects_copy_with_flags_from_the_build_context():
+    """A flag on the line must not be mistaken for a non-context source."""
+    with pytest.raises(ValueError, match="no build context"):
+        validate_dockerfile("FROM python:3.12-slim\nCOPY --chown=1000:1000 ./app /app\n")
+
+
+def test_validate_allows_copy_from_a_build_stage():
+    """`COPY --from=<stage>` reads from an earlier stage, never the context.
+
+    This is how a multi-stage Dockerfile moves compiled binaries into the final
+    image — the single most common shape for a scientific runner — so rejecting
+    it made a whole category of legitimate image unbuildable.
+    """
+    validate_dockerfile(
+        "FROM ubuntu:24.04 AS builder\n"
+        "RUN mkdir /binaries\n"
+        "FROM python:3.12-slim\n"
+        "COPY --from=builder /binaries/* /usr/local/bin/\n"
+    )
+
+
+def test_validate_allows_copy_from_another_image():
+    validate_dockerfile(
+        "FROM python:3.12-slim\nCOPY --from=nginx:latest /etc/nginx/nginx.conf /tmp/\n"
+    )
+
+
 def test_validate_allows_add_from_a_url():
     validate_dockerfile("FROM python:3.12-slim\nADD https://example.com/x.tar /x.tar\n")
 
@@ -183,9 +210,20 @@ def test_parse_packages_handles_pip3_and_python_m_pip():
     assert parse_packages_from_dockerfile(df) == ["scipy", "sympy"]
 
 
-def test_parse_packages_picks_up_apt_installs():
+def test_parse_packages_ignores_apt_installs():
+    """The field is *Python* packages: every entry is import-checked at build.
+
+    An apt package is usually a CLI tool or a shared library with no importable
+    module of that name, so seeding them here handed the manager a list that
+    fails its own smoke test.
+    """
     df = "FROM x\nRUN apt-get install -y --no-install-recommends jq curl\n"
-    assert parse_packages_from_dockerfile(df) == ["curl", "jq"]
+    assert parse_packages_from_dockerfile(df) == []
+
+
+def test_parse_packages_stops_at_a_shell_separator():
+    df = "FROM x\nRUN pip install pandas && apt-get install -y jq\n"
+    assert parse_packages_from_dockerfile(df) == ["pandas"]
 
 
 def test_parse_packages_skips_flags_and_continuations():

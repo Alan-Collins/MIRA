@@ -66,11 +66,19 @@ SMOKE_MARKER_SH = "__MIRA_SMOKE_SH__"
 # confusing daemon error three minutes into a build.
 _CONTEXT_ONLY = re.compile(r"^\s*(COPY|ADD)\s+(.*)$", re.IGNORECASE)
 _URL_SOURCE = re.compile(r"^(https?|git)://", re.IGNORECASE)
+# `COPY --from=<stage|image>` reads out of another image, not the build context,
+# so it is unaffected by there being no context. Multi-stage builds are the
+# normal way to get a compiled tool into a slim final image, which makes this the
+# most common legitimate COPY in a runner Dockerfile.
+_FROM_FLAG = re.compile(r"^--from=", re.IGNORECASE)
 
 _PIP_INSTALL = re.compile(
     r"(?:pip3?|python3?\s+-m\s+pip)\s+install\s+(.*)", re.IGNORECASE
 )
-_APT_INSTALL = re.compile(r"apt(?:-get)?\s+install\s+(.*)", re.IGNORECASE)
+# Where one shell command ends and the next begins. Without this, the `.*` above
+# swallows whatever is chained after the pip install and its tokens get read as
+# package names.
+_SHELL_SEPARATOR = re.compile(r"&&|\|\||[;|]")
 
 
 def validate_dockerfile(text: str) -> None:
@@ -97,23 +105,32 @@ def validate_dockerfile(text: str) -> None:
         if not match:
             continue
         instruction, rest = match.group(1).upper(), match.group(2)
-        sources = [a for a in rest.split() if not a.startswith("--")]
+        args = rest.split()
+        if any(_FROM_FLAG.match(a) for a in args):
+            continue  # sourced from another stage or image, not the context
+        sources = [a for a in args if not a.startswith("--")]
         # The last argument is the destination; everything before it is a source.
         if len(sources) >= 2 and not any(_URL_SOURCE.match(s) for s in sources[:-1]):
             raise ValueError(
-                f"{instruction} cannot be used: images are built with no build context, "
-                "so there are no local files to copy in. Create files with a RUN "
-                "heredoc instead, or attach them to the exercise as data files."
+                f"{instruction} of a local path cannot be used: images are built with "
+                "no build context, so there are no local files to copy in. Use "
+                "COPY --from=<stage> to take files from an earlier build stage, create "
+                "them with a RUN heredoc, or attach them to the exercise as data files."
             )
 
 
 def parse_packages_from_dockerfile(text: str) -> list[str]:
-    """Best-effort guess at the packages a Dockerfile installs.
+    """Best-effort guess at the **Python** packages a Dockerfile pip-installs.
 
     Seeds the manager's package tags at upload time as an **editable
     suggestion**. The tags are what the mentor persona is told about the
     environment, so they must end up manager-confirmed rather than
     regex-derived — this only saves typing.
+
+    Deliberately pip-only. Every tag is import-checked by the smoke test, and an
+    apt package is usually a CLI tool or a shared library with no importable
+    module of that name — seeding those handed the manager a list that failed its
+    own build. System tools belong in the image's description instead.
     """
     # Join line continuations so a multi-line `pip install \` is one string.
     joined = re.sub(r"\\\s*\n\s*", " ", text)
@@ -121,20 +138,19 @@ def parse_packages_from_dockerfile(text: str) -> list[str]:
     for line in joined.splitlines():
         if line.strip().startswith("#"):
             continue
-        for pattern in (_PIP_INSTALL, _APT_INSTALL):
-            match = pattern.search(line)
-            if not match:
+        match = _PIP_INSTALL.search(line)
+        if not match:
+            continue
+        # Only the pip command's own arguments, not whatever is chained after it.
+        for token in _SHELL_SEPARATOR.split(match.group(1))[0].split():
+            if token.startswith("-") or token == "\\":
                 continue
-            for token in match.group(1).split():
-                if token.startswith("-") or token in {"&&", "\\", ";", "|"}:
-                    continue
-                if token.startswith("$") or "/" in token:
-                    continue
-                # Strip a version pin: pandas==2.2 / numpy>=1.0 / jq=1.6-2
-                name = re.split(r"[=<>!~\[]", token)[0].strip()
-                if name and re.fullmatch(r"[A-Za-z0-9._+-]+", name):
-                    found.add(name)
-            break
+            if token.startswith("$") or "/" in token:
+                continue
+            # Strip a version pin: pandas==2.2 / numpy>=1.0 / scipy[extra]
+            name = re.split(r"[=<>!~\[]", token)[0].strip()
+            if name and re.fullmatch(r"[A-Za-z0-9._+-]+", name):
+                found.add(name)
     return sorted(found)
 
 

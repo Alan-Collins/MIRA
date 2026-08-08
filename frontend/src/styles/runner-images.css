@@ -3,7 +3,13 @@
    the card/badge conventions in course-config.css and the panel chrome in
    code.css so the editor and log read like the rest of the app. */
 
+/* The shell's content pane is `overflow: hidden`, so the page has to own its
+   own scrolling — without this the actions below a tall editor were simply
+   clipped, with no way to reach them. */
 .runner-images-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: 24px;
   display: flex;
   flex-direction: column;
@@ -124,15 +130,58 @@
   gap: 12px;
 }
 
-.image-fields label {
+.image-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: 13px;
 }
 
-.image-fields label > span {
+.image-field > label,
+.field-label-row > label {
   font-weight: 600;
+}
+
+.field-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The ? sits inside the input's right edge, so the field keeps one line of
+   height whether or not it has help. */
+.field-input {
+  position: relative;
+  display: flex;
+}
+
+.field-input input {
+  flex: 1;
+  min-width: 0;
+}
+
+.field-input .tooltip-wrapper {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.field-input:has(.tooltip-wrapper) input {
+  padding-right: 28px;
+}
+
+/* Number inputs put their spinners where the ? goes; the field is typed, not
+   nudged, so the spinners are the ones to give way. */
+.field-input input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.field-input input[type='number']::-webkit-outer-spin-button,
+.field-input input[type='number']::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
 }
 
 .image-fields input {
@@ -161,7 +210,6 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  min-height: 340px;
 }
 
 @media (max-width: 1100px) {
@@ -180,22 +228,29 @@
   min-width: 0;
 }
 
-/* The editor carries its own max height (see DockerfileEditor) and scrolls
-   inside it, so this wrapper only needs to not add a second scrollbar. */
+/* Both panel bodies are given an explicit pixel height by the view (the value
+   the resize handle drives) and scroll inside it. `flex: 1 1 auto` rather than
+   `flex: 1`, because the latter's zero basis would discard that height. */
 .dockerfile-editor {
-  flex: 1;
-  min-height: 300px;
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
   overflow: hidden;
 }
 
 .build-log {
-  flex: 1;
-  min-height: 300px;
-  max-height: 520px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   background: var(--bg, #0d1117);
   padding: 8px 10px;
+}
+
+/* The panel resizer: full width under the pair, with room either side so it is
+   read as a grab bar rather than a divider rule. */
+.image-detail .resize-handle--vertical {
+  margin: -6px 0 -2px;
+  border-radius: 3px;
 }
 
 .build-log pre {
