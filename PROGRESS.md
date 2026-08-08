@@ -53,9 +53,24 @@ that never invokes the contracted tool, and revalidates saved checks when the co
 The AI drafter is not offered — it has no schema for the kind, so the button is hidden rather than
 shown and 422'd.
 
-Backend 2709 pass, frontend 1703 pass. **Not yet built:** the probe-script-vs-checks coverage-gap
-debrief (the decision-point reveal ships; the coverage diff does not), and summarizer evidence
-extraction for the kind.
+**Completion, extraction framing, coverage gap.** Completion did not persist at all — a student
+could pass every check, see "complete", and MIRA record nothing. A submission now writes a
+`[CHECKS p/t]` breadcrumb the summarizer reads deterministically (the predict-run precedent), and
+the kind has a completion definition so its card stops showing an absent signal forever.
+
+Extraction got a `_SCENARIO_DESCRIPTIONS` entry because **the default was not neutral**: generic
+framing has no idea the AI wrote the code, so it would credit the student with `writes /
+implements` for a tool they never wrote — the exact hole the kind exists to avoid. The entry names
+the probe script as the only USER-authored artifact and frames a wrongly-behaving tool as evidence
+about the student's *specification*.
+
+The coverage gap is the **first submission's failures**, not a diff of the probe script against the
+checks: diffing a bash script against checks semantically is not computable, and "what was still
+wrong the first time you said you were done" is — and is the same question.
+
+Backend 2724 pass, frontend 1705 pass. **Deferred deliberately:** decision-point-aware scoring
+rules, which need real transcripts and the summarizer eval harness. In-app summarization is
+one-shot, but transcripts can be pulled from SQLite and run through an offline pipeline.
 
 ## ✅ Build log: docker output actually streams, and survives a failure (2026-08-08)
 

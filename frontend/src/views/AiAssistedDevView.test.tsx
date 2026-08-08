@@ -72,6 +72,7 @@ function state(overrides: Partial<AidevState> = {}): AidevState {
     complete: false,
     revealed: [],
     decisions: [],
+    missed_first_time: [],
     ...overrides,
   };
 }
@@ -157,6 +158,29 @@ describe('AiAssistedDevView', () => {
     push(state({ tool_exists: true, submission_limit: 0, submissions_used: 4 }));
     expect(screen.getByText(/unlimited submissions/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /submit for checking/i })).toBeEnabled();
+  });
+
+  it('names what the first submission missed', async () => {
+    // Semantically diffing the probe script against the checks is not
+    // computable; what was still wrong when the student first said "done" is,
+    // and it is the same question.
+    await renderView();
+    push(state({
+      tool_exists: true, submitted: true, checks_total: 3, checks_failed: 0,
+      complete: true, missed_first_time: ['blank lines', 'lowercase bases'],
+    }));
+    expect(screen.getByText(/what your testing missed/i)).toBeInTheDocument();
+    expect(screen.getByText('blank lines')).toBeInTheDocument();
+    expect(screen.getByText('lowercase bases')).toBeInTheDocument();
+  });
+
+  it('credits a first submission that passed everything', async () => {
+    await renderView();
+    push(state({
+      tool_exists: true, submitted: true, checks_total: 3, checks_failed: 0,
+      complete: true, missed_first_time: [],
+    }));
+    expect(screen.getByText(/your own testing had already caught everything/i)).toBeInTheDocument();
   });
 
   it('shows the decision debrief only once complete', async () => {

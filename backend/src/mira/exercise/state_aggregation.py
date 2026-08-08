@@ -124,6 +124,8 @@ def _has_kind_completion_definition(exercise: Exercise) -> bool:
         return bool(exercise.hidden_tests)
     if exercise.kind == "predict_run":
         return bool(_decode_json_list(exercise.prediction_items_json))
+    if exercise.kind == "ai_assisted_dev":
+        return bool(_decode_json_list(exercise.hidden_checks_json))
     if exercise.kind == "ta_office_hours":
         return bool(topic_uids_from_exercise(exercise))
     return False

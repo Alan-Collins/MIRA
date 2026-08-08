@@ -354,6 +354,9 @@ class AidevState(BaseModel):
     revealed: list[AidevRevealedCheck] = []
     # Populated only once complete — the end-of-exercise debrief.
     decisions: list[AidevDecision] = []
+    # Labels of the checks still failing on the student'''s *first* submission:
+    # what their own probing had not caught before they called the tool done.
+    missed_first_time: list[str] = []
 
 
 class AssessmentStatus(BaseModel):

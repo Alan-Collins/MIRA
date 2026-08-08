@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from mira.ai_assisted_dev import all_checks_passed, checks_counts
 from mira.execution.aidev_checks import (
     build_check_script,
     decode_checks,
@@ -370,6 +371,66 @@ async def test_decisions_withheld_until_complete():
     await _write_tool(service, ws, runner)
     await _submit_with_failures(service, ws, runner)
     assert _states(ws)[-1]["decisions"] == []
+
+
+async def test_submit_writes_a_transcript_breadcrumb():
+    """Completion is decided from the transcript, so a refresh, a resumed session
+    and the summarizer all read the same source of truth."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(), runner)
+    await _write_tool(service, ws, runner)
+    service._aidev_marker = "MARK"
+    runner.queue = [_all_check_output("MARK", {"hc_1": "PASS", "hc_2": "FAIL", "hc_3": "FAIL"})]
+    await service.on_aidev_submit(conv_id="aidev-abc")
+    stored = await service._repo.list_messages("aidev-abc")
+    assert any(checks_counts(m.content) == (1, 3) for m in stored)
+
+
+async def test_breadcrumb_records_a_clean_pass():
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(), runner)
+    await _write_tool(service, ws, runner)
+    service._aidev_marker = "MARK"
+    runner.queue = [_all_check_output("MARK", {"hc_1": "PASS", "hc_2": "PASS", "hc_3": "PASS"})]
+    await service.on_aidev_submit(conv_id="aidev-abc")
+    stored = await service._repo.list_messages("aidev-abc")
+    assert all_checks_passed(stored)
+
+
+async def test_a_refused_submission_writes_no_breadcrumb():
+    """A submission that never ran must not look like a failed attempt."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(), runner)
+    await service.on_aidev_submit(conv_id="aidev-abc")  # no tool yet
+    stored = await service._repo.list_messages("aidev-abc")
+    assert not any(checks_counts(m.content) for m in stored)
+
+
+async def test_first_submission_gap_is_retained_for_the_debrief():
+    """The coverage gap is what was still wrong when the student first said they
+    were done — a later clean pass must not erase it."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(), runner)
+    await _write_tool(service, ws, runner)
+    service._aidev_marker = "MARK"
+    runner.queue = [_all_check_output("MARK", {"hc_1": "PASS", "hc_2": "FAIL", "hc_3": "FAIL"})]
+    await service.on_aidev_submit(conv_id="aidev-abc")
+    runner.queue = [_all_check_output("MARK", {"hc_1": "PASS", "hc_2": "PASS", "hc_3": "PASS"})]
+    await service.on_aidev_submit(conv_id="aidev-abc")
+
+    state = _states(ws)[-1]
+    assert state["complete"] is True
+    assert sorted(state["missed_first_time"]) == ["blank lines", "lowercase bases"]
+
+
+async def test_nothing_missed_when_the_first_submission_passes():
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(), runner)
+    await _write_tool(service, ws, runner)
+    service._aidev_marker = "MARK"
+    runner.queue = [_all_check_output("MARK", {"hc_1": "PASS", "hc_2": "PASS", "hc_3": "PASS"})]
+    await service.on_aidev_submit(conv_id="aidev-abc")
+    assert _states(ws)[-1]["missed_first_time"] == []
 
 
 async def test_decisions_revealed_once_complete():

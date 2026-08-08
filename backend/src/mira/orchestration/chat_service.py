@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..auth.models import UserRef
+from ..ai_assisted_dev import checks_marker
 from ..code_change import extract_code_change, split_code_change
 from ..execution.aidev_checks import (
     build_check_script,
@@ -295,6 +296,7 @@ class ChatService:
         # failing checks the student has spent a reveal on.
         self._aidev_submissions: dict[str, int] = {}
         self._aidev_last_run: dict[str, list] = {}
+        self._aidev_first_run: dict[str, list] = {}
         self._aidev_revealed: dict[str, list[str]] = {}
         # Overridable in tests so a run's marker is predictable.
         self._aidev_marker: str | None = None
@@ -1512,6 +1514,13 @@ class ChatService:
                 for uid in revealed_uids if uid in by_uid
             ],
             decisions=self._aidev_decisions_for_debrief(conv_id) if complete else [],
+            # The coverage gap, shown only at the end: which checks were still
+            # failing the first time the student said they were done. Semantically
+            # diffing their probe script against the checks is not computable;
+            # this is, and it is the same question.
+            missed_first_time=[
+                o.label for o in self._aidev_first_run.get(conv_id, []) if not o.passed
+            ] if complete else [],
         )
 
     async def _broadcast_aidev_state(self, conv_id: str) -> None:
@@ -1565,10 +1574,27 @@ class ChatService:
             build_check_script(checks, marker), "bash", "", **run_kwargs
         )
         self._aidev_submissions[conv_id] = used + 1
-        self._aidev_last_run[conv_id] = parse_check_output(result.stdout, checks, marker)
+        outcomes = parse_check_output(result.stdout, checks, marker)
+        self._aidev_last_run[conv_id] = outcomes
+        # The first submission is the honest measure of the student's own
+        # verification — whatever failed there is exactly what their probing had
+        # not caught before they were willing to call the tool done. A later
+        # clean pass must not erase it, so it is recorded once and never again.
+        self._aidev_first_run.setdefault(conv_id, outcomes)
         # A resubmission is a fresh verdict: reveals from the previous run refer
         # to check outcomes that no longer hold.
         self._aidev_revealed[conv_id] = []
+        passed = sum(1 for o in outcomes if o.passed)
+        # The deterministic breadcrumb the summarizer reads for completion. The
+        # student never learns which checks failed, so a narrative verdict would
+        # have nothing reliable to anchor to.
+        await self._repo.append_message(
+            conv_id, "user", checks_marker(passed, len(outcomes)), hidden=True
+        )
+        await self._record_progress(
+            conv_id, self._session_uid(conv_id),
+            "finished" if passed == len(outcomes) else "in_progress",
+        )
         await self._broadcast_aidev_state(conv_id)
 
     async def on_aidev_reveal(self, *, conv_id: str, user: UserRef | None = None) -> None:

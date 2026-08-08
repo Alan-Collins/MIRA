@@ -79,6 +79,7 @@ const EMPTY_STATE: AidevState = {
   complete: false,
   revealed: [],
   decisions: [],
+  missed_first_time: [],
 };
 
 export function AiAssistedDevView({ routeState }: Props) {

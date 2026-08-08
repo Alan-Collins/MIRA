@@ -83,9 +83,12 @@ A failed submission tells you **how many** checks failed, not which ones. If you
 submission — it's there so you're never stuck, though the exercise is more useful if you
 find the problems yourself.
 
-When every check passes, the exercise is complete and you'll see the decisions your
-instructions left open, along with what the AI chose for each one. It's worth reading:
-the ones marked "AI decided" are the gaps in your original description.
+When every check passes the exercise is complete, and you'll see two things worth reading:
+
+- **What your testing missed** — the checks that were still failing the *first* time you
+  submitted. Those are the cases your own probing hadn't caught yet.
+- **What your brief left open** — the decisions your instructions didn't settle, and what
+  the AI chose for each. The ones marked "AI decided" are the gaps in your description.
 
 ## Good to know
 

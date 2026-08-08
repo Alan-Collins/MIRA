@@ -16,6 +16,8 @@ from mira.learning.state_service import _status_rank
 from mira.learning.testout_rubric import build_testout_rubric
 from mira.llm.service import LLMService
 from mira.personas.prompt_loader import PromptLoader
+from mira.ai_assisted_dev import all_checks_passed, first_submission_counts
+from mira.execution.aidev_checks import decode_checks
 from mira.predict_run import run_output_item_uid
 from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
@@ -134,6 +136,23 @@ _SCENARIO_DESCRIPTIONS: dict[str, str] = {
         "requires; the student's post-run reconciliation of what they expected versus "
         "what happened is candidate `explains` evidence, and a confidently wrong "
         "prediction with faulty reasoning is a misconception candidate."
+    ),
+    "ai_assisted_dev": (
+        "The HUMAN USER is a student who holds a written specification the AI "
+        "PERSONA has never seen. The student instructs the persona to build a "
+        "command-line tool and never sees its source. **The persona wrote the "
+        "tool, not the student** — a working tool is never USER evidence of "
+        "writing or implementing code. What the student authored is the probe "
+        "script (bash: heredocs, command-line arguments, redirection, "
+        "conditionals) plus their instructions; those are the only USER-authored "
+        "artifacts. Credit `writes / implements` only against that probe script, "
+        "never against the tool's behaviour. The persona deliberately resolves "
+        "every underspecified point in the cheapest way the student's words "
+        "allow, so a tool behaving wrongly is a PERSONA_ERROR by design and "
+        "evidence about the student's *specification*, not a USER_ERROR of "
+        "implementation. A precise instruction that closes an ambiguity, and a "
+        "diagnosis reached by probing a tool the student cannot read, are the "
+        "strongest USER evidence in these sessions."
     ),
     "mentor": (
         "The HUMAN USER is a student mid-exercise who paused to ask the AI PERSONA "
@@ -647,6 +666,7 @@ class Summarizer:
             self._normalize_ta_topic_completion(extracted, input_json)
             self._normalize_exercise_outcome_by_kind(extracted, input_json)
             self._normalize_predict_run_completion(extracted, input_json, messages)
+            self._normalize_ai_assisted_dev_completion(extracted, input_json, messages)
         except ValidationError as exc:
             await self._write_learning_evidence_audit(
                 status="failed",
@@ -1755,6 +1775,7 @@ class Summarizer:
             "objective_slugs": Summarizer._decode_json_list(exercise.objective_ids_json),
             "completion_criteria": exercise.completion_criteria,
             "has_hidden_tests": bool(exercise.hidden_tests),
+            "has_checks": bool(decode_checks(exercise.hidden_checks_json)),
             # predict_run only: the ordered snippets the student predicted and ran,
             # so the grader can match each `[PREDICTION item-N]`/`[RUN OUTPUT item-N]`
             # pair in the transcript to the snippet (and the criterion) it exercises.
@@ -1836,6 +1857,49 @@ class Summarizer:
                     "complete (mastery of objectives is tracked separately)."
                 ),
             )
+
+    @staticmethod
+    def _normalize_ai_assisted_dev_completion(
+        extracted: ExtractedLearningEvidence,
+        input_json: dict,
+        messages: list[Message],
+    ) -> None:
+        """Deterministic completion for an ``ai_assisted_dev`` session.
+
+        The exercise is ``completed`` iff some submission passed every configured
+        check, read from the ``[CHECKS p/t]`` transcript breadcrumb the live
+        session writes. The student never sees which checks failed, so the
+        extractor has no reliable narrative signal to fall back on — the
+        breadcrumb is the only honest source.
+
+        No-ops for any other session kind or when the exercise configures no
+        checks, leaving those with an absent verdict rather than a false one.
+        """
+        if input_json.get("session_kind") != "ai_assisted_dev":
+            return
+        exercise = input_json.get("exercise") or {}
+        if not exercise.get("has_checks"):
+            return
+        if all_checks_passed(messages):
+            extracted.exercise_outcome = ExtractedExerciseOutcome(
+                status="completed",
+                rationale="Every hidden check passed on a submission.",
+            )
+            return
+        first = first_submission_counts(messages)
+        if first is None:
+            rationale = (
+                "The student has not yet submitted the tool for checking "
+                "(mastery of objectives is tracked separately)."
+            )
+        else:
+            rationale = (
+                "No submission has passed every check "
+                "(mastery of objectives is tracked separately)."
+            )
+        extracted.exercise_outcome = ExtractedExerciseOutcome(
+            status="in_progress", rationale=rationale,
+        )
 
     @staticmethod
     def _normalize_predict_run_completion(

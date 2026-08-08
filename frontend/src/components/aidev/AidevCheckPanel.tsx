@@ -30,6 +30,27 @@ export function AidevCheckPanel({ state, onSubmit, onReveal }: Props) {
           <p className="aidev-checks__verdict aidev-checks__verdict--pass">
             All {state.checks_total} checks passed. Exercise complete.
           </p>
+          <div className="aidev-checks__debrief">
+            <h4 className="aidev-checks__debrief-title">What your testing missed</h4>
+            {state.missed_first_time.length === 0 ? (
+              <p className="aidev-checks__debrief-intro">
+                Your first submission passed every check — your own testing had
+                already caught everything.
+              </p>
+            ) : (
+              <>
+                <p className="aidev-checks__debrief-intro">
+                  These were still wrong the first time you submitted, so your own
+                  testing hadn't caught them yet:
+                </p>
+                <ul className="aidev-checks__missed">
+                  {state.missed_first_time.map((label) => (
+                    <li key={label}>{label}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
           {state.decisions.length > 0 && (
             <div className="aidev-checks__debrief">
               <h4 className="aidev-checks__debrief-title">What your brief left open</h4>
