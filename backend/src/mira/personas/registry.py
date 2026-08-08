@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from .ai_assisted_dev import build_ai_assisted_dev_persona
 from .assessor import build_assessor_persona
 from .base import Persona
 from .broken_code import build_broken_code_persona
@@ -70,6 +71,7 @@ def build_default_registry() -> PersonaRegistry:
             "pair_coder": build_pair_coder_persona("driver"),
             "broken_code": build_broken_code_persona(),
             "predict_run": build_predict_run_persona(),
+            "ai_assisted_dev": build_ai_assisted_dev_persona(),
             "testout": build_assessor_persona(),
         },
         handlers=build_persona_handlers(),

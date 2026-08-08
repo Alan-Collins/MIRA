@@ -34,6 +34,7 @@ from .handlers import DispatchContext
 from .handlers.base import notify_tool_use
 from .prompt_context import (
     criteria_block,
+    decision_points_block,
     has_hidden_tests,
     hidden_tests_block,
     manager_prompt_block,
@@ -88,6 +89,12 @@ from ..ws.protocol import (
 )
 
 _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
+
+# ai_assisted_dev breadcrumb: the persona rewrote the tool, so the code surface
+# (its --help output) is stale. Broadcast as a system message rather than a
+# dedicated frame so it also survives in the transcript on refresh, matching the
+# broken-code EDITOR_UNLOCKED precedent.
+AIDEV_INTERFACE_CHANGED_MARKER = "[INTERFACE CHANGED]"
 
 # predict_run transcript markers (like the broken-code EDITOR_UNLOCKED breadcrumb):
 # the deterministic, refresh-safe source of truth for which items have been
@@ -262,6 +269,11 @@ class ChatService:
         self._code_state: dict[str, tuple[str, str]] = {}
         # conv_id → active exercise at join time (None means use defaults).
         self._session_exercise: dict[str, Exercise | None] = {}
+        # conv_id → the ai_assisted_dev persona's current tool source. Held here
+        # rather than in _code_state because it is the one artifact that must
+        # never reach the client: _code_state feeds CodeUpdate broadcasts, and
+        # this must not. Rehydrated from the transcript on join.
+        self._aidev_solution: dict[str, str] = {}
         # conv_id → topic index for student persona (None means all topics).
         self._session_topic_index: dict[str, int | None] = {}
         # conv_id → the exercise's cached sandbox file listing, read once at join
@@ -361,7 +373,10 @@ class ChatService:
                 await self._repo.set_session_topic(
                     conv_id, self._resolve_topic_uid(exercise, topic_index) or None
                 )
-        elif kind in ("pair_coder", "broken_code") and self._exercise_repo is not None:
+        elif (
+            kind in ("pair_coder", "broken_code", "ai_assisted_dev")
+            and self._exercise_repo is not None
+        ):
             exercise = (
                 await self._exercise_repo.get(exercise_id)
                 if exercise_id is not None else None
@@ -1247,6 +1262,57 @@ class ChatService:
                 args=code.get("args", "") or "",
             )
 
+    async def _handle_ai_assisted_dev_reply(
+        self,
+        conv_id: str,
+        raw: str,
+        stream: ReplyStream | None = None,
+        ts: str | None = None,
+        exercise=None,
+    ) -> None:
+        """Apply an AI-assisted-development reply, keeping the code server-side.
+
+        The mirror image of ``_handle_pair_reply``'s navigator branch: the
+        ``response_message`` is broadcast exactly as usual, and the ``code`` is
+        deliberately *not*. It never becomes a ``CodeUpdate``, so it never
+        crosses the socket — the student's only access to it is through running
+        the tool. ``decision_log`` is likewise held back; it is the debrief's
+        material, not the session's.
+        """
+        streamed = stream is not None and await stream.end(ts=ts)
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning(
+                "ai_assisted_dev reply was not valid JSON on %s; raw=%r", conv_id, raw
+            )
+            parsed = {"response_message": raw, "code": {"language": "none"}}
+
+        message_body = parsed.get("response_message", "")
+        if message_body and not streamed:
+            await self._broadcast(
+                conv_id,
+                ServerChatMessage(
+                    conv_id=conv_id, sender="AI Coder", content=message_body
+                ),
+            )
+
+        code = parsed.get("code") or {}
+        if code.get("language") == "python" and (code.get("content") or "").strip():
+            previous = self._aidev_solution.get(conv_id)
+            self._aidev_solution[conv_id] = code["content"]
+            if previous != code["content"]:
+                # The code surface (the tool's --help) is now stale. Without a
+                # breadcrumb the student writes probes against an interface that
+                # has already moved and loses time to a phantom bug.
+                await self._broadcast(
+                    conv_id, SystemMessage(content=AIDEV_INTERFACE_CHANGED_MARKER)
+                )
+
+    def _aidev_solution_code(self, conv_id: str) -> str | None:
+        """The persona's current tool source, or None before it has written any."""
+        return self._aidev_solution.get(conv_id)
+
     async def _handle_pair_reply(
         self,
         conv_id: str,
@@ -1527,6 +1593,34 @@ class ChatService:
             starter_code=(exercise.starter_code or "") if exercise else "",
             hidden_tests=hidden_tests_block(exercise),
             sandbox_files=sandbox_files_block(self._session_sandbox_listing.get(conv_id)),
+        )
+
+    def _render_ai_assisted_dev_system(self, conv_id: str) -> str:
+        """System prompt for the AI-assisted-development persona.
+
+        Deliberately narrow: the persona gets the invocation contract, the open
+        decision points, and the manager's behavioural instructions — and
+        nothing else. No ``exercise_description``, no hidden checks, no
+        ``focus``. The asymmetry between what the student knows and what the
+        persona knows *is* the exercise, so every omission here is load-bearing
+        rather than an oversight. The template carries no placeholder for the
+        withheld fields either, so a careless kwarg cannot reintroduce them.
+
+        Note the manager block omits ``criteria_block`` (which pair coding
+        includes): mastery criteria are phrased as things the student must
+        demonstrate, so they routinely restate the task the persona is supposed
+        not to know.
+        """
+        exercise = self._session_exercise.get(conv_id)
+        return self._prompts.render(
+            "ai_assisted_dev_persona",
+            invocation_contract=(
+                (exercise.invocation_contract or "") if exercise else ""
+            ),
+            decision_points=decision_points_block(exercise),
+            manager_prompt=manager_prompt_block(
+                exercise.manager_prompt or ""
+            ) if exercise else "",
         )
 
     async def _send_auto_pair_greeting(self, conv_id: str) -> None:

@@ -56,6 +56,33 @@ def hidden_tests_block(exercise: Exercise | None) -> str:
     )
 
 
+def decision_points_block(exercise: Exercise | None) -> str:
+    """The open decision points as a bulleted list for the persona's prompt.
+
+    ``ai_assisted_dev`` only. These go to the persona (which resolves each one
+    against the student's words) and never to the student, whose job is to
+    notice them. A malformed or empty list renders as a plain statement rather
+    than an empty bullet list, so the persona is never left reading a dangling
+    heading as if content had been withheld from it.
+    """
+    import json
+
+    if exercise is None:
+        return "(none listed)"
+    try:
+        points = json.loads(exercise.decision_points_json or "[]")
+    except json.JSONDecodeError:
+        return "(none listed)"
+    if not isinstance(points, list):
+        return "(none listed)"
+    lines = [
+        f"- [{p.get('point_uid', '')}] {p.get('text', '')}".rstrip()
+        for p in points
+        if isinstance(p, dict) and str(p.get("text", "")).strip()
+    ]
+    return "\n".join(lines) if lines else "(none listed)"
+
+
 def format_bytes(size: int) -> str:
     """Human-readable file size, matching the frontend Files panel's formatting."""
     if size < 1024:

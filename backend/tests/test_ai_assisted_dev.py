@@ -9,17 +9,49 @@ anything else that would let the persona infer what it is supposed to build.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from .conftest import seed_users
-from mira.personas.registry import kind_for_conv_id
+from mira.personas.ai_assisted_dev import RESPONSE_OUTPUT_CONFIG
+from mira.personas.registry import build_default_registry, kind_for_conv_id
 from mira.personas.prompt_loader import PromptLoader
+from mira.orchestration.chat_service import (
+    AIDEV_INTERFACE_CHANGED_MARKER,
+    ChatService,
+)
+from mira.storage.base import ConversationRepository, Message, Session
 from mira.storage.sqlite import SqliteRepository
-from mira.storage.exercise_repository import ExerciseRepository
+from mira.storage.exercise_repository import Exercise, ExerciseRepository
+from mira.ws.connection_manager import ConnectionManager
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
+
+
+class _FakeExerciseRepo:
+    def __init__(self, exercise: Exercise | None) -> None:
+        self._exercise = exercise
+
+    async def get(self, exercise_id: int) -> Exercise | None:
+        return self._exercise
+
+
+def make_chat_service(exercise: Exercise | None) -> ChatService:
+    """A ChatService wired with just enough to render a system prompt."""
+    llm = AsyncMock()
+    return ChatService(
+        repo=AsyncMock(),
+        llm=llm,
+        runner=AsyncMock(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=_FakeExerciseRepo(exercise),
+    )
 
 
 @pytest.fixture
@@ -164,3 +196,242 @@ def test_prompt_forbids_showing_code():
 
 def test_prompt_restricts_to_the_standard_library():
     assert "standard library" in _render().lower()
+
+
+# ---------------------------------------------------------------------------
+# persona + handler registration
+# ---------------------------------------------------------------------------
+
+def test_registry_resolves_persona_and_handler():
+    registry = build_default_registry()
+    assert registry.resolve("aidev-abc").prompt_template == "ai_assisted_dev_persona"
+    assert registry.resolve_handler("aidev-abc") is not None
+
+
+def test_output_schema_carries_decision_log_and_scratchpad():
+    props = RESPONSE_OUTPUT_CONFIG["format"]["schema"]["properties"]
+    assert "decision_log" in props
+    assert "scratchpad" in props
+    assert "response_message" in props
+    assert "code" in props
+
+
+def test_output_schema_has_no_planned_code():
+    """`planned_code` is navigator's withhold-then-reveal mechanic. Here the code
+    is *always* withheld, so a field for staging it would be meaningless."""
+    props = RESPONSE_OUTPUT_CONFIG["format"]["schema"]["properties"]
+    assert "planned_code" not in props
+
+
+# ---------------------------------------------------------------------------
+# the rendered system prompt — the asymmetry must survive a real exercise row
+# ---------------------------------------------------------------------------
+
+SECRET_BRIEF = "Count sequences longer than the threshold and print the total."
+SECRET_CHECK_CODE = "seqstat empty.fa | grep -q '^0$'"
+
+
+def _exercise_with_everything() -> Exercise:
+    """An exercise carrying every field a manager could fill in, including the
+    ones this kind must withhold from the persona."""
+    return Exercise(
+        id=1,
+        kind="ai_assisted_dev",
+        title="Sequence stats",
+        description=SECRET_BRIEF,
+        manager_prompt="Be terse.",
+        topics=None,
+        created_at="2024-01-01T00:00:00",
+        updated_at="2024-01-01T00:00:00",
+        mode="cli",
+        focus="high",
+        starter_code="# probe the tool here",
+        hidden_tests="assert False, 'legacy field'",
+        invocation_contract="seqstat <file> [--min-length N]",
+        decision_points_json=json.dumps(DECISION_POINTS),
+        hidden_checks_json=json.dumps(
+            [{"check_uid": "hc_1", "label": "empty file", "code": SECRET_CHECK_CODE}]
+        ),
+    )
+
+
+def _render_system(exercise: Exercise) -> str:
+    service = make_chat_service(exercise)
+    service._session_exercise["aidev-abc"] = exercise
+    return service._render_ai_assisted_dev_system("aidev-abc")
+
+
+def test_rendered_system_includes_the_contract_and_decision_points():
+    rendered = _render_system(_exercise_with_everything())
+    assert "seqstat <file> [--min-length N]" in rendered
+    assert "What happens when a line is blank?" in rendered
+    assert "Are lowercase bases counted?" in rendered
+
+
+def test_rendered_system_withholds_the_specification():
+    """The exercise row *has* a description. The persona must never see it."""
+    assert SECRET_BRIEF not in _render_system(_exercise_with_everything())
+
+
+def test_rendered_system_withholds_the_hidden_checks():
+    rendered = _render_system(_exercise_with_everything())
+    assert SECRET_CHECK_CODE not in rendered
+    assert "legacy field" not in rendered
+
+
+def test_rendered_system_carries_the_manager_prompt():
+    assert "Be terse." in _render_system(_exercise_with_everything())
+
+
+def test_rendered_system_ignores_focus_placeholder():
+    """`focus` is set to 'high' on the fixture; the kind has one behaviour and
+    must not vary with it."""
+    high = _render_system(_exercise_with_everything())
+    ex_low = replace(_exercise_with_everything(), focus="low")
+    assert _render_system(ex_low) == high
+
+
+# ---------------------------------------------------------------------------
+# the reply path — the code must never reach the client
+# ---------------------------------------------------------------------------
+
+SOLUTION = "import sys\nSECRET_IMPLEMENTATION = 1\nprint(len(sys.argv))\n"
+
+
+def _reply_json(code: str | None = SOLUTION, message: str = "Done.") -> str:
+    return json.dumps({
+        "response_message": message,
+        "code": (
+            {"language": "python", "content": code}
+            if code is not None
+            else {"language": "none", "content": ""}
+        ),
+        "decision_log": [
+            {
+                "point_uid": "dp_blank",
+                "reading": "blank lines counted as sequences",
+                "pinned_by_student": False,
+            }
+        ],
+    })
+
+
+class _FakeWS:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        self.sent.append(data)
+
+
+class _FakeConvRepo(ConversationRepository):
+    def __init__(self) -> None:
+        self._sessions: dict[str, Session] = {}
+        self._messages: dict[str, list[Message]] = {}
+        self._snapshots: dict[str, tuple[str, str]] = {}
+
+    async def ensure_session(
+        self, conv_id: str, kind: str, parent_conv_id=None, user_id=None
+    ) -> Session:
+        if conv_id not in self._sessions:
+            self._sessions[conv_id] = Session(
+                conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id,
+                user_id=user_id, created_at="2024-01-01T00:00:00",
+            )
+        return self._sessions[conv_id]
+
+    async def get_session(self, conv_id: str) -> Session | None:
+        return self._sessions.get(conv_id)
+
+    async def list_messages(self, conv_id: str) -> list[Message]:
+        return list(self._messages.get(conv_id, []))
+
+    async def append_message(
+        self, conv_id: str, role: str, content: str, hidden: bool = False, **kw
+    ) -> Message:
+        m = Message(role=role, content=content, ts="2024-01-01T00:00:00", hidden=hidden)
+        self._messages.setdefault(conv_id, []).append(m)
+        return m
+
+    async def clear_messages(self, conv_id: str) -> None:
+        self._messages.pop(conv_id, None)
+
+    async def save_code_snapshot(self, conv_id: str, language: str, content: str) -> None:
+        self._snapshots[conv_id] = (language, content)
+
+    async def get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
+        return self._snapshots.get(conv_id)
+
+    async def has_any_mentor_messages(self, user_id: str) -> bool:
+        return True
+
+
+@pytest.fixture
+async def aidev_session():
+    """A joined ai_assisted_dev session whose persona always replies with SOLUTION."""
+    exercise = _exercise_with_everything()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=_reply_json())
+    service = ChatService(
+        repo=_FakeConvRepo(),
+        llm=llm,
+        runner=AsyncMock(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=_FakeExerciseRepo(exercise),
+    )
+    ws = _FakeWS()
+    await service.on_join(
+        conv_id="aidev-abc", is_popup=False, parent_conv_id=None,
+        user=None, ws=ws, exercise_id=1,
+    )
+    # on_join writes straight to the socket; everything after it goes through
+    # the connection manager, which the real ws route registers.
+    service._conns.register("aidev-abc", ws)
+    ws.sent.clear()
+    return service, ws
+
+
+async def test_reply_never_broadcasts_the_code(aidev_session):
+    service, ws = aidev_session
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    payloads = json.dumps(ws.sent)
+    assert "SECRET_IMPLEMENTATION" not in payloads
+    assert not [m for m in ws.sent if m.get("type") == "code_update"]
+
+
+async def test_reply_still_broadcasts_the_message(aidev_session):
+    service, ws = aidev_session
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    assert "Done." in json.dumps(ws.sent)
+
+
+async def test_solution_is_retained_server_side(aidev_session):
+    service, _ = aidev_session
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    assert service._aidev_solution_code("aidev-abc") == SOLUTION
+
+
+async def test_decision_log_is_not_broadcast(aidev_session):
+    """The log is the debrief's material — revealing it live would hand the
+    student the very readings they are meant to discover by probing."""
+    service, ws = aidev_session
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    assert "blank lines counted as sequences" not in json.dumps(ws.sent)
+
+
+async def test_interface_changed_marker_broadcast_on_new_code(aidev_session):
+    service, ws = aidev_session
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    assert AIDEV_INTERFACE_CHANGED_MARKER in json.dumps(ws.sent)
+
+
+async def test_no_marker_when_the_code_is_unchanged(aidev_session):
+    """A turn that answers a question without rewriting the tool must not send
+    the student back to re-read an interface that has not moved."""
+    service, ws = aidev_session
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    ws.sent.clear()
+    await service.on_chat_message(conv_id="aidev-abc", content="What about blanks?")
+    assert AIDEV_INTERFACE_CHANGED_MARKER not in json.dumps(ws.sent)
