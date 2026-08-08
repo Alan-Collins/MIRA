@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { authedFetch } from './auth';
 
-export type ExerciseKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
+export type ExerciseKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' | 'ai_assisted_dev';
 
 // Default to 1 for every kind during loading so exercise-type cards don't flash
 // grey before /exercises/counts resolves.
@@ -10,6 +10,7 @@ const DEFAULT_COUNTS: Record<string, number> = {
   pair_coding: 1,
   broken_code: 1,
   predict_run: 1,
+  ai_assisted_dev: 1,
 };
 
 /**

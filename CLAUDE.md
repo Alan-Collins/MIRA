@@ -111,6 +111,27 @@ Two categories of LLM calls exist in the backend:
 - **Conversation personas** — `student`, `pair_coder`, `mentor`, `mentor_standalone`: interactive AI characters that drive live multi-turn sessions. Their message list grows with each turn. Must pass `cache=True`.
 - **Pipeline workers** — `summarizer`, `profile_screener`: single-shot background LLM calls that process data between sessions. Must not use `cache=True`.
 
+### AI-assisted development exercises
+
+`ai_assisted_dev` inverts the usual asymmetry: the **student** holds the specification and the AI
+persona never does. The student instructs it to build a command-line tool, then establishes whether
+it works without ever seeing the source.
+
+The persona's code is compiled to bytecode inside the sandbox and the `.py` deleted, so the tool is
+invokable but not readable — and a traceback prints file and line with no source text. Know the
+boundary: a `.pyc` keeps string literals and identifier names verbatim, so **bytecode conceals
+logic, not vocabulary**. Decision points must therefore turn on behaviour, never on which message
+the tool prints.
+
+Two channels every other coding view uses are switched off here: the client's `[CODE CHANGE]`
+rider (which would show the persona every edge case the student thought to test) and the
+`[TERMINAL OUTPUT]` prefix. Both are also stripped server-side. Everything the persona learns, the
+student typed on purpose.
+
+Managers author three required pieces — the invocation contract, the decision points their brief
+deliberately leaves open, and the completion checks. Submitting for checking is budgeted
+(0 = unlimited); running your own probe script never is.
+
 ## TDD Workflow
 
 When a code change is requested, follow this sequence:

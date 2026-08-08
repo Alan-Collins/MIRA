@@ -11,16 +11,16 @@ verb". A ✓ means the kind is a natural fit; ✗ means it structurally cannot r
 verb's mastered floor (best case `partial`); ~ means possible but only if the task is
 deliberately designed for it.
 
-| verb | TA office hours | pair coding (driver) | pair coding (navigator) | broken code | predict & run |
-|---|---|---|---|---|---|
-| `states_defines` | ✓ | ~ | ✓ | ~ (the intent) | ✗ |
-| `writes_implements` | ✗ | ✓ | ✗ (AI writes → caps at `partial`) | ✓ (the fix step) | ✗ (snippets are read-only) |
-| `predicts_traces` | ✗ | ~ (needs a spoken pre-run prediction) | ✗ | ~ (tracing to find the bug) | ✓ (purpose-built) |
-| `identifies_locates` | ~ | ~ | ~ | ✓ (locate the bug in a given artifact) | ~ |
-| `interprets` | ~ | ~ | ~ | ✓ (read the failing output) | ✓ (post-run reconciliation) |
-| `distinguishes_chooses` | ✓ | ✓ | ✓ | ~ | ✗ |
-| `explains_justifies` | ✓ | ✓ | ✓ | ✓ ("why does the bug cause this") | ~ |
-| `debugs_corrects` | ✗ | ~ | ✗ | ✓ (purpose-built) | ✗ |
+| verb | TA office hours | pair coding (driver) | pair coding (navigator) | broken code | predict & run | AI-assisted dev |
+|---|---|---|---|---|---|---|
+| `states_defines` | ✓ | ~ | ✓ | ~ (the intent) | ✗ | ✓ (the brief, in their words) |
+| `writes_implements` | ✗ | ✓ | ✗ (AI writes → caps at `partial`) | ✓ (the fix step) | ✗ (snippets are read-only) | ✓ **for the probe script only** |
+| `predicts_traces` | ✗ | ~ (needs a spoken pre-run prediction) | ✗ | ~ (tracing to find the bug) | ✓ (purpose-built) | ~ (from the interface, not source) |
+| `identifies_locates` | ~ | ~ | ~ | ✓ (locate the bug in a given artifact) | ~ | ✓ (by input class, not line) |
+| `interprets` | ~ | ~ | ~ | ✓ (read the failing output) | ✓ (post-run reconciliation) | ✓ (black-box output) |
+| `distinguishes_chooses` | ✓ | ✓ | ✓ | ~ | ✗ | ✓ |
+| `explains_justifies` | ✓ | ✓ | ✓ | ✓ ("why does the bug cause this") | ~ | ✓ |
+| `debugs_corrects` | ✗ | ~ | ✗ | ✓ (purpose-built) | ✗ | ~ (directs, never edits) |
 | `literal` | judge the label's named behaviour against what the kind actually lets the student do |
 
 ## What each kind can and cannot demonstrate
@@ -50,6 +50,17 @@ planted bug and must state intent → bug → fix before correcting it. *Purpose
 bug causes the symptom), and `states_defines` (the intent). *Poor for* writing a solution
 from scratch, or any criterion unrelated to the single planted bug — the bug must sit *on
 the concept* the criterion covers, or the criterion is never exercised.
+
+**AI-assisted development (the student specifies, the AI builds).** The student holds the
+brief; the persona never does, and resolves every underspecified point in the cheapest way
+the student's words permit. The student authors the **probe script** — bash, heredocs, CLI
+arguments, redirection — which is real, assessable code and the reason this kind does not
+inherit navigator's `writes_implements` cap. Target a *bash/CLI* writes criterion here, never
+"implements a recursive function": the student never writes the solution. Also strong for
+`states_defines` (the instruction turn is a definition) and `interprets` (black-box output).
+`debugs_corrects` caps at `partial` — the student diagnoses and directs but never edits
+source. A criterion is only exercised if the exercise's **decision points** sit on its
+concept, exactly as a broken-code bug must sit on the concept it covers.
 
 **Predict & run (predict output, then reveal).** The student commits a written prediction of
 each snippet's output — in chat, before running — and only then is the real output revealed.

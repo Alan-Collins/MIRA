@@ -62,7 +62,21 @@ export interface PredictRunNextRequest {
   conv_id: string;
 }
 
-export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | PredictRunNextRequest | ArchiveSession | EndSession;
+/** AI-assisted development only: spend one submission on the hidden checks.
+ *  Separate from `run_code` because the two are metered differently — probing
+ *  the tool is unlimited, submitting for checking is budgeted. */
+export interface AidevSubmitRequest {
+  type: 'aidev_submit';
+  conv_id: string;
+}
+
+/** Reveal one more failing check's message. Unlimited but recorded. */
+export interface AidevRevealRequest {
+  type: 'aidev_reveal';
+  conv_id: string;
+}
+
+export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | PredictRunNextRequest | AidevSubmitRequest | AidevRevealRequest | ArchiveSession | EndSession;
 
 export interface HistoryMessage {
   // 'popup_marker' is a display-only row (see PopupMarker): its `content` is the
@@ -245,6 +259,44 @@ export interface PredictRunState {
   complete: boolean;
 }
 
+/** A failing check the student has spent a reveal on. */
+export interface AidevRevealedCheck {
+  check_uid: string;
+  label: string;
+  message: string;
+}
+
+/** One decision point, revealed only after the exercise is complete. */
+export interface AidevDecision {
+  point_uid: string;
+  text: string;
+  reading: string;
+  pinned_by_student: boolean;
+}
+
+/** AI-assisted development only: everything the student may know about the
+ *  tool. Deliberately narrow — the source is absent by construction, and
+ *  `help_text` is captured by running `--help` rather than authored, so it
+ *  cannot drift from the tool that exists. */
+export interface AidevState {
+  type: 'aidev_state';
+  conv_id: string;
+  invocation_contract: string;
+  /** null until the AI has written the tool. */
+  help_text: string | null;
+  tool_exists: boolean;
+  submissions_used: number;
+  /** 0 means unlimited. */
+  submission_limit: number;
+  checks_total: number;
+  checks_failed: number;
+  submitted: boolean;
+  complete: boolean;
+  revealed: AidevRevealedCheck[];
+  /** Populated only once complete — the end-of-exercise debrief. */
+  decisions: AidevDecision[];
+}
+
 export type ServerMessage =
   | HistorySnapshot
   | ServerChatMessage
@@ -263,4 +315,5 @@ export type ServerMessage =
   | PopupMarker
   | EditorUnlocked
   | PredictRunState
+  | AidevState
   | AssessmentStatus;

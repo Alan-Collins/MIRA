@@ -26,6 +26,7 @@ const SEGMENT_BY_ROUTE: Record<AppRoute, string> = {
   'pair-coding': 'pair-coding',
   'broken-code': 'broken-code',
   'predict-run': 'predict-run',
+  'ai-assisted-dev': 'ai-assisted-dev',
   'exercise-list': 'exercises',
   'persona-select': 'persona-select',
   'exercise-config': 'exercise-config',
@@ -70,6 +71,7 @@ const DEEP_LINK_FALLBACK: Partial<Record<AppRoute, ParsedRoute>> = {
   'pair-coding': { route: 'exercise-list', state: { kind: 'pair_coding' } },
   'broken-code': { route: 'exercise-list', state: { kind: 'broken_code' } },
   'predict-run': { route: 'exercise-list', state: { kind: 'predict_run' } },
+  'ai-assisted-dev': { route: 'exercise-list', state: { kind: 'ai_assisted_dev' } },
   'persona-select': { route: 'exercise-list', state: { kind: 'ta_office_hours' } },
   testout: { route: 'user-home' },
   // Tour session views only exist inside a live tour; a cold deep link into one

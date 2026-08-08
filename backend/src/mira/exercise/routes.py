@@ -16,6 +16,7 @@ from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..code_change import split_code_change
 from ..course.visibility import is_window_visible
+from ..execution.aidev_sandbox import tool_name_from_contract
 from ..execution.resource_report import build_resource_report
 from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
@@ -108,6 +109,107 @@ class PredictionItem(BaseModel):
     # (independent of any other snippet). Lets an author contrive the environment
     # a snippet is interpreted against. Never shown to students.
     before_script: Annotated[str | None, Field(max_length=32000)] = None
+
+
+class DecisionPoint(BaseModel):
+    """One point an ``ai_assisted_dev`` brief deliberately leaves open.
+
+    Given to the persona, never to the student — noticing what a specification
+    fails to settle is the skill being taught.
+    """
+
+    point_uid: str | None = None
+    text: Annotated[str, Field(max_length=500)]
+
+
+class HiddenCheck(BaseModel):
+    """One completion check. ``label`` is shown only if the student spends a
+    reveal on it after that check fails, so it should name the behaviour
+    ("empty file") without giving away the expected value."""
+
+    check_uid: str | None = None
+    label: Annotated[str, Field(max_length=120)] = ""
+    code: Annotated[str, Field(max_length=32000)]
+
+
+def _uid_assigned_items(items: list, fields: tuple[str, ...], uid_field: str) -> str:
+    """Serialize authored items, minting a stable uid for any that lack one.
+
+    Shared by decision points and hidden checks: both are referenced later by uid
+    (the debrief names a point; a reveal names a check), so a uid that changed on
+    every save would break those references.
+    """
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in items or []:
+        uid = (getattr(item, uid_field, None) or "").strip()
+        while not uid or uid in seen:
+            uid = secrets.token_hex(4)
+        seen.add(uid)
+        entry = {uid_field: uid}
+        for field in fields:
+            entry[field] = getattr(item, field) or ""
+        out.append(entry)
+    return json.dumps(out, separators=(",", ":"))
+
+
+def _decode_uid_items(raw: str | None, model, uid_field: str) -> list:
+    try:
+        data = json.loads(raw or "[]")
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [
+        model(**{uid_field: entry.get(uid_field), **{
+            k: entry.get(k) or "" for k in model.model_fields if k != uid_field
+        }})
+        for entry in data if isinstance(entry, dict)
+    ]
+
+
+def _validate_ai_assisted_dev(
+    contract: str | None,
+    points: list[DecisionPoint] | None,
+    checks: list[HiddenCheck] | None,
+) -> None:
+    """Enforce the authoring floor for ``ai_assisted_dev``.
+
+    All three are load-bearing rather than nice-to-have. Without a contract the
+    checks cannot name the tool they invoke; without decision points the persona
+    has nothing to be literal about and a capable model simply writes correct
+    code; without checks there is no completion.
+    """
+    tool = tool_name_from_contract(contract)
+    if not tool:
+        raise HTTPException(
+            status_code=422,
+            detail="AI-assisted development exercises need an invocation contract "
+                   "starting with the tool's command name, e.g. 'seqstat <file>'.",
+        )
+    if not points:
+        raise HTTPException(
+            status_code=422,
+            detail="AI-assisted development exercises require at least one decision "
+                   "point — the questions your brief deliberately leaves open.",
+        )
+    for i, point in enumerate(points, 1):
+        if not (point.text or "").strip():
+            raise HTTPException(status_code=422, detail=f"Decision point {i} is empty.")
+    if not checks:
+        raise HTTPException(
+            status_code=422,
+            detail="AI-assisted development exercises require at least one check.",
+        )
+    for i, check in enumerate(checks, 1):
+        if not (check.code or "").strip():
+            raise HTTPException(status_code=422, detail=f"Check {i} has empty code.")
+        if tool not in check.code:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Check {i} never invokes '{tool}'. Checks must run the tool "
+                       "named in the invocation contract.",
+            )
 
 
 def _prediction_items_to_storage(items: list[PredictionItem] | None) -> str:
@@ -421,6 +523,10 @@ class ExerciseResponse(BaseModel):
     completion_criteria: str | None = None
     hidden_tests: str | None = None
     prediction_items: list[PredictionItem] = Field(default_factory=list)
+    invocation_contract: str | None = None
+    decision_points: list[DecisionPoint] = Field(default_factory=list)
+    hidden_checks: list[HiddenCheck] = Field(default_factory=list)
+    submission_limit: int = 3
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -461,6 +567,14 @@ class ExerciseResponse(BaseModel):
             completion_criteria=ex.completion_criteria,
             hidden_tests=ex.hidden_tests,
             prediction_items=_prediction_items_from_exercise(ex),
+            invocation_contract=ex.invocation_contract,
+            decision_points=_decode_uid_items(
+                ex.decision_points_json, DecisionPoint, "point_uid"
+            ),
+            hidden_checks=_decode_uid_items(
+                ex.hidden_checks_json, HiddenCheck, "check_uid"
+            ),
+            submission_limit=ex.submission_limit,
             before_script=ex.before_script,
             run_mem_limit_mb=ex.run_mem_limit_mb,
             run_timeout_s=ex.run_timeout_s,
@@ -572,6 +686,12 @@ class CreateExerciseRequest(BaseModel):
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
     prediction_items: list[PredictionItem] = Field(default_factory=list)
+    invocation_contract: Annotated[str | None, Field(max_length=500)] = None
+    decision_points: list[DecisionPoint] = Field(default_factory=list)
+    hidden_checks: list[HiddenCheck] = Field(default_factory=list)
+    # 0 means unlimited. Caps hidden-check runs only; probing the tool is
+    # never metered.
+    submission_limit: Annotated[int, Field(ge=0, le=99)] = 3
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
@@ -605,6 +725,10 @@ class UpdateExerciseRequest(BaseModel):
     completion_criteria: Annotated[str | None, Field(max_length=4000)] = None
     hidden_tests: Annotated[str | None, Field(max_length=32000)] = None
     prediction_items: list[PredictionItem] | None = None
+    invocation_contract: Annotated[str | None, Field(max_length=500)] = None
+    decision_points: list[DecisionPoint] | None = None
+    hidden_checks: list[HiddenCheck] | None = None
+    submission_limit: Annotated[int | None, Field(ge=0, le=99)] = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
@@ -1067,6 +1191,10 @@ async def create_exercise(
             )
     if body.kind == "predict_run":
         _validate_prediction_items(body.prediction_items)
+    if body.kind == "ai_assisted_dev":
+        _validate_ai_assisted_dev(
+            body.invocation_contract, body.decision_points, body.hidden_checks
+        )
     topics = body.topics
     ta_topics_json = "[]"
     await _check_runner_image(request, body.runner_image_id)
@@ -1122,6 +1250,14 @@ async def create_exercise(
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
         prediction_items_json=_prediction_items_to_storage(body.prediction_items),
+        invocation_contract=body.invocation_contract,
+        decision_points_json=_uid_assigned_items(
+            body.decision_points, ("text",), "point_uid"
+        ),
+        hidden_checks_json=_uid_assigned_items(
+            body.hidden_checks, ("label", "code"), "check_uid"
+        ),
+        submission_limit=body.submission_limit,
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
@@ -1189,6 +1325,30 @@ async def update_exercise(
     if "prediction_items" in fields:
         fields["prediction_items_json"] = _prediction_items_to_storage(body.prediction_items)
         fields.pop("prediction_items", None)
+    if existing.kind == "ai_assisted_dev" and (
+        "invocation_contract" in fields or "decision_points" in fields
+        or "hidden_checks" in fields
+    ):
+        # Validate the whole trio against the merged result, not just the edited
+        # field: renaming the tool in the contract invalidates checks that were
+        # already saved against the old name.
+        _validate_ai_assisted_dev(
+            fields.get("invocation_contract", existing.invocation_contract),
+            body.decision_points if "decision_points" in fields
+            else _decode_uid_items(existing.decision_points_json, DecisionPoint, "point_uid"),
+            body.hidden_checks if "hidden_checks" in fields
+            else _decode_uid_items(existing.hidden_checks_json, HiddenCheck, "check_uid"),
+        )
+    if "decision_points" in fields:
+        fields["decision_points_json"] = _uid_assigned_items(
+            body.decision_points, ("text",), "point_uid"
+        )
+        fields.pop("decision_points", None)
+    if "hidden_checks" in fields:
+        fields["hidden_checks_json"] = _uid_assigned_items(
+            body.hidden_checks, ("label", "code"), "check_uid"
+        )
+        fields.pop("hidden_checks", None)
     next_title = fields.get("title")
     if next_title is not None and await repo.title_exists_for_kind(
         kind=next_kind, title=next_title, exclude_id=exercise_id
@@ -1328,6 +1488,14 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
         completion_criteria=body.completion_criteria,
         hidden_tests=body.hidden_tests,
         prediction_items_json=_prediction_items_to_storage(body.prediction_items),
+        invocation_contract=body.invocation_contract,
+        decision_points_json=_uid_assigned_items(
+            body.decision_points, ("text",), "point_uid"
+        ),
+        hidden_checks_json=_uid_assigned_items(
+            body.hidden_checks, ("label", "code"), "check_uid"
+        ),
+        submission_limit=body.submission_limit,
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,

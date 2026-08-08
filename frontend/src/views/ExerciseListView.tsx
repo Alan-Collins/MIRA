@@ -84,7 +84,7 @@ type ShareNotice = {
 };
 
 type Props = {
-  kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
+  kind: 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' | 'ai_assisted_dev';
 };
 
 function collapseStorageKey(kind: string): string {
@@ -246,7 +246,7 @@ export function ExerciseListView({ kind }: Props) {
       const mode = (item.exercise.mode as string | null) ?? 'driver';
       const convId = peekConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
       if (convId) body.conv_id = convId;
-    } else if (kind === 'broken_code' || kind === 'predict_run') {
+    } else if (kind === 'broken_code' || kind === 'predict_run' || kind === 'ai_assisted_dev') {
       const convId = peekConvId(kind, {
         id: item.exercise.id,
         updated_at: item.exercise.updated_at,
@@ -402,7 +402,7 @@ export function ExerciseListView({ kind }: Props) {
       }
       items.splice(4, 0, ...activeItems);
     }
-    if (!archived && (kind === 'broken_code' || kind === 'predict_run')) {
+    if (!archived && (kind === 'broken_code' || kind === 'predict_run' || kind === 'ai_assisted_dev')) {
       items.splice(4, 0, { label: 'Share with my mentor', onClick: () => { void shareWithMentor(item); } });
     }
     return items;
@@ -430,6 +430,7 @@ export function ExerciseListView({ kind }: Props) {
   const label = kind === 'ta_office_hours' ? 'TA Office Hours'
     : kind === 'broken_code' ? 'Broken Code'
     : kind === 'predict_run' ? 'Predict & Run'
+    : kind === 'ai_assisted_dev' ? 'AI-Assisted Development'
     : 'Pair Coding';
   const activeItems = data?.active ?? [];
   const archivedItems = data?.archived ?? [];

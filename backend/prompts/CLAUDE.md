@@ -51,6 +51,11 @@ which would defeat conversation-persona caching.
 Conversation personas (`exercise_personas/`, plus `mentor/`):
 - `student_persona.md` — TA office-hours roleplay (AI plays the confused student).
 - `pair_coder_driver_persona.md` / `pair_coder_nav_persona.md` — pair-programming personas.
+- `ai_assisted_dev_persona.md` — AI-assisted development: the persona builds a CLI tool it was
+  never given a specification for. It receives **only** the invocation contract, the open decision
+  points, and the manager's behavioural instructions — deliberately no `{exercise_description}`,
+  no hidden checks and no `{focus}`, and the template carries no placeholder for them, so a
+  careless render kwarg cannot reintroduce the spec. Single behaviour, no focus blocks.
 - `broken_code_persona.md` — buggy-starter-code coach (diagnose before fixing).
   The pair and broken-code templates take a `{sandbox_files}` block (the exercise's derived
   sandbox working directory; see `orchestration/prompt_context.py`). Unlike `{hidden_tests}`

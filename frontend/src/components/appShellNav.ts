@@ -112,6 +112,14 @@ export const STUDENT_SECTIONS: NavSection[] = [
           'Predict what each code snippet does before you run it, then reconcile any surprises.',
       },
       {
+        label: 'AI-Assisted Development',
+        route: 'exercise-list',
+        state: { kind: 'ai_assisted_dev' },
+        availabilityKind: 'ai_assisted_dev',
+        description:
+          'Instruct an AI to build a command-line tool, then work out whether it did what you asked \u2014 without seeing its code.',
+      },
+      {
         label: 'Mentor Chat',
         route: 'mentor-standalone',
         description: 'Review your learning progress with an AI mentor.',

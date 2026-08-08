@@ -13,6 +13,7 @@ export type AppRoute =
   | 'pair-coding'
   | 'broken-code'
   | 'predict-run'
+  | 'ai-assisted-dev'
   | 'exercise-list'
   | 'persona-select'
   | 'exercise-config'

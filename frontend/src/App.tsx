@@ -18,6 +18,7 @@ import { CoursePackagesView } from './views/CoursePackagesView';
 import { PairCodingView } from './views/PairCodingView';
 import { BrokenCodeView } from './views/BrokenCodeView';
 import { PredictRunView } from './views/PredictRunView';
+import { AiAssistedDevView } from './views/AiAssistedDevView';
 import { UserManagementView } from './views/UserManagementView';
 import { SettingsView } from './views/SettingsView';
 import { SystemConfigView } from './views/SystemConfigView';
@@ -81,6 +82,7 @@ const FULL_SCREEN: ReadonlySet<AppRoute> = new Set<AppRoute>([
   'pair-coding',
   'broken-code',
   'predict-run',
+  'ai-assisted-dev',
   'testout',
   'mentor-standalone',
   'code-playground',
@@ -144,6 +146,10 @@ function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
     case 'predict-run': {
       const s = routeState as Parameters<typeof PredictRunView>[0]['routeState'];
       return <PredictRunView routeState={s} />;
+    }
+    case 'ai-assisted-dev': {
+      const s = routeState as Parameters<typeof AiAssistedDevView>[0]['routeState'];
+      return <AiAssistedDevView routeState={s} />;
     }
     case 'exercise-config': return <ExerciseConfigView />;
     case 'course-config': return <CourseConfigView />;

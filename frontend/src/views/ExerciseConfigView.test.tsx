@@ -2815,3 +2815,102 @@ describe('ExerciseConfigView — objectives reference panel', () => {
     expect(localStorage.getItem('mira_objectives_panel_open')).toBe('0');
   });
 });
+
+
+describe('ExerciseConfigView — AI-assisted development authoring', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  async function openNewAidevForm(user: ReturnType<typeof userEvent.setup>) {
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /ai-assisted dev/i }));
+    await user.click(screen.getByRole('button', { name: /ai-assisted dev/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+  }
+
+  function stubList(extra?: (url: string, opts?: RequestInit) => unknown) {
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      const hit = extra?.(url, opts);
+      if (hit) return hit;
+      if (url === '/exercises?kind=ai_assisted_dev') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+  }
+
+  it('offers the contract, decision points and checks', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    expect(screen.getByPlaceholderText(/seqstat <file>/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/what happens when a line is blank/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/check 1 code/i)).toBeInTheDocument();
+  });
+
+  it('does not offer AI drafting, which has no schema for this kind', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    expect(screen.queryByRole('button', { name: /draft with ai/i })).not.toBeInTheDocument();
+  });
+
+  it('posts the contract, decision points and checks', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises' && opts?.method === 'POST'
+        ? makeResponse({ id: 42, kind: 'ai_assisted_dev', title: 'Seq stats' }, true, 201)
+        : undefined
+    );
+    await openNewAidevForm(user);
+
+    await user.type(screen.getByLabelText(/title/i), 'Seq stats');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank lines?');
+    await user.type(screen.getByLabelText(/check 1 label/i), 'empty file');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(post).toBeDefined();
+      const body = JSON.parse((post![1] as RequestInit).body as string);
+      expect(body.kind).toBe('ai_assisted_dev');
+      expect(body.invocation_contract).toBe('seqstat <file>');
+      expect(body.decision_points).toEqual([{ text: 'Blank lines?' }]);
+      expect(body.hidden_checks).toEqual([{ label: 'empty file', code: 'seqstat empty.fa' }]);
+      expect(body.submission_limit).toBe(3);
+    });
+  });
+
+  it('sends submission_limit 0 as unlimited rather than dropping it', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises' && opts?.method === 'POST'
+        ? makeResponse({ id: 43, kind: 'ai_assisted_dev', title: 'Unlimited' }, true, 201)
+        : undefined
+    );
+    await openNewAidevForm(user);
+
+    await user.type(screen.getByLabelText(/title/i), 'Unlimited');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank lines?');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    const limit = screen.getByLabelText(/submission limit/i);
+    await user.clear(limit);
+    await user.type(limit, '0');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(JSON.parse((post![1] as RequestInit).body as string).submission_limit).toBe(0);
+    });
+  });
+});

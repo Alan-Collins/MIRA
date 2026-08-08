@@ -60,6 +60,11 @@ type Exercise = {
   run_mem_limit_mb?: number | null;
   runner_image_id?: number | null;
   run_timeout_s?: number | null;
+  // ai_assisted_dev only.
+  invocation_contract?: string | null;
+  decision_points?: { point_uid?: string; text: string }[];
+  hidden_checks?: { check_uid?: string; label: string; code: string }[];
+  submission_limit?: number;
 };
 
 type PredictionItemDraft = {
@@ -155,7 +160,7 @@ type MetaFormState = {
   hidden_tests: string;
 };
 
-type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
+type TabKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' | 'ai_assisted_dev';
 
 // Tab order and labels. Single source for the tab bar and for the objectives
 // panel, which names the kind it is reporting verb fit against.
@@ -164,10 +169,22 @@ const TABS: { kind: TabKind; label: string }[] = [
   { kind: 'pair_coding', label: 'Pair Coding' },
   { kind: 'broken_code', label: 'Broken Code' },
   { kind: 'predict_run', label: 'Predict & Run' },
+  { kind: 'ai_assisted_dev', label: 'AI-Assisted Dev' },
 ];
 
 function makeSnippetUid(): string {
   return `snippet-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+type DecisionPointDraft = { uid: string; point_uid?: string; text: string };
+type HiddenCheckDraft = { uid: string; check_uid?: string; label: string; code: string };
+
+function makeDecisionPoint(): DecisionPointDraft {
+  return { uid: makeSnippetUid(), text: '' };
+}
+
+function makeHiddenCheck(): HiddenCheckDraft {
+  return { uid: makeSnippetUid(), label: '', code: '' };
 }
 
 function makePredictionItem(language = 'python'): PredictionItemDraft {
@@ -541,6 +558,14 @@ export function ExerciseConfigView() {
   // only one opens at a time, `undefined` opening a lone snippet and otherwise
   // leaving the list collapsed as an overview.
   const [openSnippetUid, setOpenSnippetUid] = useState<string | null | undefined>(undefined);
+  // ai_assisted_dev only. All three are required by the backend: without a
+  // contract the checks cannot name the tool they invoke, without decision
+  // points a capable model just writes correct code, without checks there is
+  // no completion.
+  const [aidevContract, setAidevContract] = useState('');
+  const [aidevSubmissionLimit, setAidevSubmissionLimit] = useState('3');
+  const [decisionPoints, setDecisionPoints] = useState<DecisionPointDraft[]>([makeDecisionPoint()]);
+  const [hiddenChecks, setHiddenChecks] = useState<HiddenCheckDraft[]>([makeHiddenCheck()]);
   const [metaForm, setMetaForm] = useState<MetaFormState>(
     restored?.metaForm ? { ...EMPTY_META_FORM, ...restored.metaForm } : EMPTY_META_FORM,
   );
@@ -987,6 +1012,10 @@ export function ExerciseConfigView() {
     setImageOverridden(false);
     setSlugEdited(false);
     setTaForm(emptyTaForm());
+    setAidevContract('');
+    setAidevSubmissionLimit('3');
+    setDecisionPoints([makeDecisionPoint()]);
+    setHiddenChecks([makeHiddenCheck()]);
     setOpenTopicUid(undefined);
     setOpenSnippetUid(undefined);
     setPairForm(EMPTY_PAIR_FORM);
@@ -1036,6 +1065,21 @@ export function ExerciseConfigView() {
     const existingStash = readStashEntry(formStashKey(ex.id));
     setStashOffer(existingStash ? { key: formStashKey(ex.id), savedAt: existingStash.savedAt } : null);
     void loadTestSessions(ex.id);
+    // ai_assisted_dev fields live outside pairForm, so load them explicitly.
+    // Uids are carried through so the debrief and reveal references an existing
+    // session already holds stay valid across an edit.
+    setAidevContract(ex.invocation_contract ?? '');
+    setAidevSubmissionLimit(String(ex.submission_limit ?? 3));
+    setDecisionPoints(
+      ex.decision_points?.length
+        ? ex.decision_points.map((d) => ({ uid: makeSnippetUid(), point_uid: d.point_uid, text: d.text }))
+        : [makeDecisionPoint()],
+    );
+    setHiddenChecks(
+      ex.hidden_checks?.length
+        ? ex.hidden_checks.map((c) => ({ uid: makeSnippetUid(), check_uid: c.check_uid, label: c.label, code: c.code }))
+        : [makeHiddenCheck()],
+    );
     if (activeTab === 'ta_office_hours') {
       setTaForm({
         title: ex.title,
@@ -1203,6 +1247,19 @@ export function ExerciseConfigView() {
           // Broken-code uses the three-field answer key, not completion criteria.
           ...(activeTab === 'broken_code' ? { completion_criteria: null } : {}),
           hidden_tests: metaForm.hidden_tests || null,
+          ...(activeTab === 'ai_assisted_dev'
+            ? {
+                mode: 'cli',
+                invocation_contract: aidevContract.trim() || null,
+                submission_limit: Number(aidevSubmissionLimit) || 0,
+                decision_points: decisionPoints
+                  .filter((d) => d.text.trim() !== '')
+                  .map((d) => ({ ...(d.point_uid ? { point_uid: d.point_uid } : {}), text: d.text })),
+                hidden_checks: hiddenChecks
+                  .filter((c) => c.code.trim() !== '')
+                  .map((c) => ({ ...(c.check_uid ? { check_uid: c.check_uid } : {}), label: c.label, code: c.code })),
+              }
+            : {}),
         };
   }
 
@@ -2396,6 +2453,106 @@ export function ExerciseConfigView() {
                 <div className="form-columns">
                 {/* ================= LEFT COLUMN ================= */}
                 <div className="form-col">
+                {activeTab === 'ai_assisted_dev' && (
+                  <>
+                    <label>
+                      <span className="label-header">
+                        Invocation contract
+                        <HelpIcon text="The exact command the AI must build, e.g. 'seqstat <file> [--min-length N]'. The AI is given this as a fixed constraint and the student sees it too. It is what lets you write checks before the tool exists, and it keeps all the ambiguity in behaviour rather than in flag names." />
+                      </span>
+                      <input
+                        type="text"
+                        value={aidevContract}
+                        placeholder="seqstat <file> [--min-length N]"
+                        onChange={(e) => setAidevContract(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      <span className="label-header">
+                        Submission limit
+                        <HelpIcon text="How many times the student may submit for checking. Running their own script against the tool is always unlimited. Set to 0 for unlimited submissions." />
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={99}
+                        value={aidevSubmissionLimit}
+                        onChange={(e) => setAidevSubmissionLimit(e.target.value)}
+                      />
+                    </label>
+                    <div className="topics-field">
+                      <span className="topics-field__label">
+                        Decision points
+                        <HelpIcon text="The questions your description deliberately leaves open — blank lines, empty files, lowercase input, a missing file. The AI resolves each one in the cheapest way the student's instructions allow, so these are what make the exercise work. Write them about observable behaviour, never about which message the tool prints." />
+                      </span>
+                      {decisionPoints.map((point, i) => (
+                        <div key={point.uid} className="topics-field__row">
+                          <span className="topics-field__index">{i + 1}</span>
+                          <input
+                            type="text"
+                            value={point.text}
+                            placeholder="What happens when a line is blank?"
+                            onChange={(e) => setDecisionPoints((ps) =>
+                              ps.map((x) => (x.uid === point.uid ? { ...x, text: e.target.value } : x)))}
+                          />
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            aria-label={`Remove decision point ${i + 1}`}
+                            onClick={() => setDecisionPoints((ps) =>
+                              ps.length > 1 ? ps.filter((x) => x.uid !== point.uid) : ps)}
+                          >×</button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setDecisionPoints((ps) => [...ps, makeDecisionPoint()])}
+                      >Add decision point</button>
+                    </div>
+                    <div className="topics-field">
+                      <span className="topics-field__label">
+                        Completion checks
+                        <HelpIcon text="Bash checks run against the AI's tool when the student submits. Each must invoke the tool named in the invocation contract. Exit 0 passes. The label is shown only if the student spends a reveal on that check after it fails, so name the behaviour ('empty file') without giving away the expected value." />
+                      </span>
+                      {hiddenChecks.map((check, i) => (
+                        <div key={check.uid} className="topics-field__row topics-field__row--stacked">
+                          <div className="topics-field__row">
+                            <span className="topics-field__index">{i + 1}</span>
+                            <input
+                              type="text"
+                              value={check.label}
+                              placeholder="empty file"
+                              aria-label={`Check ${i + 1} label`}
+                              onChange={(e) => setHiddenChecks((cs) =>
+                                cs.map((x) => (x.uid === check.uid ? { ...x, label: e.target.value } : x)))}
+                            />
+                            <button
+                              type="button"
+                              className="btn-icon"
+                              aria-label={`Remove check ${i + 1}`}
+                              onClick={() => setHiddenChecks((cs) =>
+                                cs.length > 1 ? cs.filter((x) => x.uid !== check.uid) : cs)}
+                            >×</button>
+                          </div>
+                          <textarea
+                            rows={4}
+                            value={check.code}
+                            aria-label={`Check ${i + 1} code`}
+                            placeholder={'printf "" > empty.fa\ntest "$(seqstat empty.fa)" = "0"'}
+                            onChange={(e) => setHiddenChecks((cs) =>
+                              cs.map((x) => (x.uid === check.uid ? { ...x, code: e.target.value } : x)))}
+                          />
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setHiddenChecks((cs) => [...cs, makeHiddenCheck()])}
+                      >Add check</button>
+                    </div>
+                  </>
+                )}
                 {activeTab === 'pair_coding' && (
                   <>
                     <label>
@@ -2593,7 +2750,10 @@ export function ExerciseConfigView() {
 
             <div className="form-actions">
               {saveButton}
-              {editingId === null && (
+              {/* The AI drafter has no schema for ai_assisted_dev (its decision
+                  points and checks have to be authored deliberately), so the
+                  button is hidden rather than offered and rejected. */}
+              {editingId === null && activeTab !== 'ai_assisted_dev' && (
                 <button
                   className="btn-secondary"
                   type="button"
@@ -2641,7 +2801,7 @@ export function ExerciseConfigView() {
           </form>
         )}
 
-        {showDraftModal && (
+        {showDraftModal && activeTab !== 'ai_assisted_dev' && (
           <DraftExerciseModal
             kind={activeTab}
             objectives={pickableObjectives}

@@ -1,0 +1,190 @@
+/* AI-assisted development: the code surface panel and the check/submit panel.
+   Both sit in the right column, above and below the chat. */
+
+/* ---- The tool (code surface) ------------------------------------------- */
+
+.aidev-surface {
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.aidev-surface__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--surface-2, var(--surface));
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+}
+
+.aidev-surface__header:hover {
+  background: var(--surface-hover, var(--surface-2, var(--surface)));
+}
+
+.aidev-surface__caret {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.aidev-surface__contract {
+  margin-left: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+
+.aidev-surface__body {
+  padding: 10px 12px 12px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.aidev-surface__caption,
+.aidev-surface__note,
+.aidev-surface__empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0 0 6px;
+}
+
+.aidev-surface__note {
+  margin: 6px 0 0;
+}
+
+.aidev-surface__help {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  background: var(--surface-2, var(--surface));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+  padding: 8px 10px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+/* ---- Checks / submission ------------------------------------------------ */
+
+.aidev-checks {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+  flex-shrink: 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.aidev-checks__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.aidev-checks__budget {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.aidev-checks__hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+.aidev-checks__verdict {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 8px 0 0;
+}
+
+.aidev-checks__verdict--fail { color: var(--danger, #b3261e); }
+.aidev-checks__verdict--pass { color: var(--success, #1b7f3b); }
+
+.aidev-checks__reveal {
+  margin-top: 8px;
+}
+
+.aidev-checks__revealed {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aidev-checks__revealed-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+  padding: 6px 8px;
+}
+
+.aidev-checks__revealed-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.aidev-checks__revealed-msg {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  color: var(--text-muted);
+}
+
+/* ---- Debrief ------------------------------------------------------------ */
+
+.aidev-checks__debrief {
+  margin-top: 10px;
+}
+
+.aidev-checks__debrief-title {
+  font-size: 13px;
+  margin: 0 0 4px;
+}
+
+.aidev-checks__debrief-intro {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 0 0 8px;
+}
+
+.aidev-checks__decisions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aidev-checks__decision {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-left: 3px solid var(--border);
+  padding-left: 8px;
+}
+
+.aidev-checks__decision-text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.aidev-checks__decision-reading {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.aidev-checks__decision .badge {
+  align-self: flex-start;
+}
