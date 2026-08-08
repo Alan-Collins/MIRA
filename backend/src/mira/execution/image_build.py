@@ -76,6 +76,11 @@ _URL_SOURCE = re.compile(r"^(https?|git)://", re.IGNORECASE)
 # most common legitimate COPY in a runner Dockerfile.
 _FROM_FLAG = re.compile(r"^--from=", re.IGNORECASE)
 
+# A `FROM` that names its own platform. Its presence means the manager has
+# stated an architecture intent per stage, which MIRA must not override — see
+# `dockerfile_declares_platform`.
+_FROM_PLATFORM = re.compile(r"^\s*FROM\s+--platform=", re.IGNORECASE)
+
 _PIP_INSTALL = re.compile(
     r"(?:pip3?|python3?\s+-m\s+pip)\s+install\s+(.*)", re.IGNORECASE
 )
@@ -159,6 +164,28 @@ def validate_dockerfile(
                     "this image. Upload it under Files, copy it from an earlier "
                     "stage with COPY --from=<stage>, or create it with a RUN heredoc."
                 )
+
+
+def dockerfile_declares_platform(text: str) -> bool:
+    """Whether any ``FROM`` names its own platform.
+
+    When one does, MIRA must not impose a build-wide platform of its own. The
+    two are not additive: docker-py can only drive the **classic** builder (a
+    BuildKit build needs a session the SDK does not implement), and that builder
+    fails ``COPY --from=<stage>`` with "does not provide the specified platform"
+    whenever the build-wide platform disagrees with the stage's. The result was
+    a Dockerfile that builds on the CLI — where the same file goes through
+    BuildKit — and fails inside MIRA, which reads as MIRA being broken.
+
+    Cross-architecture staging is the normal reason to write this: an amd64-only
+    toolchain compiled in a builder stage and copied into the final image, on an
+    arm host. So the flag is a deliberate statement, and it wins.
+    """
+    return any(
+        _FROM_PLATFORM.match(line)
+        for line in text.splitlines()
+        if not line.strip().startswith("#")
+    )
 
 
 def parse_packages_from_dockerfile(text: str) -> list[str]:
@@ -415,7 +442,7 @@ class ImageBuildService:
         )
         return await self._repo.get(image.id)
 
-    def _build_platform(self) -> str | None:
+    def _build_platform(self, dockerfile: str = "") -> str | None:
         """Build for the same platform as the deployment's default runner image.
 
         Without this, a host whose default platform differs from the base image
@@ -426,9 +453,17 @@ class ImageBuildService:
         manager's image runs under the same emulation (or lack of it) as
         everything else MIRA executes.
 
+        It is a default for a Dockerfile that says nothing, never an override: a
+        file carrying its own ``FROM --platform=`` is left alone, because
+        imposing a second, disagreeing platform on the classic builder breaks
+        cross-architecture staging outright (see
+        ``dockerfile_declares_platform``).
+
         Best-effort: if the default image can't be inspected, let the daemon
         choose, which is the correct behaviour on a single-architecture host.
         """
+        if dockerfile and dockerfile_declares_platform(dockerfile):
+            return None
         if not self._default_image:
             return None
         try:
@@ -458,9 +493,22 @@ class ImageBuildService:
         """Run docker build in a worker thread, streaming the log to the row."""
         loop = asyncio.get_event_loop()
         queue: asyncio.Queue = asyncio.Queue()
-        platform = await loop.run_in_executor(None, self._build_platform)
+        platform = await loop.run_in_executor(
+            None, self._build_platform, image.dockerfile
+        )
+        # Said out loud either way. The pin was previously silent, so a build it
+        # broke gave the manager a platform error naming an architecture their
+        # Dockerfile never mentions.
         if platform:
-            await self._repo.append_build_log(image.id, f"Platform: {platform}\n")
+            await self._repo.append_build_log(
+                image.id, f"Platform: {platform} (matching this deployment's "
+                "default runner image)\n"
+            )
+        elif dockerfile_declares_platform(image.dockerfile):
+            await self._repo.append_build_log(
+                image.id,
+                "Platform: left to the Dockerfile, which sets its own on FROM.\n",
+            )
 
         def _sync():
             # The *low-level* API on purpose. docker-py's high-level

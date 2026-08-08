@@ -926,3 +926,62 @@ async def test_the_build_lets_the_daemon_choose_when_the_default_is_unknown(repo
     client = FakeDockerClient(present=set())
     await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
     assert client.api.build_calls[0]["platform"] is None
+
+
+async def test_a_dockerfile_that_states_its_own_platform_is_not_repinned(repo):
+    """MIRA's inference is a default for the silent case, not an override.
+
+    A build-wide platform fights a Dockerfile that declares per-stage ones: the
+    classic builder (all docker-py can drive) rejects `COPY --from=<stage>` with
+    "does not provide the specified platform" when the two disagree, so a
+    perfectly good cross-architecture Dockerfile — an amd64-only toolchain
+    staged on an arm host — fails inside MIRA while building fine on the CLI.
+    """
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile=(
+            "FROM --platform=linux/amd64 ubuntu:24.04 AS builder\n"
+            "FROM --platform=linux/amd64 python:3.12-slim\n"
+            "COPY --from=builder /binaries/ /usr/local/bin/\n"
+        ),
+    )
+    client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "arm64"})
+    await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
+    assert client.api.build_calls[0]["platform"] is None
+
+
+async def test_a_platform_from_a_build_arg_still_counts_as_declared(repo):
+    """`FROM --platform=$TARGETPLATFORM` is the idiomatic spelling, so it counts."""
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile=(
+            'ARG TARGETPLATFORM="linux/amd64"\n'
+            "FROM --platform=$TARGETPLATFORM ubuntu:24.04\n"
+        ),
+    )
+    client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "arm64"})
+    await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
+    assert client.api.build_calls[0]["platform"] is None
+
+
+async def test_a_commented_out_platform_does_not_count_as_declared(repo):
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile="# FROM --platform=linux/amd64 ubuntu:24.04\nFROM x\n",
+    )
+    client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "arm64"})
+    await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
+    assert client.api.build_calls[0]["platform"] == "linux/arm64"
+
+
+async def test_the_log_says_where_the_platform_came_from(repo):
+    """A silent pin is what made the original failure unreadable."""
+    img = await repo.create(
+        slug="s", title="T", dockerfile="FROM --platform=linux/amd64 ubuntu:24.04\n"
+    )
+    client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "arm64"})
+    await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
+    assert "Dockerfile" in (await repo.get(img.id)).build_log

@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ A Dockerfile's own `--platform` now wins over MIRA's pin (2026-08-08)
+
+A manager's multi-stage Dockerfile (amd64-only bioinformatics toolchains — BLAST, seqtk, samtools —
+staged into a slim final image on an arm Mac) failed inside MIRA at the first `COPY --from`:
+
+```
+invalid from flag value blast-builder: image with reference sha256:… was found
+but does not provide the specified platform (linux/arm64)
+```
+
+The same file builds fine with `docker build`.
+
+**Cause, reproduced in a five-line Dockerfile of the same shape.** `_build_platform()` inspects the
+deployment's default image (`mira-runner:1`, arm64 here) and passes that platform to every build.
+The Dockerfile declares its own per-stage `--platform=$TARGETPLATFORM` (default `linux/amd64`). The
+two disagree, and the **classic** builder — all docker-py can drive, since BuildKit needs a session
+the SDK does not implement — refuses `COPY --from=<stage>` when the build-wide platform does not
+match the stage's. The CLI succeeds because it uses BuildKit, which handles per-stage platforms
+properly. Measured all four corners through `api.build`: cross-platform multi-stage fails under
+*either* pin (arm64 and amd64 both error); single-stage cross-platform works; native multi-stage
+works; and cross-platform multi-stage with **no** platform argument succeeds, yielding a
+`linux/amd64` image — what the Dockerfile asked for.
+
+**Fix.** `dockerfile_declares_platform()` — any uncommented `FROM --platform=` — makes MIRA pass no
+platform at all. The pin stays as the default for a Dockerfile that says nothing (it exists for the
+opposite failure: an arm host with an amd64 `mira-runner:1` base erroring "no match for platform in
+manifest"), but it is no longer an override. A manager who writes `--platform` has stated an
+architecture intent, and MIRA's inference has no standing to contradict it.
+
+The chosen platform is now written to the build log either way. The pin was silent, which is why the
+failure was unreadable: the error named an architecture the manager's Dockerfile never mentions.
+
 ## ✅ A runner-image build can no longer strand its image in `building` (2026-08-08)
 
 Image 97 (`biol7200`) sat at `status='building'` for hours with 75 bytes of log — exactly the one
