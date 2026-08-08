@@ -221,16 +221,38 @@ def _dockerfile_context(
     return buf
 
 
-def _log_line(chunk: dict) -> str:
-    """Render one docker build stream chunk as terminal text."""
-    if "stream" in chunk:
-        return str(chunk["stream"])
-    if "error" in chunk:
-        return str(chunk["error"])
-    if "status" in chunk:
-        progress = chunk.get("progress") or ""
-        return f"{chunk['status']} {progress}".rstrip() + "\n"
-    return ""
+class _StreamRenderer:
+    """Turns the daemon's chunk stream into the text a manager reads.
+
+    Stateful for one reason: a layer pull emits a `status` chunk per progress
+    tick — thousands of them for a base image. The docker CLI redraws one line in
+    place; a log panel cannot, so replaying every tick would bury the build steps
+    the manager is actually looking for. Only a change of phase for a given layer
+    is emitted, which keeps "Downloading / Extracting / Pull complete" per layer
+    and drops the bar itself.
+    """
+
+    def __init__(self) -> None:
+        self._last_phase: dict[str, str] = {}
+
+    def render(self, chunk: dict) -> str:
+        if "stream" in chunk:
+            return str(chunk["stream"])
+        if "error" in chunk:
+            return str(chunk["error"]).rstrip() + "\n"
+        if "status" in chunk:
+            layer = str(chunk.get("id") or "")
+            status = str(chunk["status"])
+            if self._last_phase.get(layer) == status:
+                return ""
+            self._last_phase[layer] = status
+            return f"{status} {layer}".rstrip() + "\n"
+        return ""
+
+
+# What the classic builder prints when it has produced an image. Newer daemons
+# report it only in an `aux` chunk, so both are read.
+_BUILT_IMAGE_ID = re.compile(r"(?:^Successfully built |sha256:)([0-9a-f]+)$")
 
 
 class ImageBuildService:
@@ -406,14 +428,28 @@ class ImageBuildService:
             await self._repo.append_build_log(image.id, f"Platform: {platform}\n")
 
         def _sync():
+            # The *low-level* API on purpose. docker-py's high-level
+            # `images.build` tees the daemon's stream and drains it to completion
+            # before it returns, so the "stream" it hands back is a replay of a
+            # build that has already finished — the log panel stayed empty for the
+            # whole build and then filled in one go. Worse, it raises on the first
+            # error chunk with the output attached to the exception, so a *failed*
+            # build lost every step that led to the failure. `api.build` is a lazy
+            # generator straight off the HTTP response, so chunks reach the row as
+            # the daemon emits them; the image-id extraction the helper did for us
+            # is done below instead.
+            renderer = _StreamRenderer()
+            image_id: str | None = None
+            error: str | None = None
             try:
-                built, stream = self._client.images.build(
+                stream = self._client.api.build(
                     fileobj=_dockerfile_context(image.dockerfile, staged),
                     custom_context=True,
                     tag=staging,
                     rm=True,
                     forcerm=True,
                     platform=platform,
+                    decode=True,
                     # Deliberately no pull=True. Forcing a registry pull of the
                     # base image breaks two real cases: a FROM that only exists
                     # locally (including mira-runner:1 itself, a natural base for
@@ -428,12 +464,30 @@ class ImageBuildService:
                             chunk = json.loads(chunk)
                         except (TypeError, ValueError):
                             chunk = {"stream": str(chunk)}
-                    text = _log_line(chunk)
+                    text = renderer.render(chunk)
                     if text:
                         loop.call_soon_threadsafe(queue.put_nowait, text)
-                return built
+                    if chunk.get("error"):
+                        error = str(chunk["error"])
+                    aux = chunk.get("aux")
+                    if isinstance(aux, dict) and aux.get("ID"):
+                        image_id = str(aux["ID"])
+                    if "stream" in chunk:
+                        found = _BUILT_IMAGE_ID.search(str(chunk["stream"]).strip())
+                        if found:
+                            image_id = found.group(1)
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
+
+            # Raised only after the stream is drained, so everything the daemon
+            # said is already in the log by the time the failure is recorded.
+            if error is not None:
+                raise docker.errors.BuildError(error, build_log=[])
+            if image_id is None:
+                raise docker.errors.BuildError(
+                    "the daemon finished without reporting an image id", build_log=[]
+                )
+            return self._client.images.get(image_id)
 
         task = loop.run_in_executor(None, _sync)
 

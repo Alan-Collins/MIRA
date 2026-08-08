@@ -1,5 +1,35 @@
 # Progress
 
+## ✅ Build log: docker output actually streams, and survives a failure (2026-08-08)
+
+Reported from a real build: the log showed the "Building …" header and nothing else, for minutes.
+The output was not being dropped — it was being **buffered by docker-py**.
+
+`docker.models.images.build()` tees the daemon's stream and drains it to completion before it
+returns (`models/images.py:302`), so the generator it hands back is a replay of a build that has
+already finished. MIRA's `for chunk in stream` loop was correct and simply never ran until the end.
+The failure path was worse: the helper **raises `BuildError` on the first error chunk**, before
+returning anything, so the loop never ran at all and `mark_failed` recorded only `Build failed:
+<last line>`. Every step, every apt/pip line — gone, on precisely the builds that need them.
+
+Now calls the low-level `client.api.build(..., decode=True)`, a lazy generator straight off the HTTP
+response. The image-id extraction the helper performed is done inline from the `aux` chunk or the
+`Successfully built` line, and the `BuildError` is raised only after the stream is drained, so the
+log already holds everything the daemon said before the failure is recorded.
+
+`_StreamRenderer` collapses a layer pull's `status` chunks to one line per phase per layer. The
+docker CLI redraws one line in place; a log panel cannot, and replaying every progress tick would
+have buried the build steps under thousands of lines — a new problem created by fixing the first.
+
+Verified against a real daemon, not just the fakes: a three-`RUN` build logged `STEP-ONE` at t+1s,
+`STEP-TWO` at t+4s and `STEP-THREE` at t+7s, finishing at t+8s. The seven Docker-gated end-to-end
+tests pass. Backend 2637 pass.
+
+**What belongs in the log** (for reference): MIRA's framing (`Building <tag> (staging as …)`,
+`Platform:`, `Build context:`), then every line docker emits — `Step n/m : …`, layer pull phases,
+apt/pip output, `Successfully built` — then the smoke test, the baseline memory report, and either
+`Smoke test passed` or the failure.
+
 ## ✅ Runner images: files staged into the build context (2026-08-08)
 
 Follow-on from the fixes below. A manager can now attach their own files to an image and `COPY`

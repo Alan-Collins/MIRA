@@ -6,7 +6,9 @@ end-to-end build lives in test_image_build_docker.py.
 
 from __future__ import annotations
 
+import asyncio
 import tarfile
+import threading
 
 import pytest
 
@@ -48,25 +50,12 @@ class FakeImages:
     def __init__(
         self,
         *,
-        build_error: str | None = None,
         present: set[str] | None = None,
         platform_attrs: dict | None = None,
     ) -> None:
-        self.build_error = build_error
         self.present = present if present is not None else {"mira-runner:1"}
         self.platform_attrs = platform_attrs or {}
-        self.build_calls: list[dict] = []
         self.removed: list[str] = []
-        self.log_lines = ["Step 1/2 : FROM python:3.12-slim\n", "Successfully built abc123\n"]
-
-    def build(self, **kwargs):
-        self.build_calls.append(kwargs)
-        if self.build_error:
-            import docker.errors
-            raise docker.errors.BuildError(self.build_error, build_log=[])
-        tag = kwargs.get("tag", "x")
-        self.present.add(tag)
-        return FakeImage(tag, self), [{"stream": line} for line in self.log_lines]
 
     def get(self, name):
         if name not in self.present:
@@ -81,9 +70,69 @@ class FakeImages:
         self.present.discard(name)
 
 
+class FakeBuildApi:
+    """Stands in for ``client.api.build`` — a lazy generator of decoded chunks.
+
+    Modelled on the low-level API rather than ``client.images.build`` because
+    that is what the service now calls: the high-level helper drains the whole
+    stream before returning, which is precisely the buffering this fake exists
+    to keep the service away from.
+    """
+
+    def __init__(
+        self,
+        images: FakeImages,
+        *,
+        build_error: str | None = None,
+        chunks: list[dict] | None = None,
+        gate: "threading.Event | None" = None,
+    ) -> None:
+        self._images = images
+        self.build_error = build_error
+        self.chunks = chunks
+        self.gate = gate
+        self.build_calls: list[dict] = []
+
+    def build(self, **kwargs):
+        self.build_calls.append(kwargs)
+        tag = kwargs.get("tag", "x")
+
+        def _gen():
+            if self.chunks is not None:
+                yield from self.chunks
+                return
+            yield {"stream": "Step 1/2 : FROM python:3.12-slim\n"}
+            if self.gate is not None:
+                # Hold the build open so a test can prove the line above is
+                # already readable while the daemon is still working.
+                self.gate.wait(timeout=5)
+            if self.build_error:
+                yield {"error": self.build_error}
+                return
+            self._images.present.add(tag)
+            yield {"stream": "Successfully built abc123\n"}
+
+        return _gen()
+
+
 class FakeDockerClient:
-    def __init__(self, **kwargs) -> None:
-        self.images = FakeImages(**kwargs)
+    def __init__(
+        self,
+        *,
+        build_error: str | None = None,
+        present: set[str] | None = None,
+        platform_attrs: dict | None = None,
+        chunks: list[dict] | None = None,
+        gate: "threading.Event | None" = None,
+    ) -> None:
+        self.images = FakeImages(present=present, platform_attrs=platform_attrs)
+        self.api = FakeBuildApi(
+            self.images, build_error=build_error, chunks=chunks, gate=gate
+        )
+        # A build that succeeds resolves its id back to an image object. The
+        # daemon names it bare in the text stream and digest-prefixed in `aux`,
+        # and resolves either.
+        self.images.present.update({"abc123", "sha256:abc123"})
 
 
 class FakeRunner:
@@ -352,7 +401,7 @@ async def test_the_build_goes_to_a_staging_tag_first(repo):
     img = await repo.create(slug="pandas-lab", title="P", dockerfile="FROM python:3.12-slim\n")
     client = FakeDockerClient()
     await _service(repo, client=client).build(img.id)
-    assert client.images.build_calls[0]["tag"] == "mira-runner-pandas-lab:building"
+    assert client.api.build_calls[0]["tag"] == "mira-runner-pandas-lab:building"
 
 
 async def test_a_passing_smoke_test_promotes_the_staging_tag(repo):
@@ -372,12 +421,111 @@ async def test_the_build_log_is_captured(repo):
     assert "Successfully built" in log
 
 
+async def _wait_for_log(repo, image_id: int, needle: str, timeout: float = 5.0) -> bool:
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        if needle in (await repo.get(image_id)).build_log:
+            return True
+        await asyncio.sleep(0.01)
+    return False
+
+
+async def test_build_output_is_readable_while_the_build_is_still_running(repo):
+    """The whole point of the log panel: watch a build, not read its obituary.
+
+    docker-py's high-level ``images.build`` drains the daemon's stream into a
+    tee'd buffer before it returns, so a caller iterating the stream it hands
+    back sees nothing until the build has already finished — minutes of silence
+    on exactly the builds that most need watching.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    gate = threading.Event()
+    client = FakeDockerClient(gate=gate)
+    task = asyncio.create_task(_service(repo, client=client).build(img.id))
+    try:
+        appeared = await _wait_for_log(repo, img.id, "Step 1/2")
+        assert appeared, "no build output reached the log before the build finished"
+        assert (await repo.get(img.id)).status == "building"
+    finally:
+        gate.set()
+        await task
+    assert (await repo.get(img.id)).status == "ready"
+
+
+async def test_a_failed_build_keeps_the_output_that_led_to_it(repo):
+    """The failing build is the one whose log matters most.
+
+    ``images.build`` raises on the first error chunk and attaches the log to the
+    exception, so the previous code recorded the one-line error and discarded
+    every step before it.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    client = FakeDockerClient(build_error="pip install failed: no matching distribution")
+    await _service(repo, client=client).build(img.id)
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "build_failed"
+    assert "Step 1/2" in fresh.build_log
+    assert "no matching distribution" in fresh.build_log
+
+
+async def test_layer_progress_collapses_to_one_line_per_phase(repo):
+    """A pull's progress bar is thousands of updates; a log panel cannot redraw.
+
+    The docker CLI rewrites one line in place. Replaying every tick here would
+    bury the build steps, so only a change of phase for a layer is emitted.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    chunks = [
+        {"status": "Pulling from library/python", "id": "3.12-slim"},
+        *(
+            {"status": "Downloading", "progressDetail": {"current": n}, "id": "a1b2"}
+            for n in range(50)
+        ),
+        {"status": "Extracting", "id": "a1b2"},
+        {"status": "Download complete", "id": "a1b2"},
+        {"stream": "Step 1/1 : FROM python:3.12-slim\n"},
+        {"aux": {"ID": "sha256:abc123"}},
+    ]
+    client = FakeDockerClient(chunks=chunks)
+    await _service(repo, client=client).build(img.id)
+
+    log = (await repo.get(img.id)).build_log
+    assert log.count("Downloading") == 1
+    assert "Extracting" in log
+    assert "Step 1/1" in log
+    assert (await repo.get(img.id)).status == "ready"
+
+
+async def test_the_image_id_is_taken_from_the_aux_chunk(repo):
+    """Newer daemons report the built image only in `aux`, not in the text."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    client = FakeDockerClient(
+        chunks=[
+            {"stream": "Step 1/1 : FROM python:3.12-slim\n"},
+            {"aux": {"ID": "sha256:abc123"}},
+        ]
+    )
+    await _service(repo, client=client).build(img.id)
+    assert (await repo.get(img.id)).status == "ready"
+
+
+async def test_a_build_that_names_no_image_fails_rather_than_promoting_nothing(repo):
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    client = FakeDockerClient(chunks=[{"stream": "Step 1/1 : FROM python\n"}])
+    await _service(repo, client=client).build(img.id)
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "build_failed"
+    assert "Step 1/1" in fresh.build_log
+
+
 async def test_the_build_runs_with_no_host_directory(repo):
     """The context is a tar MIRA composes; no host directory is ever handed over."""
     img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
     client = FakeDockerClient()
     await _service(repo, client=client).build(img.id)
-    call = client.images.build_calls[0]
+    call = client.api.build_calls[0]
     assert call.get("path") is None
     assert call["fileobj"] is not None
 
@@ -398,7 +546,7 @@ async def test_attached_files_are_staged_into_the_build_context(repo):
     store = FakeFileStore({img.id: {"setup.sh": b"#!/bin/bash\necho hi\n"}})
     await _service(repo, client=client, file_store=store).build(img.id)
 
-    members = _context_members(client.images.build_calls[0]["fileobj"])
+    members = _context_members(client.api.build_calls[0]["fileobj"])
     assert members["setup.sh"] == b"#!/bin/bash\necho hi\n"
     assert members["Dockerfile"].startswith(b"FROM python:3.12-slim")
     assert (await repo.get(img.id)).status == "ready"
@@ -416,7 +564,7 @@ async def test_a_copy_of_an_unattached_file_fails_before_the_daemon_is_called(re
     assert fresh.status == "build_failed"
     assert "setup.sh" in fresh.build_log
     assert "not attached" in fresh.build_log
-    assert client.images.build_calls == []
+    assert client.api.build_calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +738,7 @@ async def test_reconcile_never_rebuilds(repo):
     await repo.mark_ready(img.id, digest="sha256:a", size_bytes=1, build_log="")
     client = FakeDockerClient(present=set())
     await _service(repo, client=client).reconcile()
-    assert client.images.build_calls == []
+    assert client.api.build_calls == []
 
 
 async def test_reconcile_recovers_an_image_that_came_back(repo):
@@ -643,7 +791,7 @@ async def test_the_build_matches_the_default_images_platform(repo):
     img = await repo.create(slug="s", title="T", dockerfile="FROM mira-runner:1\n")
     client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "amd64"})
     await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
-    assert client.images.build_calls[0]["platform"] == "linux/amd64"
+    assert client.api.build_calls[0]["platform"] == "linux/amd64"
 
 
 async def test_the_build_platform_includes_a_variant_when_present(repo):
@@ -652,7 +800,7 @@ async def test_the_build_platform_includes_a_variant_when_present(repo):
         platform_attrs={"Os": "linux", "Architecture": "arm", "Variant": "v7"}
     )
     await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
-    assert client.images.build_calls[0]["platform"] == "linux/arm/v7"
+    assert client.api.build_calls[0]["platform"] == "linux/arm/v7"
 
 
 async def test_the_build_lets_the_daemon_choose_when_the_default_is_unknown(repo):
@@ -660,4 +808,4 @@ async def test_the_build_lets_the_daemon_choose_when_the_default_is_unknown(repo
     img = await repo.create(slug="s", title="T", dockerfile="FROM x\n")
     client = FakeDockerClient(present=set())
     await _service(repo, client=client, default_image="mira-runner:1").build(img.id)
-    assert client.images.build_calls[0]["platform"] is None
+    assert client.api.build_calls[0]["platform"] is None
