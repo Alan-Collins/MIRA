@@ -1,5 +1,43 @@
 # Progress
 
+## 🔄 New exercise kind `ai_assisted_dev`: backend slice (2026-08-08)
+
+Replaces pair-coding **navigator** (soft-deprecated, not removed). The student holds the
+specification and the persona never does: they instruct it to build a CLI tool, then establish
+whether it works without seeing the source. Design agreed in full before any code —
+authoring model, session procedure, and persona prompt.
+
+**Why navigator loses.** The student authors no code there, so `writes_implements` caps at
+`partial`. Here they write the **probe script** — bash, with heredocs and CLI args — which for an
+intro course is exactly the material being taught when the exercise lands.
+
+**The mechanic is an authoring artifact, not a personality.** Managers list the *decision points*
+the brief leaves open (`decision_points_json`); the persona takes the cheapest reading the
+student's words permit on every one, every time, and logs it in `decision_log` so it cannot
+quietly repair itself next turn. No `focus` dial — a charitable reading would teach that ambiguity
+is survivable and force that lesson to be un-taught later. `invocation_contract` fixes the tool
+name and flags so hidden checks can be authored before the tool exists, confining all
+underspecification to behaviour.
+
+**Concealment**, verified in a real container rather than asserted: the setup script writes the
+`.py`, compiles it with `compileall -b`, deletes the source, and installs a `$PATH` shim. The tool
+runs; `cat solution.py` finds nothing; a traceback prints file and line with **no source text** —
+the leak that would otherwise have fired on every exception. Execute-only (`chmod 0111`) was tried
+first and does not work for scripts: the kernel hands the pathname to the interpreter, which then
+needs read permission. Hence Python + bytecode in both modes.
+
+Boundary worth knowing: a `.pyc` keeps **string literals and identifier names verbatim**, so
+`grep` on it yields help text and function names. Bytecode conceals *logic*, not *vocabulary* —
+so a decision point must turn on behaviour, never on which message the tool prints.
+
+**Implicit context cut.** `[CODE CHANGE]` and `[TERMINAL OUTPUT]` are attached automatically by
+the client in driver mode and persisted verbatim into history. The probe script is the worse leak
+— it shows the persona every edge case the student thought to test. Both are stripped server-side
+for this kind; typed text, including output the student chose to paste, survives.
+
+Backend 2677 pass. **Not yet built:** authoring form, submit/hidden-check runs with the
+submission budget, the debrief, and the student workspace view.
+
 ## ✅ Build log: docker output actually streams, and survives a failure (2026-08-08)
 
 Reported from a real build: the log showed the "Building …" header and nothing else, for minutes.
