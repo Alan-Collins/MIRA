@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..auth.models import UserRef
-from ..code_change import extract_code_change
+from ..code_change import extract_code_change, split_code_change
+from ..execution.aidev_sandbox import compose_before_script
 from ..execution.base import CodeRunner
 from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
@@ -670,6 +671,17 @@ class ChatService:
                     SystemMessage(content="That snippet isn't the active one — predict the current snippet."),
                 )
                 return
+        if kind == "ai_assisted_dev":
+            # Everything the persona learns, the student typed on purpose. The
+            # client rides the editor contents (`[CODE CHANGE]`) and any pending
+            # run output (`[TERMINAL OUTPUT]`) along with each turn; both are
+            # implicit context here. The probe script is the worse of the two —
+            # it exposes every edge case the student thought to test, which is a
+            # direct read on the spec the persona is deliberately denied. The
+            # student may still paste output deliberately; that is typed text
+            # and survives. Stripped server-side as well as client-side so a
+            # stale or hand-rolled client cannot reopen the channel.
+            content = split_code_change(content)[0]
         user_message = await self._repo.append_message(conv_id, "user", content)
         # A [CODE CHANGE] message rides the student's edited code along with the
         # chat turn. Persist it as the current snapshot so tools like
@@ -1392,6 +1404,15 @@ class ChatService:
 
         exercise = self._session_exercise.get(conv_id)
         run_kwargs = await build_run_kwargs(exercise, self._file_store, self._image_repo)
+        if kind_for_conv_id(conv_id) == "ai_assisted_dev":
+            # The persona's tool is installed by the setup script, as bytecode
+            # only, so it is invokable from the student's probe but not readable
+            # in the container it runs in.
+            run_kwargs["before_script"] = compose_before_script(
+                run_kwargs.get("before_script"),
+                self._aidev_solution_code(conv_id),
+                exercise.invocation_contract if exercise else None,
+            )
         if exercise is None:
             # Playground: no exercise to inherit from, so the client picks. Every
             # other session ignores image_slug — the exercise is the authority.

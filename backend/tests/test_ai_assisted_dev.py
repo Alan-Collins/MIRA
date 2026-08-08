@@ -20,6 +20,12 @@ from .conftest import seed_users
 from mira.personas.ai_assisted_dev import RESPONSE_OUTPUT_CONFIG
 from mira.personas.registry import build_default_registry, kind_for_conv_id
 from mira.personas.prompt_loader import PromptLoader
+from mira.execution.aidev_sandbox import (
+    build_solution_install_script,
+    compose_before_script,
+    tool_name_from_contract,
+)
+from mira.execution.types import RunResult
 from mira.orchestration.chat_service import (
     AIDEV_INTERFACE_CHANGED_MARKER,
     ChatService,
@@ -366,6 +372,51 @@ class _FakeConvRepo(ConversationRepository):
         return True
 
 
+class _RecordingRunner:
+    """Captures what each run was actually handed."""
+
+    def __init__(self) -> None:
+        self.scripts: list[str] = []
+        self.before_scripts: list[str | None] = []
+
+    async def run(self, script: str, language: str, args: str = "", **kwargs) -> RunResult:
+        self.scripts.append(script)
+        self.before_scripts.append(kwargs.get("before_script"))
+        return RunResult(stdout="probe output", stderr="", exit_code=0)
+
+
+async def _build_session(runner):
+    exercise = _exercise_with_everything()
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=_reply_json())
+    service = ChatService(
+        repo=_FakeConvRepo(),
+        llm=llm,
+        runner=runner,
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        exercise_repo=_FakeExerciseRepo(exercise),
+    )
+    ws = _FakeWS()
+    await service.on_join(
+        conv_id="aidev-abc", is_popup=False, parent_conv_id=None,
+        user=None, ws=ws, exercise_id=1,
+    )
+    # on_join writes straight to the socket; everything after it goes through
+    # the connection manager, which the real ws route registers.
+    service._conns.register("aidev-abc", ws)
+    ws.sent.clear()
+    return service, ws
+
+
+@pytest.fixture
+async def aidev_session_with_runner():
+    runner = _RecordingRunner()
+    service, ws = await _build_session(runner)
+    return service, ws, runner
+
+
 @pytest.fixture
 async def aidev_session():
     """A joined ai_assisted_dev session whose persona always replies with SOLUTION."""
@@ -425,6 +476,123 @@ async def test_interface_changed_marker_broadcast_on_new_code(aidev_session):
     service, ws = aidev_session
     await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
     assert AIDEV_INTERFACE_CHANGED_MARKER in json.dumps(ws.sent)
+
+
+async def test_probe_script_never_reaches_the_persona(aidev_session):
+    """The client rides the student's editor contents along with every chat turn
+    (`[CODE CHANGE]`). Here that would hand the persona every edge case the
+    student thought to test — a direct read on the spec it must not have."""
+    service, _ = aidev_session
+    await service.on_chat_message(
+        conv_id="aidev-abc",
+        content="[CODE CHANGE]\nDoes it handle blanks?\n\n```bash\nseqstat blank.fa  # PROBE_MARKER\n```",
+    )
+    sent = json.dumps(service._llm.complete.call_args.kwargs["messages"])
+    assert "PROBE_MARKER" not in sent
+    assert "Does it handle blanks?" in sent
+
+
+async def test_terminal_output_never_reaches_the_persona(aidev_session):
+    """Same rule, other channel: the client prefixes pending run output onto the
+    next message. The student may paste output deliberately, but it must not
+    ride along unasked."""
+    service, _ = aidev_session
+    await service.on_chat_message(
+        conv_id="aidev-abc",
+        content="[TERMINAL OUTPUT]\n```\nTRACEBACK_MARKER\n```\n\nWhy did that happen?",
+    )
+    sent = json.dumps(service._llm.complete.call_args.kwargs["messages"])
+    assert "TRACEBACK_MARKER" not in sent
+    assert "Why did that happen?" in sent
+
+
+async def test_pasted_output_still_reaches_the_persona(aidev_session):
+    """Stripping the automatic rider must not stop a student quoting output
+    themselves — that is the intended, deliberate channel."""
+    service, _ = aidev_session
+    await service.on_chat_message(
+        conv_id="aidev-abc",
+        content="I ran it and got: TRACEBACK_MARKER — why?",
+    )
+    sent = json.dumps(service._llm.complete.call_args.kwargs["messages"])
+    assert "TRACEBACK_MARKER" in sent
+
+
+# ---------------------------------------------------------------------------
+# sandbox composition — bytecode only, never source
+# ---------------------------------------------------------------------------
+
+def test_tool_name_read_from_the_contract():
+    assert tool_name_from_contract("seqstat <file> [--min-length N]") == "seqstat"
+
+
+def test_tool_name_none_for_empty_contract():
+    assert tool_name_from_contract("") is None
+    assert tool_name_from_contract(None) is None
+
+
+def test_tool_name_rejects_shell_metacharacters():
+    """The name is interpolated into the setup script; a contract is manager-
+    authored but still text, and a bad one must yield no shim rather than a
+    command."""
+    assert tool_name_from_contract("foo;rm -rf / <file>") is None
+    assert tool_name_from_contract("$(whoami)") is None
+
+
+def test_install_script_compiles_then_deletes_the_source():
+    script = build_solution_install_script("print(1)", "seqstat")
+    assert "compileall -b" in script
+    assert "rm -f /work/solution.py" in script
+    # The `&&` is what stops a failed compile leaving readable source behind.
+    assert "&& rm -f" in script
+
+
+def test_install_script_installs_the_shim_on_path():
+    script = build_solution_install_script("print(1)", "seqstat")
+    assert "/usr/local/bin/seqstat" in script
+    assert "solution.pyc" in script
+
+
+def test_install_script_without_a_tool_name_installs_no_shim():
+    script = build_solution_install_script("print(1)", None)
+    assert "/usr/local/bin" not in script
+    assert "compileall -b" in script
+
+
+def test_compose_keeps_the_exercise_setup_first():
+    composed = compose_before_script("mkdir -p /work/data", "print(1)", "seqstat <f>")
+    assert composed.index("mkdir -p /work/data") < composed.index("compileall")
+
+
+def test_compose_without_a_solution_leaves_setup_untouched():
+    """Before the persona writes anything the student can still build inputs."""
+    assert compose_before_script("mkdir -p /work/data", None, "seqstat <f>") == (
+        "mkdir -p /work/data"
+    )
+
+
+async def test_run_installs_the_solution_out_of_sight(aidev_session_with_runner):
+    service, ws, runner = aidev_session_with_runner
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    ws.sent.clear()
+    await service.on_run_code(
+        conv_id="aidev-abc", language="bash", content="seqstat reads.fa"
+    )
+    before = runner.before_scripts[-1] or ""
+    assert "SECRET_IMPLEMENTATION" in before
+    assert "/usr/local/bin/seqstat" in before
+    # The probe itself is what executes; the tool arrives via setup.
+    assert runner.scripts[-1] == "seqstat reads.fa"
+
+
+async def test_run_output_never_carries_the_solution(aidev_session_with_runner):
+    service, ws, runner = aidev_session_with_runner
+    await service.on_chat_message(conv_id="aidev-abc", content="Count the lines.")
+    ws.sent.clear()
+    await service.on_run_code(
+        conv_id="aidev-abc", language="bash", content="seqstat reads.fa"
+    )
+    assert "SECRET_IMPLEMENTATION" not in json.dumps(ws.sent)
 
 
 async def test_no_marker_when_the_code_is_unchanged(aidev_session):
