@@ -57,7 +57,20 @@ const HELP = {
   upload:
     'Reads a Dockerfile from your machine into the editor below. Nothing is stored ' +
     'until you create or save, and the editor text — not the file — is what gets built.',
+  files:
+    'Files placed in the build context, so the Dockerfile can COPY them — a setup ' +
+    'script, a config, small reference data. Refer to one by its bare name, e.g. ' +
+    '`COPY setup.sh /usr/local/bin/`; a script needs its own `RUN chmod +x` line to ' +
+    'become executable. Every byte is baked into an image layer, so keep them small. ' +
+    'Attaching or removing a file means the image has to be rebuilt.',
 };
+
+/** Attachments are scripts and small data, so bytes and KB are the useful units. */
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function clampPanelHeight(px: number): number {
   return Math.min(MAX_PANEL_HEIGHT, Math.max(MIN_PANEL_HEIGHT, Math.round(px)));
@@ -213,6 +226,53 @@ export function RunnerImagesView() {
       packages: d.packages.trim() ? d.packages : body.packages.join(', '),
     }));
     setNotice('Dockerfile loaded into the editor. Review it, then create or save.');
+  }
+
+  /**
+   * Attach or remove a build-context file.
+   *
+   * Both endpoints answer with the whole refreshed image, which matters because
+   * either one can flip a built image back to `draft` — the files are build
+   * inputs, so changing them stales the tag. Taking the server's row rather than
+   * patching the local one keeps that status honest.
+   */
+  async function applyFileChange(resp: Response, fallback: string) {
+    if (!resp.ok) {
+      setError(await errorDetail(resp, fallback));
+      return;
+    }
+    const detail: RunnerImageDetail = await resp.json();
+    setSelected(detail);
+    await loadList();
+  }
+
+  async function handleAttachFile(file: File | undefined) {
+    if (!selected || !file) return;
+    setError('');
+    setNotice('');
+    const form = new FormData();
+    form.append('file', file);
+    await applyFileChange(
+      await authedFetch(`/manager/runner-images/${selected.id}/files`, {
+        method: 'POST',
+        headers: { Authorization: authHeaders().Authorization },
+        body: form,
+      }),
+      'Could not attach that file.'
+    );
+  }
+
+  async function handleRemoveFile(filename: string) {
+    if (!selected) return;
+    setError('');
+    setNotice('');
+    await applyFileChange(
+      await authedFetch(
+        `/manager/runner-images/${selected.id}/files/${encodeURIComponent(filename)}`,
+        { method: 'DELETE', headers: authHeaders() }
+      ),
+      'Could not remove that file.'
+    );
   }
 
   async function handleCreate() {
@@ -471,6 +531,60 @@ export function RunnerImagesView() {
                 </div>
               )}
             </div>
+
+            {/* Files attach to a *saved* image, so this section is inert while
+                creating. The Dockerfile may already name a COPY — that is
+                checked at build time, once the attachments are known. */}
+            {editable && (
+              <section className="image-files">
+                <div className="panel-header">
+                  <span className="panel-title">Build context files</span>
+                  <HelpIcon text={HELP.files} />
+                </div>
+                {creating ? (
+                  <p className="image-files-empty">
+                    Create the image first — files attach to a saved image. You can
+                    write the <code>COPY</code> lines now and attach the files after.
+                  </p>
+                ) : (
+                  <>
+                    {selected && (selected.files?.length ?? 0) > 0 ? (
+                      <ul className="image-file-list">
+                        {selected.files?.map((f) => (
+                          <li key={f.filename}>
+                            <span className="image-file-name">{f.filename}</span>
+                            <span className="image-file-size">{formatBytes(f.size_bytes)}</span>
+                            <button
+                              className="btn-link-danger"
+                              aria-label={`Remove ${f.filename}`}
+                              disabled={building}
+                              onClick={() => void handleRemoveFile(f.filename)}
+                            >
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="image-files-empty">
+                        Nothing attached. The build context holds only the Dockerfile.
+                      </p>
+                    )}
+                    <label className="image-file-add">
+                      <span>Attach a file</span>
+                      <input
+                        type="file"
+                        disabled={building}
+                        onChange={(e) => {
+                          void handleAttachFile(e.target.files?.[0]);
+                          e.target.value = ''; // so the same name can be re-uploaded
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
+              </section>
+            )}
 
             <div className="image-panels">
               <section className="image-panel">

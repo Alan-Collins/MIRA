@@ -22,10 +22,19 @@ export interface RunnerImageSummary {
   size_bytes: number | null;
 }
 
+/** One file staged into the image's build context, for a `COPY` to pick up. */
+export interface RunnerImageFile {
+  filename: string;
+  size_bytes: number;
+}
+
 export interface RunnerImageDetail extends RunnerImageSummary {
   dockerfile: string;
   build_log: string;
   image_digest: string | null;
+  // Absent on an older backend, so callers must tolerate undefined rather than
+  // assume an array.
+  files?: RunnerImageFile[];
 }
 
 export interface RunnerImageList {

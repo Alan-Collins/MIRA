@@ -21,6 +21,11 @@ from ..execution.image_build import (
     parse_packages_from_dockerfile,
     validate_dockerfile,
 )
+from ..execution.image_files import (
+    InvalidContextFilename,
+    RunnerImageFileStore,
+    sanitize_context_filename,
+)
 from ..storage.runner_image_repository import (
     RunnerImage,
     RunnerImageRepository,
@@ -59,10 +64,18 @@ class RunnerImageSummary(BaseModel):
     size_bytes: int | None
 
 
+class RunnerImageFileResponse(BaseModel):
+    filename: str
+    size_bytes: int
+
+
 class RunnerImageDetail(RunnerImageSummary):
     dockerfile: str
     build_log: str
     image_digest: str | None
+    # Files staged into the build context. Attached to a saved image, so this is
+    # empty for anything the client has not created yet.
+    files: list[RunnerImageFileResponse] = []
 
 
 class RunnerImageListResponse(BaseModel):
@@ -119,12 +132,21 @@ def _summary(image: RunnerImage) -> RunnerImageSummary:
     )
 
 
-def _detail(image: RunnerImage) -> RunnerImageDetail:
+def _file_store(request: Request) -> RunnerImageFileStore:
+    return request.app.state.runner_image_file_store
+
+
+async def _detail(request: Request, image: RunnerImage) -> RunnerImageDetail:
+    files = await _file_store(request).list(image.id)
     return RunnerImageDetail(
         **_summary(image).model_dump(),
         dockerfile=image.dockerfile,
         build_log=image.build_log,
         image_digest=image.image_digest,
+        files=[
+            RunnerImageFileResponse(filename=f.filename, size_bytes=f.size_bytes)
+            for f in files
+        ],
     )
 
 
@@ -238,7 +260,7 @@ async def create_image(
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return _detail(image)
+    return await _detail(request, image)
 
 
 @router.get("/{image_id}", response_model=RunnerImageDetail)
@@ -248,7 +270,7 @@ async def get_image(
     image = await _repo(request).get(image_id)
     if image is None:
         raise HTTPException(status_code=404, detail="Image not found")
-    return _detail(image)
+    return await _detail(request, image)
 
 
 @router.patch("/{image_id}", response_model=RunnerImageDetail)
@@ -277,7 +299,7 @@ async def update_image(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return _detail(image)
+    return await _detail(request, image)
 
 
 @router.delete("/{image_id}", status_code=204)
@@ -305,6 +327,86 @@ async def delete_image(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# Build-context files
+#
+# A build gets a tar MIRA composes, never a host directory, so a Dockerfile that
+# COPYs a manager's own script needs that script attached here first. Files
+# belong to a *saved* image — which is why validate_dockerfile leaves COPY lines
+# alone until build time, when the two can finally be reconciled.
+# ---------------------------------------------------------------------------
+
+async def _editable_image(request: Request, image_id: int) -> RunnerImage:
+    image = await _repo(request).get(image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="Image not found")
+    if image.is_builtin:
+        raise HTTPException(
+            status_code=422,
+            detail="The built-in image is built outside MIRA and takes no files.",
+        )
+    return image
+
+
+@router.post("/{image_id}/files", status_code=201, response_model=RunnerImageDetail)
+async def attach_image_file(
+    image_id: int,
+    request: Request,
+    file: UploadFile = File(...),
+    _user: User = Depends(require_role("manager")),
+) -> RunnerImageDetail:
+    await _editable_image(request, image_id)
+    try:
+        filename = sanitize_context_filename(file.filename or "")
+    except InvalidContextFilename as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    settings = request.app.state.settings
+    store = _file_store(request)
+    budget = settings.max_runner_image_files_bytes
+    existing = await store.get(image_id, filename)
+    # A replacement frees the bytes it is replacing, so it must not be charged
+    # for them twice.
+    other_bytes = await store.total_bytes(image_id) - (
+        existing.size_bytes if existing else 0
+    )
+
+    data = bytearray()
+    while chunk := await file.read(1024 * 1024):
+        data.extend(chunk)
+        if other_bytes + len(data) > budget:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    "Adding this file would exceed the image's total build-context "
+                    f"budget of {budget} bytes. Every byte here is baked into an "
+                    "image layer, so keep attachments to scripts and small data."
+                ),
+            )
+
+    await store.add(image_id=image_id, filename=filename, data=bytes(data))
+    # A build input changed, so a built tag no longer describes its own inputs.
+    await _repo(request).mark_needs_rebuild(image_id)
+    return await _detail(request, await _repo(request).get(image_id))
+
+
+@router.delete("/{image_id}/files/{filename}", response_model=RunnerImageDetail)
+async def remove_image_file(
+    image_id: int,
+    filename: str,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> RunnerImageDetail:
+    await _editable_image(request, image_id)
+    store = _file_store(request)
+    record = await store.get(image_id, filename)
+    if record is None:
+        raise HTTPException(status_code=404, detail="File not found on this image.")
+    await store.remove_file(record)
+    await _repo(request).mark_needs_rebuild(image_id)
+    return await _detail(request, await _repo(request).get(image_id))
 
 
 async def _usage_counts(request: Request, image_id: int) -> dict[str, int]:

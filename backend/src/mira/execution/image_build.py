@@ -33,6 +33,8 @@ import json
 import logging
 import re
 import tarfile
+from collections.abc import Collection, Sequence
+from fnmatch import fnmatch
 from typing import TYPE_CHECKING
 
 import docker
@@ -61,9 +63,10 @@ DOCKERFILE_MAX_BYTES = 64_000
 SMOKE_MARKER_PY = "__MIRA_SMOKE_PY__"
 SMOKE_MARKER_SH = "__MIRA_SMOKE_SH__"
 
-# Instructions that can only refer to the build context, which MIRA never
-# provides. Docker would fail these anyway, but a clear message up front beats a
-# confusing daemon error three minutes into a build.
+# Instructions that read from the build context. MIRA's context holds exactly
+# the Dockerfile plus the files a manager attached to the image, so these lines
+# are checked against that list. Docker would fail an unresolvable one anyway,
+# but naming the missing file up front beats a daemon error three minutes in.
 _CONTEXT_ONLY = re.compile(r"^\s*(COPY|ADD)\s+(.*)$", re.IGNORECASE)
 _URL_SOURCE = re.compile(r"^(https?|git)://", re.IGNORECASE)
 # `COPY --from=<stage|image>` reads out of another image, not the build context,
@@ -81,13 +84,38 @@ _PIP_INSTALL = re.compile(
 _SHELL_SEPARATOR = re.compile(r"&&|\|\||[;|]")
 
 
-def validate_dockerfile(text: str) -> None:
+def _context_source(raw: str) -> str | None:
+    """Normalise a COPY/ADD source to a context-relative name.
+
+    Returns ``None`` when the path leaves the context (absolute, or climbing out
+    through ``..``), which no attachment can ever satisfy.
+    """
+    src = raw.strip().strip('"')
+    if src.startswith("/"):
+        return None
+    while src.startswith("./"):
+        src = src[2:]
+    if not src or src == "." or any(part == ".." for part in src.split("/")):
+        return None
+    return src
+
+
+def validate_dockerfile(
+    text: str, *, staged_files: Collection[str] | None = None
+) -> None:
     """Reject a Dockerfile MIRA structurally cannot build, with a clear reason.
 
     Deliberately *not* a security control — a Dockerfile that passes here can
     still run arbitrary root commands during the build, which is exactly why
     building is gated on ``MIRA_ALLOW_IMAGE_BUILDS``. This only catches shapes
     that would fail confusingly or produce an unusable image.
+
+    ``staged_files`` is the list of attachments the build context will hold.
+    Pass it at **build** time, where it is known. Leave it ``None`` at create and
+    save time: files attach to a saved image, so a Dockerfile has to be storable
+    before its files exist, or the manager deadlocks — no row to attach to until
+    the COPY validates, and no valid COPY until the file is attached. Sources
+    that no attachment could ever satisfy are still caught either way.
     """
     if not text.strip():
         raise ValueError("The Dockerfile is empty.")
@@ -100,6 +128,8 @@ def validate_dockerfile(text: str) -> None:
     if not any(ln.strip().upper().startswith("FROM") for ln in lines):
         raise ValueError("The Dockerfile must start with a FROM instruction.")
 
+    staged = None if staged_files is None else set(staged_files)
+
     for line in lines:
         match = _CONTEXT_ONLY.match(line)
         if not match:
@@ -110,13 +140,24 @@ def validate_dockerfile(text: str) -> None:
             continue  # sourced from another stage or image, not the context
         sources = [a for a in args if not a.startswith("--")]
         # The last argument is the destination; everything before it is a source.
-        if len(sources) >= 2 and not any(_URL_SOURCE.match(s) for s in sources[:-1]):
-            raise ValueError(
-                f"{instruction} of a local path cannot be used: images are built with "
-                "no build context, so there are no local files to copy in. Use "
-                "COPY --from=<stage> to take files from an earlier build stage, create "
-                "them with a RUN heredoc, or attach them to the exercise as data files."
-            )
+        for raw in sources[:-1]:
+            if _URL_SOURCE.match(raw):
+                continue
+            src = _context_source(raw)
+            if src is None:
+                raise ValueError(
+                    f"{instruction} {raw} points outside the build context. The "
+                    "context holds only the files attached to this image, so a "
+                    "source must be a plain name like 'setup.sh'."
+                )
+            if staged is None:
+                continue  # resolved at build time, once the attachments are known
+            if not any(fnmatch(name, src) for name in staged):
+                raise ValueError(
+                    f"{instruction} {raw} refers to a file that is not attached to "
+                    "this image. Upload it under Files, copy it from an earlier "
+                    "stage with COPY --from=<stage>, or create it with a RUN heredoc."
+                )
 
 
 def parse_packages_from_dockerfile(text: str) -> list[str]:
@@ -154,20 +195,28 @@ def parse_packages_from_dockerfile(text: str) -> list[str]:
     return sorted(found)
 
 
-def _dockerfile_context(text: str) -> io.BytesIO:
-    """A tar stream holding just the Dockerfile — i.e. an empty build context.
+def _dockerfile_context(
+    text: str, staged: Sequence[tuple[str, bytes]] = ()
+) -> io.BytesIO:
+    """A tar stream holding the Dockerfile plus the image's attached files.
 
-    docker-py's ``fileobj`` accepts a bare Dockerfile, but a one-entry tar keeps
-    ``custom_context`` semantics explicit and makes it obvious at the call site
-    that no host directory is ever handed to the daemon.
+    MIRA composes the context in memory rather than pointing the daemon at a
+    host directory, so what a build can see is exactly this list and nothing
+    else — no stray file from the server's filesystem can be reached by a COPY.
+
+    Attachments are mode 0o644: a script a manager wants executable should be
+    ``chmod +x``'d by a RUN line, which keeps the intent visible in the
+    Dockerfile rather than hidden in an upload's permission bits.
     """
     buf = io.BytesIO()
-    data = text.encode("utf-8")
+    entries: list[tuple[str, bytes]] = [("Dockerfile", text.encode("utf-8"))]
+    entries.extend(staged)
     with tarfile.open(fileobj=buf, mode="w") as tar:
-        info = tarfile.TarInfo(name="Dockerfile")
-        info.size = len(data)
-        info.mode = 0o644
-        tar.addfile(info, io.BytesIO(data))
+        for name, data in entries:
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            info.mode = 0o644
+            tar.addfile(info, io.BytesIO(data))
     buf.seek(0)
     return buf
 
@@ -194,6 +243,7 @@ class ImageBuildService:
         allow_builds: bool = True,
         build_timeout_s: float = 600.0,
         default_image: str | None = None,
+        file_store=None,
     ) -> None:
         self._repo = repo
         self._client = docker_client
@@ -201,6 +251,10 @@ class ImageBuildService:
         self._allow_builds = allow_builds
         self._build_timeout_s = build_timeout_s
         self._default_image = default_image
+        # Optional so a caller with no staging store (tests, a deployment that
+        # never attaches files) still gets a working builder — it just builds
+        # with a context of one Dockerfile, exactly as before.
+        self._file_store = file_store
         # One build at a time: concurrent apt/pip runs make the log panel
         # unreadable and thrash the daemon for no throughput gain.
         self._build_lock = asyncio.Lock()
@@ -241,8 +295,11 @@ class ImageBuildService:
         staging = staging_tag_for_slug(image.slug)
         await self._repo.mark_building(image.id)
 
+        staged = await self._staged_files(image.id)
         try:
-            validate_dockerfile(image.dockerfile)
+            validate_dockerfile(
+                image.dockerfile, staged_files=[name for name, _ in staged]
+            )
         except ValueError as exc:
             await self._repo.mark_failed(
                 image.id, status="build_failed", message=f"Invalid Dockerfile: {exc}"
@@ -252,10 +309,15 @@ class ImageBuildService:
         await self._repo.append_build_log(
             image.id, f"Building {image.tag} (staging as {staging})\n"
         )
+        if staged:
+            await self._repo.append_build_log(
+                image.id,
+                "Build context: " + ", ".join(name for name, _ in staged) + "\n",
+            )
 
         try:
             built = await asyncio.wait_for(
-                self._build_to_staging(image, staging),
+                self._build_to_staging(image, staging, staged),
                 timeout=self._build_timeout_s,
             )
         except asyncio.TimeoutError:
@@ -324,7 +386,18 @@ class ImageBuildService:
         variant = attrs.get("Variant")
         return f"{os_name}/{arch}/{variant}" if variant else f"{os_name}/{arch}"
 
-    async def _build_to_staging(self, image: RunnerImage, staging: str):
+    async def _staged_files(self, image_id: int) -> list[tuple[str, bytes]]:
+        """The image's attached files, or nothing when staging is not wired up."""
+        if self._file_store is None:
+            return []
+        return await self._file_store.staged_for_build(image_id)
+
+    async def _build_to_staging(
+        self,
+        image: RunnerImage,
+        staging: str,
+        staged: Sequence[tuple[str, bytes]] = (),
+    ):
         """Run docker build in a worker thread, streaming the log to the row."""
         loop = asyncio.get_event_loop()
         queue: asyncio.Queue = asyncio.Queue()
@@ -335,7 +408,7 @@ class ImageBuildService:
         def _sync():
             try:
                 built, stream = self._client.images.build(
-                    fileobj=_dockerfile_context(image.dockerfile),
+                    fileobj=_dockerfile_context(image.dockerfile, staged),
                     custom_context=True,
                     tag=staging,
                     rm=True,
@@ -484,11 +557,15 @@ class ImageBuildService:
     # -- lifecycle --------------------------------------------------------
 
     async def delete(self, image_id: int) -> None:
-        """Remove an image from the daemon and its row from the DB."""
+        """Remove an image from the daemon, its files from disk, its row from the DB."""
         image = await self._repo.get(image_id)
         if image is None:
             return
         await self._repo.delete(image_id)  # raises for the built-in
+        if self._file_store is not None:
+            # After the row is gone, so a refused delete (the built-in) cannot
+            # take a manager's attachments with it.
+            await self._file_store.remove_image_dir(image_id)
 
         def _sync():
             for tag in (image.tag, staging_tag_for_slug(image.slug)):

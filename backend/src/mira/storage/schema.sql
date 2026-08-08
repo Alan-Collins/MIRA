@@ -911,3 +911,22 @@ CREATE TABLE IF NOT EXISTS runner_images (
 
 CREATE INDEX IF NOT EXISTS idx_runner_images_status
     ON runner_images(status);
+
+-- Files staged into an image's build context. A build gets no host directory —
+-- MIRA composes the tar itself — so a Dockerfile that COPYs a manager's own
+-- script needs that script attached here first. Bytes live on disk at
+-- <runner_image_files_dir>/<image_id>/<filename>; only metadata is stored here,
+-- matching exercise_files above.
+CREATE TABLE IF NOT EXISTS runner_image_files (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    image_id       INTEGER NOT NULL,
+    filename       TEXT NOT NULL,
+    size_bytes     INTEGER NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    created_at     TEXT NOT NULL,
+    UNIQUE (image_id, filename),
+    FOREIGN KEY (image_id) REFERENCES runner_images(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_runner_image_files_image
+    ON runner_image_files(image_id);

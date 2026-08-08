@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ Runner images: files staged into the build context (2026-08-08)
+
+Follow-on from the fixes below. A manager can now attach their own files to an image and `COPY`
+them in — previously impossible, because a build is handed a tar MIRA composes rather than a host
+directory, so there was nothing to copy from.
+
+- **`runner_image_files`** (+ `RunnerImageFileRepository`, `execution/image_files.py`), a deliberate
+  parallel of `exercise_files`/`ExerciseFileStore`: metadata in SQLite, bytes on disk under
+  `<runner_image_files_dir>/<image_id>/`. Total budget 20 MB, well under the exercise data-file 50 MB,
+  because every byte here is baked into an image layer rather than mounted per run.
+- **`sanitize_context_filename` reserves `Dockerfile` and `.dockerignore`.** An attachment of that
+  name would shadow the Dockerfile entry the builder writes into the same tar — silently building
+  text the manager never wrote, which is the worst available failure.
+- **`validate_dockerfile` gained `staged_files`, passed at build time only.** The sequencing matters:
+  files attach to a *saved* image, so judging a `COPY` at create/save would deadlock the only
+  workable order — no row to attach to until the COPY validates, no valid COPY until the file is
+  attached. Sources no attachment could ever satisfy (absolute, `../`) are still refused at save.
+  At build, an unresolved `COPY` fails with the file named **before the daemon is called**.
+- **Attaching or removing a file drops the image to `draft`** (`mark_needs_rebuild`). Files are build
+  inputs; without this a built tag would keep serving exercises from a layer its inputs no longer
+  describe. Both file endpoints return the whole refreshed image so the client's status stays honest.
+
+UI: a Build context files section above the editor — list, size, Remove, attach — inert while
+creating, with the reason stated ("Create the image first… you can write the `COPY` lines now").
+Absent entirely on the built-in image.
+
+Backend 2632 pass, frontend 1690 pass.
+
+**Considered and rejected:** letting an upload carry its own executable bit. A script needs an
+explicit `RUN chmod +x` line instead, which keeps the intent visible in the Dockerfile rather than
+hidden in a permission bit nobody can see from the page.
+
 ## ✅ Runner-image builder: multi-stage COPY, page scrolling, sized editor, field help (2026-08-08)
 
 Three defects found by a manager building a real bioinformatics image (BLAST + seqtk + samtools).
@@ -30,9 +62,8 @@ caption was not help at all ("the 64 MB default is not enough…", editorialisin
 then left in place); it now explains what the setting *does* — the per-run ceiling, an exercise can
 raise but not lower it, size it against the baseline the build log reports.
 
-Backend 2601 pass, frontend 1684 pass. Staging uploaded files into the build context — so a manager
-could ship their own scripts in an image — was raised and is **not** implemented; see the estimate
-in the session notes.
+Backend 2601 pass, frontend 1684 pass. Staging uploaded files into the build context was raised
+here and built immediately after — see the entry above.
 
 ## ✅ Predict-and-run coach: four measured leak paths closed (2026-08-07)
 

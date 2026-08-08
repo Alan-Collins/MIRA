@@ -285,6 +285,23 @@ class RunnerImageRepository:
         await self._conn.commit()
         return await self.get(image_id)
 
+    async def mark_needs_rebuild(self, image_id: int) -> None:
+        """Drop a built image back to ``draft`` because a build input changed.
+
+        The Dockerfile is not the only input: files staged into the build context
+        are too, so attaching or removing one has to stale the tag exactly as an
+        edit to the Dockerfile does. Without this, a built image would keep
+        serving exercises from a layer its own inputs no longer describe.
+        """
+        current = await self.get(image_id)
+        if current is None or current.is_builtin or current.status == "draft":
+            return
+        await self._conn.execute(
+            "UPDATE runner_images SET status = 'draft', updated_at = ? WHERE id = ?",
+            (_now_iso(), image_id),
+        )
+        await self._conn.commit()
+
     async def delete(self, image_id: int) -> None:
         current = await self.get(image_id)
         if current is None:

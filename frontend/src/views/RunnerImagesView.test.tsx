@@ -384,6 +384,113 @@ describe('RunnerImagesView', () => {
     });
   });
 
+  describe('build-context files', () => {
+    it('lists the files attached to an image', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2$/, () =>
+          json(detailFor(PANDAS, { files: [{ filename: 'setup.sh', size_bytes: 12 }] }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      expect(await screen.findByText('setup.sh')).toBeInTheDocument();
+    });
+
+    it('attaches a file and takes the refreshed image from the response', async () => {
+      const user = userEvent.setup();
+      const posted: string[] = [];
+      routeFetch([
+        [/runner-images\/2\/files$/, (url, init) => {
+          posted.push(init?.method ?? '');
+          return json(
+            detailFor(PANDAS, {
+              status: 'draft',
+              files: [{ filename: 'setup.sh', size_bytes: 12 }],
+            }),
+            true,
+            201
+          );
+        }],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { files: [] }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      const file = new File(['echo hello\n'], 'setup.sh', { type: 'text/plain' });
+      await user.upload(await screen.findByLabelText(/attach a file/i), file);
+
+      await waitFor(() => expect(posted).toEqual(['POST']));
+      expect(await screen.findByText('setup.sh')).toBeInTheDocument();
+      // Attaching a file changes a build input, so the image needs rebuilding.
+      expect(await screen.findByRole('button', { name: /^build$/i })).toBeInTheDocument();
+    });
+
+    it('surfaces a rejected attachment', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2\/files$/, () =>
+          json({ detail: "'Dockerfile' is reserved." }, false, 422)],
+        [/runner-images\/2$/, () => json(detailFor(PANDAS, { files: [] }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      const file = new File(['x'], 'Dockerfile', { type: 'text/plain' });
+      await user.upload(await screen.findByLabelText(/attach a file/i), file);
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/reserved/i);
+    });
+
+    it('removes an attached file', async () => {
+      const user = userEvent.setup();
+      const deleted: string[] = [];
+      routeFetch([
+        [/runner-images\/2\/files\/setup\.sh$/, (url, init) => {
+          deleted.push(init?.method ?? '');
+          return json(detailFor(PANDAS, { files: [] }));
+        }],
+        [/runner-images\/2$/, () =>
+          json(detailFor(PANDAS, { files: [{ filename: 'setup.sh', size_bytes: 12 }] }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.click(await screen.findByRole('button', { name: /remove setup\.sh/i }));
+
+      await waitFor(() => expect(deleted).toEqual(['DELETE']));
+      await waitFor(() => expect(screen.queryByText('setup.sh')).not.toBeInTheDocument());
+    });
+
+    it('explains that files attach after the image is created', async () => {
+      const user = userEvent.setup();
+      routeFetch([['/manager/runner-images', () => json(listResponse([BUILTIN]))]]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      expect(screen.getByText(/create the image first/i)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/attach a file/i)).not.toBeInTheDocument();
+    });
+
+    it('offers no file panel on the built-in image', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/1$/, () => json(detailFor(BUILTIN, { dockerfile: '', files: [] }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Default (Python 3.12 + Bash)'));
+      await waitFor(() =>
+        expect(screen.queryByLabelText(/attach a file/i)).not.toBeInTheDocument()
+      );
+    });
+  });
+
   describe('building', () => {
     it('streams the build log into the terminal panel', async () => {
       const user = userEvent.setup();

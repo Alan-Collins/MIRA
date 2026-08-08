@@ -6,6 +6,8 @@ end-to-end build lives in test_image_build_docker.py.
 
 from __future__ import annotations
 
+import tarfile
+
 import pytest
 
 from mira.execution.image_build import (
@@ -116,7 +118,25 @@ async def repo(store):
     return RunnerImageRepository(store._conn)
 
 
-def _service(repo, *, client=None, runner=None, allow_builds=True, default_image=None):
+class FakeFileStore:
+    """Stands in for RunnerImageFileStore with in-memory bytes."""
+
+    def __init__(self, files: dict[int, dict[str, bytes]] | None = None) -> None:
+        self.files = files or {}
+
+    async def staged_for_build(self, image_id: int) -> list[tuple[str, bytes]]:
+        return sorted(self.files.get(image_id, {}).items())
+
+
+def _service(
+    repo,
+    *,
+    client=None,
+    runner=None,
+    allow_builds=True,
+    default_image=None,
+    file_store=None,
+):
     return ImageBuildService(
         repo=repo,
         docker_client=client or FakeDockerClient(),
@@ -124,6 +144,7 @@ def _service(repo, *, client=None, runner=None, allow_builds=True, default_image
         allow_builds=allow_builds,
         build_timeout_s=30.0,
         default_image=default_image,
+        file_store=file_store,
     )
 
 
@@ -150,21 +171,69 @@ def test_validate_rejects_an_oversized_dockerfile():
         validate_dockerfile("FROM x\n" + "# pad\n" * DOCKERFILE_MAX_BYTES)
 
 
-def test_validate_rejects_copy_from_the_build_context():
-    """Builds run with no context, so COPY of a local path can never work."""
-    with pytest.raises(ValueError, match="no build context"):
-        validate_dockerfile("FROM python:3.12-slim\nCOPY ./app /app\n")
+def test_validate_defers_a_context_copy_until_the_attachments_are_known():
+    """Save-time validation must not out-run the files.
+
+    Files attach to a *saved* image, so the natural order is to write the
+    Dockerfile first and upload afterwards. Judging a COPY at save time would
+    deadlock that: the row cannot be created until the COPY resolves, and the
+    file cannot be attached until the row exists.
+    """
+    validate_dockerfile("FROM python:3.12-slim\nCOPY setup.sh /setup.sh\n")
 
 
-def test_validate_rejects_add_from_the_build_context():
-    with pytest.raises(ValueError, match="no build context"):
-        validate_dockerfile("FROM python:3.12-slim\nADD data.csv /data.csv\n")
+def test_validate_rejects_a_copy_of_a_file_that_is_not_attached():
+    with pytest.raises(ValueError, match="not attached"):
+        validate_dockerfile(
+            "FROM python:3.12-slim\nCOPY setup.sh /setup.sh\n", staged_files=[]
+        )
 
 
-def test_validate_rejects_copy_with_flags_from_the_build_context():
-    """A flag on the line must not be mistaken for a non-context source."""
-    with pytest.raises(ValueError, match="no build context"):
-        validate_dockerfile("FROM python:3.12-slim\nCOPY --chown=1000:1000 ./app /app\n")
+def test_validate_allows_a_copy_of_an_attached_file():
+    validate_dockerfile(
+        "FROM python:3.12-slim\nCOPY setup.sh /setup.sh\n", staged_files=["setup.sh"]
+    )
+
+
+def test_validate_matches_an_attached_file_through_a_leading_dot_slash():
+    validate_dockerfile(
+        "FROM python:3.12-slim\nCOPY ./setup.sh /setup.sh\n", staged_files=["setup.sh"]
+    )
+
+
+def test_validate_matches_attached_files_by_glob():
+    validate_dockerfile(
+        "FROM python:3.12-slim\nCOPY *.sh /usr/local/bin/\n",
+        staged_files=["setup.sh", "run.sh"],
+    )
+
+
+def test_validate_rejects_a_glob_that_matches_no_attachment():
+    with pytest.raises(ValueError, match="not attached"):
+        validate_dockerfile(
+            "FROM python:3.12-slim\nCOPY *.sh /usr/local/bin/\n",
+            staged_files=["data.csv"],
+        )
+
+
+def test_validate_rejects_a_source_that_escapes_the_context():
+    """Unsatisfiable whatever is attached, so it is caught at save time."""
+    with pytest.raises(ValueError, match="outside"):
+        validate_dockerfile("FROM python:3.12-slim\nCOPY ../secret /secret\n")
+
+
+def test_validate_rejects_an_absolute_source():
+    with pytest.raises(ValueError, match="outside"):
+        validate_dockerfile("FROM python:3.12-slim\nADD /etc/passwd /p\n")
+
+
+def test_validate_reads_past_flags_to_the_real_source():
+    """A flag on the line must not be mistaken for a source."""
+    with pytest.raises(ValueError, match="not attached"):
+        validate_dockerfile(
+            "FROM python:3.12-slim\nCOPY --chown=1000:1000 app.py /app.py\n",
+            staged_files=[],
+        )
 
 
 def test_validate_allows_copy_from_a_build_stage():
@@ -303,14 +372,51 @@ async def test_the_build_log_is_captured(repo):
     assert "Successfully built" in log
 
 
-async def test_the_build_runs_with_no_context(repo):
-    """No build context means COPY/ADD of local paths is structurally impossible."""
+async def test_the_build_runs_with_no_host_directory(repo):
+    """The context is a tar MIRA composes; no host directory is ever handed over."""
     img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
     client = FakeDockerClient()
     await _service(repo, client=client).build(img.id)
     call = client.images.build_calls[0]
     assert call.get("path") is None
     assert call["fileobj"] is not None
+
+
+def _context_members(fileobj) -> dict[str, bytes]:
+    fileobj.seek(0)
+    with tarfile.open(fileobj=fileobj, mode="r") as tar:
+        return {
+            m.name: tar.extractfile(m).read() for m in tar.getmembers() if m.isfile()
+        }
+
+
+async def test_attached_files_are_staged_into_the_build_context(repo):
+    img = await repo.create(
+        slug="s", title="T", dockerfile="FROM python:3.12-slim\nCOPY setup.sh /setup.sh\n"
+    )
+    client = FakeDockerClient()
+    store = FakeFileStore({img.id: {"setup.sh": b"#!/bin/bash\necho hi\n"}})
+    await _service(repo, client=client, file_store=store).build(img.id)
+
+    members = _context_members(client.images.build_calls[0]["fileobj"])
+    assert members["setup.sh"] == b"#!/bin/bash\necho hi\n"
+    assert members["Dockerfile"].startswith(b"FROM python:3.12-slim")
+    assert (await repo.get(img.id)).status == "ready"
+
+
+async def test_a_copy_of_an_unattached_file_fails_before_the_daemon_is_called(repo):
+    """Named at validation, so the manager is not left reading a daemon error."""
+    img = await repo.create(
+        slug="s", title="T", dockerfile="FROM python:3.12-slim\nCOPY setup.sh /setup.sh\n"
+    )
+    client = FakeDockerClient()
+    await _service(repo, client=client, file_store=FakeFileStore()).build(img.id)
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "build_failed"
+    assert "setup.sh" in fresh.build_log
+    assert "not attached" in fresh.build_log
+    assert client.images.build_calls == []
 
 
 # ---------------------------------------------------------------------------

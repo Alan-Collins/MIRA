@@ -345,3 +345,139 @@ def test_selectable_images_lists_only_ready_ones(client, manager_headers):
     slugs = [i["slug"] for i in resp.json()["images"]]
     assert BUILTIN_IMAGE_SLUG in slugs
     assert "not-built-yet" not in slugs
+
+
+# ---------------------------------------------------------------------------
+# Build-context files
+#
+# Files attach to a *saved* image, so a create-then-attach flow: the Dockerfile
+# can name a COPY before its file exists, and the build is where the two are
+# reconciled.
+# ---------------------------------------------------------------------------
+
+def _attach(client, headers, image_id, name="setup.sh", data=b"echo hi\n"):
+    return client.post(
+        f"/manager/runner-images/{image_id}/files",
+        files={"file": (name, io.BytesIO(data), "text/plain")},
+        headers=headers,
+    )
+
+
+def test_a_dockerfile_naming_an_unattached_file_can_still_be_created(
+    client, manager_headers
+):
+    """Otherwise create-then-attach deadlocks: no row, so nowhere to attach."""
+    resp = client.post(
+        "/manager/runner-images",
+        json={
+            "title": "Staged",
+            "dockerfile": "FROM python:3.12-slim\nCOPY setup.sh /setup.sh\n",
+        },
+        headers=manager_headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def test_attaching_a_file_lists_it_on_the_image(client, manager_headers):
+    created = _create(client, manager_headers, title="With Files")
+    resp = _attach(client, manager_headers, created["id"])
+    assert resp.status_code == 201, resp.text
+    assert [f["filename"] for f in resp.json()["files"]] == ["setup.sh"]
+
+    detail = client.get(
+        f"/manager/runner-images/{created['id']}", headers=manager_headers
+    ).json()
+    assert detail["files"][0]["filename"] == "setup.sh"
+    assert detail["files"][0]["size_bytes"] == 8
+
+
+def _spy_on_rebuild_flag(client, monkeypatch) -> list[int]:
+    """Record every mark_needs_rebuild the routes make on the live repo."""
+    repo = client.app.state.runner_image_repo
+    called: list[int] = []
+    original = repo.mark_needs_rebuild
+
+    async def spy(image_id: int):
+        called.append(image_id)
+        return await original(image_id)
+
+    monkeypatch.setattr(repo, "mark_needs_rebuild", spy)
+    return called
+
+
+def test_attaching_a_file_marks_the_image_for_rebuild(
+    client, manager_headers, monkeypatch
+):
+    """Files are build inputs, so changing them stales the tag exactly as an
+    edit to the Dockerfile does."""
+    created = _create(client, manager_headers, title="Rebuild Me")
+    called = _spy_on_rebuild_flag(client, monkeypatch)
+    _attach(client, manager_headers, created["id"])
+    assert called == [created["id"]]
+
+
+def test_removing_a_file_marks_the_image_for_rebuild(
+    client, manager_headers, monkeypatch
+):
+    created = _create(client, manager_headers, title="Rebuild On Remove")
+    _attach(client, manager_headers, created["id"])
+    called = _spy_on_rebuild_flag(client, monkeypatch)
+    client.delete(
+        f"/manager/runner-images/{created['id']}/files/setup.sh", headers=manager_headers
+    )
+    assert called == [created["id"]]
+
+
+def test_a_file_with_path_components_is_rejected(client, manager_headers):
+    created = _create(client, manager_headers, title="Traversal")
+    resp = _attach(client, manager_headers, created["id"], name="../escape.sh")
+    assert resp.status_code == 422
+
+
+def test_a_file_named_dockerfile_is_rejected(client, manager_headers):
+    """It would shadow the Dockerfile entry in the very same tar."""
+    created = _create(client, manager_headers, title="Shadow")
+    resp = _attach(client, manager_headers, created["id"], name="Dockerfile")
+    assert resp.status_code == 422
+
+
+def test_the_total_file_budget_is_enforced(client, manager_headers, monkeypatch):
+    monkeypatch.setattr(client.app.state.settings, "max_runner_image_files_bytes", 10)
+    created = _create(client, manager_headers, title="Budget")
+    assert _attach(client, manager_headers, created["id"], data=b"x" * 6).status_code == 201
+    resp = _attach(client, manager_headers, created["id"], name="b.sh", data=b"x" * 6)
+    assert resp.status_code == 413
+
+
+def test_a_file_can_be_removed(client, manager_headers):
+    created = _create(client, manager_headers, title="Removable")
+    _attach(client, manager_headers, created["id"])
+    resp = client.delete(
+        f"/manager/runner-images/{created['id']}/files/setup.sh",
+        headers=manager_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["files"] == []
+
+
+def test_removing_a_file_that_is_not_there_is_a_404(client, manager_headers):
+    created = _create(client, manager_headers, title="Missing File")
+    resp = client.delete(
+        f"/manager/runner-images/{created['id']}/files/nope.sh", headers=manager_headers
+    )
+    assert resp.status_code == 404
+
+
+def test_students_cannot_attach_files_to_an_image(client, manager_headers, student_headers):
+    created = _create(client, manager_headers, title="Guarded")
+    assert _attach(client, student_headers, created["id"]).status_code == 403
+
+
+def test_the_builtin_image_cannot_take_files(client, manager_headers):
+    builtin = next(
+        i
+        for i in client.get("/manager/runner-images", headers=manager_headers).json()["images"]
+        if i["slug"] == BUILTIN_IMAGE_SLUG
+    )
+    resp = _attach(client, manager_headers, builtin["id"])
+    assert resp.status_code == 422

@@ -62,6 +62,17 @@ class Settings(BaseSettings):
     # Cap on manager-authored images. Each is GB-scale on disk, so an unbounded
     # count fills the volume the DB and LLM traces also live on.
     max_runner_images: int = Field(default=10, alias="MIRA_MAX_RUNNER_IMAGES")
+    # Files staged into an image's build context (a manager's own scripts, small
+    # reference data). Bytes on disk under <dir>/<image_id>/<filename>; the DB
+    # holds only metadata. Capped well below the exercise data-file budget
+    # because every byte here is baked into an image layer and paid for on every
+    # pull, not mounted per run.
+    runner_image_files_dir: Path = Field(
+        default=Path("runner_image_files"), alias="MIRA_RUNNER_IMAGE_FILES_DIR"
+    )
+    max_runner_image_files_bytes: int = Field(
+        default=20 * 1024 * 1024, alias="MIRA_MAX_RUNNER_IMAGE_FILES_BYTES"
+    )
     allowed_origins: str = Field(
         # Dev defaults cover both loopback spellings: with the WS now proxied
         # through Vite, the backend sees the browser's real Origin, which may be

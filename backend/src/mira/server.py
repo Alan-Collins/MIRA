@@ -35,6 +35,7 @@ from .course.objective_extraction_service import ObjectiveExtractionService
 from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
 from .execution.image_build import ImageBuildService
+from .execution.image_files import RunnerImageFileStore
 from .exercise.routes import router as exercise_router
 from .learning.state_service import LearningStateService
 from .llm.registry import get_default_registry
@@ -74,6 +75,7 @@ from .personas.registry import build_default_registry
 from .storage.config_repository import ConfigRepository
 from .storage.course_repository import CourseRepository
 from .storage.module_review_repository import ModuleReviewRepository
+from .storage.runner_image_file_repository import RunnerImageFileRepository
 from .storage.runner_image_repository import RunnerImageRepository
 from .exercise.drafter import ExerciseDrafter
 from .storage.exercise_repository import ExerciseRepository
@@ -190,6 +192,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pipeline_audit_repo = PipelineAuditRepository(repo._conn)
     module_review_repo = ModuleReviewRepository(repo._conn)
     runner_image_repo = RunnerImageRepository(repo._conn)
+    runner_image_file_store = RunnerImageFileStore(
+        RunnerImageFileRepository(repo._conn), settings.runner_image_files_dir
+    )
     usage_repo = UsageRepository(repo._conn)
     batch_repo = BatchJobRepository(repo._conn)
     learning_state_service = LearningStateService(
@@ -279,6 +284,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         allow_builds=settings.allow_image_builds,
         build_timeout_s=settings.image_build_timeout_s,
         default_image=settings.docker_runner_image,
+        file_store=runner_image_file_store,
     )
 
     exercise_drafter = ExerciseDrafter(
@@ -381,6 +387,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.summarizer = summarizer
     app.state.runner = runner
     app.state.runner_image_repo = runner_image_repo
+    app.state.runner_image_file_store = runner_image_file_store
     app.state.image_build_service = image_build_service
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager

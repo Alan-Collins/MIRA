@@ -51,6 +51,15 @@ built from `backend/docker/mira-runner/`), and managers can add their own under
 smoke-tests that it can run Python and Bash, and makes it selectable by sections,
 modules, exercises and the code playground.
 
+A build gets **no host directory** — MIRA composes the context tar itself, from
+the Dockerfile plus whatever files the manager attached to that image (Build
+context files on the image page). So `COPY setup.sh /` works once `setup.sh` is
+attached, `COPY --from=<stage>` always works, and a `COPY` of anything else fails
+at build with the missing name. Attachments belong to a *saved* image, which is
+why the `COPY`/`ADD` check is deferred to build time: judging it at save would
+deadlock the only workable order (no row to attach to until the COPY validates,
+no valid COPY until the file is attached).
+
 A Dockerfile build is root-level code execution on the host daemon, so it is
 gated on `MIRA_ALLOW_IMAGE_BUILDS` (default on) as well as the manager role.
 Isolation of *student* code is unaffected either way — the runner forces
