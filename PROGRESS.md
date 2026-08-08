@@ -1,6 +1,6 @@
 # Progress
 
-## 🔄 New exercise kind `ai_assisted_dev`: backend slice (2026-08-08)
+## ✅ New exercise kind `ai_assisted_dev` (2026-08-08)
 
 Replaces pair-coding **navigator** (soft-deprecated, not removed). The student holds the
 specification and the persona never does: they instruct it to build a CLI tool, then establish
@@ -35,8 +35,27 @@ the client in driver mode and persisted verbatim into history. The probe script 
 — it shows the persona every edge case the student thought to test. Both are stripped server-side
 for this kind; typed text, including output the student chose to paste, survives.
 
-Backend 2677 pass. **Not yet built:** authoring form, submit/hidden-check runs with the
-submission budget, the debrief, and the student workspace view.
+**Session mechanics.** The greeting inverts every other kind's — the persona opens by saying it
+does not know what it is building. The code surface is captured by *running* the tool's `--help`
+in the sandbox, so the panel cannot drift from the tool that exists; best-effort throughout, since
+a sandbox that will not start should leave a stale panel, not a dead turn. Checks run per-check
+inside one container with a per-run marker, which is what makes "3 of 7 failed" and one-at-a-time
+reveal possible at all (`hidden_tests.py` reports a single verdict and cannot). A check whose
+markers are missing counts as failed rather than being dropped — shrinking the denominator would
+tell a student they passed everything that happened to run. Submitting is budgeted (0 = unlimited);
+probing never is. Reveals are unlimited and recorded, so needing five is a difficulty signal, not a
+penalty.
+
+**Student view** reuses the pair-coding layout with a collapsible code surface above the chat. It
+is the only coding view that attaches neither rider; the test asserting their absence guards the
+premise. **Authoring** requires all three of contract, decision points and checks, rejects a check
+that never invokes the contracted tool, and revalidates saved checks when the contract is renamed.
+The AI drafter is not offered — it has no schema for the kind, so the button is hidden rather than
+shown and 422'd.
+
+Backend 2709 pass, frontend 1703 pass. **Not yet built:** the probe-script-vs-checks coverage-gap
+debrief (the decision-point reveal ships; the coverage diff does not), and summarizer evidence
+extraction for the kind.
 
 ## ✅ Build log: docker output actually streams, and survives a failure (2026-08-08)
 
