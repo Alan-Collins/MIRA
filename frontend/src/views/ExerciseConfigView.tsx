@@ -286,6 +286,18 @@ type HiddenTestsDebugResult = {
   resources?: RunResources;
 };
 
+/** Per-check verdicts from the ai_assisted_dev check harness. Mirrors the
+ *  `/exercises/debug/aidev-checks` response. */
+type AidevChecksDebugResult = {
+  results: { check_uid: string; label: string; passed: boolean; message: string }[];
+  passed_count: number;
+  total_count: number;
+  /** The setup script failed, so no tool was installed and every check failed
+   *  for the same uninteresting reason. */
+  setup_failed: boolean;
+  resources?: RunResources;
+};
+
 type SnippetDebugResult = {
   exit_code: number;
   stdout: string;
@@ -654,6 +666,12 @@ export function ExerciseConfigView() {
   const [hiddenTestsRunning, setHiddenTestsRunning] = useState(false);
   const [hiddenTestsResult, setHiddenTestsResult] = useState<HiddenTestsDebugResult | null>(null);
   const [hiddenTestsError, setHiddenTestsError] = useState<string | null>(null);
+  // ai_assisted_dev check harness: a manager-written stand-in for the tool the
+  // persona will build, so the checks can be exercised before any session runs.
+  const [aidevCandidate, setAidevCandidate] = useState('');
+  const [aidevChecksRunning, setAidevChecksRunning] = useState(false);
+  const [aidevChecksResult, setAidevChecksResult] = useState<AidevChecksDebugResult | null>(null);
+  const [aidevChecksError, setAidevChecksError] = useState<string | null>(null);
   // Per-snippet "test run" diagnostic (predict_run), keyed by the snippet's
   // client-side uid so a reorder can't hand one snippet another's output.
   const [snippetRunningUid, setSnippetRunningUid] = useState<string | null>(null);
@@ -1976,6 +1994,49 @@ export function ExerciseConfigView() {
     }
   }
 
+  /**
+   * Run the authored checks against a candidate tool.
+   *
+   * The manager supplies the candidate because the persona's own tool does not
+   * exist until a student session has produced one. Until this existed, a check
+   * could only be validated by playing the exercise to a submission — and a
+   * submission reports "n of m failed" by design, so it is the one thing that
+   * cannot say which check is wrong.
+   */
+  async function runAidevChecksDebug() {
+    setAidevChecksRunning(true);
+    setAidevChecksError(null);
+    setAidevChecksResult(null);
+    try {
+      const resp = await authedFetch('/exercises/debug/aidev-checks', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          invocation_contract: aidevContract.trim(),
+          candidate_solution: aidevCandidate,
+          hidden_checks: hiddenChecks
+            .filter((c) => c.code.trim())
+            .map((c) => ({ ...(c.check_uid ? { check_uid: c.check_uid } : {}), label: c.label, code: c.code })),
+          before_script: pairForm.before_script || null,
+          // The saved exercise, or the draft holding files staged before the
+          // first save — either way, the run gets the data files the checks
+          // were written against.
+          ...((editingId ?? testDraftId) !== null ? { exercise_id: editingId ?? testDraftId } : {}),
+        }),
+      });
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => null);
+        setAidevChecksError(errorDetail(body, `Run failed (${resp.status})`));
+        return;
+      }
+      setAidevChecksResult(await resp.json() as AidevChecksDebugResult);
+    } catch (e: unknown) {
+      setAidevChecksError((e as Error).message);
+    } finally {
+      setAidevChecksRunning(false);
+    }
+  }
+
   async function runSnippetDebug(item: PredictionItemDraft) {
     if (!item.code.trim()) return;
     const uid = item.uid;
@@ -2689,6 +2750,52 @@ export function ExerciseConfigView() {
                         className="btn-secondary"
                         onClick={() => setHiddenChecks((cs) => [...cs, makeHiddenCheck()])}
                       >Add check</button>
+                    </div>
+                    <div className="hidden-tests-debug">
+                      <span className="label-header">
+                        Try the checks against a candidate tool
+                        <HelpIcon text="Manager-only. Write the tool you expect the AI to produce, and MIRA installs it exactly as a session would — compiled to bytecode, source deleted, invokable under the contract's command name — then runs the checks above against it and reports each one. Your data files and setup script are mounted too. This is the only way to find out which check is wrong: a real submission reports 'n of m failed' on purpose." />
+                      </span>
+                      <CodeField
+                        language="python"
+                        value={aidevCandidate}
+                        ariaLabel="Candidate tool"
+                        onChange={setAidevCandidate}
+                        placeholder="A stand-in for what the AI will build, e.g. a Python script reading sys.argv"
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary btn-sm"
+                        onClick={runAidevChecksDebug}
+                        disabled={aidevChecksRunning || !aidevCandidate.trim() || !aidevContract.trim()}
+                      >{aidevChecksRunning ? 'Running…' : 'Run checks'}</button>
+                      {aidevChecksError && <p className="error-message">{aidevChecksError}</p>}
+                      {aidevChecksResult && (
+                        <div className="aidev-check-results">
+                          {aidevChecksResult.setup_failed && (
+                            <p className="alert alert--warning" role="alert">
+                              The setup script failed, so no tool was installed — every check
+                              below failed for that reason, not its own.
+                            </p>
+                          )}
+                          <p className="exercise-card__meta">
+                            {aidevChecksResult.passed_count} of {aidevChecksResult.total_count} checks passed
+                          </p>
+                          <dl className="debug-details" aria-label="Check results">
+                            {aidevChecksResult.results.map((r) => (
+                              <div key={r.check_uid}>
+                                <dt className={r.passed ? 'is-pass' : 'is-fail'}>
+                                  {r.passed ? '✓' : '✗'} {r.label || r.check_uid}
+                                </dt>
+                                <dd><pre>{r.message || '(no output)'}</pre></dd>
+                              </div>
+                            ))}
+                          </dl>
+                          {aidevChecksResult.resources && (
+                            <RunResourceReport resources={aidevChecksResult.resources} />
+                          )}
+                        </div>
+                      )}
                     </div>
                   </>
                 )}

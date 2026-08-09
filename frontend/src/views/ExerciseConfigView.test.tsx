@@ -3205,6 +3205,95 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     expect(mockFetch.mock.calls.some((args) => args[0] === '/exercises/test-draft')).toBe(false);
   });
 
+  // Checks are otherwise only testable by playing the exercise through to a
+  // submission — which reports "n of m failed" by design and so cannot tell the
+  // author which check is wrong.
+  it('runs the authored checks against a pasted candidate tool', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises/debug/aidev-checks' && opts?.method === 'POST'
+        ? makeResponse({
+            results: [
+              { check_uid: 'c1', label: 'empty file', passed: true, message: '' },
+              { check_uid: 'c2', label: 'blank lines', passed: false, message: 'expected 0, got 3' },
+            ],
+            passed_count: 1,
+            total_count: 2,
+            setup_failed: false,
+            resources: null,
+          })
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/candidate tool/i, 'print("hi")');
+    await user.click(screen.getByRole('button', { name: /run checks/i }));
+
+    await waitFor(() => expect(screen.getByLabelText(/check results/i)).toBeInTheDocument());
+    expect(screen.getByText(/1 of 2 checks passed/i)).toBeInTheDocument();
+    // The failing check's output is what the author needs; a student would have
+    // to spend a reveal for it.
+    expect(screen.getByText(/expected 0, got 3/)).toBeInTheDocument();
+
+    const post = mockFetch.mock.calls.find((args) => args[0] === '/exercises/debug/aidev-checks');
+    const body = JSON.parse((post![1] as RequestInit).body as string);
+    expect(body.invocation_contract).toBe('seqstat <file>');
+    expect(body.hidden_checks[0].code).toBe('seqstat empty.fa');
+    expect(body.candidate_solution).toBe('print("hi")');
+  });
+
+  it('sends the draft id so staged data files are mounted for the check run', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) => {
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 88 });
+      }
+      if (url === '/exercises/88/files' && opts?.method === 'POST') {
+        return makeResponse({ id: 1, filename: 'input.fa', size_bytes: 4 }, true, 201);
+      }
+      if (url === '/exercises/debug/aidev-checks' && opts?.method === 'POST') {
+        return makeResponse({ results: [], passed_count: 0, total_count: 0, setup_failed: false, resources: null });
+      }
+      return undefined;
+    });
+    await openNewAidevForm(user);
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat input.fa');
+    await user.upload(
+      screen.getByLabelText(/upload data file/i),
+      new File(['acgt'], 'input.fa', { type: 'text/plain' }),
+    );
+    await waitFor(() => expect(mockFetch.mock.calls.some(
+      (args) => args[0] === '/exercises/test-draft'
+    )).toBe(true));
+    setCodeField(/candidate tool/i, 'print("hi")');
+    await user.click(screen.getByRole('button', { name: /run checks/i }));
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find((args) => args[0] === '/exercises/debug/aidev-checks');
+      expect(JSON.parse((post![1] as RequestInit).body as string).exercise_id).toBe(88);
+    });
+  });
+
+  it('surfaces the reason when the check run is refused', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises/debug/aidev-checks' && opts?.method === 'POST'
+        ? makeResponse({ detail: "Check 1 never invokes 'seqstat'." }, false, 422)
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'wordcount empty.fa');
+    setCodeField(/candidate tool/i, 'print("hi")');
+    await user.click(screen.getByRole('button', { name: /run checks/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/never invokes 'seqstat'/i)).toBeInTheDocument()
+    );
+  });
+
   it('sends submission_limit 0 as unlimited rather than dropping it', async () => {
     const user = userEvent.setup();
     stubList((url, opts) =>

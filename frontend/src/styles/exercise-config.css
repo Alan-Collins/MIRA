@@ -556,6 +556,25 @@
   margin-bottom: 0;
 }
 
+/* Per-check verdicts read as a list, not as the side-by-side key/value grid
+   `.debug-details` lays out elsewhere: the checks are ordered, each carries a
+   block of captured output, and the pass/fail mark has to be scannable down the
+   left rather than shrunk into a column heading. */
+.aidev-check-results .debug-details {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.aidev-check-results .debug-details dt {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  text-transform: none;
+  color: var(--text);
+}
+
+.aidev-check-results .debug-details dt.is-pass { color: var(--success); }
+.aidev-check-results .debug-details dt.is-fail { color: var(--danger); }
+
 .hidden-tests-debug {
   display: flex;
   flex-direction: column;

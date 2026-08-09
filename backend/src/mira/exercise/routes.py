@@ -16,8 +16,14 @@ from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..code_change import split_code_change
 from ..course.visibility import is_window_visible
-from ..execution.aidev_sandbox import tool_name_from_contract
+from ..execution.aidev_checks import (
+    build_check_script,
+    generate_marker,
+    parse_check_output,
+)
+from ..execution.aidev_sandbox import compose_before_script, tool_name_from_contract
 from ..execution.resource_report import build_resource_report
+from ..execution.types import is_setup_failure, strip_setup_marker
 from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
@@ -172,6 +178,8 @@ def _validate_ai_assisted_dev(
     contract: str | None,
     points: list[DecisionPoint] | None,
     checks: list[HiddenCheck] | None,
+    *,
+    require_points: bool = True,
 ) -> None:
     """Enforce the authoring floor for ``ai_assisted_dev``.
 
@@ -179,6 +187,12 @@ def _validate_ai_assisted_dev(
     checks cannot name the tool they invoke; without decision points the persona
     has nothing to be literal about and a capable model simply writes correct
     code; without checks there is no completion.
+
+    ``require_points`` is lowered only by the check diagnostic, which is about
+    whether the checks run — decision points have no bearing on that, and
+    demanding them would stop an author testing checks before the brief is
+    finished. The contract and check rules still hold there, so the diagnostic
+    can never bless a check the exercise could not be saved with.
     """
     tool = tool_name_from_contract(contract)
     if not tool:
@@ -187,15 +201,16 @@ def _validate_ai_assisted_dev(
             detail="AI-assisted development exercises need an invocation contract "
                    "starting with the tool's command name, e.g. 'seqstat <file>'.",
         )
-    if not points:
-        raise HTTPException(
-            status_code=422,
-            detail="AI-assisted development exercises require at least one decision "
-                   "point — the questions your brief deliberately leaves open.",
-        )
-    for i, point in enumerate(points, 1):
-        if not (point.text or "").strip():
-            raise HTTPException(status_code=422, detail=f"Decision point {i} is empty.")
+    if require_points:
+        if not points:
+            raise HTTPException(
+                status_code=422,
+                detail="AI-assisted development exercises require at least one decision "
+                       "point — the questions your brief deliberately leaves open.",
+            )
+        for i, point in enumerate(points, 1):
+            if not (point.text or "").strip():
+                raise HTTPException(status_code=422, detail=f"Decision point {i} is empty.")
     if not checks:
         raise HTTPException(
             status_code=422,
@@ -1844,6 +1859,98 @@ async def debug_hidden_tests_adhoc(
         before_script=body.before_script,
         exercise=exercise,
     )
+
+
+class AidevChecksDebugBody(BaseModel):
+    invocation_contract: Annotated[str, Field(min_length=1, max_length=500)]
+    # A candidate for what the persona would write. The manager supplies it
+    # because the persona's own tool does not exist until a student session has
+    # produced one — and waiting for that is exactly the loop this replaces.
+    candidate_solution: Annotated[str, Field(min_length=1, max_length=32000)]
+    hidden_checks: list[HiddenCheck]
+    before_script: Annotated[str | None, Field(max_length=32000)] = None
+    # The saved exercise — or the test draft holding files staged before the
+    # first save — whose data files, image and resource overrides to run under.
+    exercise_id: int | None = None
+
+
+class AidevCheckResult(BaseModel):
+    check_uid: str
+    label: str
+    passed: bool
+    # Everything the check printed on stdout and stderr. Shown to the manager in
+    # full; a student only ever sees this by spending a reveal on a failed check.
+    message: str
+
+
+@router.post("/debug/aidev-checks")
+async def debug_aidev_checks(
+    body: AidevChecksDebugBody,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Run the authored checks against a candidate tool, reporting each verdict.
+
+    Without this, a check could only be validated by playing the exercise to a
+    submission — and the submission reports "3 of 7 failed" by design, which is
+    the one thing that cannot tell an author which check is wrong.
+
+    The sandbox is composed exactly as ``ChatService.on_aidev_submit`` composes
+    it: the candidate is compiled to bytecode, its source deleted, and a shim
+    installed under the contract's command name, after the exercise's own setup
+    script. That fidelity is the point — checks certified against a
+    nearly-identical environment would still fail in a student's session.
+    """
+    _validate_ai_assisted_dev(body.invocation_contract, None, body.hidden_checks, require_points=False)
+    if not body.candidate_solution.strip():
+        raise HTTPException(status_code=422, detail="candidate_solution must not be blank.")
+
+    exercise = None
+    if body.exercise_id is not None:
+        exercise = await _exercise_repo(request).get(body.exercise_id)
+        if exercise is None:
+            raise HTTPException(status_code=404, detail="Exercise not found")
+
+    checks = [
+        {"check_uid": c.check_uid or f"check_{i}", "label": c.label, "code": c.code}
+        for i, c in enumerate(body.hidden_checks, 1)
+    ]
+    marker = generate_marker()
+    run_kwargs = await build_run_kwargs(
+        exercise, _exercise_file_store(request), _runner_image_repo(request)
+    )
+    # The editor's current setup script wins over the stored one, so an unsaved
+    # edit is what gets exercised — same rule as the other authoring diagnostics.
+    run_kwargs["before_script"] = compose_before_script(
+        body.before_script if body.before_script is not None
+        else run_kwargs.get("before_script"),
+        body.candidate_solution,
+        body.invocation_contract,
+    )
+    result = await request.app.state.runner.run(
+        build_check_script(checks, marker), "bash", "", collect_metrics=True, **run_kwargs
+    )
+    outcomes = parse_check_output(result.stdout, checks, marker)
+    return {
+        "results": [
+            AidevCheckResult(
+                check_uid=o.check_uid, label=o.label, passed=o.passed,
+                message=strip_setup_marker(o.message),
+            ).model_dump()
+            for o in outcomes
+        ],
+        "passed_count": sum(1 for o in outcomes if o.passed),
+        "total_count": len(outcomes),
+        # A failing setup script means no tool was installed, so every check
+        # failed for the same uninteresting reason. Say so, rather than letting
+        # the manager read seven identical "command not found" messages.
+        "setup_failed": is_setup_failure(result),
+        "resources": build_resource_report(
+            result,
+            mem_limit_mb=run_kwargs.get("mem_limit_mb"),
+            timeout_s=run_kwargs.get("timeout_s"),
+        ),
+    }
 
 
 class PredictRunSnippetDebugBody(BaseModel):
