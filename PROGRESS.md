@@ -1,5 +1,66 @@
 # Progress
 
+## ✅ ai_assisted_dev authoring: silent save failures, dead controls, and a check harness (2026-08-09)
+
+Alan hit a save that failed with no visible reason while building the first real
+`ai_assisted_dev` exercise, and asked what else in that form was lying. Quite a lot, as it turned
+out — plus two live bugs neither of us had seen.
+
+**The save failure.** The backend's 422 names the exact problem ("Check 1 never invokes
+'seqstat'"); `doSave` threw the body away for `Save failed (422)`, rendered above the tab bar where
+a long form scrolls it off screen. Now: the real reason beside *both* Save buttons, handling
+FastAPI's list-shaped `detail` as well as MIRA's string one, plus a client-side pre-flight
+mirroring `_validate_ai_assisted_dev` so the common cases never cost a round trip. The parsing that
+`lib/testExercise.ts` had independently grown is now shared in `lib/errorDetail.ts`.
+
+**Two live bugs.**
+
+1. **The probe ran in the wrong language.** `AiAssistedDevView` hardcodes bash, but
+   `_run_language` resolves a run from the exercise row — and the row defaulted to python (or
+   inherited it from the module copy-down). Every probe died on a syntax error, in an editor
+   highlighting it as bash. Pinned at save *and* in the session, so rows written before the pin are
+   repaired without a migration.
+2. **"Test exercise" opened the wrong view.** `launchTest` had no `ai_assisted_dev` branch, so it
+   fell through to pair coding: the right persona, the wrong UI — no submit, no reveal, no
+   interface panel.
+
+**Completion is the checks, and only the checks** (Alan's call, after asking what the completion-
+criteria tickboxes actually did). They *replaced* the deterministic verdict with an LLM-judged one,
+in the summarizer and again on the card — so a tick did not raise the bar, it discarded the checks.
+Bad everywhere, worse here: the student is never told which check failed, so there is no
+dependable narrative to judge, and the debrief's coverage gap would then contradict the card. The
+controls are gone, both readers ignore a stale selection, and the free-text task framing went with
+them (it is never given to a persona that must not know the task).
+
+That exposed a real gap: an exercise targeting **no objectives** wrote no evidence events at all,
+and the assessed verdict is read off `source_json.exercise_outcome`, so its card read "none"
+however many checks passed. The pipeline now writes one unlinked, mastery-neutral
+`completion_signal` event when nothing else carried the outcome — which is what lets this kind sit
+outside the course's objective structure deliberately, as Alan wants for weeks 1–2.
+
+**Data files before the first save.** Uploads need an exercise id, so authoring a data-driven
+exercise meant saving a stub, reopening it, and only then attaching the files its setup script and
+checks were written against. The `is_test_draft` row already existed for "Test exercise"; the first
+upload now mints one, and the save adopts its files (copied, not moved — the draft outlives the
+save as that exercise's test-draft clone). Cancel discards it; opening a form and closing it
+creates nothing. Two consequences of drafts holding bytes: deleting an exercise now clears its
+clone's directory, and abandoned drafts are swept at startup after a week untouched — nothing
+collected them before.
+
+**A check harness** (`POST /exercises/debug/aidev-checks`). Checks were previously only testable by
+playing the exercise to a submission, which reports "n of m failed" by design. The endpoint
+composes the sandbox exactly as `on_aidev_submit` does — bytecode, source deleted, shim under the
+contract's command name — and reports each check's verdict with its captured output. Fidelity is
+the whole point; a nearly-identical environment would certify checks that fail in a session.
+
+Also confirmed for Alan, no change needed: the persona sees **only what the student types** — no
+`[CODE CHANGE]` rider, no `[TERMINAL OUTPUT]` prefix (stripped client- *and* server-side), and no
+`{sandbox_files}` block, so it learns about a data file only when the student mentions one.
+
+Not done: a Python library mode (the reason the language is pinned rather than removed), and
+conjunctive completion ("checks pass **and** criterion X demonstrated"), which would be a new
+feature rather than the tickbox behaviour that was removed.
+
 ## ✅ Runner images build through BuildKit, declare an architecture, and verify their tools (2026-08-08)
 
 Follow-on from the platform-pin fix below, which turned out to be necessary but nowhere near
