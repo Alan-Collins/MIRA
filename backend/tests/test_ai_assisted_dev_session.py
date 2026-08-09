@@ -111,20 +111,28 @@ class _ScriptedRunner:
     def __init__(self) -> None:
         self.scripts: list[str] = []
         self.before_scripts: list[str | None] = []
+        self.languages: list[str] = []
         self.queue: list[RunResult] = []
         self.default = RunResult(stdout="", stderr="", exit_code=0)
 
     async def run(self, script: str, language: str, args: str = "", **kwargs) -> RunResult:
         self.scripts.append(script)
         self.before_scripts.append(kwargs.get("before_script"))
+        self.languages.append(language)
         if self.queue:
             return self.queue.pop(0)
         return self.default
 
 
-def _exercise(*, submission_limit: int = 3, checks: list[dict] | None = None) -> Exercise:
+def _exercise(
+    *,
+    submission_limit: int = 3,
+    checks: list[dict] | None = None,
+    starter_code_language: str | None = None,
+) -> Exercise:
     return Exercise(
         id=1,
+        starter_code_language=starter_code_language,
         kind="ai_assisted_dev",
         title="Sequence stats",
         description="Count sequences longer than the threshold.",
@@ -282,6 +290,20 @@ async def test_zero_limit_means_unlimited():
         await service.on_aidev_submit(conv_id="aidev-abc")
     assert _states(ws)[-1]["submissions_used"] == 4
     assert "no submissions left" not in json.dumps(ws.sent).lower()
+
+
+async def test_probe_runs_as_bash_whatever_the_row_says():
+    """The probe editor is bash-only, but the run resolves its language from the
+    exercise row — so a row saved as python (the old form default, and what the
+    module copy-down supplied) ran bash source through python3 and killed every
+    probe on a syntax error. Pinned in the session too, so rows saved before the
+    authoring pin are repaired without a migration."""
+    runner = _ScriptedRunner()
+    service, _ws = await _session(_exercise(starter_code_language="python"), runner)
+    await service.on_run_code(
+        conv_id="aidev-abc", language="bash", content="seqstat x.fa"
+    )
+    assert runner.languages[-1] == "bash"
 
 
 async def test_probing_never_spends_a_submission():

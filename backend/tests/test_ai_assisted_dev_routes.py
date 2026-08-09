@@ -136,3 +136,88 @@ def test_other_kinds_are_unaffected_by_the_new_validation(client: TestClient):
     assert resp.status_code == 201, resp.text
     assert resp.json()["invocation_contract"] is None
     assert resp.json()["decision_points"] == []
+
+
+# ---- Language: bash only ---------------------------------------------------
+#
+# The student's probe editor is bash and only bash, but the run resolves its
+# language from the exercise row, so a python row runs a bash probe through
+# python3 and every probe dies on a syntax error. Until a library mode exists
+# there is nothing to choose, so the row is pinned rather than trusted.
+
+
+def test_language_is_pinned_to_bash_on_create(client: TestClient):
+    token = _manager_token(client)
+    resp = _create(client, token, starter_code_language="python")
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["starter_code_language"] == "bash"
+
+
+def test_language_is_pinned_to_bash_on_update(client: TestClient):
+    """An exercise saved as python before the pin is repaired by its next save."""
+    token = _manager_token(client)
+    created = _create(client, token).json()
+    resp = client.put(
+        f"/exercises/{created['id']}",
+        json={"starter_code_language": "python"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["starter_code_language"] == "bash"
+
+
+def test_language_pin_does_not_touch_other_kinds(client: TestClient):
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding", "title": "Pair python", "mode": "driver",
+            "focus": "medium", "starter_code_language": "python",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["starter_code_language"] == "python"
+
+
+# ---- Completion is the checks, and only the checks -------------------------
+#
+# Ticked completion criteria are an LLM-judged definition that *replaces* the
+# deterministic one (see summarizer._apply_criterion_linked_completion). For this
+# kind the checks are the completion definition, so the fields are refused
+# storage rather than silently outranking them.
+
+
+def test_completion_criteria_are_stripped_on_create(client: TestClient):
+    token = _manager_token(client)
+    resp = _create(
+        client, token,
+        completion_criterion_uids=["crit-1"],
+        completion_criteria="Student explains the tool's behaviour.",
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["completion_criterion_uids"] == []
+    assert resp.json()["completion_criteria"] is None
+
+
+def test_completion_criteria_are_stripped_on_update(client: TestClient):
+    """Repairs a row saved with ticks before the checks became the sole signal."""
+    token = _manager_token(client)
+    created = _create(client, token).json()
+    resp = client.put(
+        f"/exercises/{created['id']}",
+        json={"completion_criteria": "Anything at all"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["completion_criteria"] is None
+    assert resp.json()["completion_criterion_uids"] == []
+
+
+def test_an_exercise_with_no_objectives_saves(client: TestClient):
+    """This kind need not sit in the course's objective structure at all: the
+    checks define completion without help from a rubric."""
+    token = _manager_token(client)
+    resp = _create(client, token, objective_references=[])
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["objective_references"] == []

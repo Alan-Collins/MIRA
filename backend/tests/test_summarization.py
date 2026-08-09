@@ -798,6 +798,114 @@ async def test_predict_run_linked_completion_criteria_take_precedence(
     assert await _stored_outcome(conn) == "in_progress"
 
 
+# ---------------------------------------------------------------------------
+# ai_assisted_dev: completion survives having no objectives
+# ---------------------------------------------------------------------------
+#
+# This kind is designed to stand outside the course's objective structure — the
+# skill is verifying a tool you cannot read, which is week-one bash whatever the
+# exercise is about. But the assessed verdict is read back off
+# `source_json.exercise_outcome`, and until now only objective-evidence and
+# TA-topic events carried it. An exercise targeting no objectives produced no
+# events at all, so the card read "none" forever, even after every check passed.
+
+
+async def _seed_aidev_exercise(conn, *, objectives: bool = False) -> int:
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_aidev", template_id=None, slug="aidev-course", title="AI Dev"
+    )
+    kwargs: dict = {}
+    if objectives:
+        module = await course_repo.create_module(
+            module_uid="mod_aidev", course_run_id=run.id, slug="files", title="Files"
+        )
+        await course_repo.create_objective(
+            objective_uid="obj_aidev",
+            course_run_id=run.id,
+            module_id=module.id,
+            slug="recursion-base-case",
+            label="Recursion base cases",
+        )
+        kwargs["objective_ids_json"] = '["recursion-base-case"]'
+    exercise = await ExerciseRepository(conn).create(
+        kind="ai_assisted_dev",
+        title="Sequence stats",
+        course_run_id=run.id,
+        invocation_contract="seqstat <file>",
+        hidden_checks_json=json.dumps([
+            {"check_uid": "hc_1", "label": "empty file", "code": "seqstat e.fa"},
+        ]),
+        **kwargs,
+    )
+    await conn.execute(
+        "UPDATE sessions SET kind = 'ai_assisted_dev', exercise_id = ? WHERE conv_id = 'conv-1'",
+        (exercise.id,),
+    )
+    await conn.commit()
+    return exercise.id
+
+
+def _aidev_messages(marker: str) -> list[Message]:
+    return [
+        Message(role="user", content="Build me a tool.", ts="t1"),
+        Message(role="assistant", content="Done.", ts="t2"),
+        Message(role="user", content=marker, ts="t3"),
+    ]
+
+
+async def test_aidev_without_objectives_still_records_its_completion(
+    make_summarizer, conn
+) -> None:
+    await _seed_aidev_exercise(conn)
+    summarizer, _ = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "ai_assisted_dev", _aidev_messages("[CHECKS 3/3] all good"),
+    )
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert len(events) == 1
+    assert events[0].evidence_kind == "completion_signal"
+    # Not linked to any objective or criterion: this says the tool works, not
+    # that the student mastered anything, so the objective roll-up must ignore it.
+    assert events[0].objective_id is None
+    assert events[0].criterion_id is None
+    assert await _stored_outcome(conn) == "completed"
+
+
+async def test_aidev_without_objectives_records_an_unfinished_attempt_too(
+    make_summarizer, conn
+) -> None:
+    """An absent event and an event saying 'not done' are different things: the
+    card must show an unmet signal, not an absent one."""
+    await _seed_aidev_exercise(conn)
+    summarizer, _ = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "ai_assisted_dev", _aidev_messages("[CHECKS 1/3] not yet"),
+    )
+
+    assert await _stored_outcome(conn) == "in_progress"
+
+
+async def test_aidev_with_objective_evidence_gets_no_extra_event(
+    make_summarizer, conn
+) -> None:
+    """The fallback fills a gap; it must not double-count when the extractor
+    already produced an event carrying the outcome."""
+    await _seed_aidev_exercise(conn, objectives=True)
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "ai_assisted_dev", _aidev_messages("[CHECKS 3/3] all good"),
+    )
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert [e.evidence_kind for e in events] == ["student_statement"]
+    assert await _stored_outcome(conn) == "completed"
+
+
 async def test_pair_coding_outcome_completed_when_hidden_tests_pass(
     make_summarizer, conn
 ) -> None:

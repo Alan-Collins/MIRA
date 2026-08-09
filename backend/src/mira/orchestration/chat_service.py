@@ -1211,7 +1211,16 @@ class ChatService:
         editor default nor a hand-rolled WebSocket client can run bash source
         through python3. Sessions with no exercise (the code playground) or an
         exercise that declares no language keep the client's choice.
+
+        ``ai_assisted_dev`` is the exception, and in the opposite direction: what
+        runs there is the student's *probe script*, which is bash by construction
+        (the view has no language control at all). The exercise row is pinned to
+        bash at save, but rows written before that pin — or by a course import —
+        can still say python, and honouring one would run every probe through
+        python3. Pinning here repairs them without a migration.
         """
+        if kind_for_conv_id(conv_id) == "ai_assisted_dev":
+            return "bash"
         exercise = self._session_exercise.get(conv_id)
         if exercise is None:
             return client_language

@@ -995,6 +995,47 @@ class Summarizer:
                         },
                     )
                 )
+
+        if session_kind == "ai_assisted_dev" and not any(
+            isinstance(e.source_json, dict) and "exercise_outcome" in e.source_json
+            for e in events
+        ):
+            # The assessed verdict is read back off `source_json.exercise_outcome`
+            # (state_aggregation._latest_outcome_status), and every carrier above
+            # is tied to an objective. This kind is designed to be able to sit
+            # outside the course's objective structure — verifying a tool you
+            # cannot read is week-one bash whatever the exercise is about — so an
+            # exercise targeting nothing wrote no events at all, and its card read
+            # "none" forever however many checks had passed. One unlinked event
+            # closes that, and its verdict is already deterministic: it comes from
+            # the `[CHECKS p/t]` breadcrumb, not from the extractor.
+            events.append(
+                await self._evidence_repo.append_event(
+                    event_uid=f"ev_{uuid4().hex}",
+                    user_id=user_id,
+                    course_run_id=course_run_id,
+                    objective_id=None,
+                    criterion_id=None,
+                    exercise_id=exercise_id,
+                    conv_id=conv_id,
+                    session_id=session_id,
+                    # Mastery-neutral by construction: this says the tool works,
+                    # not that the student demonstrated anything. `not_observed`
+                    # ranks 0, so even a caller that ignored the null criterion
+                    # could not lift a roll-up with it.
+                    status="not_observed",
+                    evidence_kind="completion_signal",
+                    evidence_excerpt="",
+                    interpretation=extracted.exercise_outcome.rationale,
+                    confidence="high",
+                    source_json={
+                        "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
+                        "audit_log_id": audit_id,
+                        "session_kind": session_kind,
+                        "exercise_outcome": extracted.exercise_outcome.model_dump(),
+                    },
+                )
+            )
         return events
 
     async def _apply_criterion_linked_completion(
@@ -1030,8 +1071,17 @@ class Summarizer:
         repository is unavailable to resolve criteria. The LLM's own narrative
         verdict is still recorded in the audit log; only the persisted/authoritative
         outcome is replaced here.
+
+        Also no-ops for ``ai_assisted_dev``, whose checks are its whole completion
+        definition (see ``_normalize_ai_assisted_dev_completion``). Overriding them
+        here would swap a fact — every check passed — for a judgement drawn from a
+        transcript that deliberately withholds which checks failed. Authoring no
+        longer stores a selection for that kind; this covers rows that predate the
+        pin or arrive through a course import.
         """
         if exercise is None or self._course_repo is None or self._evidence_repo is None:
+            return
+        if getattr(exercise, "kind", None) == "ai_assisted_dev":
             return
         selected_uids = self._decode_json_list(
             getattr(exercise, "completion_criterion_uids_json", None)

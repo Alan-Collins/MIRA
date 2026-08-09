@@ -239,11 +239,20 @@ def completion_summary(
     targeted-criteria roll-up is MIRA's own fallback for exercises that would
     otherwise report nothing at all — it never displaces a configured definition.
 
+    ``ai_assisted_dev`` is exempt from the criterion-linked rule: its checks are
+    the completion definition, and a tick would *replace* them rather than add to
+    them. That trade is bad here specifically, because the student is never told
+    which checks failed, so there is no dependable narrative for an extractor to
+    judge — and the debrief's coverage gap is computed from the checks, which
+    would then contradict the card. Authoring refuses to store ticks now; this
+    keeps a row saved before that (or imported with a course package) from
+    outranking them anyway.
+
     Everything except the TA roll-up is scoped to the latest attempt: completion
     means "did the whole thing in one sitting", matching what the pipeline now
     records.
     """
-    if selected_criterion_ids:
+    if selected_criterion_ids and exercise.kind != "ai_assisted_dev":
         return _count_met(_latest_attempt_events(events), selected_criterion_ids)
 
     if exercise.kind == "ta_office_hours" and topic_uids_from_exercise(exercise):

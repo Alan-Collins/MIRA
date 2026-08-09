@@ -212,6 +212,46 @@ def _validate_ai_assisted_dev(
             )
 
 
+# Fields ``ai_assisted_dev`` pins rather than accepts from the author, because
+# each is quietly authoritative in a way the form cannot express.
+#
+# ``starter_code_language``: the student's probe editor is bash and only bash
+# (``AiAssistedDevView`` hardcodes it), but a run resolves its language from the
+# exercise row via ``ChatService._run_language``. A row saved as python — the old
+# form default, and what the module/course copy-down supplied — therefore ran the
+# student's bash probe through python3, killing every probe on a syntax error.
+# A Python *library* mode may exist one day; until it does there is nothing to
+# choose here.
+#
+# ``completion_criteria`` / ``completion_criterion_uids``: ticking any criterion
+# makes ``summarizer._apply_criterion_linked_completion`` *replace* the checks
+# verdict with an LLM-judged one (and ``completion_summary`` do the same for the
+# card), so a tick did not add a requirement — it discarded the checks. For this
+# kind the manager-authored checks are the whole completion definition. The
+# free-text field goes too: it is never given to this persona (see
+# ``_render_ai_assisted_dev_system``), so it could only mislead its author.
+_AIDEV_PINNED_LANGUAGE = "bash"
+
+
+def _pin_ai_assisted_dev_body(body) -> None:
+    """Apply the pins to an incoming create/test-draft body, in place."""
+    body.starter_code_language = _AIDEV_PINNED_LANGUAGE
+    body.completion_criterion_uids = []
+    body.completion_criteria = None
+
+
+def _pin_ai_assisted_dev_fields(fields: dict) -> None:
+    """Apply the pins to an update's storage fields, in place.
+
+    Written unconditionally rather than only when the manager touched them, so
+    that any save repairs a row stored before the pins existed — no migration.
+    """
+    fields.pop("completion_criterion_uids", None)
+    fields["starter_code_language"] = _AIDEV_PINNED_LANGUAGE
+    fields["completion_criterion_uids_json"] = "[]"
+    fields["completion_criteria"] = None
+
+
 def _prediction_items_to_storage(items: list[PredictionItem] | None) -> str:
     """Serialize predict_run items, assigning a stable uid to any that lack one
     (and de-duplicating collisions), so transcript/grader references stay valid."""
@@ -1195,6 +1235,7 @@ async def create_exercise(
         _validate_ai_assisted_dev(
             body.invocation_contract, body.decision_points, body.hidden_checks
         )
+        _pin_ai_assisted_dev_body(body)
     topics = body.topics
     ta_topics_json = "[]"
     await _check_runner_image(request, body.runner_image_id)
@@ -1411,6 +1452,10 @@ async def update_exercise(
             )
     if "topics" in fields and existing.kind != "ta_office_hours":
         fields["persona_names"] = _assign_persona_names(fields["topics"])
+    if next_kind == "ai_assisted_dev":
+        # Last, so it overrides whatever the completion-criteria reconciliation
+        # above decided: for this kind the checks are the completion definition.
+        _pin_ai_assisted_dev_fields(fields)
     ex = await repo.update(exercise_id, **fields)
     conv_repo = _conv_repo(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
@@ -1438,6 +1483,10 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
     """Translate a test-draft payload into repository storage kwargs (mirrors the
     create path, minus content screening and title-uniqueness — a draft is never
     shown to students)."""
+    if body.kind == "ai_assisted_dev":
+        # Pinned here too: a test session runs against the draft row, so a draft
+        # that kept the form's language would run the probe in the wrong one.
+        _pin_ai_assisted_dev_body(body)
     topics = body.topics
     ta_topics_json = "[]"
     await _check_runner_image(request, body.runner_image_id)

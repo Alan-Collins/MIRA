@@ -22,6 +22,7 @@ from mira.ai_assisted_dev import (
     first_submission_counts,
 )
 from mira.exercise.state_aggregation import completion_summary
+from mira.storage.evidence_repository import LearningEvidenceEvent
 from mira.storage.exercise_repository import Exercise
 
 
@@ -107,3 +108,64 @@ def test_no_checks_means_no_deterministic_verdict():
                                  selected_criterion_ids=set(),
                                  targeted_criterion_ids=set())
     assert summary.state == "not_applicable"
+
+
+# ---------------------------------------------------------------------------
+# the checks are the *only* completion definition
+# ---------------------------------------------------------------------------
+#
+# For every other kind, ticking completion criteria replaces the deterministic
+# verdict with an LLM-judged one. Here that would discard the one honest signal:
+# the student is never told which checks failed, so there is no reliable
+# narrative for an extractor to read. Authoring refuses to store ticks now, but a
+# row saved before that — or arriving through a course import — must not be able
+# to outrank the checks either.
+
+
+def _passing_event(**overrides):
+    base = dict(
+        id=1, event_uid="ev_1", user_id="u1", course_run_id=None, objective_id=None,
+        criterion_id=None, exercise_id=1, conv_id="aidev-1", session_id="s1",
+        status="partial", evidence_kind="objective_evidence", evidence_excerpt="x",
+        interpretation="y", confidence="high",
+        source_json={"exercise_outcome": {"status": "completed", "rationale": "r"}},
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    base.update(overrides)
+    return LearningEvidenceEvent(**base)
+
+
+def test_stale_ticked_criteria_cannot_outrank_a_clean_pass():
+    summary = completion_summary(
+        _exercise(completion_criterion_uids_json=json.dumps(["a", "b"])),
+        [_passing_event()],
+        selected_criterion_ids={10, 11},
+        targeted_criterion_ids={10, 11},
+    )
+    assert summary.state == "met"
+
+
+def test_stale_ticked_criteria_cannot_pass_a_failing_submission():
+    """The mirror image: criteria demonstrated in conversation are not a
+    substitute for a tool that works."""
+    summary = completion_summary(
+        _exercise(completion_criterion_uids_json=json.dumps(["a"])),
+        [_passing_event(source_json={
+            "exercise_outcome": {"status": "in_progress", "rationale": "r"},
+        }, criterion_id=10)],
+        selected_criterion_ids={10},
+        targeted_criterion_ids={10},
+    )
+    assert summary.state == "none"
+
+
+def test_targeted_objectives_do_not_displace_the_checks():
+    """Targeting objectives is how this kind contributes mastery evidence; it
+    must not change what 'done' means."""
+    summary = completion_summary(
+        _exercise(),
+        [_passing_event()],
+        selected_criterion_ids=set(),
+        targeted_criterion_ids={10, 11},
+    )
+    assert summary.state == "met"
