@@ -191,6 +191,83 @@ function makePredictionItem(language = 'python'): PredictionItemDraft {
   return { uid: makeSnippetUid(), language, code: '', question: '', before_script: '' };
 }
 
+// `ai_assisted_dev` runs the student's probe script, which is bash and only bash
+// (AiAssistedDevView has no language control). A run resolves its language from
+// the exercise row, so anything else here runs the probe through the wrong
+// interpreter. Pinned identically on the backend; a Python *library* mode may
+// give this a real choice one day.
+const AIDEV_LANGUAGE = 'bash';
+
+/**
+ * The reason a request was rejected, as a sentence.
+ *
+ * `detail` arrives in two shapes: MIRA's own `HTTPException` sends a string,
+ * while FastAPI's request validation sends a list of per-field objects. Reducing
+ * both to text here is what lets a caller show the actual problem instead of a
+ * status code — the whole reason a blocked save used to be unexplainable.
+ */
+export function errorDetail(body: unknown, fallback: string): string {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((entry) => {
+        const item = entry as { loc?: unknown[]; msg?: unknown };
+        const msg = typeof item?.msg === 'string' ? item.msg : '';
+        if (!msg) return '';
+        // Drop the leading "body"/"query" segment: it names the request part,
+        // which tells the author nothing about which field to fix.
+        const loc = Array.isArray(item.loc)
+          ? item.loc.filter((seg) => seg !== 'body' && seg !== 'query').join('.')
+          : '';
+        return loc ? `${loc}: ${msg}` : msg;
+      })
+      .filter(Boolean);
+    if (parts.length) return parts.join('; ');
+  }
+  return fallback;
+}
+
+/** The tool's command name, per `aidev_sandbox.tool_name_from_contract`. */
+function aidevToolName(contract: string): string | null {
+  const first = (contract || '').trim().split(/\s+/)[0];
+  return first && /^[A-Za-z0-9._-]+$/.test(first) ? first : null;
+}
+
+/**
+ * The authoring floor for `ai_assisted_dev`, checked before the round trip.
+ *
+ * Deliberately a mirror of the backend's `_validate_ai_assisted_dev` rather than
+ * a replacement for it — the server stays the authority, and these messages are
+ * worded to match. Catching them here is what turns "Save failed (422)" into a
+ * sentence naming the field, without the manager losing a round trip to find it.
+ */
+export function validateAiAssistedDev(
+  contract: string,
+  points: { text: string }[],
+  checks: { code: string }[],
+): string | null {
+  const tool = aidevToolName(contract);
+  if (!tool) {
+    return "AI-assisted development exercises need an invocation contract starting with "
+      + "the tool's command name, e.g. 'seqstat <file>'.";
+  }
+  if (!points.some((p) => p.text.trim())) {
+    return 'AI-assisted development exercises require at least one decision point — '
+      + 'the questions your brief deliberately leaves open.';
+  }
+  const written = checks.filter((c) => c.code.trim());
+  if (!written.length) {
+    return 'AI-assisted development exercises require at least one check.';
+  }
+  const orphan = written.findIndex((c) => !c.code.includes(tool));
+  if (orphan !== -1) {
+    return `Check ${orphan + 1} never invokes '${tool}'. Checks must run the tool named `
+      + 'in the invocation contract.';
+  }
+  return null;
+}
+
 // Snippets arriving from anywhere but makePredictionItem — the server, an AI
 // draft, a stash written before uids existed — get one here, so every item in
 // state can be identified while it is collapsed or moved.
@@ -528,6 +605,10 @@ export function ExerciseConfigView() {
   const [runnerImages, setRunnerImages] = useState<RunnerImageSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Why the last save attempt did not go through — either the backend's own
+  // reason or a pre-flight one. Distinct from `error` (page-level, list/load
+  // failures) because it belongs beside the button that was clicked.
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(restored != null);
   const [editingId, setEditingId] = useState<number | null>(restored?.editingId ?? null);
   const [taForm, setTaForm] = useState<TaFormState>(() => restored?.taForm ?? emptyTaForm());
@@ -1008,6 +1089,7 @@ export function ExerciseConfigView() {
 
   function openCreate() {
     setEditingId(null);
+    setSaveError(null);
     setLangOverridden(false);
     setImageOverridden(false);
     setSlugEdited(false);
@@ -1157,6 +1239,14 @@ export function ExerciseConfigView() {
   }
 
   async function handleSave() {
+    setSaveError(null);
+    if (activeTab === 'ai_assisted_dev') {
+      const problem = validateAiAssistedDev(aidevContract, decisionPoints, hiddenChecks);
+      if (problem) {
+        setSaveError(problem);
+        return;
+      }
+    }
     if (editingId !== null) {
       // Check active session count before saving an edit
       const countResp = await authedFetch(`/exercises/${editingId}/session-count`, { headers: authHeaders() });
@@ -1250,6 +1340,14 @@ export function ExerciseConfigView() {
           ...(activeTab === 'ai_assisted_dev'
             ? {
                 mode: 'cli',
+                // Pinned, not authored — see AIDEV_LANGUAGE and the three
+                // completion fields below. Sent explicitly (rather than left to
+                // the backend's own pin) so re-saving an exercise created before
+                // these rules clears whatever it stored.
+                starter_code_language: AIDEV_LANGUAGE,
+                hidden_tests: null,
+                completion_criteria: null,
+                completion_criterion_uids: [],
                 invocation_contract: aidevContract.trim() || null,
                 submission_limit: Number(aidevSubmissionLimit) || 0,
                 decision_points: decisionPoints
@@ -1274,11 +1372,15 @@ export function ExerciseConfigView() {
     const method = editingId === null ? 'POST' : 'PUT';
     const resp = await authedFetch(url, { method, headers: authHeaders(), body: JSON.stringify(shared) });
     if (!resp) {
-      setError('Save failed');
+      setSaveError('Save failed');
       return;
     }
     if (!resp.ok) {
-      setError(`Save failed (${resp.status})`);
+      // The backend names the exact problem (a check that never invokes the
+      // tool, a duplicate title, a field over its length). Discarding it for a
+      // status code left the manager to find it by inspection.
+      const body = await resp.json().catch(() => null);
+      setSaveError(errorDetail(body, `Save failed (${resp.status})`));
       return;
     }
     closeForm();
@@ -1296,6 +1398,7 @@ export function ExerciseConfigView() {
   function closeForm() {
     dropStashEntry(formStashKey(editingId));
     setShowForm(false);
+    setSaveError(null);
     setTestDraftId(null);
     setTestSessions([]);
     setTestError(null);
@@ -1540,6 +1643,14 @@ export function ExerciseConfigView() {
         navigate('predict-run', {
           exerciseId: draftId, convId: session.conv_id,
           exercise: { id: draftId, kind: 'predict_run', title: pairForm.title, description: pairForm.description, updated_at: '', testDraftId: draftId },
+        });
+      } else if (activeTab === 'ai_assisted_dev') {
+        // The server makes an `aidev-` conversation from the draft's kind, so
+        // without this branch the test session ran the AI-assisted-dev persona
+        // inside the pair-coding UI — no submit, no reveal, no interface panel.
+        navigate('ai-assisted-dev', {
+          exerciseId: draftId, convId: session.conv_id,
+          exercise: { id: draftId, kind: 'ai_assisted_dev', title: pairForm.title, description: pairForm.description, updated_at: '', testDraftId: draftId },
         });
       } else {
         navigate('pair-coding', {
@@ -1928,6 +2039,12 @@ export function ExerciseConfigView() {
   const cancelButton = (
     <button className="btn-secondary" type="button" onClick={closeForm}>Cancel</button>
   );
+  // Repeated with each button row. Whatever blocked the save has to be readable
+  // from wherever the manager clicked Save — the page-level error paragraph sits
+  // above the tab bar, which on a long form is well off-screen.
+  const saveErrorAlert = saveError && (
+    <p className="alert alert--error" role="alert">{saveError}</p>
+  );
 
   return (
     <div className="exercise-config-view">
@@ -1943,7 +2060,7 @@ export function ExerciseConfigView() {
             <button
               key={tab.kind}
               className={`tab-btn ${activeTab === tab.kind ? 'tab-btn--active' : ''}`}
-              onClick={() => setActiveTab(tab.kind)}
+              onClick={() => { setSaveError(null); setActiveTab(tab.kind); }}
             >
               {tab.label}
             </button>
@@ -2003,6 +2120,7 @@ export function ExerciseConfigView() {
                 {cancelButton}
               </div>
             </div>
+            {saveErrorAlert}
 
             {stashOffer && (
               <div className="alert alert--warning" role="alert" data-testid="stash-restore">
@@ -2080,7 +2198,11 @@ export function ExerciseConfigView() {
               )}
               {activeTab !== 'ta_office_hours' && (
                 <>
-                  {activeTab !== 'broken_code' && (
+                  {/* Absent for ai_assisted_dev: this text is given to the
+                      persona as the session's completion condition, and that
+                      persona is deliberately never told what it is building.
+                      A box whose contents go nowhere can only mislead. */}
+                  {activeTab !== 'broken_code' && activeTab !== 'ai_assisted_dev' && (
                     <label>
                       <span className="label-header">
                         Task framing for the persona
@@ -2111,7 +2233,13 @@ export function ExerciseConfigView() {
                       <p key={i} className="alert alert--warning" role="alert">{w}</p>
                     ))}
                   </div>
-                  {targetedCriteria.length > 0 && (
+                  {/* Not offered for ai_assisted_dev. A tick here does not add a
+                      requirement — it *replaces* the deterministic verdict with
+                      an LLM-judged one, and this kind's checks are the only
+                      honest signal it has (the student is never told which check
+                      failed, so there is no narrative to judge). Objectives above
+                      still target mastery; only "what counts as done" is fixed. */}
+                  {targetedCriteria.length > 0 && activeTab !== 'ai_assisted_dev' && (
                     <div className="objectives-field">
                       <span className="topics-field__label">
                         Completion criteria
@@ -2513,8 +2641,12 @@ export function ExerciseConfigView() {
                     <div className="topics-field">
                       <span className="topics-field__label">
                         Completion checks
-                        <HelpIcon text="Bash checks run against the AI's tool when the student submits. Each must invoke the tool named in the invocation contract. Exit 0 passes. The label is shown only if the student spends a reveal on that check after it fails, so name the behaviour ('empty file') without giving away the expected value." />
+                        <HelpIcon text="Bash checks run against the AI's tool when the student submits. Each must invoke the tool named in the invocation contract. A check passes when its LAST COMMAND exits 0 — end it with test, [ ], diff or grep -q rather than an echo, which always passes. You rarely need an explicit 'exit 1': an assertion that fails, or a tool that crashes, already exits non-zero. All checks run in one container in order and share a working directory, so files one check creates are visible to the next. Output (stdout and stderr) is captured, not shown: it reaches the student only if they spend a reveal on that check after it fails. The label is shown in that same reveal, so name the behaviour ('empty file') without giving away the expected value." />
                       </span>
+                      <p className="exercise-card__meta">
+                        Completion is decided solely by the checks: the exercise is done when
+                        one submission passes every one of them.
+                      </p>
                       {hiddenChecks.map((check, i) => (
                         <div key={check.uid} className="topics-field__row topics-field__row--stacked">
                           <div className="topics-field__row">
@@ -2573,8 +2705,20 @@ export function ExerciseConfigView() {
                   </>
                 )}
                 <label>
-                  <span className="label-header">Language{!langOverridden && editingId === null ? ` (default from ${selectedModuleId ? 'module' : 'course'}: ${resolvedDefaultLanguage})` : ''}</span>
-                  <select value={pairForm.starter_code_language} onChange={(e) => { setLangOverridden(true); setPairForm((f) => ({ ...f, starter_code_language: e.target.value })); }}>
+                  <span className="label-header">
+                    Language
+                    {activeTab === 'ai_assisted_dev'
+                      ? ' (bash only)'
+                      : (!langOverridden && editingId === null ? ` (default from ${selectedModuleId ? 'module' : 'course'}: ${resolvedDefaultLanguage})` : '')}
+                    {activeTab === 'ai_assisted_dev' && (
+                      <HelpIcon text="Fixed for this kind. What runs here is the student's probe script, and the probe editor is bash. A Python library mode — where the AI's tool is imported rather than invoked — may make this a real choice later." />
+                    )}
+                  </span>
+                  <select
+                    value={activeTab === 'ai_assisted_dev' ? AIDEV_LANGUAGE : pairForm.starter_code_language}
+                    disabled={activeTab === 'ai_assisted_dev'}
+                    onChange={(e) => { setLangOverridden(true); setPairForm((f) => ({ ...f, starter_code_language: e.target.value })); }}
+                  >
                     <option value="python">Python</option>
                     <option value="bash">Bash</option>
                   </select>
@@ -2590,17 +2734,39 @@ export function ExerciseConfigView() {
                   />
                 </label>
                 <label>
-                  <span className="label-header">{activeTab === 'broken_code' ? 'Broken code (required)' : 'Starter code'} <HelpIcon text={activeTab === 'broken_code'
+                  {/* For ai_assisted_dev this is the student's opening *probe
+                      script*, not code the AI ever sees: the session sends it as
+                      the first code_update when no snapshot exists yet. */}
+                  <span className="label-header">{
+                    activeTab === 'broken_code' ? 'Broken code (required)'
+                    : activeTab === 'ai_assisted_dev' ? 'Starter probe script'
+                    : 'Starter code'
+                  } <HelpIcon text={activeTab === 'broken_code'
                     ? 'The program containing the planted bug. Students must diagnose it (intent, fault, fix) before they can edit and run it.'
+                    : activeTab === 'ai_assisted_dev'
+                    ? "The bash script the student's probe editor opens with. Optional — leave blank for an empty editor. Use it to seed a scaffold (creating a sample input file, say), not to suggest what to test: working out which cases to probe is the exercise."
                     : 'Optional initial code shown in the editor. Include only if it is necessary for exercise completion or valuable for teaching.'} /></span>
                   <CodeField
-                    language={pairForm.starter_code_language as Language}
+                    language={(activeTab === 'ai_assisted_dev' ? AIDEV_LANGUAGE : pairForm.starter_code_language) as Language}
                     value={pairForm.starter_code}
-                    ariaLabel={activeTab === 'broken_code' ? 'Broken code' : 'Starter code'}
+                    ariaLabel={
+                      activeTab === 'broken_code' ? 'Broken code'
+                      : activeTab === 'ai_assisted_dev' ? 'Starter probe script'
+                      : 'Starter code'
+                    }
                     onChange={(code) => setPairForm((f) => ({ ...f, starter_code: code }))}
-                    placeholder={activeTab === 'broken_code' ? 'The buggy program students will diagnose' : 'Initial code shown to students'}
+                    placeholder={
+                      activeTab === 'broken_code' ? 'The buggy program students will diagnose'
+                      : activeTab === 'ai_assisted_dev' ? 'Optional bash scaffold the student starts probing from'
+                      : 'Initial code shown to students'
+                    }
                   />
                 </label>
+                {/* Nothing runs hidden tests for ai_assisted_dev: that persona
+                    is given no tools at all (a run_hidden_tests equivalent would
+                    hand it the specification it is deliberately denied), and
+                    completion comes from the Completion checks above. */}
+                {activeTab !== 'ai_assisted_dev' && (
                 <label>
                   <span className="label-header">Hidden tests <HelpIcon text="Private functional checks for pair coding. Concatenated with the student's current code into a single script and run in the same language as the starter code (no separate test file). Reference student-defined names directly (e.g. `assert solve(5) == 25`). Plain `assert` statements are the simplest form; unittest works only if you call unittest.main() yourself. Students never see these." /></span>
                   <CodeField
@@ -2611,7 +2777,8 @@ export function ExerciseConfigView() {
                     placeholder="Private tests, not starter code"
                   />
                 </label>
-                {metaForm.hidden_tests && (
+                )}
+                {activeTab !== 'ai_assisted_dev' && metaForm.hidden_tests && (
                   <div className="hidden-tests-debug">
                     <span className="label-header">
                       Try hidden tests against a candidate solution
@@ -2765,6 +2932,7 @@ export function ExerciseConfigView() {
               {testButton}
               {cancelButton}
             </div>
+            {saveErrorAlert}
             {testError && <p className="alert alert--error">{testError}</p>}
 
             <section className="test-sessions">

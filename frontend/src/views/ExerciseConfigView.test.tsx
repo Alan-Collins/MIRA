@@ -976,19 +976,74 @@ describe('ExerciseConfigView — error handling', () => {
     );
   });
 
-  it('keeps the form open and shows error when save fails', async () => {
-    const user = userEvent.setup();
-    mockFetch.mockReturnValueOnce(makeResponse([]));
-    mockFetch.mockReturnValueOnce(makeResponse({ detail: 'Server error' }, false, 500));
+  // Routes by URL rather than queueing responses: the open form also fetches
+  // courses and coverage, so a queue would hand one of those the save's answer.
+  function stubSaveFailure(body: unknown, status: number) {
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse(body, false, status);
+      }
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+  }
+
+  async function saveNewExercise(user: ReturnType<typeof userEvent.setup>, title: string) {
     await renderView();
     await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
     await user.click(screen.getByRole('button', { name: /new exercise/i }));
-    await user.type(screen.getByLabelText(/title/i), 'Test');
+    await user.type(screen.getByLabelText(/title/i), title);
     await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+  }
+
+  it('keeps the form open and shows the reason when save fails', async () => {
+    const user = userEvent.setup();
+    stubSaveFailure({ detail: 'Server error' }, 500);
+    await saveNewExercise(user, 'Test');
     await waitFor(() =>
-      expect(screen.getByText(/save failed/i)).toBeInTheDocument()
+      expect(screen.getAllByText(/server error/i)[0]).toBeInTheDocument()
     );
     expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
+  });
+
+  it('falls back to the status code when the body carries no detail', async () => {
+    const user = userEvent.setup();
+    stubSaveFailure({}, 500);
+    await saveNewExercise(user, 'Test');
+    await waitFor(() =>
+      expect(screen.getAllByText(/save failed \(500\)/i)[0]).toBeInTheDocument()
+    );
+  });
+
+  // A bare "Save failed (422)" is what made a blocked save unexplainable: the
+  // backend names the exact problem and the form threw the message away.
+  it('shows the server’s reason for a rejected save, beside the Save button', async () => {
+    const user = userEvent.setup();
+    stubSaveFailure({ detail: 'Exercise title already exists for this kind' }, 409);
+    await saveNewExercise(user, 'Taken');
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/title already exists/i)[0]).toBeInTheDocument()
+    );
+    // Repeated with the buttons, so a long form never hides the reason it did
+    // not save.
+    expect(screen.getAllByText(/title already exists/i)).toHaveLength(2);
+  });
+
+  it('renders FastAPI’s field-validation detail, which arrives as a list', async () => {
+    const user = userEvent.setup();
+    stubSaveFailure({
+      detail: [
+        { loc: ['body', 'invocation_contract'], msg: 'String should have at most 500 characters', type: 'x' },
+      ],
+    }, 422);
+    await saveNewExercise(user, 'Long');
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/invocation_contract: String should have at most 500/i)[0])
+        .toBeInTheDocument()
+    );
   });
 
 });
@@ -2886,6 +2941,158 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
       expect(body.hidden_checks).toEqual([{ label: 'empty file', code: 'seqstat empty.fa' }]);
       expect(body.submission_limit).toBe(3);
     });
+  });
+
+  // The probe editor is bash-only and the run resolves its language from the
+  // exercise row, so anything but bash here is a broken exercise.
+  it('pins the language to bash and offers no choice', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    const language = screen.getByLabelText(/language/i);
+    expect(language).toBeDisabled();
+    expect((language as HTMLSelectElement).value).toBe('bash');
+  });
+
+  it('sends bash as the language even though the control is disabled', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises' && opts?.method === 'POST'
+        ? makeResponse({ id: 44, kind: 'ai_assisted_dev', title: 'Lang' }, true, 201)
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Lang');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(JSON.parse((post![1] as RequestInit).body as string).starter_code_language).toBe('bash');
+    });
+  });
+
+  // Nothing reads hidden_tests for this kind: the persona is given no tools at
+  // all, and completion comes from the checks.
+  it('does not offer hidden tests, which this kind never runs', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    expect(screen.queryByLabelText(/hidden tests/i)).not.toBeInTheDocument();
+  });
+
+  // Ticking a completion criterion used to *replace* the checks verdict rather
+  // than add to it, so the control could only do harm here.
+  it('does not offer completion criteria or task framing', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    expect(screen.queryByText(/counts for completion/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/task framing/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/completion is decided solely by the checks/i)).toBeInTheDocument();
+  });
+
+  it('sends no completion criteria for this kind', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises' && opts?.method === 'POST'
+        ? makeResponse({ id: 45, kind: 'ai_assisted_dev', title: 'Comp' }, true, 201)
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Comp');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      const body = JSON.parse((post![1] as RequestInit).body as string);
+      expect(body.completion_criterion_uids).toEqual([]);
+      expect(body.completion_criteria).toBeNull();
+      expect(body.hidden_tests).toBeNull();
+    });
+  });
+
+  // The floor the backend enforces, caught before the round trip. Each message
+  // must name what to fix, because a bare "Save failed (422)" is what sent the
+  // author hunting through the whole form.
+  it('blocks the save and says why when a check never invokes the tool', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Bad check');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'wordcount empty.fa');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/never invokes 'seqstat'/i)[0]).toBeInTheDocument()
+    );
+    expect(
+      mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      )
+    ).toBeUndefined();
+  });
+
+  it('blocks the save when there are no checks at all', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'No checks');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/at least one check/i)[0]).toBeInTheDocument()
+    );
+  });
+
+  it('blocks the save when no decision point is written', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'No points');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/at least one decision point/i)[0]).toBeInTheDocument()
+    );
+  });
+
+  it('test-launches into the AI-assisted dev view, not pair coding', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) => {
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 77 });
+      }
+      if (url === '/exercises/77/test-sessions' && opts?.method === 'POST') {
+        return makeResponse({ conv_id: 'aidev-xyz', seq: 1, name: 'test_session_1', created_at: 't' });
+      }
+      return undefined;
+    });
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Seq stats');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.click(screen.getAllByRole('button', { name: /test exercise/i })[0]);
+    await user.click(screen.getByRole('button', { name: /start test session/i }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    const [route, state] = mockNavigate.mock.calls[mockNavigate.mock.calls.length - 1];
+    expect(route).toBe('ai-assisted-dev');
+    expect((state as { exercise: { kind: string } }).exercise.kind).toBe('ai_assisted_dev');
   });
 
   it('sends submission_limit 0 as unlimited rather than dropping it', async () => {
