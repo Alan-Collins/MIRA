@@ -2682,36 +2682,6 @@ export function ExerciseConfigView() {
                         onChange={(e) => setAidevSubmissionLimit(e.target.value)}
                       />
                     </label>
-                    <div className="topics-field">
-                      <span className="topics-field__label">
-                        Decision points
-                        <HelpIcon text="The questions your description deliberately leaves open — blank lines, empty files, lowercase input, a missing file. The AI resolves each one in the cheapest way the student's instructions allow, so these are what make the exercise work. Write them about observable behaviour, never about which message the tool prints." />
-                      </span>
-                      {decisionPoints.map((point, i) => (
-                        <div key={point.uid} className="topics-field__row">
-                          <span className="topics-field__index">{i + 1}</span>
-                          <input
-                            type="text"
-                            value={point.text}
-                            placeholder="What happens when a line is blank?"
-                            onChange={(e) => setDecisionPoints((ps) =>
-                              ps.map((x) => (x.uid === point.uid ? { ...x, text: e.target.value } : x)))}
-                          />
-                          <button
-                            type="button"
-                            className="btn-icon"
-                            aria-label={`Remove decision point ${i + 1}`}
-                            onClick={() => setDecisionPoints((ps) =>
-                              ps.length > 1 ? ps.filter((x) => x.uid !== point.uid) : ps)}
-                          >×</button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => setDecisionPoints((ps) => [...ps, makeDecisionPoint()])}
-                      >Add decision point</button>
-                    </div>
                   </>
                 )}
                 {activeTab === 'pair_coding' && (
@@ -2936,12 +2906,44 @@ export function ExerciseConfigView() {
                 </div>
                 </div>
                 )}
-                {/* Full width, outside the two columns: a check is a bash
-                    script and the candidate tool is a whole program, and
-                    both were being authored in half a column. Nothing else
-                    on this form is code at that scale. */}
+                {/* Full width, outside the two columns. A check is a bash
+                    script, the candidate tool is a whole program, and a
+                    decision point is a sentence-long question — all three were
+                    being authored in half a column, the decision points in an
+                    input that showed about five words. Nothing else on this
+                    form is written at that scale. */}
                 {activeTab === 'ai_assisted_dev' && (
                 <div className="form-col form-col--full">
+                    <div className="topics-field">
+                      <span className="topics-field__label">
+                        Decision points
+                        <HelpIcon text="The questions your description deliberately leaves open — blank lines, empty files, lowercase input, a missing file. The AI resolves each one in the cheapest way the student's instructions allow, so these are what make the exercise work. Write them about observable behaviour, never about which message the tool prints." />
+                      </span>
+                      {decisionPoints.map((point, i) => (
+                        <div key={point.uid} className="topics-field__row">
+                          <span className="topics-field__index">{i + 1}</span>
+                          <input
+                            type="text"
+                            value={point.text}
+                            placeholder="What happens when a line is blank?"
+                            onChange={(e) => setDecisionPoints((ps) =>
+                              ps.map((x) => (x.uid === point.uid ? { ...x, text: e.target.value } : x)))}
+                          />
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            aria-label={`Remove decision point ${i + 1}`}
+                            onClick={() => setDecisionPoints((ps) =>
+                              ps.length > 1 ? ps.filter((x) => x.uid !== point.uid) : ps)}
+                          >×</button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setDecisionPoints((ps) => [...ps, makeDecisionPoint()])}
+                      >Add decision point</button>
+                    </div>
                   <div className="topics-field">
                     <span className="topics-field__label">
                       Completion checks

@@ -167,7 +167,33 @@
   gap: 10px;
 }
 
+/* Numbered rows: decision points, check labels, TA topics. The row had no
+   layout of its own, so its <input> fell back to the browser's default size
+   attribute — about five words wide, regardless of the space beside it. */
+.topics-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.topics-field__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topics-field__row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.topics-field__index {
+  flex: none;
+  color: var(--text-muted);
+}
+
 .topics-field__row--stacked {
+  flex-direction: column;
   align-items: stretch;
   border: 1px solid var(--border);
   border-radius: 6px;

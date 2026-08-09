@@ -41,6 +41,11 @@ script, the checks block sits outside the two columns at the form's full width, 
 once sized by hand). `.form-col` lost `min-width: 0` so a widened field stacks the columns instead
 of overflowing across its neighbour.
 
+**Decision points too.** `.topics-field__row` had no layout rules at all, so its `<input>` fell
+back to the browser's default `size` — about five words wide whatever room sat beside it. The row
+is now a flex row with the input filling it, which also widens the check labels and the TA topic
+rows, and decision points moved into the same full-width block as the checks.
+
 **Still open, in Alan's exercise:** check `e7da78a0` exits 1 when `ec -eq 27 && vc -eq 0`, so it
 *fails* on that combination and passes on everything else — verified live, a stub tool that writes
 two empty files passes it.

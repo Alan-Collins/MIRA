@@ -2929,6 +2929,17 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     expect(field.closest('.form-col--full')).not.toBeNull();
   });
 
+  // A decision point is a sentence-long question, and it sat in a half-column
+  // input that showed about five words of it.
+  it('gives the decision points the same full width', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    const field = screen.getByPlaceholderText(/what happens when a line is blank/i);
+    expect(field.closest('.form-columns')).toBeNull();
+    expect(field.closest('.form-col--full')).not.toBeNull();
+  });
+
   it('does not offer AI drafting, which has no schema for this kind', async () => {
     const user = userEvent.setup();
     stubList();
