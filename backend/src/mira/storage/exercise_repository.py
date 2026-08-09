@@ -532,6 +532,32 @@ class ExerciseRepository:
         return _row_to_exercise(row)
 
     async def delete(self, exercise_id: int) -> None:
+        """Delete an exercise, settling the rows that reference it first.
+
+        Most tables pointing at ``exercises`` cascade. Two deliberately do not,
+        and both have to be dealt with here rather than by each caller: a
+        forgotten one is not a stale row but a ``FOREIGN KEY constraint failed``
+        — a 500 from the Delete button, and a dead application when the startup
+        draft sweep is the caller.
+
+        They are settled differently because they mean different things:
+
+        - **Learning evidence** is a student's own history. It is scored against
+          objectives and criteria, which outlive the exercise that occasioned it,
+          so the exercise link is detached and the evidence kept. (``exercise_id``
+          is nullable for exactly this reason, and readers already bucket only
+          the events that still carry one.)
+        - **Hidden-test runs** are a code snapshot judged against one exercise's
+          tests, and say nothing once that exercise is gone — which is why the
+          column is NOT NULL. They go with it.
+        """
+        await self._conn.execute(
+            "UPDATE learning_evidence_events SET exercise_id = NULL WHERE exercise_id = ?",
+            (exercise_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM hidden_test_runs WHERE exercise_id = ?", (exercise_id,)
+        )
         await self._conn.execute("DELETE FROM exercises WHERE id = ?", (exercise_id,))
         await self._conn.commit()
 

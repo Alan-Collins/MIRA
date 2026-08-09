@@ -1499,6 +1499,64 @@ def test_delete_exercise_success(client: TestClient):
     assert ex_id not in ids
 
 
+async def _seed_reference_rows(client: TestClient, exercise_id: int) -> None:
+    """A hidden-test run and a learning-evidence event against this exercise.
+
+    Both tables reference ``exercises`` without ON DELETE CASCADE, which is the
+    ordinary state of any exercise students have actually worked through.
+    """
+    from mira.storage.evidence_repository import EvidenceRepository
+
+    repo = EvidenceRepository(client.app.state.repo._conn)
+    await repo.create_hidden_test_run(
+        run_uid="htr-del", conv_id="pair-del", exercise_id=exercise_id, user_id=None,
+        code_snapshot="x = 1", test_code="assert x == 1", stdout="", stderr="",
+        exit_code=0, status="passed",
+    )
+    await repo.append_event(
+        event_uid="ev-del", user_id=1, course_run_id=None, objective_id=None,
+        criterion_id=None, exercise_id=exercise_id, conv_id="pair-del",
+        session_id="s-del", status="partial", evidence_kind="student_statement",
+        evidence_excerpt="x", interpretation="y", confidence="high", source_json={},
+    )
+
+
+def test_delete_exercise_that_students_have_worked_through(client: TestClient):
+    """Delete used to 500 with a FOREIGN KEY failure on any exercise carrying a
+    hidden-test run — which is to say, on most exercises worth deleting."""
+    import asyncio
+
+    token = _manager_token(client)
+    ex_id = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Worked Through"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["id"]
+    asyncio.get_event_loop().run_until_complete(_seed_reference_rows(client, ex_id))
+
+    resp = client.delete(
+        f"/exercises/{ex_id}", headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 204, resp.text
+
+    conn = client.app.state.repo._conn
+
+    async def _check():
+        async with conn.execute(
+            "SELECT COUNT(*) FROM hidden_test_runs WHERE exercise_id = ?", (ex_id,)
+        ) as cur:
+            assert (await cur.fetchone())[0] == 0
+        # The student's evidence survives the exercise: it is scored against
+        # objectives, which are still there.
+        async with conn.execute(
+            "SELECT exercise_id FROM learning_evidence_events WHERE event_uid = 'ev-del'"
+        ) as cur:
+            row = await cur.fetchone()
+        assert row is not None and row[0] is None
+
+    asyncio.get_event_loop().run_until_complete(_check())
+
+
 def test_delete_exercise_not_found(client: TestClient):
     token = _manager_token(client)
     resp = client.delete(

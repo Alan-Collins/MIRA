@@ -55,10 +55,22 @@ async def purge_abandoned_test_drafts(
         updated = _parse(draft.updated_at)
         if updated is None or updated > cutoff:
             continue
-        if file_store is not None:
-            # Rows in exercise_files cascade with the exercise; the bytes do not.
-            file_store.remove_exercise_dir(draft.id)
-        await repo.delete(draft.id)
+        try:
+            if file_store is not None:
+                # Rows in exercise_files cascade with the exercise; bytes do not.
+                file_store.remove_exercise_dir(draft.id)
+            await repo.delete(draft.id)
+        except Exception:
+            # This runs inside the application lifespan, so an exception here is
+            # not a stale row — it is a backend that will not start. Whatever one
+            # draft turns out to be entangled with, log it and carry on; the next
+            # startup will try again, and the worst case is a row that outstays
+            # its welcome. (The entanglement that prompted this: a draft with
+            # hidden-test runs against it, whose foreign key does not cascade.)
+            logger.warning(
+                "could not purge abandoned test draft %s", draft.id, exc_info=True
+            )
+            continue
         purged += 1
     if purged:
         logger.info("purged %d abandoned test draft(s)", purged)
