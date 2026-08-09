@@ -258,3 +258,59 @@ async def test_run_options_carries_the_images_memory_floor(repo):
     opts = await repo.run_options(img.id)
     assert opts.tag == "mira-runner-s:1"
     assert opts.mem_limit_mb == 512
+
+
+# ---------------------------------------------------------------------------
+# Build inputs: platform and tool checks
+# ---------------------------------------------------------------------------
+
+async def test_an_image_defaults_to_no_declared_platform_or_tool_checks(repo):
+    """Absent means "behave exactly as before" for every image already built."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM a\n")
+    assert img.platform is None
+    assert img.tool_checks == []
+
+
+async def test_create_records_a_platform_and_tool_checks(repo):
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile="FROM a\n",
+        platform="linux/amd64",
+        tool_checks=["blastn -version", "samtools --version"],
+    )
+    fresh = await repo.get(img.id)
+    assert fresh.platform == "linux/amd64"
+    assert fresh.tool_checks == ["blastn -version", "samtools --version"]
+
+
+async def test_changing_the_platform_stales_a_built_image(repo):
+    """The platform is a build input, so a built tag no longer describes itself."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM a\n")
+    await repo.mark_ready(img.id, digest="sha256:a", size_bytes=1, build_log="")
+
+    await repo.update(img.id, platform="linux/amd64")
+
+    assert (await repo.get(img.id)).status == "draft"
+
+
+async def test_changing_the_tool_checks_does_not_stale_a_built_image(repo):
+    """A check describes the image, it does not change what gets built.
+
+    Staling on it would force a multi-minute rebuild to correct a typo in a
+    version flag, which teaches managers to leave the checks empty.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM a\n")
+    await repo.mark_ready(img.id, digest="sha256:a", size_bytes=1, build_log="")
+
+    await repo.update(img.id, tool_checks=["blastn -version"])
+
+    assert (await repo.get(img.id)).status == "ready"
+
+
+async def test_the_platform_can_be_cleared_back_to_inferred(repo):
+    img = await repo.create(
+        slug="s", title="T", dockerfile="FROM a\n", platform="linux/amd64"
+    )
+    await repo.update(img.id, platform="")
+    assert (await repo.get(img.id)).platform is None

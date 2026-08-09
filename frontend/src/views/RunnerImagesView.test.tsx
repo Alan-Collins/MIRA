@@ -309,6 +309,95 @@ describe('RunnerImagesView', () => {
     });
   });
 
+  describe('platform and tool checks', () => {
+    it('sends the chosen platform and tool checks when creating', async () => {
+      const user = userEvent.setup();
+      let posted: Record<string, unknown> = {};
+      routeFetch([
+        [/runner-images$/, (_url, init) => {
+          if (init?.method === 'POST') {
+            posted = JSON.parse(String(init.body));
+            return json(detailFor(PANDAS, { status: 'draft' }), true, 201);
+          }
+          return json(listResponse([BUILTIN]));
+        }],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByRole('button', { name: /new image/i }));
+      await user.type(screen.getByLabelText(/^name/i), 'Bioinformatics');
+      await user.type(screen.getByLabelText('Dockerfile'), 'FROM ubuntu:24.04');
+      await user.selectOptions(screen.getByLabelText(/architecture/i), 'linux/amd64');
+      await user.type(
+        screen.getByLabelText(/tool checks/i),
+        'blastn -version\nsamtools --version'
+      );
+      await user.click(screen.getByRole('button', { name: /^create$/i }));
+
+      expect(posted.platform).toBe('linux/amd64');
+      expect(posted.tool_checks).toEqual(['blastn -version', 'samtools --version']);
+    });
+
+    it('loads an existing image’s platform and tool checks into the form', async () => {
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2$/, () =>
+          json(detailFor(PANDAS, {
+            platform: 'linux/amd64',
+            tool_checks: ['blastn -version'],
+          }))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+
+      expect(await screen.findByLabelText(/architecture/i)).toHaveValue('linux/amd64');
+      expect(screen.getByLabelText(/tool checks/i)).toHaveValue('blastn -version');
+    });
+
+    it('defaults the architecture to automatic', async () => {
+      /* Most images want the deployment's own architecture; declaring one is
+         for the manager whose toolchain only exists for the other. */
+      const user = userEvent.setup();
+      routeFetch([
+        [/runner-images\/2$/, () => json(detailFor(PANDAS))],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+
+      expect(await screen.findByLabelText(/architecture/i)).toHaveValue('');
+    });
+
+    it('omits blank tool-check lines rather than sending empties', async () => {
+      const user = userEvent.setup();
+      let sent: Record<string, unknown> = {};
+      routeFetch([
+        [/runner-images\/2$/, (_url, init) => {
+          if (init?.method === 'PATCH') {
+            sent = JSON.parse(String(init.body));
+            return json(detailFor(PANDAS));
+          }
+          return json(detailFor(PANDAS));
+        }],
+        ['/manager/runner-images', () => json(listResponse([BUILTIN, PANDAS]))],
+      ]);
+      render(<RunnerImagesView />);
+
+      await user.click(await screen.findByText('Pandas Lab'));
+      await user.type(
+        await screen.findByLabelText(/tool checks/i),
+        'blastn -version\n\n  \nsamtools --version'
+      );
+      await user.click(screen.getByRole('button', { name: /^save$/i }));
+
+      expect(sent.tool_checks).toEqual(['blastn -version', 'samtools --version']);
+    });
+  });
+
   describe('sizing the editor', () => {
     it('resizes the Dockerfile and log panels with the vertical handle', async () => {
       const user = userEvent.setup();

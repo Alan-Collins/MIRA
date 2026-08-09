@@ -1,5 +1,50 @@
 # Progress
 
+## ✅ Runner images build through BuildKit, declare an architecture, and verify their tools (2026-08-08)
+
+Follow-on from the platform-pin fix below, which turned out to be necessary but nowhere near
+sufficient. Removing the pin let the manager's bioinformatics Dockerfile *build*, but the image it
+produced was **broken**: `python3` reported `aarch64` while the BLAST/samtools binaries were amd64
+ELF, so every tool died with `rosetta error: failed to open elf at /lib64/ld-linux-x86-64.so.2`.
+
+**Why.** The classic builder honours `FROM --platform` only when it has to *pull*. `ubuntu:24.04`
+was not cached, so the builder stages pulled amd64 and compiled amd64 binaries; `python:3.12-slim`
+*was* cached as arm64, so the final stage took that. Architecture therefore depended on what
+happened to be in the local image store. Worse, the result passed every gate MIRA had — the smoke
+test runs python3, bash and the declared *Python* packages, all of which are the arm64 half that
+works — so the image would have been marked ready and failed in a student's session.
+
+Measured on the real Dockerfile: classic builder 437 s → `linux/arm64`, `blastn` broken; BuildKit
+313 s → `linux/amd64`, `blastn: 2.17.0+`, `samtools 1.23.1`. Faster *and* correct.
+
+**Three changes, agreed with Alan before building.**
+
+1. **Builds shell out to `docker build -`** with MIRA's context tar on stdin (`--progress=plain`,
+   stderr folded into stdout — BuildKit writes all progress there). docker-py cannot reach BuildKit
+   at all: it needs a session the SDK does not implement. The context still never touches the host
+   filesystem. The old SDK path stays as a fallback for a deployment with no docker binary, and says
+   so in the log. A bonus: cancelling a build can now *kill a process*, where before it could only
+   stop consuming a stream.
+2. **An explicit `platform` field** on the image (`linux/amd64` / `linux/arm64` / blank = infer).
+   Resolution is declared → the Dockerfile's own `FROM --platform` → the default image's platform.
+   When declared, the built image's architecture is checked against it and a mismatch fails the
+   build — the one gate that would have caught this without a student finding it first.
+3. **Tool checks**: whole commands (`blastn -version`) that must exit 0 in the staged image. Whole
+   commands, not tool names, for two reasons Alan raised — version flags are not uniform (`blastn`
+   takes `-version`), and a name could only prove the file exists, which was already true of the
+   broken binary.
+
+Both new fields travel in course packages. They are build inputs and the *importing* deployment is
+the one that builds, so a lost platform would reproduce this exact bug on the next machine.
+
+Rejected: a free-text "extra docker build flags" box. It is arbitrary CLI injection into a
+root-level operation; `-t` would break MIRA's ownership of the tag (what stops a Dockerfile upload
+becoming "run this registry image"), `--push`/`--output` are exfiltration paths, and
+`--build-context`/`--secret` would undo the in-memory context isolation. MIRA also needs to *know*
+the platform rather than have it pass through opaquely, since it checks the result against it.
+
+Backend 2765 passed, frontend 1713 passed, `npm run build` clean.
+
 ## ✅ A Dockerfile's own `--platform` now wins over MIRA's pin (2026-08-08)
 
 A manager's multi-stage Dockerfile (amd64-only bioinformatics toolchains — BLAST, seqtk, samtools —

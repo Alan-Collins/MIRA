@@ -28,6 +28,8 @@ def _image(**overrides) -> RunnerImage:
         tag="mira-runner-pandas-lab:1",
         status="ready",
         default_mem_limit_mb=512,
+        platform=None,
+        tool_checks=[],
         is_builtin=False,
         build_log="",
         built_at="2026-01-01",

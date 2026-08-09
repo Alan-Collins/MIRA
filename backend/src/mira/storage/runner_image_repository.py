@@ -91,6 +91,13 @@ class RunnerImage:
     tag: str
     status: str
     default_mem_limit_mb: int | None
+    # Architecture to build for, or None to let the builder decide. A build
+    # input, so changing it stales a built tag.
+    platform: str | None
+    # Shell commands that must exit 0 in the built image, proving its non-Python
+    # tools run. Describes the image rather than building it, so editing them
+    # does not stale the tag.
+    tool_checks: list[str]
     is_builtin: bool
     build_log: str
     built_at: str | None
@@ -116,22 +123,27 @@ class RunOptions:
 _SELECT_COLS = (
     "id, image_uid, slug, title, description, packages_json, dockerfile, tag,"
     " status, default_mem_limit_mb, is_builtin, build_log, built_at,"
-    " image_digest, size_bytes, created_at, updated_at"
+    " image_digest, size_bytes, created_at, updated_at, platform,"
+    " tool_checks_json"
 )
 
 
-def _row_to_image(row: tuple) -> RunnerImage:
+def _json_list(raw) -> list[str]:
     try:
-        packages = json.loads(row[5]) or []
+        parsed = json.loads(raw) or []
     except (TypeError, ValueError):
-        packages = []
+        return []
+    return [str(item) for item in parsed if str(item).strip()]
+
+
+def _row_to_image(row: tuple) -> RunnerImage:
     return RunnerImage(
         id=row[0],
         image_uid=row[1],
         slug=row[2],
         title=row[3],
         description=row[4],
-        packages=[str(p) for p in packages if str(p).strip()],
+        packages=_json_list(row[5]),
         dockerfile=row[6],
         tag=row[7],
         status=row[8],
@@ -143,6 +155,8 @@ def _row_to_image(row: tuple) -> RunnerImage:
         size_bytes=row[14],
         created_at=row[15],
         updated_at=row[16],
+        platform=row[17] or None,
+        tool_checks=_json_list(row[18]),
     )
 
 
@@ -204,6 +218,8 @@ class RunnerImageRepository:
         description: str = "",
         packages: list[str] | None = None,
         default_mem_limit_mb: int | None = None,
+        platform: str | None = None,
+        tool_checks: list[str] | None = None,
     ) -> RunnerImage:
         if await self.get_by_slug(slug) is not None:
             raise ValueError(f"An image with the name '{slug}' already exists.")
@@ -211,8 +227,9 @@ class RunnerImageRepository:
         async with self._conn.execute(
             "INSERT INTO runner_images"
             " (image_uid, slug, title, description, packages_json, dockerfile, tag,"
-            "  status, default_mem_limit_mb, is_builtin, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, 0, ?, ?)",
+            "  status, default_mem_limit_mb, platform, tool_checks_json, is_builtin,"
+            "  created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, 0, ?, ?)",
             (
                 new_image_uid(),
                 slug,
@@ -222,6 +239,8 @@ class RunnerImageRepository:
                 dockerfile,
                 tag_for_slug(slug),
                 default_mem_limit_mb,
+                (platform or "").strip() or None,
+                json.dumps(tool_checks or []),
                 now,
                 now,
             ),
@@ -239,13 +258,21 @@ class RunnerImageRepository:
         packages: list[str] | None = None,
         dockerfile: str | None = None,
         default_mem_limit_mb: int | None = None,
+        platform: str | None = None,
+        tool_checks: list[str] | None = None,
     ) -> RunnerImage:
         """Update editable fields.
 
         Changing the Dockerfile invalidates any existing build: the row drops
         back to ``draft`` so the UI cannot present edited-but-unbuilt text as a
         working image, and so nothing selects it for execution until it has been
-        rebuilt and re-smoke-tested.
+        rebuilt and re-smoke-tested. The declared **platform** stales it the same
+        way, being just as much a build input.
+
+        The **tool checks** deliberately do not. They describe the image rather
+        than build it, so staling on them would force a multi-minute rebuild to
+        fix a typo in a version flag — which teaches managers to leave the checks
+        empty, losing the verification the field exists for.
         """
         current = await self.get(image_id)
         if current is None:
@@ -267,11 +294,23 @@ class RunnerImageRepository:
         if default_mem_limit_mb is not None:
             sets.append("default_mem_limit_mb = ?")
             params.append(default_mem_limit_mb)
+        if tool_checks is not None:
+            sets.append("tool_checks_json = ?")
+            params.append(json.dumps(tool_checks))
+
+        stales = False
         if dockerfile is not None and dockerfile != current.dockerfile:
             sets.append("dockerfile = ?")
             params.append(dockerfile)
-            if current.status != "draft":
-                sets.append("status = 'draft'")
+            stales = True
+        if platform is not None:
+            normalised = platform.strip() or None
+            if normalised != current.platform:
+                sets.append("platform = ?")
+                params.append(normalised)
+                stales = True
+        if stales and current.status != "draft":
+            sets.append("status = 'draft'")
 
         if not sets:
             return current

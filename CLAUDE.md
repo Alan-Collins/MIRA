@@ -69,6 +69,16 @@ Isolation of *student* code is unaffected either way — the runner forces
 Scope is Python + Bash: an image can add packages and CLI tools, not new
 languages (`Language` is `Literal["python","bash"]` end to end).
 
+**Architecture and CLI tools.** An image can declare the architecture it must be
+built for (`linux/amd64` on an arm host, say, for a toolchain published only for
+x86_64). MIRA builds through the `docker` CLI so BuildKit honours it, then checks
+the finished image really is that architecture — the classic API builder quietly
+takes a locally cached base of the *host's* arch, yielding an image that builds,
+passes every check, and dies on the first tool a student runs. For the same
+reason an image can carry **tool checks**: whole commands (`blastn -version`)
+that must exit 0 in the built image. The package list is Python-only and proved
+by import, which cannot speak for a command-line tool.
+
 **Knowing whether the limits fit.** A sandbox's memory cap and timeout are
 invisible until they bite, and they bite in a student's session. Two
 measurements answer that, because neither alone can: the **build** logs the

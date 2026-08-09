@@ -270,6 +270,10 @@ class CoursePackageImporter:
                 description=payload.get("description") or "",
                 packages=list(payload.get("packages") or []),
                 default_mem_limit_mb=payload.get("default_mem_limit_mb"),
+                # Absent in packages written before these fields existed, which
+                # is the same as "not declared" — infer as before.
+                platform=payload.get("platform"),
+                tool_checks=list(payload.get("tool_checks") or []),
             )
             image_id_by_slug[slug] = image.id
             created.append({"kind": "runner_image", "slug": slug})

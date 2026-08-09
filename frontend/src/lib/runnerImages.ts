@@ -17,6 +17,8 @@ export interface RunnerImageSummary {
   tag: string;
   status: RunnerImageStatus;
   default_mem_limit_mb: number | null;
+  // Declared build architecture, or null to let MIRA infer it.
+  platform: string | null;
   is_builtin: boolean;
   built_at: string | null;
   size_bytes: number | null;
@@ -32,6 +34,8 @@ export interface RunnerImageDetail extends RunnerImageSummary {
   dockerfile: string;
   build_log: string;
   image_digest: string | null;
+  // Commands that must succeed in the built image. Absent on an older backend.
+  tool_checks?: string[];
   // Absent on an older backend, so callers must tolerate undefined rather than
   // assume an array.
   files?: RunnerImageFile[];

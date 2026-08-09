@@ -50,6 +50,33 @@ def _service(request: Request):
 # Schemas
 # ---------------------------------------------------------------------------
 
+# Accepted `--platform` values. A closed list rather than free text: the value
+# is passed to `docker build`, checked against the built image's architecture,
+# and MIRA is Linux-only for sandboxes, so anything else is a typo that would
+# only surface as a build failure minutes later.
+PLATFORMS = ("linux/amd64", "linux/arm64")
+
+
+def _validated_platform(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    value = raw.strip()
+    if not value:
+        return ""  # an explicit clear, back to inferred
+    if value not in PLATFORMS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Platform must be one of {', '.join(PLATFORMS)}.",
+        )
+    return value
+
+
+def _cleaned_tool_checks(raw: list[str] | None) -> list[str] | None:
+    if raw is None:
+        return None
+    return [line.strip() for line in raw if line.strip()]
+
+
 class RunnerImageSummary(BaseModel):
     id: int
     slug: str
@@ -59,6 +86,7 @@ class RunnerImageSummary(BaseModel):
     tag: str
     status: str
     default_mem_limit_mb: int | None
+    platform: str | None
     is_builtin: bool
     built_at: str | None
     size_bytes: int | None
@@ -73,6 +101,9 @@ class RunnerImageDetail(RunnerImageSummary):
     dockerfile: str
     build_log: str
     image_digest: str | None
+    # Commands proving the image's CLI tools run. Detail-only: they are authoring
+    # input, not something a picker needs.
+    tool_checks: list[str] = []
     # Files staged into the build context. Attached to a saved image, so this is
     # empty for anything the client has not created yet.
     files: list[RunnerImageFileResponse] = []
@@ -93,6 +124,8 @@ class CreateImageRequest(BaseModel):
     description: str = Field(default="", max_length=2000)
     packages: list[str] | None = None
     default_mem_limit_mb: int | None = Field(default=None, ge=64, le=8192)
+    platform: str | None = None
+    tool_checks: list[str] | None = None
 
 
 class UpdateImageRequest(BaseModel):
@@ -101,6 +134,8 @@ class UpdateImageRequest(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     packages: list[str] | None = None
     default_mem_limit_mb: int | None = Field(default=None, ge=64, le=8192)
+    platform: str | None = None
+    tool_checks: list[str] | None = None
 
 
 class ParsedDockerfileResponse(BaseModel):
@@ -126,6 +161,7 @@ def _summary(image: RunnerImage) -> RunnerImageSummary:
         tag=image.tag,
         status=image.status,
         default_mem_limit_mb=image.default_mem_limit_mb,
+        platform=image.platform,
         is_builtin=image.is_builtin,
         built_at=image.built_at,
         size_bytes=image.size_bytes,
@@ -143,6 +179,7 @@ async def _detail(request: Request, image: RunnerImage) -> RunnerImageDetail:
         dockerfile=image.dockerfile,
         build_log=image.build_log,
         image_digest=image.image_digest,
+        tool_checks=image.tool_checks,
         files=[
             RunnerImageFileResponse(filename=f.filename, size_bytes=f.size_bytes)
             for f in files
@@ -257,6 +294,8 @@ async def create_image(
             description=body.description,
             packages=packages,
             default_mem_limit_mb=body.default_mem_limit_mb,
+            platform=_validated_platform(body.platform) or None,
+            tool_checks=_cleaned_tool_checks(body.tool_checks),
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -296,6 +335,8 @@ async def update_image(
             packages=body.packages,
             dockerfile=body.dockerfile,
             default_mem_limit_mb=body.default_mem_limit_mb,
+            platform=_validated_platform(body.platform),
+            tool_checks=_cleaned_tool_checks(body.tool_checks),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

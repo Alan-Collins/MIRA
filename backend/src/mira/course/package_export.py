@@ -91,6 +91,11 @@ class CoursePackageExporter:
                         "packages": image.packages,
                         "dockerfile": image.dockerfile,
                         "default_mem_limit_mb": image.default_mem_limit_mb,
+                        # Build inputs, and the importing deployment is the one
+                        # that builds: a lost platform means an amd64-only
+                        # toolchain rebuilt for whatever host receives it.
+                        "platform": image.platform,
+                        "tool_checks": image.tool_checks,
                     }
                 )
 

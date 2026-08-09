@@ -33,6 +33,8 @@ def image(client, headers):
             "description": "Python with pandas.",
             "packages": ["pandas"],
             "default_mem_limit_mb": 512,
+            "platform": "linux/amd64",
+            "tool_checks": ["blastn -version"],
         },
         headers=headers,
     ).json()
@@ -96,6 +98,20 @@ def test_the_package_carries_the_description_and_packages(
     assert image["description"] == "Python with pandas."
     assert image["packages"] == ["pandas"]
     assert image["default_mem_limit_mb"] == 512
+
+
+def test_the_package_carries_the_platform_and_tool_checks(
+    client, headers, run_with_image
+):
+    """Both are build inputs, and the importing deployment is the one that builds.
+
+    Losing the platform is the exact bug this pair of fields exists for: an
+    amd64-only toolchain re-imported on an arm host would build for the host and
+    produce binaries that fail only when a student runs them.
+    """
+    image = _course_json(client, headers, run_with_image["slug"])["runner_images"][0]
+    assert image["platform"] == "linux/amd64"
+    assert image["tool_checks"] == ["blastn -version"]
 
 
 def test_the_package_never_carries_build_state(client, headers, run_with_image):
@@ -170,6 +186,12 @@ def test_import_creates_a_new_image_as_a_draft(client, headers, run_with_image):
     assert imported["status"] == "draft"
     assert imported["packages"] == ["pandas"]
     assert imported["default_mem_limit_mb"] == 512
+    assert imported["platform"] == "linux/amd64"
+
+    detail = client.get(
+        f"/manager/runner-images/{imported['id']}", headers=headers
+    ).json()
+    assert detail["tool_checks"] == ["blastn -version"]
 
 
 def test_import_reuses_an_image_that_already_exists(client, headers, run_with_image):

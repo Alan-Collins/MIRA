@@ -31,7 +31,9 @@ import asyncio
 import io
 import json
 import logging
+import os
 import re
+import shutil
 import tarfile
 import threading
 from collections.abc import Collection, Sequence
@@ -292,6 +294,48 @@ class _BuildCancelled(Exception):
     """
 
 
+# Sentinel for "resolve the docker binary from PATH at construction". Explicit
+# because ``None`` is a meaningful value: it means "there is no CLI, use the
+# SDK", which is what a deployment talking to a remote daemon gets.
+_RESOLVE_CLI = object()
+
+
+class _BuildHandle:
+    """What a running build exposes to a manager who wants it stopped.
+
+    Two mechanisms because there are two builders. The CLI build has a child
+    process, so cancelling it genuinely ends the work; the SDK build has only a
+    thread draining a socket, so all it can do is stop consuming at the next
+    chunk. ``stop`` does whichever applies.
+    """
+
+    def __init__(self) -> None:
+        self.cancelled = threading.Event()
+        self.proc = None
+
+    def stop(self) -> None:
+        self.cancelled.set()
+        proc = self.proc
+        if proc is not None and proc.returncode is None:
+            proc.kill()
+
+
+async def _spawn_docker(*argv: str):
+    """Start `docker build`, with the context arriving on stdin.
+
+    stderr is folded into stdout because BuildKit writes its entire progress
+    stream to stderr — reading only stdout gives an empty log and a bare exit
+    code, which is the failure mode this whole log panel exists to avoid.
+    """
+    return await asyncio.create_subprocess_exec(
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        env={**os.environ, "DOCKER_BUILDKIT": "1"},
+    )
+
+
 class ImageBuildService:
     def __init__(
         self,
@@ -303,6 +347,8 @@ class ImageBuildService:
         build_timeout_s: float = 600.0,
         default_image: str | None = None,
         file_store=None,
+        docker_cli=_RESOLVE_CLI,
+        spawn_process=None,
     ) -> None:
         self._repo = repo
         self._client = docker_client
@@ -317,12 +363,17 @@ class ImageBuildService:
         # One build at a time: concurrent apt/pip runs make the log panel
         # unreadable and thrash the daemon for no throughput gain.
         self._build_lock = asyncio.Lock()
-        # Cancellation flags for builds this process is running, by image id. A
-        # `threading.Event` rather than an asyncio one because the half that has
-        # to read it lives in the executor thread draining the daemon's stream.
-        # Absence is meaningful: a row that says `building` with no entry here
-        # is an orphan from a process that no longer exists.
-        self._cancels: dict[int, threading.Event] = {}
+        # Builds this process is running, by image id. Absence is meaningful: a
+        # row that says `building` with no entry here is an orphan from a
+        # process that no longer exists.
+        self._builds: dict[int, _BuildHandle] = {}
+        # The docker binary, or None to build through docker-py instead. The CLI
+        # is strongly preferred because it is the only way to reach BuildKit —
+        # see `_build_with_cli`.
+        self._docker_cli = (
+            shutil.which("docker") if docker_cli is _RESOLVE_CLI else docker_cli
+        )
+        self._spawn_process = spawn_process or _spawn_docker
 
     @property
     def builds_allowed(self) -> bool:
@@ -357,16 +408,17 @@ class ImageBuildService:
             return await self._run_build(image)
 
     async def _run_build(self, image: RunnerImage) -> RunnerImage:
-        cancel = threading.Event()
-        self._cancels[image.id] = cancel
+        handle = _BuildHandle()
+        self._builds[image.id] = handle
         try:
-            return await self._run_build_inner(image, cancel)
+            return await self._run_build_inner(image, handle)
         finally:
-            self._cancels.pop(image.id, None)
+            self._builds.pop(image.id, None)
 
     async def _run_build_inner(
-        self, image: RunnerImage, cancel: threading.Event
+        self, image: RunnerImage, handle: _BuildHandle
     ) -> RunnerImage:
+        cancel = handle.cancelled
         staging = staging_tag_for_slug(image.slug)
         await self._repo.mark_building(image.id)
 
@@ -407,12 +459,15 @@ class ImageBuildService:
 
         try:
             built = await asyncio.wait_for(
-                self._build_to_staging(image, staging, staged, cancel),
+                self._build_to_staging(image, staging, staged, handle),
                 timeout=self._build_timeout_s,
             )
         except _BuildCancelled:
             return await _fail("build_failed", "")  # cancel() owns the message
         except asyncio.TimeoutError:
+            # wait_for only abandons the coroutine; a `docker build` child would
+            # keep going, holding the daemon for a build nobody is reading.
+            handle.stop()
             return await _fail(
                 "build_failed",
                 f"Build exceeded the {int(self._build_timeout_s)}s time limit "
@@ -430,6 +485,10 @@ class ImageBuildService:
         if cancel.is_set():
             return await _fail("build_failed", "")
 
+        mismatch = await self._architecture_mismatch(image, built)
+        if mismatch is not None:
+            return await _fail("build_failed", mismatch)
+
         failure = await self._smoke_test(image, staging)
         if failure is not None:
             return await _fail("smoke_failed", failure)
@@ -442,8 +501,17 @@ class ImageBuildService:
         )
         return await self._repo.get(image.id)
 
-    def _build_platform(self, dockerfile: str = "") -> str | None:
-        """Build for the same platform as the deployment's default runner image.
+    def _build_platform(
+        self, dockerfile: str = "", declared: str | None = None
+    ) -> str | None:
+        """Resolve the platform to build for, most specific source first.
+
+        ``declared`` — the manager's own field — always wins. It is the one
+        source that can express "this toolchain is amd64-only" on an arm host,
+        which neither the Dockerfile nor MIRA's inference can be relied on to
+        convey, and it is what the built image's architecture is checked against.
+
+        Failing that, MIRA falls back to matching the deployment's default image.
 
         Without this, a host whose default platform differs from the base image
         the manager picked fails with an opaque "no match for platform in
@@ -462,6 +530,8 @@ class ImageBuildService:
         Best-effort: if the default image can't be inspected, let the daemon
         choose, which is the correct behaviour on a single-architecture host.
         """
+        if declared and declared.strip():
+            return declared.strip()
         if dockerfile and dockerfile_declares_platform(dockerfile):
             return None
         if not self._default_image:
@@ -483,32 +553,156 @@ class ImageBuildService:
             return []
         return await self._file_store.staged_for_build(image_id)
 
+    async def _architecture_mismatch(self, image: RunnerImage, built) -> str | None:
+        """Reject an image whose architecture is not the one that was asked for.
+
+        Only checked against an **explicitly declared** platform: that is a
+        promise MIRA can hold the build to, whereas an inferred one is a guess
+        and a Dockerfile's own ``--platform`` is already authoritative.
+
+        Worth checking even though BuildKit gets this right, because the failure
+        it catches is invisible until it reaches a student. The classic-builder
+        fallback produced exactly that: a final stage taken from a locally cached
+        arm64 image while its `COPY --from` binaries were amd64, so Python ran,
+        the smoke test passed, and every bundled tool died on the first
+        invocation.
+        """
+        if not image.platform:
+            return None
+        attrs = getattr(built, "attrs", {}) or {}
+        os_name, arch = attrs.get("Os"), attrs.get("Architecture")
+        if not os_name or not arch:
+            return None  # nothing to compare against; not a reason to fail
+        actual = f"{os_name}/{arch}"
+        wanted = image.platform.strip()
+        # A declared "linux/arm64/v8" is satisfied by "linux/arm64": the variant
+        # is a refinement, and Docker reports it inconsistently.
+        if actual == wanted or wanted.startswith(actual + "/"):
+            return None
+        return (
+            f"This image declares platform {wanted}, but the build produced "
+            f"{actual}. The base images are most likely resolving to the host's "
+            "architecture — check that every FROM can be pulled for "
+            f"{wanted}. Shipping it would give binaries that only fail when a "
+            "student runs them."
+        )
+
     async def _build_to_staging(
         self,
         image: RunnerImage,
         staging: str,
         staged: Sequence[tuple[str, bytes]] = (),
-        cancel: threading.Event | None = None,
+        handle: _BuildHandle | None = None,
     ):
-        """Run docker build in a worker thread, streaming the log to the row."""
-        loop = asyncio.get_event_loop()
-        queue: asyncio.Queue = asyncio.Queue()
-        platform = await loop.run_in_executor(
-            None, self._build_platform, image.dockerfile
+        """Build the image, streaming the daemon's output onto the row."""
+        handle = handle or _BuildHandle()
+        platform = await asyncio.get_event_loop().run_in_executor(
+            None, self._build_platform, image.dockerfile, image.platform
         )
-        # Said out loud either way. The pin was previously silent, so a build it
-        # broke gave the manager a platform error naming an architecture their
-        # Dockerfile never mentions.
         if platform:
+            source = (
+                "declared on this image"
+                if image.platform
+                else "matching this deployment's default runner image"
+            )
             await self._repo.append_build_log(
-                image.id, f"Platform: {platform} (matching this deployment's "
-                "default runner image)\n"
+                image.id, f"Platform: {platform} ({source})\n"
             )
         elif dockerfile_declares_platform(image.dockerfile):
             await self._repo.append_build_log(
                 image.id,
                 "Platform: left to the Dockerfile, which sets its own on FROM.\n",
             )
+
+        if self._docker_cli:
+            return await self._build_with_cli(
+                image, staging, staged, platform, handle
+            )
+        await self._repo.append_build_log(
+            image.id,
+            "Note: no docker CLI on PATH, so this build uses the legacy builder "
+            "through the API. Cross-architecture builds are unreliable there — "
+            "install the docker CLI to build through BuildKit.\n",
+        )
+        return await self._build_with_sdk(image, staging, staged, platform, handle)
+
+    async def _build_with_cli(
+        self,
+        image: RunnerImage,
+        staging: str,
+        staged: Sequence[tuple[str, bytes]],
+        platform: str | None,
+        handle: _BuildHandle,
+    ):
+        """Build through `docker build`, which is the only route to BuildKit.
+
+        docker-py cannot drive BuildKit at all — it needs a session the library
+        does not implement — and the classic builder it *can* drive mishandles
+        per-stage platforms: it honours ``FROM --platform`` only when it has to
+        pull, otherwise silently taking a locally cached image of the host's
+        architecture. That produced images that built cleanly, passed the smoke
+        test, and failed on the first tool a student invoked.
+
+        The context still never touches the host filesystem: MIRA composes the
+        tar and pipes it to ``docker build -``, so the build sees exactly the
+        Dockerfile plus the manager's attachments and nothing else.
+        """
+        argv = [self._docker_cli, "build", "--progress=plain", "-t", staging]
+        if platform:
+            argv += ["--platform", platform]
+        argv.append("-")  # read the build context from stdin
+
+        proc = await self._spawn_process(*argv)
+        handle.proc = proc
+        if handle.cancelled.is_set():  # cancelled in the gap before we had a handle
+            handle.stop()
+
+        context = _dockerfile_context(image.dockerfile, staged).getvalue()
+
+        async def _feed() -> None:
+            try:
+                proc.stdin.write(context)
+                await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the build died early; its own exit code is the real story
+            finally:
+                proc.stdin.close()
+
+        feeder = asyncio.ensure_future(_feed())
+        try:
+            while True:
+                chunk = await proc.stdout.read(8192)
+                if not chunk:
+                    break
+                await self._repo.append_build_log(
+                    image.id, chunk.decode("utf-8", "replace")
+                )
+        finally:
+            await asyncio.gather(feeder, return_exceptions=True)
+
+        code = await proc.wait()
+        if handle.cancelled.is_set():
+            raise _BuildCancelled()
+        if code != 0:
+            raise docker.errors.BuildError(
+                f"docker build exited {code}", build_log=[]
+            )
+        return await asyncio.get_event_loop().run_in_executor(
+            None, self._client.images.get, staging
+        )
+
+    async def _build_with_sdk(
+        self,
+        image: RunnerImage,
+        staging: str,
+        staged: Sequence[tuple[str, bytes]],
+        platform: str | None,
+        handle: _BuildHandle,
+    ):
+        """Legacy fallback: build in a worker thread, streaming the log to the row."""
+        cancel = handle.cancelled
+        loop = asyncio.get_event_loop()
+        queue: asyncio.Queue = asyncio.Queue()
 
         def _sync():
             # The *low-level* API on purpose. docker-py's high-level
@@ -643,6 +837,50 @@ class ImageBuildService:
                 "every sandbox through bash, so the image must provide it (slim and "
                 f"alpine base images often do not).\n{detail}"
             )
+
+        return await self._run_tool_checks(image, staging, mem)
+
+    async def _run_tool_checks(
+        self, image: RunnerImage, staging: str, mem: int | None
+    ) -> str | None:
+        """Run the manager's own proof that the image's CLI tools work.
+
+        The declared packages are Python-only and verified by import, which says
+        nothing about a command-line tool. The gap is not hypothetical: a binary
+        built for the wrong architecture sits on PATH, executable, and fails the
+        moment it is invoked — the image's Python still runs, so every other
+        check passes and the breakage surfaces in a student's session.
+
+        Managers supply whole commands rather than tool names because version
+        flags are not uniform (``blastn -version``, ``samtools --version``, and
+        plenty with neither), and a name alone could only prove the file exists
+        — which is exactly what is already true in the failure above.
+        """
+        if not image.tool_checks:
+            return None
+
+        await self._repo.append_build_log(
+            image.id,
+            f"\nChecking {len(image.tool_checks)} tool(s) provided by this image...\n",
+        )
+        for command in image.tool_checks:
+            result = await self._runner.run(
+                f"{command}\n", "bash", "", mem_limit_mb=mem, image=staging
+            )
+            output = (result.stdout or result.stderr).strip().splitlines()
+            first = output[0] if output else ""
+            if result.exit_code != 0:
+                detail = (result.stderr or result.stdout).strip()
+                return (
+                    f"Tool check failed: `{command}` exited {result.exit_code}. The "
+                    "image does not provide a working version of this tool — a "
+                    "common cause is a binary built for a different architecture, "
+                    "which is present and executable but cannot run.\n"
+                    f"{detail}"
+                )
+            await self._repo.append_build_log(
+                image.id, f"  {command} -> {first}\n" if first else f"  {command} -> ok\n"
+            )
         return None
 
     async def _report_baseline_memory(
@@ -719,9 +957,9 @@ class ImageBuildService:
         if image.status != "building":
             raise ValueError("This image is not building.")
 
-        event = self._cancels.get(image_id)
-        if event is not None:
-            event.set()
+        handle = self._builds.get(image_id)
+        if handle is not None:
+            handle.stop()
             message = (
                 "Build cancelled. The previous image, if any, is untouched — "
                 "start a new build when you are ready."

@@ -46,6 +46,7 @@ class SqliteRepository:
     async def _post_connect_setup(self) -> None:
         await self._add_missing_batch_job_columns()
         await self._add_missing_runner_image_columns()
+        await self._add_missing_runner_image_build_columns()
         await self._add_missing_ai_assisted_dev_columns()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
@@ -128,6 +129,32 @@ class SqliteRepository:
                         f"ALTER TABLE {table} ADD COLUMN {column} {decl}"
                     )
                     added = True
+        if added:
+            await self._db.commit()
+
+    async def _add_missing_runner_image_build_columns(self) -> None:
+        """Add the build-input columns to a ``runner_images`` table that predates them.
+
+        Same shape as ``_add_missing_batch_job_columns``. Both are "absent"
+        defaults on an existing row — no declared platform (infer it, as before)
+        and no tool checks (smoke-test Python and Bash only, as before) — so
+        every image already built keeps its exact current behaviour.
+        """
+        wanted = {
+            "platform": "TEXT",
+            "tool_checks_json": "TEXT NOT NULL DEFAULT '[]'",
+        }
+        async with self._db.execute("PRAGMA table_info(runner_images)") as cur:
+            existing = {row[1] for row in await cur.fetchall()}
+        if not existing:  # table absent entirely; schema.sql handles it
+            return
+        added = False
+        for column, decl in wanted.items():
+            if column not in existing:
+                await self._db.execute(
+                    f"ALTER TABLE runner_images ADD COLUMN {column} {decl}"
+                )
+                added = True
         if added:
             await self._db.commit()
 

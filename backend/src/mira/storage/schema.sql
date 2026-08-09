@@ -918,6 +918,17 @@ CREATE TABLE IF NOT EXISTS runner_images (
         CHECK (status IN ('draft', 'building', 'ready',
                           'build_failed', 'smoke_failed', 'missing')),
     default_mem_limit_mb INTEGER,
+    -- Architecture to build for ("linux/amd64"), or NULL to let MIRA infer it.
+    -- Explicit because a manager whose toolchain is amd64-only on an arm host
+    -- has a real intent MIRA cannot guess, and because the built image's own
+    -- architecture is checked against it — a build that quietly produces the
+    -- wrong arch yields binaries that fail only in a student's session.
+    platform             TEXT,
+    -- Commands proving the image's non-Python tools actually run, one per line
+    -- of JSON list. The package list is Python-only and import-checked, which
+    -- says nothing about a CLI tool: an amd64 binary in an arm64 rootfs is
+    -- present and executable and still cannot run.
+    tool_checks_json     TEXT NOT NULL DEFAULT '[]',
     is_builtin           INTEGER NOT NULL DEFAULT 0,
     build_log            TEXT NOT NULL DEFAULT '',
     built_at             TEXT,

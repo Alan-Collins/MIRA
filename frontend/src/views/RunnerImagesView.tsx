@@ -54,6 +54,21 @@ const HELP = {
     'for anything using the image. The build log reports the baseline the image ' +
     'costs just to import its packages — set this above that, with room for the ' +
     'data a student will load. Leave blank to use the deployment default of 64 MB.',
+  platform:
+    'The CPU architecture to build for. Leave on Automatic unless the tools you ' +
+    'are installing only exist for one — a bioinformatics binary published only ' +
+    'for x86_64, say, on an Apple Silicon server. MIRA passes this to the build ' +
+    'and then checks the finished image really is that architecture, because a ' +
+    'mismatch produces binaries that look fine and fail the moment a student ' +
+    'runs them. A non-native image works but runs under emulation, so it is ' +
+    'slower.',
+  toolChecks:
+    'One command per line that must succeed inside the finished image, e.g. ' +
+    '`blastn -version`. The package list above is Python-only and proved by ' +
+    'importing, which says nothing about a command-line tool — this is how those ' +
+    'get verified. Any non-zero exit fails the build, so the breakage surfaces ' +
+    'here rather than in a student session. Give the whole command: version ' +
+    'flags are not uniform (`-version`, `--version`, `-V`).',
   upload:
     'Reads a Dockerfile from your machine into the editor below. Nothing is stored ' +
     'until you create or save, and the editor text — not the file — is what gets built.',
@@ -87,6 +102,8 @@ type Draft = {
   packages: string;
   dockerfile: string;
   memLimit: string;
+  platform: string;
+  toolChecks: string;
 };
 
 const EMPTY_DRAFT: Draft = {
@@ -95,6 +112,8 @@ const EMPTY_DRAFT: Draft = {
   packages: '',
   dockerfile: STARTER_DOCKERFILE,
   memLimit: '',
+  platform: '',
+  toolChecks: '',
 };
 
 function statusClass(status: string): string {
@@ -180,6 +199,8 @@ export function RunnerImagesView() {
       packages: detail.packages.join(', '),
       dockerfile: detail.dockerfile,
       memLimit: detail.default_mem_limit_mb ? String(detail.default_mem_limit_mb) : '',
+      platform: detail.platform ?? '',
+      toolChecks: (detail.tool_checks ?? []).join('\n'),
     });
     setLog(detail.build_log);
     offsetRef.current = detail.build_log.length;
@@ -200,6 +221,10 @@ export function RunnerImagesView() {
 
   function parsedPackages(): string[] {
     return draft.packages.split(',').map((p) => p.trim()).filter(Boolean);
+  }
+
+  function parsedToolChecks(): string[] {
+    return draft.toolChecks.split('\n').map((c) => c.trim()).filter(Boolean);
   }
 
   function memLimitValue(): number | null {
@@ -291,6 +316,8 @@ export function RunnerImagesView() {
         packages: parsedPackages(),
         dockerfile: draft.dockerfile,
         default_mem_limit_mb: memLimitValue(),
+        platform: draft.platform,
+        tool_checks: parsedToolChecks(),
       }),
     });
     if (!resp.ok) {
@@ -317,6 +344,8 @@ export function RunnerImagesView() {
         packages: parsedPackages(),
         dockerfile: draft.dockerfile,
         default_mem_limit_mb: memLimitValue(),
+        platform: draft.platform,
+        tool_checks: parsedToolChecks(),
       }),
     });
     if (!resp.ok) {
@@ -539,6 +568,36 @@ export function RunnerImagesView() {
                     onChange={(e) => setDraft((d) => ({ ...d, memLimit: e.target.value }))}
                   />
                   <HelpIcon text={HELP.memory} />
+                </div>
+              </div>
+              <div className="image-field image-field--platform">
+                <label htmlFor="image-platform">Architecture</label>
+                <div className="field-input">
+                  <select
+                    id="image-platform"
+                    value={draft.platform}
+                    disabled={!editable}
+                    onChange={(e) => setDraft((d) => ({ ...d, platform: e.target.value }))}
+                  >
+                    <option value="">Automatic (this machine)</option>
+                    <option value="linux/amd64">linux/amd64 (x86_64)</option>
+                    <option value="linux/arm64">linux/arm64 (Apple Silicon, Graviton)</option>
+                  </select>
+                  <HelpIcon text={HELP.platform} />
+                </div>
+              </div>
+              <div className="image-field image-field--tool-checks">
+                <label htmlFor="image-tool-checks">Tool checks</label>
+                <div className="field-input">
+                  <textarea
+                    id="image-tool-checks"
+                    rows={3}
+                    value={draft.toolChecks}
+                    disabled={!editable}
+                    placeholder={'blastn -version\nsamtools --version'}
+                    onChange={(e) => setDraft((d) => ({ ...d, toolChecks: e.target.value }))}
+                  />
+                  <HelpIcon text={HELP.toolChecks} />
                 </div>
               </div>
               {editable && (

@@ -323,6 +323,64 @@ def test_build_is_refused_when_builds_are_disabled(client, manager_headers, monk
     assert resp.status_code == 403
 
 
+def test_create_accepts_a_platform_and_tool_checks(client, manager_headers):
+    resp = client.post(
+        "/manager/runner-images",
+        json={
+            "title": "Bioinformatics",
+            "dockerfile": "FROM ubuntu:24.04\n",
+            "platform": "linux/amd64",
+            "tool_checks": ["blastn -version", "samtools --version"],
+        },
+        headers=manager_headers,
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["platform"] == "linux/amd64"
+    assert body["tool_checks"] == ["blastn -version", "samtools --version"]
+
+
+def test_create_rejects_a_malformed_platform(client, manager_headers):
+    """A typo would otherwise reach `docker build --platform` and fail there."""
+    resp = client.post(
+        "/manager/runner-images",
+        json={
+            "title": "Typo",
+            "dockerfile": "FROM ubuntu:24.04\n",
+            "platform": "amd64-linux",
+        },
+        headers=manager_headers,
+    )
+    assert resp.status_code == 422
+
+
+def test_updating_the_platform_returns_the_image_to_draft(client, manager_headers):
+    created = _create(client, manager_headers, title="Replatform")
+    resp = client.patch(
+        f"/manager/runner-images/{created['id']}",
+        json={"platform": "linux/arm64"},
+        headers=manager_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["platform"] == "linux/arm64"
+
+
+def test_the_platform_is_listed_on_the_summary(client, manager_headers):
+    """The picker and list need it: it is what says why an image is slow here."""
+    client.post(
+        "/manager/runner-images",
+        json={
+            "title": "Amd Only",
+            "dockerfile": "FROM ubuntu:24.04\n",
+            "platform": "linux/amd64",
+        },
+        headers=manager_headers,
+    )
+    body = client.get("/manager/runner-images", headers=manager_headers).json()
+    match = next(i for i in body["images"] if i["title"] == "Amd Only")
+    assert match["platform"] == "linux/amd64"
+
+
 async def test_cancel_releases_an_image_stuck_building(client, manager_headers):
     """The manager's way out of a build the process no longer has."""
     created = _create(client, manager_headers, title="Stuck")

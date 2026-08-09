@@ -155,7 +155,9 @@
   display: flex;
 }
 
-.field-input input {
+.field-input input,
+.field-input select,
+.field-input textarea {
   flex: 1;
   min-width: 0;
 }
@@ -167,8 +169,27 @@
   transform: translateY(-50%);
 }
 
-.field-input:has(.tooltip-wrapper) input {
+.field-input:has(.tooltip-wrapper) input,
+.field-input:has(.tooltip-wrapper) select,
+.field-input:has(.tooltip-wrapper) textarea {
   padding-right: 28px;
+}
+
+/* A textarea is many lines tall, so a vertically centred ? floats in the middle
+   of the text. Pin it to the first line, where the label it explains is. */
+.field-input:has(textarea) .tooltip-wrapper {
+  top: 14px;
+  transform: none;
+}
+
+/* Tool checks are one command per line: no wrapping, and resizable down the
+   page only — a horizontal drag would break the field grid. */
+.image-field--tool-checks textarea {
+  resize: vertical;
+  white-space: pre;
+  overflow-x: auto;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
 }
 
 /* Number inputs put their spinners where the ? goes; the field is typed, not
@@ -184,7 +205,9 @@
   margin: 0;
 }
 
-.image-fields input {
+.image-fields input,
+.image-fields select,
+.image-fields textarea {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -193,7 +216,9 @@
   font: inherit;
 }
 
-.image-fields input:disabled {
+.image-fields input:disabled,
+.image-fields select:disabled,
+.image-fields textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }

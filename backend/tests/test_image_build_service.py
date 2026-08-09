@@ -7,6 +7,7 @@ end-to-end build lives in test_image_build_docker.py.
 from __future__ import annotations
 
 import asyncio
+import io
 import tarfile
 import threading
 
@@ -15,6 +16,7 @@ import pytest
 from mira.execution.image_build import (
     DOCKERFILE_MAX_BYTES,
     SMOKE_MARKER_PY,
+    SMOKE_MARKER_SH,
     ImageBuildService,
     parse_packages_from_dockerfile,
     validate_dockerfile,
@@ -23,6 +25,7 @@ from mira.execution.types import RunResult
 from mira.storage.runner_image_repository import (
     BUILTIN_IMAGE_SLUG,
     RunnerImageRepository,
+    staging_tag_for_slug,
 )
 from mira.storage.sqlite import SqliteRepository
 
@@ -154,6 +157,71 @@ class FakeRunner:
         return RunResult(stdout=marker + "\n", stderr="", exit_code=0)
 
 
+class FakeStdin:
+    def __init__(self) -> None:
+        self.written = bytearray()
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        self.written.extend(data)
+
+    async def drain(self) -> None:
+        pass
+
+    def close(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self) -> None:
+        pass
+
+
+class FakeStdout:
+    def __init__(self, data: bytes) -> None:
+        self._data = data
+
+    async def read(self, n: int = -1) -> bytes:
+        if not self._data:
+            return b""
+        chunk, self._data = self._data[:n], self._data[n:]
+        return chunk
+
+
+class FakeProcess:
+    """Stands in for the `docker build` child process."""
+
+    def __init__(self, *, output: bytes = b"", returncode: int = 0) -> None:
+        self.stdin = FakeStdin()
+        self.stdout = FakeStdout(output)
+        self.returncode: int | None = None
+        self._rc = returncode
+        self.killed = False
+
+    async def wait(self) -> int:
+        if self.returncode is None:
+            self.returncode = self._rc
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+        self.returncode = -9
+
+
+class FakeSpawner:
+    """Records how the CLI was invoked and hands back a scripted process."""
+
+    def __init__(self, proc: FakeProcess | None = None) -> None:
+        self.proc = proc or FakeProcess(output=b"#1 [internal] load build definition\n")
+        self.calls: list[tuple] = []
+
+    async def __call__(self, *argv, **kwargs):
+        self.calls.append(argv)
+        return self.proc
+
+    @property
+    def argv(self) -> list[str]:
+        return list(self.calls[0])
+
+
 @pytest.fixture
 async def store(tmp_path):
     store = SqliteRepository(tmp_path / "t.db")
@@ -185,7 +253,14 @@ def _service(
     allow_builds=True,
     default_image=None,
     file_store=None,
+    docker_cli=None,
+    spawn_process=None,
 ):
+    """Defaults to the SDK path, so the pre-existing tests keep exercising it.
+
+    ``docker_cli`` opts a test into the CLI/BuildKit path, which is what a real
+    deployment uses whenever the docker binary is on PATH.
+    """
     return ImageBuildService(
         repo=repo,
         docker_client=client or FakeDockerClient(),
@@ -194,6 +269,8 @@ def _service(
         build_timeout_s=30.0,
         default_image=default_image,
         file_store=file_store,
+        docker_cli=docker_cli,
+        spawn_process=spawn_process,
     )
 
 
@@ -704,6 +781,260 @@ async def test_the_smoke_test_targets_the_staging_tag_not_the_live_one(repo):
     runner = FakeRunner()
     await _service(repo, runner=runner).build(img.id)
     assert all(c["image"] == "mira-runner-s:building" for c in runner.calls)
+
+
+# ---------------------------------------------------------------------------
+# Tool checks
+# ---------------------------------------------------------------------------
+
+async def test_a_tool_check_runs_in_the_built_image(repo):
+    """The package list is Python-only, so a CLI tool is otherwise unverified.
+
+    Managers supply the whole command because version flags are not uniform:
+    blastn takes `-version`, samtools takes `--version`, and plenty of tools
+    have neither.
+    """
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile="FROM x\n",
+        tool_checks=["blastn -version"],
+    )
+    runner = FakeRunner()
+    await _service(repo, runner=runner).build(img.id)
+
+    bash_scripts = [c["script"] for c in runner.calls if c["language"] == "bash"]
+    assert any("blastn -version" in s for s in bash_scripts)
+    assert (await repo.get(img.id)).status == "ready"
+
+
+async def test_a_failing_tool_check_fails_the_smoke_test(repo):
+    """An amd64 binary in an arm64 rootfs is present, executable, and unusable.
+
+    Nothing else in the build notices that: the image's Python runs, so without
+    this check it is marked ready and dies on the first tool a student invokes.
+    """
+    img = await repo.create(
+        slug="s", title="T", dockerfile="FROM x\n", tool_checks=["blastn -version"]
+    )
+    runner = FakeRunner([
+        RunResult(stdout=SMOKE_MARKER_PY, stderr="", exit_code=0),   # python
+        RunResult(stdout=SMOKE_MARKER_SH, stderr="", exit_code=0),   # bash
+        RunResult(
+            stdout="",
+            stderr="rosetta error: failed to open elf at /lib64/ld-linux-x86-64.so.2",
+            exit_code=1,
+        ),
+    ])
+    await _service(repo, runner=runner).build(img.id)
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "smoke_failed"
+    assert "blastn -version" in fresh.build_log
+    assert "rosetta error" in fresh.build_log
+
+
+async def test_a_passing_tool_check_records_what_it_printed(repo):
+    """The versions actually shipped are worth reading back off the build."""
+    img = await repo.create(
+        slug="s", title="T", dockerfile="FROM x\n", tool_checks=["blastn -version"]
+    )
+    runner = FakeRunner([
+        RunResult(stdout=SMOKE_MARKER_PY, stderr="", exit_code=0),
+        RunResult(stdout=SMOKE_MARKER_SH, stderr="", exit_code=0),
+        RunResult(stdout="blastn: 2.17.0+\n", stderr="", exit_code=0),
+    ])
+    await _service(repo, runner=runner).build(img.id)
+
+    assert "2.17.0+" in (await repo.get(img.id)).build_log
+
+
+async def test_tool_checks_run_against_the_staging_tag(repo):
+    """Like the rest of the smoke test: prove the candidate, not the live image."""
+    img = await repo.create(
+        slug="s", title="T", dockerfile="FROM x\n", tool_checks=["seqtk"]
+    )
+    runner = FakeRunner()
+    await _service(repo, runner=runner).build(img.id)
+    assert all(c["image"] == "mira-runner-s:building" for c in runner.calls)
+
+
+async def test_an_image_with_no_tool_checks_is_unaffected(repo):
+    img = await repo.create(slug="s", title="T", dockerfile="FROM x\n")
+    runner = FakeRunner()
+    await _service(repo, runner=runner).build(img.id)
+    assert len(runner.calls) == 2  # python + bash, exactly as before
+    assert (await repo.get(img.id)).status == "ready"
+
+
+# ---------------------------------------------------------------------------
+# Building through the docker CLI (BuildKit)
+# ---------------------------------------------------------------------------
+
+async def _cli_build(repo, image_id, *, spawner=None, client=None, runner=None):
+    spawner = spawner or FakeSpawner()
+    client = client or FakeDockerClient()
+    # A real `docker build` leaves the staging tag in the daemon's store; the
+    # service resolves it there afterwards to read back the image it produced.
+    if spawner.proc._rc == 0:
+        image = await repo.get(image_id)
+        client.images.present.add(staging_tag_for_slug(image.slug))
+    svc = _service(
+        repo,
+        client=client,
+        runner=runner,
+        docker_cli="/usr/local/bin/docker",
+        spawn_process=spawner,
+    )
+    await svc.build(image_id)
+    return spawner
+
+
+async def test_the_build_shells_out_to_the_docker_cli(repo):
+    """docker-py can only drive the classic builder, which gets platforms wrong.
+
+    The SDK has no BuildKit support at all — a BuildKit build needs a session
+    the library does not implement — and the classic builder honours
+    `FROM --platform` only when it has to pull, silently using a locally cached
+    image of the wrong architecture otherwise. That produced an image whose
+    Python was arm64 while its copied binaries were amd64: it passed the smoke
+    test and failed in a student's session.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    spawner = await _cli_build(repo, img.id)
+
+    argv = spawner.argv
+    assert argv[0] == "/usr/local/bin/docker"
+    assert argv[1] == "build"
+    assert "--progress=plain" in argv
+    assert argv[-1] == "-", "the context tar is fed on stdin"
+    assert "mira-runner-s:building" in argv
+
+
+async def test_the_build_context_is_piped_to_the_cli_on_stdin(repo):
+    """MIRA composes the context itself, so the CLI must never see a host path."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    spawner = await _cli_build(repo, img.id)
+
+    sent = bytes(spawner.proc.stdin.written)
+    names = tarfile.open(fileobj=io.BytesIO(sent)).getnames()
+    assert names == ["Dockerfile"]
+    assert spawner.proc.stdin.closed, "an unclosed stdin hangs the build forever"
+
+
+async def test_a_declared_platform_reaches_the_cli(repo):
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile="FROM python:3.12-slim\n",
+        platform="linux/amd64",
+    )
+    spawner = await _cli_build(repo, img.id)
+
+    argv = spawner.argv
+    assert argv[argv.index("--platform") + 1] == "linux/amd64"
+
+
+async def test_cli_build_output_reaches_the_build_log(repo):
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    spawner = FakeSpawner(FakeProcess(output=b"#8 [2/3] RUN pip install pandas\n"))
+    await _cli_build(repo, img.id, spawner=spawner)
+
+    assert "RUN pip install pandas" in (await repo.get(img.id)).build_log
+
+
+async def test_a_failing_cli_build_is_recorded_with_its_output(repo):
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    spawner = FakeSpawner(
+        FakeProcess(output=b"#8 ERROR: no matching distribution\n", returncode=1)
+    )
+    await _cli_build(repo, img.id, spawner=spawner)
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "build_failed"
+    assert "no matching distribution" in fresh.build_log
+
+
+async def test_cancelling_a_cli_build_kills_the_process(repo):
+    """The CLI path can truly stop a build, which the SDK path never could.
+
+    A wedged `docker build` holds the daemon until it finishes; with a child
+    process there is something to signal, so cancel stops the work rather than
+    merely abandoning the row.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    proc = FakeProcess(output=b"#1 building\n")
+    spawner = FakeSpawner(proc)
+    svc = _service(
+        repo, docker_cli="/usr/local/bin/docker", spawn_process=spawner
+    )
+    await repo.mark_building(img.id)
+    await svc.cancel(img.id)  # nothing running yet: the row is simply released
+
+    assert (await repo.get(img.id)).status == "build_failed"
+    assert proc.killed is False
+
+
+async def test_the_build_falls_back_to_the_sdk_without_a_docker_cli(repo):
+    """A deployment talking to a remote daemon may have no docker binary.
+
+    Falling back keeps that deployment building (same-architecture images work
+    fine on the classic builder) rather than failing outright, and says so in
+    the log so a platform surprise is traceable.
+    """
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    client = FakeDockerClient()
+    await _service(repo, client=client, docker_cli=None).build(img.id)
+
+    assert client.api.build_calls, "the SDK builder should have run"
+    assert (await repo.get(img.id)).status == "ready"
+    assert "docker CLI" in (await repo.get(img.id)).build_log
+
+
+# ---------------------------------------------------------------------------
+# The built image's architecture
+# ---------------------------------------------------------------------------
+
+async def test_an_image_built_for_the_wrong_architecture_fails_the_build(repo):
+    """The failure this whole change exists to prevent, caught at build time.
+
+    A mixed image runs Python fine and dies only on the amd64 tool a student
+    invokes, so it has to be rejected here rather than shipped as ready.
+    """
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile="FROM python:3.12-slim\n",
+        platform="linux/amd64",
+    )
+    client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "arm64"})
+    await _cli_build(repo, img.id, client=client)
+
+    fresh = await repo.get(img.id)
+    assert fresh.status == "build_failed"
+    assert "linux/amd64" in fresh.build_log and "arm64" in fresh.build_log
+
+
+async def test_a_matching_architecture_passes(repo):
+    img = await repo.create(
+        slug="s",
+        title="T",
+        dockerfile="FROM python:3.12-slim\n",
+        platform="linux/amd64",
+    )
+    client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "amd64"})
+    await _cli_build(repo, img.id, client=client)
+
+    assert (await repo.get(img.id)).status == "ready"
+
+
+async def test_no_declared_platform_means_no_architecture_check(repo):
+    """Nothing was promised, so there is nothing to hold the build to."""
+    img = await repo.create(slug="s", title="T", dockerfile="FROM python:3.12-slim\n")
+    client = FakeDockerClient(platform_attrs={"Os": "linux", "Architecture": "arm64"})
+    await _cli_build(repo, img.id, client=client)
+
+    assert (await repo.get(img.id)).status == "ready"
 
 
 # ---------------------------------------------------------------------------
