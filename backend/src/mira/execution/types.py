@@ -11,6 +11,12 @@ from dataclasses import dataclass
 DEFAULT_MEM_LIMIT_MB = 64
 DEFAULT_TIMEOUT_S = 12
 
+# The sandbox's only writable *and* executable directory, created empty by the
+# runner on every run. Lives here rather than in docker_runner so a caller that
+# only composes a setup script (ai_assisted_dev's tool install) doesn't have to
+# import the Docker runner to learn where an executable may go.
+SANDBOX_BIN_DIR = "/sandbox/bin"
+
 
 @dataclass(frozen=True)
 class RunResult:

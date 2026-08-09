@@ -25,14 +25,24 @@ greppable and should not be written.
 Compilation happens inside the sandbox rather than on the host because a ``.pyc``
 is locked to the CPython version that wrote it, and managers choose their own
 runner images.
+
+Everything is installed under ``/sandbox/bin``, which the runner creates
+world-writable on every run, because it is the *only* path that satisfies all
+three constraints at once: the container runs as ``nobody`` with no
+capabilities, so every root-owned directory is read-only to it; the tmpfs mounts
+it can write (``/tmp``, ``/var/tmp``) are mounted ``noexec``, so a shim there
+cannot be invoked; and it must sit outside ``/sandbox/data``, or the tool would
+appear in the student's own file listing.
 """
 
 from __future__ import annotations
 
 import re
 
+from .types import SANDBOX_BIN_DIR
+
 _HEREDOC = "MIRA_AIDEV_SOLUTION_EOF"
-SOLUTION_DIR = "/work"
+SOLUTION_DIR = SANDBOX_BIN_DIR
 SOLUTION_STEM = "solution"
 
 # A contract looks like ``seqstat <file> [--min-length N]``; the tool name is the
@@ -61,10 +71,18 @@ def build_solution_install_script(solution: str, tool_name: str | None) -> str:
 
     ``compileall -b`` writes ``solution.pyc`` beside the source rather than into
     ``__pycache__``. That legacy layout is what makes a sourceless ``import
-    solution`` work, so library mode gets the same concealment for free.
+    solution`` work, so library mode gets the same concealment for free —
+    reached through the exported ``PYTHONPATH``, since the bytecode does not sit
+    in the working directory.
+
+    The shim goes on ``PATH`` by export rather than by being written into a
+    system directory: the sandbox forbids writing to one, and the runner already
+    re-imports the setup script's exported environment before running the
+    student's script, so an exported ``PATH`` reaches the probe and the checks.
     """
     quoted = _HEREDOC
     lines = [
+        f"mkdir -p {SOLUTION_DIR}",
         f"cat > {SOLUTION_DIR}/{SOLUTION_STEM}.py <<'{quoted}'",
         solution,
         quoted,
@@ -73,13 +91,15 @@ def build_solution_install_script(solution: str, tool_name: str | None) -> str:
         # mechanism, so a failed compile must leave no tool at all.
         f"python3 -m compileall -b -q {SOLUTION_DIR}/{SOLUTION_STEM}.py"
         f" && rm -f {SOLUTION_DIR}/{SOLUTION_STEM}.py",
+        f'export PYTHONPATH="{SOLUTION_DIR}:$PYTHONPATH"',
     ]
     if tool_name:
-        shim = f"/usr/local/bin/{tool_name}"
+        shim = f"{SOLUTION_DIR}/{tool_name}"
         lines += [
             f"printf '#!/bin/sh\\nexec python3 {SOLUTION_DIR}/{SOLUTION_STEM}.pyc \"$@\"\\n'"
             f" > {shim}",
             f"chmod 0755 {shim}",
+            f'export PATH="{SOLUTION_DIR}:$PATH"',
         ]
     return "\n".join(lines)
 

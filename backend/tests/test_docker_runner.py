@@ -193,6 +193,33 @@ async def test_before_script_exported_env_visible_to_student() -> None:
     assert result.stdout.strip() == "hello-123"
 
 
+async def test_sandbox_bin_is_writable_and_executable() -> None:
+    # The one place a setup script can install a command. Both halves matter and
+    # neither is obvious: every root-owned dir is read-only to `nobody`, and the
+    # tmpfs mounts that ARE writable are mounted noexec, so a shim written there
+    # is refused at invocation with a bare "Permission denied".
+    result = await _runner().run(
+        "greet\n",
+        "bash",
+        before_script=(
+            "printf '#!/bin/sh\\necho installed\\n' > /sandbox/bin/greet\n"
+            "chmod 0755 /sandbox/bin/greet\n"
+            'export PATH="/sandbox/bin:$PATH"\n'
+        ),
+    )
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.strip() == "installed"
+
+
+async def test_sandbox_bin_is_outside_the_working_directory() -> None:
+    # Anything installed there must not turn up in the student's file listing.
+    result = await _runner().run(
+        "ls -a\n", "bash", before_script="touch /sandbox/bin/tool\n"
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "tool" not in result.stdout.split()
+
+
 async def test_before_script_exit_zero_does_not_skip_student() -> None:
     # A setup script that ends in `exit 0` must NOT silently swallow the student
     # run: because setup is sourced in a child sh, the exit kills only the child.

@@ -534,32 +534,44 @@ def test_tool_name_rejects_shell_metacharacters():
 def test_install_script_compiles_then_deletes_the_source():
     script = build_solution_install_script("print(1)", "seqstat")
     assert "compileall -b" in script
-    assert "rm -f /work/solution.py" in script
+    assert "rm -f /sandbox/bin/solution.py" in script
     # The `&&` is what stops a failed compile leaving readable source behind.
     assert "&& rm -f" in script
 
 
 def test_install_script_installs_the_shim_on_path():
+    """The shim lands in the sandbox's one writable-and-executable directory,
+    and reaches the probe by exported PATH — nothing may be written into a
+    system bin dir, which the container's `nobody` cannot touch."""
     script = build_solution_install_script("print(1)", "seqstat")
-    assert "/usr/local/bin/seqstat" in script
+    assert "/sandbox/bin/seqstat" in script
+    assert 'export PATH="/sandbox/bin:$PATH"' in script
     assert "solution.pyc" in script
+
+
+def test_install_script_puts_the_bytecode_on_pythonpath():
+    """Library mode: the .pyc is not in the working directory, so a sourceless
+    `import solution` only resolves through an exported PYTHONPATH."""
+    script = build_solution_install_script("print(1)", None)
+    assert 'export PYTHONPATH="/sandbox/bin:$PYTHONPATH"' in script
 
 
 def test_install_script_without_a_tool_name_installs_no_shim():
     script = build_solution_install_script("print(1)", None)
-    assert "/usr/local/bin" not in script
+    assert "chmod" not in script
+    assert "export PATH" not in script
     assert "compileall -b" in script
 
 
 def test_compose_keeps_the_exercise_setup_first():
-    composed = compose_before_script("mkdir -p /work/data", "print(1)", "seqstat <f>")
-    assert composed.index("mkdir -p /work/data") < composed.index("compileall")
+    composed = compose_before_script("mkdir -p seed", "print(1)", "seqstat <f>")
+    assert composed.index("mkdir -p seed") < composed.index("compileall")
 
 
 def test_compose_without_a_solution_leaves_setup_untouched():
     """Before the persona writes anything the student can still build inputs."""
-    assert compose_before_script("mkdir -p /work/data", None, "seqstat <f>") == (
-        "mkdir -p /work/data"
+    assert compose_before_script("mkdir -p seed", None, "seqstat <f>") == (
+        "mkdir -p seed"
     )
 
 
@@ -572,7 +584,7 @@ async def test_run_installs_the_solution_out_of_sight(aidev_session_with_runner)
     )
     before = runner.before_scripts[-1] or ""
     assert "SECRET_IMPLEMENTATION" in before
-    assert "/usr/local/bin/seqstat" in before
+    assert "/sandbox/bin/seqstat" in before
     # The probe itself is what executes; the tool arrives via setup.
     assert runner.scripts[-1] == "seqstat reads.fa"
 

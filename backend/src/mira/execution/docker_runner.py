@@ -56,6 +56,7 @@ from .types import (
     DEFAULT_MEM_LIMIT_MB,
     DEFAULT_TIMEOUT_S,
     METRICS_MARKER,
+    SANDBOX_BIN_DIR,
     SETUP_FAILED_MARKER,
     RunResult,
     extract_metrics,
@@ -316,6 +317,22 @@ class DockerCodeRunner:
                 data_dir_info.type = tarfile.DIRTYPE
                 data_dir_info.mode = 0o777
                 tar.addfile(data_dir_info)
+
+                # /sandbox/bin is the one place a before-script can install
+                # something *executable*. The container runs as nobody with no
+                # capabilities, so every root-owned dir (/usr/local/bin included)
+                # is read-only to it, and the two tmpfs mounts Docker gives us
+                # are mounted noexec — a shim written there fails with a bare
+                # "Permission denied" at the moment a student invokes it. This
+                # dir sits on the container's own writable layer, so it is both
+                # writable and exec-capable, and it is outside the working
+                # directory, so nothing installed here shows up in the student's
+                # file listing. Used by ai_assisted_dev to install the persona's
+                # compiled tool; harmless and empty everywhere else.
+                bin_dir_info = tarfile.TarInfo(name=SANDBOX_BIN_DIR.lstrip("/"))
+                bin_dir_info.type = tarfile.DIRTYPE
+                bin_dir_info.mode = 0o777
+                tar.addfile(bin_dir_info)
                 for arcname, host_path in data_files or []:
                     file_info = tar.gettarinfo(
                         name=host_path, arcname=f"sandbox/data/{arcname}"
