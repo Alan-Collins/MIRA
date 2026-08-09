@@ -3095,6 +3095,116 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     expect((state as { exercise: { kind: string } }).exercise.kind).toBe('ai_assisted_dev');
   });
 
+  // Data files used to need a saved exercise, so a manager had to save a stub,
+  // reopen it, and only then attach the files the setup script and checks were
+  // written against. The first upload now mints the same test-draft row that
+  // "Test exercise" uses, and the save adopts it.
+  it('offers data files while creating, before any save', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    expect(screen.getByLabelText(/upload data file/i)).toBeInTheDocument();
+  });
+
+  it('mints a draft on the first upload and posts the file against it', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) => {
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 88 });
+      }
+      if (url === '/exercises/88/files' && opts?.method === 'POST') {
+        return makeResponse({ id: 1, filename: 'input.fa', size_bytes: 4 }, true, 201);
+      }
+      if (url === '/exercises/88/files') return makeResponse([{ id: 1, filename: 'input.fa', size_bytes: 4 }]);
+      return undefined;
+    });
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Seq stats');
+
+    await user.upload(
+      screen.getByLabelText(/upload data file/i),
+      new File(['acgt'], 'input.fa', { type: 'text/plain' }),
+    );
+
+    await waitFor(() => expect(screen.getByText('input.fa')).toBeInTheDocument());
+    expect(
+      mockFetch.mock.calls.some(
+        (args) => args[0] === '/exercises/88/files' && (args[1] as RequestInit)?.method === 'POST'
+      )
+    ).toBe(true);
+  });
+
+  it('asks the save to adopt the draft holding the files', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) => {
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 88 });
+      }
+      if (url === '/exercises/88/files' && opts?.method === 'POST') {
+        return makeResponse({ id: 1, filename: 'input.fa', size_bytes: 4 }, true, 201);
+      }
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ id: 99, kind: 'ai_assisted_dev', title: 'Seq stats' }, true, 201);
+      }
+      return undefined;
+    });
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Seq stats');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
+    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    await user.upload(
+      screen.getByLabelText(/upload data file/i),
+      new File(['acgt'], 'input.fa', { type: 'text/plain' }),
+    );
+    await waitFor(() => expect(mockFetch.mock.calls.some(
+      (args) => args[0] === '/exercises/test-draft'
+    )).toBe(true));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(post).toBeDefined();
+      expect(JSON.parse((post![1] as RequestInit).body as string).adopt_test_draft_id).toBe(88);
+    });
+  });
+
+  it('discards the draft when the manager cancels instead of saving', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) => {
+      if (url === '/exercises/test-draft' && opts?.method === 'POST') {
+        return makeResponse({ draft_exercise_id: 88 });
+      }
+      if (url === '/exercises/88/files' && opts?.method === 'POST') {
+        return makeResponse({ id: 1, filename: 'input.fa', size_bytes: 4 }, true, 201);
+      }
+      return undefined;
+    });
+    await openNewAidevForm(user);
+    await user.upload(
+      screen.getByLabelText(/upload data file/i),
+      new File(['acgt'], 'input.fa', { type: 'text/plain' }),
+    );
+    await waitFor(() => expect(mockFetch.mock.calls.some(
+      (args) => args[0] === '/exercises/test-draft'
+    )).toBe(true));
+    await user.click(screen.getAllByRole('button', { name: /cancel/i })[0]);
+
+    await waitFor(() => expect(mockFetch.mock.calls.some(
+      (args) => args[0] === '/exercises/88' && (args[1] as RequestInit)?.method === 'DELETE'
+    )).toBe(true));
+  });
+
+  it('does not mint a draft merely because the form was opened', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Nothing attached');
+    expect(mockFetch.mock.calls.some((args) => args[0] === '/exercises/test-draft')).toBe(false);
+  });
+
   it('sends submission_limit 0 as unlimited rather than dropping it', async () => {
     const user = userEvent.setup();
     stubList((url, opts) =>

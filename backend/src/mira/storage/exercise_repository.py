@@ -510,6 +510,14 @@ class ExerciseRepository:
                 rows = await cur.fetchall()
         return [_row_to_exercise(r) for r in rows]
 
+    async def list_test_drafts(self) -> list[Exercise]:
+        """Every scratch test-draft row, for the abandoned-draft sweep."""
+        async with self._conn.execute(
+            f"SELECT {_SELECT_COLS} FROM exercises WHERE is_test_draft = 1 ORDER BY id"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_exercise(r) for r in rows]
+
     async def find_test_draft_for_source(self, source_exercise_id: int) -> Exercise | None:
         """The single reusable test-draft clone for an already-saved exercise."""
         async with self._conn.execute(

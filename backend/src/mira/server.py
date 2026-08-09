@@ -405,6 +405,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # it was interrupted by the restart — fail it so the poll surface never hangs.
     await module_review_service.fail_orphaned_running()
 
+    # Test drafts are abandoned routinely (a closed tab, a cancel the client
+    # never delivered) and nothing else removes them. Harmless as rows; not
+    # harmless now that data files can be staged on one before its exercise
+    # exists. Only touches drafts untouched for a week.
+    from .exercise.draft_cleanup import purge_abandoned_test_drafts
+    await purge_abandoned_test_drafts(repo=exercise_repo, file_store=exercise_file_store)
+
     # Backstop sweep: re-fire summarisation for sessions the in-process
     # triggers missed (server restarts, dropped tasks, idle sessions). The
     # interval is configurable; the sweep itself is cheap when there is

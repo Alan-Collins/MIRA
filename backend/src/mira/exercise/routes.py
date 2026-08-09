@@ -1308,6 +1308,13 @@ async def create_exercise(
         draft = await repo.get(body.adopt_test_draft_id)
         if draft is not None and draft.is_test_draft:
             await repo.update(draft.id, test_draft_source_id=ex.id)
+            # Data files staged while the exercise had no id of its own yet.
+            # Without this the manager has to save a deliberately minimal
+            # exercise, reopen it, and only then attach the files that its setup
+            # script and checks were written against.
+            await _exercise_file_store(request).copy_all(
+                source_exercise_id=draft.id, target_exercise_id=ex.id
+            )
     await _refresh_sandbox_listing(request, ex.id)
     return ExerciseResponse.from_exercise(ex)
 
@@ -1955,7 +1962,8 @@ async def delete_exercise(
         raise HTTPException(status_code=404, detail="Exercise not found")
     # DB rows in exercise_files cascade with the exercise; the on-disk bytes do
     # not, so remove them explicitly before dropping the row.
-    _exercise_file_store(request).remove_exercise_dir(exercise_id)
+    store = _exercise_file_store(request)
+    store.remove_exercise_dir(exercise_id)
     # Cascade manager test sessions (and any test-draft clone) for this exercise.
     conv_repo = _conv_repo(request)
     clone = await repo.find_test_draft_for_source(exercise_id)
@@ -1963,6 +1971,9 @@ async def delete_exercise(
     for session in await conv_repo.list_test_sessions(ids):
         await conv_repo.delete_session_hard(session.conv_id)
     if clone is not None:
+        # The clone holds its own copy of the data files since they can now be
+        # staged on a draft, so its bytes need the same explicit removal.
+        store.remove_exercise_dir(clone.id)
         await repo.delete(clone.id)
     await repo.delete(exercise_id)
 

@@ -83,6 +83,41 @@ class ExerciseFileStore:
         """Delete all on-disk bytes for an exercise (rows cascade with the exercise)."""
         shutil.rmtree(self.dir_for(exercise_id), ignore_errors=True)
 
+    async def copy_all(self, *, source_exercise_id: int, target_exercise_id: int) -> int:
+        """Copy every file of one exercise onto another, returning how many landed.
+
+        Used when a brand-new exercise adopts the test-draft it was authored
+        against: uploads need an id, so files staged before the first save belong
+        to the draft, and the saved exercise has to end up with its own copy.
+
+        Copied rather than moved because the draft outlives the save as that
+        exercise's test-draft clone — moving would leave the next test session
+        without the files it was just run against. A file the target already has
+        wins: adoption fills gaps, it never overwrites deliberate content.
+        A source file missing from disk is skipped rather than raising, matching
+        ``files_for_run``: a half-copied exercise is still usable, a failed save
+        is not.
+        """
+        existing = {rec.filename for rec in await self._repo.list_for_exercise(target_exercise_id)}
+        copied = 0
+        for rec in await self._repo.list_for_exercise(source_exercise_id):
+            if rec.filename in existing:
+                continue
+            source = self.path_for(source_exercise_id, rec.filename)
+            if not source.is_file():
+                continue
+            target_dir = self.dir_for(target_exercise_id)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target_dir / rec.filename)
+            await self._repo.create(
+                exercise_id=target_exercise_id,
+                filename=rec.filename,
+                content_sha256=rec.content_sha256,
+                size_bytes=rec.size_bytes,
+            )
+            copied += 1
+        return copied
+
     async def files_for_run(self, exercise_id: int) -> list[tuple[str, str]]:
         """Return (arcname, host_path) pairs for files that still exist on disk.
 

@@ -1,4 +1,5 @@
 import { getToken } from './auth';
+import { responseDetail } from './errorDetail';
 
 /** A manager "test exercise" session, as returned by the backend. */
 export type TestSessionItem = {
@@ -15,32 +16,10 @@ function authHeaders(): Record<string, string> {
 /**
  * Turn a failed response into a human-readable message that includes the
  * backend's error cause so managers see it in the popup without opening
- * devtools. Handles both FastAPI shapes: a `detail` string (HTTPException) and
- * a `detail` list of Pydantic validation errors. Falls back to the status code
- * when the body is missing or unparseable.
+ * devtools. Both FastAPI shapes are handled in `lib/errorDetail`, shared with
+ * the exercise form's own save errors so the two cannot drift.
  */
-async function errorMessage(resp: Response, fallback: string): Promise<string> {
-  let detail: unknown;
-  try {
-    detail = ((await resp.json()) as { detail?: unknown })?.detail;
-  } catch {
-    detail = undefined;
-  }
-  let cause = '';
-  if (typeof detail === 'string') {
-    cause = detail;
-  } else if (Array.isArray(detail)) {
-    cause = detail
-      .map((e) => {
-        const err = e as { loc?: unknown[]; msg?: string };
-        const field = Array.isArray(err.loc) ? err.loc.filter((p) => p !== 'body').join('.') : '';
-        return field ? `${field}: ${err.msg ?? 'invalid'}` : (err.msg ?? 'invalid');
-      })
-      .filter(Boolean)
-      .join('; ');
-  }
-  return cause ? `${fallback}: ${cause}` : `${fallback} (${resp.status})`;
-}
+const errorMessage = responseDetail;
 
 /**
  * Persist the manager's in-progress exercise config as a reusable test-draft row

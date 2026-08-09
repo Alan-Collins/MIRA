@@ -17,6 +17,7 @@ import { verbFitWarnings } from '../lib/verbFit';
 import { summarizeTaTopic } from '../lib/taTopicSummary';
 import { summarizePredictionSnippet } from '../lib/predictSnippetSummary';
 import { slugify } from '../lib/slugify';
+import { errorDetail } from '../lib/errorDetail';
 import { DraftExerciseModal } from '../components/DraftExerciseModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import {
@@ -197,36 +198,6 @@ function makePredictionItem(language = 'python'): PredictionItemDraft {
 // interpreter. Pinned identically on the backend; a Python *library* mode may
 // give this a real choice one day.
 const AIDEV_LANGUAGE = 'bash';
-
-/**
- * The reason a request was rejected, as a sentence.
- *
- * `detail` arrives in two shapes: MIRA's own `HTTPException` sends a string,
- * while FastAPI's request validation sends a list of per-field objects. Reducing
- * both to text here is what lets a caller show the actual problem instead of a
- * status code — the whole reason a blocked save used to be unexplainable.
- */
-export function errorDetail(body: unknown, fallback: string): string {
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  if (typeof detail === 'string' && detail.trim()) return detail;
-  if (Array.isArray(detail)) {
-    const parts = detail
-      .map((entry) => {
-        const item = entry as { loc?: unknown[]; msg?: unknown };
-        const msg = typeof item?.msg === 'string' ? item.msg : '';
-        if (!msg) return '';
-        // Drop the leading "body"/"query" segment: it names the request part,
-        // which tells the author nothing about which field to fix.
-        const loc = Array.isArray(item.loc)
-          ? item.loc.filter((seg) => seg !== 'body' && seg !== 'query').join('.')
-          : '';
-        return loc ? `${loc}: ${msg}` : msg;
-      })
-      .filter(Boolean);
-    if (parts.length) return parts.join('; ');
-  }
-  return fallback;
-}
 
 /** The tool's command name, per `aidev_sandbox.tool_name_from_contract`. */
 function aidevToolName(contract: string): string | null {
@@ -1392,6 +1363,17 @@ export function ExerciseConfigView() {
     }
   }
 
+  // Cancel: close the form and throw away the draft row behind it. Only a
+  // never-saved exercise has one to discard — an edit's draft belongs to the
+  // saved exercise and is reused by its next test run. Fire-and-forget, because
+  // the sweep at startup collects anything a failed request leaves behind.
+  function cancelForm() {
+    if (editingId === null && testDraftId !== null) {
+      void authedFetch(`/exercises/${testDraftId}`, { method: 'DELETE', headers: authHeaders() });
+    }
+    closeForm();
+  }
+
   // Reset all open-form state and drop this form's stash. Reached on a
   // successful save and on an explicit Cancel — both mean the unsaved work is
   // resolved, so the stash (and its active-form marker) should go.
@@ -1599,6 +1581,31 @@ export function ExerciseConfigView() {
         completion_criterion_uids: sa(draft.completion_criterion_uids),
         hidden_tests: s(draft.hidden_tests),
       }));
+    }
+  }
+
+  /**
+   * An exercise id that data files can attach to right now.
+   *
+   * An already-saved exercise is its own answer. A brand-new one has no row yet,
+   * so this writes the same test-draft the "Test exercise" button uses — the one
+   * mechanism MIRA already has for "this configuration, before it is saved" —
+   * and remembers it in `testDraftId`, which `doSave` already passes as
+   * `adopt_test_draft_id`. Returns null if the draft could not be written, so
+   * the caller reports a failure rather than uploading into the void.
+   */
+  async function ensureDraftExerciseId(): Promise<number | null> {
+    if (editingId !== null) return editingId;
+    if (testDraftId !== null) return testDraftId;
+    try {
+      const draftId = await createTestDraft(buildExercisePayload(), {
+        sourceExerciseId: null,
+        draftExerciseId: null,
+      });
+      setTestDraftId(draftId);
+      return draftId;
+    } catch {
+      return null;
     }
   }
 
@@ -2037,7 +2044,7 @@ export function ExerciseConfigView() {
     </button>
   );
   const cancelButton = (
-    <button className="btn-secondary" type="button" onClick={closeForm}>Cancel</button>
+    <button className="btn-secondary" type="button" onClick={cancelForm}>Cancel</button>
   );
   // Repeated with each button row. Whatever blocked the save has to be readable
   // from wherever the manager clicked Save — the page-level error paragraph sits
@@ -2888,17 +2895,21 @@ export function ExerciseConfigView() {
                     navigator evidence is what the student articulates, not whether the code passes.
                   </p>
                 )}
-                {editingId !== null && (
-                  <>
-                    <ExerciseDataFilesSection
-                      exerciseId={editingId}
-                      onFilesChanged={() => setSandboxReloadToken((n) => n + 1)}
-                    />
-                    <SandboxFilesSection
-                      exerciseId={editingId}
-                      reloadToken={sandboxReloadToken}
-                    />
-                  </>
+                {/* Offered while creating too: the first upload mints a
+                    test-draft row to hold the files, and the save adopts them.
+                    Authoring a data-driven exercise otherwise meant saving a
+                    stub, reopening it, and only then attaching the files the
+                    setup script and checks were written against. */}
+                <ExerciseDataFilesSection
+                  exerciseId={editingId ?? testDraftId}
+                  resolveExerciseId={ensureDraftExerciseId}
+                  onFilesChanged={() => setSandboxReloadToken((n) => n + 1)}
+                />
+                {(editingId ?? testDraftId) !== null && (
+                  <SandboxFilesSection
+                    exerciseId={(editingId ?? testDraftId)!}
+                    reloadToken={sandboxReloadToken}
+                  />
                 )}
                 </div>
                 </div>

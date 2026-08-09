@@ -205,3 +205,95 @@ def test_resource_overrides_round_trip(client: TestClient):
         headers=_auth(token),
     )
     assert updated.json()["run_mem_limit_mb"] == 256
+
+
+# ---------------------------------------------------------------------------
+# Files staged on a draft, before the exercise exists
+# ---------------------------------------------------------------------------
+#
+# Uploads need an exercise id, so authoring a data-driven exercise used to mean
+# saving a deliberately minimal version first, reopening it, and only then
+# attaching the files the setup script and checks were written against. The
+# test-draft row already exists for "Test exercise"; staging files on it and
+# adopting them at save removes the detour.
+
+
+def _draft_with_file(client: TestClient, token: str, data: bytes = b"seq\n") -> int:
+    draft = client.post(
+        "/exercises/test-draft",
+        json={"kind": "pair_coding", "title": "Draft"},
+        headers=_auth(token),
+    )
+    assert draft.status_code == 200, draft.text
+    draft_id = draft.json()["draft_exercise_id"]
+    up = client.post(
+        f"/exercises/{draft_id}/files",
+        files={"file": ("input.fa", data, "text/plain")},
+        headers=_auth(token),
+    )
+    assert up.status_code == 201, up.text
+    return draft_id
+
+
+def test_saving_adopts_files_staged_on_a_draft(client: TestClient):
+    token = _manager_token(client)
+    draft_id = _draft_with_file(client, token)
+
+    created = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding", "title": "Adopted", "adopt_test_draft_id": draft_id,
+        },
+        headers=_auth(token),
+    )
+    assert created.status_code == 201, created.text
+    ex_id = created.json()["id"]
+
+    listed = client.get(f"/exercises/{ex_id}/files", headers=_auth(token))
+    assert [f["filename"] for f in listed.json()] == ["input.fa"]
+    store = client.app.state.exercise_file_store
+    assert store.path_for(ex_id, "input.fa").read_bytes() == b"seq\n"
+
+
+def test_adoption_leaves_the_draft_runnable(client: TestClient):
+    """The draft survives a save as the exercise's test-draft clone, so its own
+    copy has to survive too — a test session run after saving would otherwise
+    lose the files it was just run against."""
+    token = _manager_token(client)
+    draft_id = _draft_with_file(client, token)
+    client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Adopted", "adopt_test_draft_id": draft_id},
+        headers=_auth(token),
+    )
+    listed = client.get(f"/exercises/{draft_id}/files", headers=_auth(token))
+    assert [f["filename"] for f in listed.json()] == ["input.fa"]
+
+
+def test_adoption_does_not_overwrite_a_file_the_new_exercise_already_has(
+    client: TestClient,
+):
+    """Belt and braces: a create cannot carry files of its own today, but the
+    adopted copy must never silently replace one if that changes."""
+    token = _manager_token(client)
+    draft_id = _draft_with_file(client, token, b"from-draft\n")
+    created = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Adopted", "adopt_test_draft_id": draft_id},
+        headers=_auth(token),
+    )
+    ex_id = created.json()["id"]
+    store = client.app.state.exercise_file_store
+    assert store.path_for(ex_id, "input.fa").read_bytes() == b"from-draft\n"
+
+
+def test_deleting_a_draft_removes_its_staged_files(client: TestClient):
+    """Cancelling an unsaved exercise must not leave its bytes on disk."""
+    token = _manager_token(client)
+    draft_id = _draft_with_file(client, token)
+    store = client.app.state.exercise_file_store
+    assert store.path_for(draft_id, "input.fa").is_file()
+
+    resp = client.delete(f"/exercises/{draft_id}", headers=_auth(token))
+    assert resp.status_code in (200, 204), resp.text
+    assert not store.dir_for(draft_id).exists()

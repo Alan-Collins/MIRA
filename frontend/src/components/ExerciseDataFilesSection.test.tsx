@@ -73,6 +73,56 @@ describe('ExerciseDataFilesSection', () => {
     expect(await screen.findByText('too big')).toBeInTheDocument();
   });
 
+  // Before its first save an exercise has no id to attach files to. Rather than
+  // making the manager save a stub and reopen it, the first upload asks the
+  // caller for an id — which mints a test-draft row to hold them until the save
+  // adopts them.
+  describe('before the exercise has been saved', () => {
+    it('lists nothing and asks for no id until a file is actually picked', async () => {
+      const fetchMock = vi.spyOn(global, 'fetch').mockReturnValue(jsonResp([]));
+      const resolveExerciseId = vi.fn();
+      render(
+        <ExerciseDataFilesSection exerciseId={null} resolveExerciseId={resolveExerciseId} />,
+      );
+      expect(await screen.findByText('No data files attached.')).toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(resolveExerciseId).not.toHaveBeenCalled();
+    });
+
+    it('resolves an id on the first upload and posts against it', async () => {
+      const fetchMock = vi.spyOn(global, 'fetch')
+        .mockReturnValueOnce(jsonResp({ id: 1, filename: 'a.csv', size_bytes: 3 }, true, 201))
+        .mockReturnValueOnce(jsonResp([{ id: 1, filename: 'a.csv', size_bytes: 3 }]));
+      const resolveExerciseId = vi.fn().mockResolvedValue(31);
+      render(
+        <ExerciseDataFilesSection exerciseId={null} resolveExerciseId={resolveExerciseId} />,
+      );
+      await screen.findByText('No data files attached.');
+
+      const input = screen.getByLabelText('Upload data file') as HTMLInputElement;
+      await userEvent.upload(input, new File(['abc'], 'a.csv', { type: 'text/csv' }));
+
+      expect(await screen.findByText('a.csv')).toBeInTheDocument();
+      expect(resolveExerciseId).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0][0]).toBe('/exercises/31/files');
+    });
+
+    it('reports the failure instead of uploading when no id can be made', async () => {
+      const fetchMock = vi.spyOn(global, 'fetch').mockReturnValue(jsonResp([]));
+      const resolveExerciseId = vi.fn().mockResolvedValue(null);
+      render(
+        <ExerciseDataFilesSection exerciseId={null} resolveExerciseId={resolveExerciseId} />,
+      );
+      await screen.findByText('No data files attached.');
+
+      const input = screen.getByLabelText('Upload data file') as HTMLInputElement;
+      await userEvent.upload(input, new File(['abc'], 'a.csv'));
+
+      expect(await screen.findByText(/could not attach/i)).toBeInTheDocument();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
   it('deletes a file and reloads', async () => {
     const fetchMock = vi.spyOn(global, 'fetch')
       .mockReturnValueOnce(jsonResp([{ id: 9, filename: 'a.csv', size_bytes: 3 }]))
