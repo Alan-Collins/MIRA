@@ -118,7 +118,7 @@ def test_installs_the_tool_as_bytecode_under_the_contracted_name(client: TestCli
 
     before = runner.kwargs[0]["before_script"]
     assert "compileall" in before
-    assert "/usr/local/bin/seqstat" in before
+    assert "/sandbox/bin/seqstat" in before
     # The source is removed, so a check cannot accidentally read what it is
     # meant to be probing from the outside.
     assert "rm -f" in before
@@ -182,6 +182,73 @@ def test_reports_resource_use_like_the_other_diagnostics(client: TestClient):
 
     assert resp.json()["resources"] is not None
     assert runner.kwargs[0].get("collect_metrics") is True
+
+
+class _FixedRunner:
+    """Answers with one canned result, whatever it is handed."""
+
+    def __init__(self, result: RunResult):
+        self.result = result
+
+    async def run(self, script: str, language: str, args: str = "", **kwargs):
+        return self.result
+
+
+def test_reports_the_setup_scripts_own_output(client: TestClient):
+    """`setup_failed` names the culprit but not the cause, and the cause is
+    already in hand — the runner captures the setup script's stderr. Withholding
+    it left a manager with a warning and no way to act on it."""
+    token = _manager_token(client)
+    runner = _FixedRunner(RunResult(
+        stdout="",
+        stderr="mv: cannot stat '*.fna': No such file or directory\n__MIRA_SETUP_FAILED__\n",
+        exit_code=1,
+    ))
+    original = _install(client, runner)
+    try:
+        resp = client.post("/exercises/debug/aidev-checks", json=_body(), headers=_auth(token))
+    finally:
+        client.app.state.runner = original
+
+    body = resp.json()
+    assert body["setup_failed"] is True
+    assert body["exit_code"] == 1
+    assert "cannot stat" in body["stderr"]
+    # The marker is MIRA's own bookkeeping; showing it would only puzzle.
+    assert "__MIRA_SETUP_FAILED__" not in body["stderr"]
+
+
+def test_reports_output_the_checks_left_unclaimed(client: TestClient):
+    """Output printed before the first marker belongs to no check, so the
+    per-check messages drop it — which is exactly where a mistake in the check
+    script itself (a syntax error, say) announces itself."""
+    token = _manager_token(client)
+    runner = _FixedRunner(RunResult(
+        stdout="/sandbox/script.sh: line 3: unexpected EOF\n", stderr="", exit_code=0
+    ))
+    original = _install(client, runner)
+    try:
+        resp = client.post("/exercises/debug/aidev-checks", json=_body(), headers=_auth(token))
+    finally:
+        client.app.state.runner = original
+
+    assert "unexpected EOF" in resp.json()["stdout"]
+
+
+def test_reported_output_is_free_of_result_markers(client: TestClient):
+    """The markers delimit the output; a manager reading it should see the
+    output, not the delimiters."""
+    token = _manager_token(client)
+    runner = _MarkerRunner({"hc_1": "PASS", "hc_2": "FAIL"})
+    original = _install(client, runner)
+    try:
+        resp = client.post("/exercises/debug/aidev-checks", json=_body(), headers=_auth(token))
+    finally:
+        client.app.state.runner = original
+
+    stdout = resp.json()["stdout"]
+    assert "__MIRA_AIDEV_" not in stdout
+    assert "said something about hc_1" in stdout
 
 
 def test_a_check_that_never_invokes_the_tool_is_refused(client: TestClient):

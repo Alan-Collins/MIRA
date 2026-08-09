@@ -96,6 +96,18 @@ def parse_check_output(
     return results
 
 
+def strip_check_markers(stdout: str, marker: str) -> str:
+    """The run's output with the per-check result markers taken out.
+
+    For showing a manager the raw stdout of a check run: the markers are MIRA's
+    own bookkeeping, and a screenful of ``__MIRA_AIDEV_<hex> BEGIN`` lines buries
+    the output they were added to delimit.
+    """
+    return "".join(
+        line for line in stdout.splitlines(keepends=True) if marker not in line
+    )
+
+
 def decode_checks(raw: str | None) -> list[dict]:
     """The exercise's authored checks, or an empty list when unusable."""
     try:

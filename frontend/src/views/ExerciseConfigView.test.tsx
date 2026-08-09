@@ -2906,6 +2906,29 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     expect(screen.getByLabelText(/check 1 code/i)).toBeInTheDocument();
   });
 
+  // A check is a bash script, and it was authored in a plain textarea: no
+  // auto-indent, no highlighting, a UI font. It gets the same editor as the
+  // setup script and the starter probe script it has to agree with.
+  it('edits check code in a code editor, not a plain textarea', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    setCodeField(/check 1 code/i, 'seqstat empty.fa\ntest $? -eq 0');
+    expect(readCodeField(/check 1 code/i)).toBe('seqstat empty.fa\ntest $? -eq 0');
+  });
+
+  // Checks and the candidate tool are the only code on this form authored at
+  // whole-script scale, and they were sharing half a column with the short
+  // fields around them.
+  it('gives the checks the form\'s full width, outside the two columns', async () => {
+    const user = userEvent.setup();
+    stubList();
+    await openNewAidevForm(user);
+    const field = screen.getByLabelText(/check 1 code/i);
+    expect(field.closest('.form-columns')).toBeNull();
+    expect(field.closest('.form-col--full')).not.toBeNull();
+  });
+
   it('does not offer AI drafting, which has no schema for this kind', async () => {
     const user = userEvent.setup();
     stubList();
@@ -2926,7 +2949,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
     await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank lines?');
     await user.type(screen.getByLabelText(/check 1 label/i), 'empty file');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
     await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
@@ -2965,7 +2988,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     await user.type(screen.getByLabelText(/title/i), 'Lang');
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
     await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
     await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
@@ -3007,7 +3030,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     await user.type(screen.getByLabelText(/title/i), 'Comp');
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
     await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
     await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() => {
@@ -3031,7 +3054,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     await user.type(screen.getByLabelText(/title/i), 'Bad check');
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
     await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'wordcount empty.fa');
+    setCodeField(/check 1 code/i, 'wordcount empty.fa');
     await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() =>
@@ -3064,7 +3087,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     await openNewAidevForm(user);
     await user.type(screen.getByLabelText(/title/i), 'No points');
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
     await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
 
     await waitFor(() =>
@@ -3152,7 +3175,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     await user.type(screen.getByLabelText(/title/i), 'Seq stats');
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
     await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
     await user.upload(
       screen.getByLabelText(/upload data file/i),
       new File(['acgt'], 'input.fa', { type: 'text/plain' }),
@@ -3226,7 +3249,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     );
     await openNewAidevForm(user);
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
     setCodeField(/candidate tool/i, 'print("hi")');
     await user.click(screen.getByRole('button', { name: /run checks/i }));
 
@@ -3241,6 +3264,61 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     expect(body.invocation_contract).toBe('seqstat <file>');
     expect(body.hidden_checks[0].code).toBe('seqstat empty.fa');
     expect(body.candidate_solution).toBe('print("hi")');
+  });
+
+  // `setup_failed` names the culprit; on its own it leaves the author with a
+  // warning and nothing to act on, since the reason the setup died is in the
+  // run's stderr.
+  it('shows the setup script\'s own output when the setup failed', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises/debug/aidev-checks' && opts?.method === 'POST'
+        ? makeResponse({
+            results: [{ check_uid: 'c1', label: 'empty file', passed: false, message: '' }],
+            passed_count: 0,
+            total_count: 1,
+            setup_failed: true,
+            exit_code: 1,
+            stdout: '',
+            stderr: "mv: cannot stat '*.fna': No such file or directory",
+            resources: null,
+          })
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
+    setCodeField(/candidate tool/i, 'print("hi")');
+    await user.click(screen.getByRole('button', { name: /run checks/i }));
+
+    await waitFor(() => expect(screen.getByText(/cannot stat/)).toBeInTheDocument());
+  });
+
+  it('shows the run output even when the setup succeeded', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises/debug/aidev-checks' && opts?.method === 'POST'
+        ? makeResponse({
+            results: [{ check_uid: 'c1', label: 'empty file', passed: false, message: '' }],
+            passed_count: 0,
+            total_count: 1,
+            setup_failed: false,
+            exit_code: 0,
+            stdout: 'syntax error near unexpected token',
+            stderr: '',
+            resources: null,
+          })
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
+    setCodeField(/candidate tool/i, 'print("hi")');
+    await user.click(screen.getByRole('button', { name: /run checks/i }));
+
+    await waitFor(() =>
+      expect(screen.getByText(/syntax error near unexpected token/)).toBeInTheDocument()
+    );
   });
 
   it('sends the draft id so staged data files are mounted for the check run', async () => {
@@ -3259,7 +3337,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     });
     await openNewAidevForm(user);
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat input.fa');
+    setCodeField(/check 1 code/i, 'seqstat input.fa');
     await user.upload(
       screen.getByLabelText(/upload data file/i),
       new File(['acgt'], 'input.fa', { type: 'text/plain' }),
@@ -3285,7 +3363,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     );
     await openNewAidevForm(user);
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'wordcount empty.fa');
+    setCodeField(/check 1 code/i, 'wordcount empty.fa');
     setCodeField(/candidate tool/i, 'print("hi")');
     await user.click(screen.getByRole('button', { name: /run checks/i }));
 
@@ -3306,7 +3384,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     await user.type(screen.getByLabelText(/title/i), 'Unlimited');
     await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
     await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank lines?');
-    await user.type(screen.getByLabelText(/check 1 code/i), 'seqstat empty.fa');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
     const limit = screen.getByLabelText(/submission limit/i);
     await user.clear(limit);
     await user.type(limit, '0');

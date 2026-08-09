@@ -295,6 +295,12 @@ type AidevChecksDebugResult = {
   /** The setup script failed, so no tool was installed and every check failed
    *  for the same uninteresting reason. */
   setup_failed: boolean;
+  /** The whole run's raw output. The per-check messages only cover what a check
+   *  printed between its own markers, so a setup script that died (its stderr)
+   *  and a check script that never reached a marker are visible only here. */
+  exit_code: number;
+  stdout: string;
+  stderr: string;
   resources?: RunResources;
 };
 
@@ -2706,97 +2712,6 @@ export function ExerciseConfigView() {
                         onClick={() => setDecisionPoints((ps) => [...ps, makeDecisionPoint()])}
                       >Add decision point</button>
                     </div>
-                    <div className="topics-field">
-                      <span className="topics-field__label">
-                        Completion checks
-                        <HelpIcon text="Bash checks run against the AI's tool when the student submits. Each must invoke the tool named in the invocation contract. A check passes when its LAST COMMAND exits 0 — end it with test, [ ], diff or grep -q rather than an echo, which always passes. You rarely need an explicit 'exit 1': an assertion that fails, or a tool that crashes, already exits non-zero. All checks run in one container in order and share a working directory, so files one check creates are visible to the next. Output (stdout and stderr) is captured, not shown: it reaches the student only if they spend a reveal on that check after it fails. The label is shown in that same reveal, so name the behaviour ('empty file') without giving away the expected value." />
-                      </span>
-                      <p className="exercise-card__meta">
-                        Completion is decided solely by the checks: the exercise is done when
-                        one submission passes every one of them.
-                      </p>
-                      {hiddenChecks.map((check, i) => (
-                        <div key={check.uid} className="topics-field__row topics-field__row--stacked">
-                          <div className="topics-field__row">
-                            <span className="topics-field__index">{i + 1}</span>
-                            <input
-                              type="text"
-                              value={check.label}
-                              placeholder="empty file"
-                              aria-label={`Check ${i + 1} label`}
-                              onChange={(e) => setHiddenChecks((cs) =>
-                                cs.map((x) => (x.uid === check.uid ? { ...x, label: e.target.value } : x)))}
-                            />
-                            <button
-                              type="button"
-                              className="btn-icon"
-                              aria-label={`Remove check ${i + 1}`}
-                              onClick={() => setHiddenChecks((cs) =>
-                                cs.length > 1 ? cs.filter((x) => x.uid !== check.uid) : cs)}
-                            >×</button>
-                          </div>
-                          <textarea
-                            rows={4}
-                            value={check.code}
-                            aria-label={`Check ${i + 1} code`}
-                            placeholder={'printf "" > empty.fa\ntest "$(seqstat empty.fa)" = "0"'}
-                            onChange={(e) => setHiddenChecks((cs) =>
-                              cs.map((x) => (x.uid === check.uid ? { ...x, code: e.target.value } : x)))}
-                          />
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        onClick={() => setHiddenChecks((cs) => [...cs, makeHiddenCheck()])}
-                      >Add check</button>
-                    </div>
-                    <div className="hidden-tests-debug">
-                      <span className="label-header">
-                        Try the checks against a candidate tool
-                        <HelpIcon text="Manager-only. Write the tool you expect the AI to produce, and MIRA installs it exactly as a session would — compiled to bytecode, source deleted, invokable under the contract's command name — then runs the checks above against it and reports each one. Your data files and setup script are mounted too. This is the only way to find out which check is wrong: a real submission reports 'n of m failed' on purpose." />
-                      </span>
-                      <CodeField
-                        language="python"
-                        value={aidevCandidate}
-                        ariaLabel="Candidate tool"
-                        onChange={setAidevCandidate}
-                        placeholder="A stand-in for what the AI will build, e.g. a Python script reading sys.argv"
-                      />
-                      <button
-                        type="button"
-                        className="btn-secondary btn-sm"
-                        onClick={runAidevChecksDebug}
-                        disabled={aidevChecksRunning || !aidevCandidate.trim() || !aidevContract.trim()}
-                      >{aidevChecksRunning ? 'Running…' : 'Run checks'}</button>
-                      {aidevChecksError && <p className="error-message">{aidevChecksError}</p>}
-                      {aidevChecksResult && (
-                        <div className="aidev-check-results">
-                          {aidevChecksResult.setup_failed && (
-                            <p className="alert alert--warning" role="alert">
-                              The setup script failed, so no tool was installed — every check
-                              below failed for that reason, not its own.
-                            </p>
-                          )}
-                          <p className="exercise-card__meta">
-                            {aidevChecksResult.passed_count} of {aidevChecksResult.total_count} checks passed
-                          </p>
-                          <dl className="debug-details" aria-label="Check results">
-                            {aidevChecksResult.results.map((r) => (
-                              <div key={r.check_uid}>
-                                <dt className={r.passed ? 'is-pass' : 'is-fail'}>
-                                  {r.passed ? '✓' : '✗'} {r.label || r.check_uid}
-                                </dt>
-                                <dd><pre>{r.message || '(no output)'}</pre></dd>
-                              </div>
-                            ))}
-                          </dl>
-                          {aidevChecksResult.resources && (
-                            <RunResourceReport resources={aidevChecksResult.resources} />
-                          )}
-                        </div>
-                      )}
-                    </div>
                   </>
                 )}
                 {activeTab === 'pair_coding' && (
@@ -3019,6 +2934,117 @@ export function ExerciseConfigView() {
                   />
                 )}
                 </div>
+                </div>
+                )}
+                {/* Full width, outside the two columns: a check is a bash
+                    script and the candidate tool is a whole program, and
+                    both were being authored in half a column. Nothing else
+                    on this form is code at that scale. */}
+                {activeTab === 'ai_assisted_dev' && (
+                <div className="form-col form-col--full">
+                  <div className="topics-field">
+                    <span className="topics-field__label">
+                      Completion checks
+                      <HelpIcon text="Bash checks run against the AI's tool when the student submits. Each must invoke the tool named in the invocation contract. A check passes when its LAST COMMAND exits 0 — end it with test, [ ], diff or grep -q rather than an echo, which always passes. You rarely need an explicit 'exit 1': an assertion that fails, or a tool that crashes, already exits non-zero. All checks run in one container in order and share a working directory, so files one check creates are visible to the next. Output (stdout and stderr) is captured, not shown: it reaches the student only if they spend a reveal on that check after it fails. The label is shown in that same reveal, so name the behaviour ('empty file') without giving away the expected value." />
+                    </span>
+                    <p className="exercise-card__meta">
+                      Completion is decided solely by the checks: the exercise is done when
+                      one submission passes every one of them.
+                    </p>
+                    {hiddenChecks.map((check, i) => (
+                      <div key={check.uid} className="topics-field__row topics-field__row--stacked">
+                        <div className="topics-field__row">
+                          <span className="topics-field__index">{i + 1}</span>
+                          <input
+                            type="text"
+                            value={check.label}
+                            placeholder="empty file"
+                            aria-label={`Check ${i + 1} label`}
+                            onChange={(e) => setHiddenChecks((cs) =>
+                              cs.map((x) => (x.uid === check.uid ? { ...x, label: e.target.value } : x)))}
+                          />
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            aria-label={`Remove check ${i + 1}`}
+                            onClick={() => setHiddenChecks((cs) =>
+                              cs.length > 1 ? cs.filter((x) => x.uid !== check.uid) : cs)}
+                          >×</button>
+                        </div>
+                        <CodeField
+                          language="bash"
+                          value={check.code}
+                          ariaLabel={`Check ${i + 1} code`}
+                          placeholder={'printf "" > empty.fa\ntest "$(seqstat empty.fa)" = "0"'}
+                          onChange={(code) => setHiddenChecks((cs) =>
+                            cs.map((x) => (x.uid === check.uid ? { ...x, code } : x)))}
+                        />
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setHiddenChecks((cs) => [...cs, makeHiddenCheck()])}
+                    >Add check</button>
+                  </div>
+                  <div className="hidden-tests-debug">
+                    <span className="label-header">
+                      Try the checks against a candidate tool
+                      <HelpIcon text="Manager-only. Write the tool you expect the AI to produce, and MIRA installs it exactly as a session would — compiled to bytecode, source deleted, invokable under the contract's command name — then runs the checks above against it and reports each one. Your data files and setup script are mounted too. This is the only way to find out which check is wrong: a real submission reports 'n of m failed' on purpose." />
+                    </span>
+                    <CodeField
+                      language="python"
+                      value={aidevCandidate}
+                      ariaLabel="Candidate tool"
+                      onChange={setAidevCandidate}
+                      placeholder="A stand-in for what the AI will build, e.g. a Python script reading sys.argv"
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm"
+                      onClick={runAidevChecksDebug}
+                      disabled={aidevChecksRunning || !aidevCandidate.trim() || !aidevContract.trim()}
+                    >{aidevChecksRunning ? 'Running…' : 'Run checks'}</button>
+                    {aidevChecksError && <p className="error-message">{aidevChecksError}</p>}
+                    {aidevChecksResult && (
+                      <div className="aidev-check-results">
+                        {aidevChecksResult.setup_failed && (
+                          <p className="alert alert--warning" role="alert">
+                            The setup script failed, so no tool was installed — every check
+                            below failed for that reason, not its own. What it printed is
+                            under Stderr.
+                          </p>
+                        )}
+                        <p className="exercise-card__meta">
+                          {aidevChecksResult.passed_count} of {aidevChecksResult.total_count} checks passed
+                        </p>
+                        <dl className="debug-details" aria-label="Check results">
+                          {aidevChecksResult.results.map((r) => (
+                            <div key={r.check_uid}>
+                              <dt className={r.passed ? 'is-pass' : 'is-fail'}>
+                                {r.passed ? '✓' : '✗'} {r.label || r.check_uid}
+                              </dt>
+                              <dd><pre>{r.message || '(no output)'}</pre></dd>
+                            </div>
+                          ))}
+                        </dl>
+                        {/* The whole run, as the hidden-tests panel reports it.
+                            A check's own message stops at its markers, so this
+                            is where a failed setup script (stderr) and a check
+                            script that died before its first marker show up —
+                            the two failures that otherwise read as "every check
+                            failed" with no stated reason. */}
+                        <dl className="debug-details" aria-label="Check run output">
+                          <div><dt>Exit code</dt><dd>{aidevChecksResult.exit_code}</dd></div>
+                          <div><dt>Stdout</dt><dd><pre>{aidevChecksResult.stdout || '(empty)'}</pre></dd></div>
+                          <div><dt>Stderr</dt><dd><pre>{aidevChecksResult.stderr || '(empty)'}</pre></dd></div>
+                        </dl>
+                        {aidevChecksResult.resources && (
+                          <RunResourceReport resources={aidevChecksResult.resources} />
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
                 )}
                 <label className="checkbox-label">

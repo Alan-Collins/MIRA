@@ -20,6 +20,7 @@ from ..execution.aidev_checks import (
     build_check_script,
     generate_marker,
     parse_check_output,
+    strip_check_markers,
 )
 from ..execution.aidev_sandbox import compose_before_script, tool_name_from_contract
 from ..execution.resource_report import build_resource_report
@@ -1945,6 +1946,15 @@ async def debug_aidev_checks(
         # failed for the same uninteresting reason. Say so, rather than letting
         # the manager read seven identical "command not found" messages.
         "setup_failed": is_setup_failure(result),
+        # The whole run's raw output, as the hidden-tests diagnostic reports it.
+        # The per-check messages cover only what a check printed between its own
+        # markers, which leaves out the two failures hardest to guess at: a
+        # setup script that died (its stderr is captured here, and is the only
+        # statement of *why* no tool was installed) and a check script that
+        # never got as far as emitting a marker.
+        "exit_code": result.exit_code,
+        "stdout": strip_check_markers(strip_setup_marker(result.stdout), marker),
+        "stderr": strip_setup_marker(result.stderr),
         "resources": build_resource_report(
             result,
             mem_limit_mb=run_kwargs.get("mem_limit_mb"),
