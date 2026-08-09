@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Deleting an exercise no longer trips its own foreign keys (2026-08-09)
+
+The draft sweep added below killed the backend on Alan's next start:
+`sqlite3.IntegrityError: FOREIGN KEY constraint failed`, inside the lifespan, so the application
+never came up.
+
+**Why.** Two tables reference `exercises` *without* `ON DELETE CASCADE` — `hidden_test_runs` and
+`learning_evidence_events`. A manager test session that runs hidden tests writes `hidden_test_runs`
+rows against the **draft's** id (no test-run gate on that path, unlike summarisation), so a
+long-lived draft accumulates them. Alan's DB had draft 4 with five.
+
+**Fixed in `ExerciseRepository.delete`, not in the callers.** A caller that forgets this does not
+leave a stale row, it raises — so the one chokepoint every path already goes through is the only
+safe place. Evidence is **detached** (`exercise_id = NULL`): it is scored against objectives and
+criteria that outlive the exercise, and deleting an exercise must not rewrite a student's history —
+the column is nullable for exactly this reason. Hidden-test runs are **deleted**: a code snapshot
+judged against tests that no longer exist, which is why that column is NOT NULL.
+
+**This was already broken.** `DELETE /exercises/{id}` has been 500ing on any exercise carrying a
+hidden-test run — i.e. any exercise students have actually worked through. The sweep only turned a
+failed button into a failed boot. Now covered by a test.
+
+**And the sweep swallows its own failures.** It runs inside the lifespan; whatever one draft turns
+out to be entangled with, it logs and moves on. No cleanup task is worth refusing to start over.
+
+**Why the tests missed it.** `tests/test_draft_cleanup.py` built its connection by hand and never
+issued `PRAGMA foreign_keys = ON`, which `SqliteRepository.connect` does — so SQLite enforced no
+constraints in the one file whose whole subject was deleting referenced rows. The fixture now sets
+it. Verified end to end afterwards: the fixed sweep against a copy of Alan's real database purged
+all six drafts and the app reached "Application startup complete".
+
 ## ✅ ai_assisted_dev authoring: silent save failures, dead controls, and a check harness (2026-08-09)
 
 Alan hit a save that failed with no visible reason while building the first real
