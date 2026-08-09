@@ -1,5 +1,50 @@
 # Progress
 
+## ✅ ai_assisted_dev: the tool was never installed, and the diagnostic wouldn't say so (2026-08-09)
+
+Alan's `find-homologs` checks all failed with "The setup script failed, so no tool was
+installed", and neither the setup script nor the checks had anything wrong with them.
+
+**The install wrote to two paths the sandbox forbids.** `build_solution_install_script` put the
+compiled solution in `/work` and its shim in `/usr/local/bin`. The container runs as `nobody` with
+`cap_drop=ALL`, so `/` is not writable (no `/work` to write into) and `/usr/local/bin` is
+read-only. The setup script died on its first line. Reproduced against the real runner:
+`/work/solution.py: No such file or directory` / `/usr/local/bin/find-homologs: Permission
+denied`.
+
+**Not just the diagnostic — the whole kind.** `ChatService` composes the same script for the
+`--help` capture, the student's probe runs and submission checking. `ai_assisted_dev` had never
+worked against a real container.
+
+**`/tmp` is not an answer.** The two tmpfs mounts `nobody` can write are mounted `noexec`, so a
+shim there is present, executable-looking, and refused at invocation. The runner now creates
+`/sandbox/bin` (mode 0777) in the tar it already injects: on the container's writable layer, so it
+executes, and outside `/sandbox/data`, so nothing installed there appears in the student's file
+listing. `PATH`/`PYTHONPATH` are exported by the setup script and reach the probe through the
+existing `export -p` → `/tmp/.mira_env` re-import.
+
+**Why the tests missed it.** Every `ai_assisted_dev` test asserted on the *text* of the composed
+script — `/work` and `/usr/local/bin` read perfectly in a string assertion. `tests/
+test_ai_assisted_dev_sandbox_docker.py` runs the composed script in a real container and asks the
+only questions that matter: is the tool invokable, is its source gone, does `import solution`
+still work. Plus two runner tests for `/sandbox/bin` itself.
+
+**The diagnostic had the answer and withheld it.** `run.sh` captures the setup script's stderr;
+`POST /exercises/debug/aidev-checks` returned per-check verdicts and a bare `setup_failed` flag and
+dropped it. It now returns `exit_code`/`stdout`/`stderr` like the hidden-tests diagnostic, result
+markers stripped, and the panel shows them.
+
+**Authoring UI, same pass.** Check code was a `<textarea>` — no auto-indent, no highlighting, a UI
+font — in half a column. It now uses the same `CodeField` as the setup script and starter probe
+script, the checks block sits outside the two columns at the form's full width, and every
+`CodeField` is resizable on both axes by its native corner grip (which lifts the auto-growth cap
+once sized by hand). `.form-col` lost `min-width: 0` so a widened field stacks the columns instead
+of overflowing across its neighbour.
+
+**Still open, in Alan's exercise:** check `e7da78a0` exits 1 when `ec -eq 27 && vc -eq 0`, so it
+*fails* on that combination and passes on everything else — verified live, a stub tool that writes
+two empty files passes it.
+
 ## ✅ Deleting an exercise no longer trips its own foreign keys (2026-08-09)
 
 The draft sweep added below killed the backend on Alan's next start:
