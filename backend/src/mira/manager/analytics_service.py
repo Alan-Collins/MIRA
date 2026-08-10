@@ -16,6 +16,7 @@ from ..execution.base import CodeRunner
 from ..storage.course_repository import CourseRepository
 from ..storage.base import POPUP_MARKER_ROLE, Message
 from ..exercise.file_service import build_run_kwargs
+from ..llm.json_stream import visible_reply_text
 from ..storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
 from ..storage.exercise_repository import ExerciseRepository
 from ..storage.profile_repository import ProfileRepository
@@ -75,13 +76,10 @@ def _assistance_context(event: LearningEvidenceEvent | None) -> str | None:
 
 
 def _display_content(kind: str, msg: Message) -> str:
-    if kind in ("student", "pair_coder") and msg.role == "assistant":
-        try:
-            data = json.loads(msg.content)
-            if isinstance(data, dict):
-                return str(data.get("response_message") or msg.content)
-        except (json.JSONDecodeError, TypeError):
-            return msg.content
+    """As ``chat_service._display_content``: a JSON persona turn shows only its
+    ``response_message``, whatever session kind produced it."""
+    if msg.role == "assistant":
+        return visible_reply_text(msg.content)
     if msg.role == "user":
         return _TERMINAL_OUTPUT_RE.sub("", msg.content)
     return msg.content

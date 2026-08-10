@@ -9,6 +9,8 @@ from datetime import datetime
 
 import aiosqlite
 
+from ..llm.json_stream import visible_reply_text
+
 
 def _format_timestamp(ts: str) -> str:
     try:
@@ -26,7 +28,21 @@ def _date_prefix(ts: str) -> str:
         return "unknown-date"
 
 
-def _format_content(content: str) -> str:
+def _format_content(content: str, role: str = "user", kind: str | None = None) -> str:
+    """One message as Markdown.
+
+    A JSON persona turn is normally pretty-printed whole: for ``student`` and
+    ``pair_coder`` the payload's ``code`` is code the student watched being
+    written, and the transcript is the only place the export records it.
+
+    ``ai_assisted_dev`` is the exception, and the reason this takes a ``kind``:
+    there the ``code`` field is the tool the student is meant to characterise
+    from the outside, concealed as bytecode in the sandbox precisely so it
+    cannot be read. An export that dumps the payload hands over what the whole
+    mechanism withholds, so those turns export as the message the student saw.
+    """
+    if kind == "ai_assisted_dev" and role == "assistant":
+        return visible_reply_text(content)
     try:
         parsed = json.loads(content)
         return f"```json\n{json.dumps(parsed, indent=2)}\n```"
@@ -34,11 +50,13 @@ def _format_content(content: str) -> str:
         return content
 
 
-def _transcript_md(messages: list[tuple[str, str, str]]) -> str:
+def _transcript_md(
+    messages: list[tuple[str, str, str]], kind: str | None = None
+) -> str:
     lines = ["# Transcript\n"]
     for role, content, ts in messages:
         lines.append(f"**{role}** [{_format_timestamp(ts)}]\n")
-        lines.append(_format_content(content))
+        lines.append(_format_content(content, role, kind))
         lines.append("\n")
     return "\n".join(lines)
 
@@ -106,13 +124,13 @@ async def _write_user_data(
 
     # Sessions and their messages/summaries
     async with conn.execute(
-        "SELECT conv_id, created_at, conversation_title FROM sessions"
+        "SELECT conv_id, created_at, conversation_title, kind FROM sessions"
         " WHERE user_id = ? AND archived = 0 ORDER BY created_at",
         (user_id,),
     ) as cur:
         sessions = await cur.fetchall()
 
-    for conv_id, created_at, title in sessions:
+    for conv_id, created_at, title, kind in sessions:
         date = _date_prefix(created_at)
         session_dir = f"{prefix}sessions/{date}_{conv_id}/"
 
@@ -124,7 +142,9 @@ async def _write_user_data(
             messages = await cur.fetchall()
 
         transcript_header = f"# {title or conv_id}\n\nSession: `{conv_id}`  \nDate: {_format_timestamp(created_at)}\n\n---\n\n"
-        transcript_body = _transcript_md(list(messages)) if messages else "_No messages recorded._\n"
+        transcript_body = (
+            _transcript_md(list(messages), kind) if messages else "_No messages recorded._\n"
+        )
         zf.writestr(f"{session_dir}transcript.md", transcript_header + transcript_body)
 
         # Per-session summaries

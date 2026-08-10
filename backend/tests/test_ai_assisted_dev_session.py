@@ -664,3 +664,33 @@ async def test_decisions_revealed_once_complete():
     assert len(decisions) == 1
     assert decisions[0]["text"] == "What happens when a line is blank?"
     assert decisions[0]["reading"] == "blank lines counted as sequences"
+
+
+# ---------------------------------------------------------------------------
+# history replay
+# ---------------------------------------------------------------------------
+
+
+async def test_history_replay_shows_only_the_response_message():
+    """A rejoin must render the same bubble the live turn streamed.
+
+    The persona's turn is *stored* as the raw JSON — the LLM has to see its own
+    reply as it wrote it — so every replay path has to unwrap it. Here the stakes
+    are higher than elsewhere: the JSON carries the tool's source in `code`, the
+    one thing this exercise kind exists to keep out of the student's hands.
+    """
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(), runner)
+    await service.on_chat_message(conv_id="aidev-abc", content="Build it.")
+
+    rejoined = _FakeWS()
+    await service.on_join(
+        conv_id="aidev-abc", is_popup=False, parent_conv_id=None,
+        user=None, ws=rejoined, exercise_id=1,
+    )
+    snapshot = next(m for m in rejoined.sent if m.get("type") == "history_snapshot")
+    assistant = [m for m in snapshot["messages"] if m["role"] == "assistant"]
+    assert assistant, "the persona's turn should be replayed"
+    assert [m["content"] for m in assistant] == ["Done."]
+    assert "SECRET_IMPLEMENTATION" not in json.dumps(rejoined.sent)
+    assert "decision_log" not in json.dumps(rejoined.sent)

@@ -1,5 +1,33 @@
 # Progress
 
+## ✅ A stored JSON reply shows only its response_message, whatever the kind (2026-08-10)
+
+Rejoining an `ai_assisted_dev` session replayed the persona's whole payload into the chat panel —
+`response_message`, `code`, `decision_log`, `scratchpad`, as raw JSON. The turn is *stored* whole on
+purpose (the model must be replayed its own reply verbatim), so every human-facing surface has to
+unwrap it, and each one spelled the rule out as a list of kinds: `if kind in ("student",
+"pair_coder")`. `ai_assisted_dev` joined the JSON personas later and inherited none of them.
+
+The kind list is now gone. `llm/json_stream.visible_reply_text` — the stored counterpart to the
+streaming `ResponseMessageExtractor`, and deliberately kind-independent — says a payload carrying
+`response_message` is a persona reply whatever produced it. A payload whose `response_message` is
+present but not a string renders as empty rather than falling back to the raw content: the fallback
+leaked the whole payload in exactly the case least likely to be noticed.
+
+Three surfaces used the stale list, and the third was the serious one:
+
+- **Chat replay** (`chat_service._display_content`) — the reported symptom.
+- **Manager analytics transcript** (`analytics_service._display_content`) — same omission, manager-facing.
+- **`GET /export/me`** (`export/builder.py`) — dumped every JSON message pretty-printed, so a
+  student could export their own aidev session and read the `code` field: the tool source that is
+  compiled to bytecode and deleted inside the sandbox specifically so they cannot. The export now
+  selects the session `kind` and renders `ai_assisted_dev` assistant turns as the message the
+  student actually saw. Other kinds keep the full JSON dump — there the payload's `code` is code the
+  student watched being written, and the transcript is the only place the export records it.
+
+Not changed, deliberately: the summarizer feeds raw `msg.content` to its LLM for *every* JSON
+persona, which is long-standing and shared with the student/pair_coder baselines.
+
 ## ✅ A test draft mounts the data files of the exercise it clones (2026-08-10)
 
 A test session of an `ai_assisted_dev` exercise died in setup —

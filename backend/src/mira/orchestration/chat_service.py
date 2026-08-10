@@ -80,6 +80,7 @@ from ..llm.base import (
     LLMProviderError,
     MaxTokensExceededError,
 )
+from ..llm.json_stream import visible_reply_text
 from ..ws.protocol import (
     AidevDecision,
     AidevRevealedCheck,
@@ -2652,12 +2653,14 @@ _TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DO
 
 
 def _display_content(kind: str, msg: Message) -> str:
-    """For student/pair_coder assistant turns stored as JSON, surface only response_message."""
-    if kind in ("student", "pair_coder") and msg.role == "assistant":
-        try:
-            return json.loads(msg.content).get("response_message", msg.content)
-        except (json.JSONDecodeError, AttributeError):
-            return msg.content
+    """What a human may see of a stored message.
+
+    ``kind`` is kept for call-site clarity but no longer selects the rule: an
+    assistant turn stored as a JSON persona payload surfaces only its
+    ``response_message`` whatever the session kind (see ``visible_reply_text``).
+    """
+    if msg.role == "assistant":
+        return visible_reply_text(msg.content)
     if msg.role == "user":
         return _TERMINAL_OUTPUT_RE.sub('', msg.content)
     return msg.content

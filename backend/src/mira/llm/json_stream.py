@@ -1,16 +1,22 @@
-"""Incremental extraction of ``response_message`` from streaming JSON output.
+"""Reading ``response_message`` out of a JSON persona's reply — live and stored.
 
 The JSON-persona output schemas (``personas/student.py``,
-``personas/pair_coder.py``) place ``response_message`` first, so its string
-value arrives early in the left-to-right structured-output generation. This
-extractor pulls the unescaped value out of the accumulating JSON prefix so it
-can be streamed to clients while the rest of the payload (the ``code`` field)
-is still being generated. Everything after the value's closing quote is
-ignored — code is applied on completion from the fully parsed reply.
+``personas/pair_coder.py``, ``personas/ai_assisted_dev.py``) place
+``response_message`` first, so its string value arrives early in the
+left-to-right structured-output generation. :class:`ResponseMessageExtractor`
+pulls the unescaped value out of the accumulating JSON prefix so it can be
+streamed to clients while the rest of the payload (the ``code`` field) is still
+being generated. Everything after the value's closing quote is ignored — code is
+applied on completion from the fully parsed reply.
+
+The reply is *stored* whole, though, because the model must be replayed its own
+turn verbatim. :func:`visible_reply_text` is the same question asked of a stored
+message, and every human-facing surface has to ask it.
 """
 
 from __future__ import annotations
 
+import json
 import re
 
 _KEY_RE = re.compile(r'"response_message"\s*:\s*"')
@@ -103,3 +109,34 @@ class ResponseMessageExtractor:
                 combined = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
                 return chr(combined), 12
         return "�", 6
+
+
+def visible_reply_text(content: str) -> str:
+    """The part of a stored assistant turn a human may see.
+
+    The counterpart to :class:`ResponseMessageExtractor` for the *stored* half:
+    a JSON persona's turn is persisted as the whole payload, because the model
+    has to be replayed its own reply verbatim, but every human-facing surface
+    (chat replay, manager transcript, data export) must show only what streamed
+    live — the ``response_message``.
+
+    Deliberately **not** conditioned on the session kind. The rule used to be
+    spelled out per kind at each call site, which is a list that silently goes
+    stale: ``ai_assisted_dev`` was added as a JSON persona and inherited none of
+    them, so its raw payload — including the ``code`` field holding the tool the
+    student must not read — was replayed into the chat panel and written into the
+    student's own data export. A payload that carries ``response_message`` is a
+    persona reply whatever produced it; anything else is returned unchanged.
+    """
+    try:
+        parsed = json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return content
+    if isinstance(parsed, dict) and "response_message" in parsed:
+        message = parsed["response_message"]
+        # The key is present, so this *is* a persona payload; one whose message
+        # is not a string simply has no visible text. Falling back to the raw
+        # content here would leak the whole payload on the malformed reply —
+        # exactly the case least likely to be noticed.
+        return message if isinstance(message, str) else ""
+    return content

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 from fastapi.testclient import TestClient
 from .conftest import app_uid
@@ -273,6 +274,34 @@ def test_student_detail_route_is_removed(client: TestClient):
     token = _manager_token(client)
     resp = client.get("/manager/analytics/students/1", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 404
+
+
+def test_evidence_transcript_unwraps_an_aidev_reply(client: TestClient):
+    """The manager reviewing a session should read the conversation, not the
+    payload it was stored as — for every JSON persona, not a fixed list of kinds."""
+    token = _manager_token(client)
+    repo = client.app.state.repo
+    reply = json.dumps({
+        "response_message": "Built it — try `--help`.",
+        "code": {"language": "python", "content": "SECRET_IMPLEMENTATION = 1"},
+        "decision_log": [{"point_uid": "dp_1", "reading": "partial matches count"}],
+    })
+
+    async def _setup() -> None:
+        user = await client.app.state.user_repo.create_user("carol", "securepass12345", "user")
+        await repo.ensure_session("aidev-1", kind="ai_assisted_dev", user_id=str(user.id))
+        await repo.append_message("aidev-1", "user", "Build the tool.")
+        await repo.append_message("aidev-1", "assistant", reply)
+
+    asyncio.run(_setup())
+
+    resp = client.get(
+        "/manager/analytics/evidence/aidev-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    messages = resp.json()["transcript_messages"]
+    assert messages[1]["content"] == "Built it — try `--help`."
 
 
 def test_evidence_returns_transcript_and_code_without_ws_access(client: TestClient):

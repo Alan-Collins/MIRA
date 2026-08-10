@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from mira.llm.json_stream import ResponseMessageExtractor
+from mira.llm.json_stream import ResponseMessageExtractor, visible_reply_text
 from mira.personas.pair_coder import RESPONSE_OUTPUT_CONFIG as PAIR_OUTPUT_CONFIG
 from mira.personas.student import RESPONSE_OUTPUT_CONFIG as STUDENT_OUTPUT_CONFIG
 
@@ -103,3 +103,37 @@ def test_student_schema_puts_response_message_first():
 def test_pair_schema_puts_response_message_first():
     schema = PAIR_OUTPUT_CONFIG["format"]["schema"]
     assert next(iter(schema["properties"])) == "response_message"
+
+
+# ---------------------------------------------------------------------------
+# visible_reply_text — the stored counterpart
+# ---------------------------------------------------------------------------
+
+
+def test_visible_reply_text_surfaces_only_the_message():
+    raw = json.dumps({
+        "response_message": "Built it.",
+        "code": {"language": "python", "content": "SECRET = 1"},
+        "decision_log": [{"point_uid": "dp_1", "reading": "partial matches count"}],
+        "scratchpad": "keep this to myself",
+    })
+    assert visible_reply_text(raw) == "Built it."
+
+
+def test_visible_reply_text_leaves_plain_text_alone():
+    assert visible_reply_text("Just talking.") == "Just talking."
+
+
+def test_visible_reply_text_leaves_unrelated_json_alone():
+    """A message that merely happens to parse as JSON is not a persona payload —
+    returning "" for it would silently blank real content."""
+    raw = json.dumps({"note": "not a persona reply"})
+    assert visible_reply_text(raw) == raw
+    assert visible_reply_text("42") == "42"
+
+
+def test_visible_reply_text_blanks_a_malformed_payload_rather_than_leaking_it():
+    """A reply that declares response_message but fills it with something else
+    has no visible text — and must not fall back to dumping the payload."""
+    raw = json.dumps({"response_message": None, "code": {"content": "SECRET = 1"}})
+    assert visible_reply_text(raw) == ""

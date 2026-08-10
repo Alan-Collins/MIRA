@@ -294,3 +294,39 @@ def test_export_me_no_learning_profile_when_no_evidence(client: TestClient):
     assert resp.status_code == 200
     with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
         assert not [n for n in zf.namelist() if "learning_profile/" in n]
+
+
+def test_export_me_never_hands_over_the_aidev_tool_source(client: TestClient):
+    """An `ai_assisted_dev` turn is stored as raw JSON whose `code` field is the
+    tool the student is meant to reason about from the outside only. The export
+    is the one student-facing surface that reads messages straight from the
+    table, so it has to unwrap them like the chat panel does."""
+    username = "testuser"
+    repo = client.app.state.repo
+    reply = json.dumps({
+        "response_message": "Built it — try `find-homologs --help`.",
+        "code": {"language": "python", "content": "SECRET_IMPLEMENTATION = 1\n"},
+        "decision_log": [{"point_uid": "dp_1", "reading": "partial matches count"}],
+    })
+
+    async def _setup():
+        uid = await _ensure_uid(client, username)
+        await repo.ensure_session("aidev-export", kind="ai_assisted_dev", user_id=uid)
+        await repo.append_message("aidev-export", "user", "Build the tool.")
+        await repo.append_message("aidev-export", "assistant", reply)
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+    token = _user_token(client, username)
+    resp = client.get("/export/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        transcript = next(
+            zf.read(n).decode() for n in zf.namelist() if "aidev-export" in n and "transcript.md" in n
+        )
+    assert "Built it" in transcript
+    assert "SECRET_IMPLEMENTATION" not in transcript
+    assert "decision_log" not in transcript
