@@ -1,5 +1,39 @@
 # Progress
 
+## ✅ Editing a criterion no longer re-mints its siblings' uids (2026-08-10)
+
+`_reconcile_criteria` matched an objective's criteria **by label**. Unless the set of labels was
+byte-identical, it deleted every criterion of the objective and recreated all of them with fresh
+`crit_<uuid4>` uids. So editing one criterion's wording — or adding one, or removing one — churned
+the uid of every *other* criterion on that objective.
+
+That uid is the rubric's identity everywhere else, so the blast radius was wide. The visible half:
+exercises store targeting as `{slug: [criterion_uid]}`, so the picker counted the stored uids while
+no checkbox matched a live one ("3 criteria (2 selected)", nothing ticked). The invisible half,
+verified against the real schema: `student_criterion_states` cascade-wipes every student's mastery
+for the objective including untouched criteria; dangling `completion_criterion_uids_json` resolves
+to nothing so `completion_summary` silently falls through to a *different* completion rule; the
+summarizer filters the objective's criteria to `[]` and hands the extractor a rubric-less objective,
+so new sessions score nothing for it; coverage flips the objective to `partly_covered`; module-review
+suppressions re-fire because the fingerprint hashes the uid; and `objective_material_summaries` /
+`student_learning_notes` null their `criterion_id`, losing the per-criterion material grounding.
+
+Worst of all, it was a live 500 waiting to happen. `learning_evidence_events.criterion_id` is a
+plain FK with no `ON DELETE`, foreign keys are on, and the delete loop commits per statement with no
+transaction — so once a student has generated evidence, the loop destroys criteria one at a time
+until it hits the referenced one, then aborts having recreated nothing. Reproduced: three criteria
+in, one left, PUT 500.
+
+Criteria now reconcile **by uid**. A matched row is updated in place; a payload item with no uid (or
+one naming a criterion of another objective) is created; only a criterion the payload no longer
+mentions is deleted; `reorder_criteria` puts the result in payload order. A uid-less payload still
+falls back to label matching, so an older client edits in place rather than churning. The objective
+edit form already fetched full criterion rows — it now stops dropping the uid on the way back.
+
+Not fixed (deliberately out of scope): a *genuine* deletion still hits the evidence FK with no
+transaction around it, and nothing sweeps `objective_criteria_uids_json` when a criterion really is
+removed, so an exercise keeps the dead uid.
+
 ## ✅ The AI may extend its interface, and cannot be probed mid-rewrite (2026-08-10)
 
 Three findings from the first real `ai_assisted_dev` test session
