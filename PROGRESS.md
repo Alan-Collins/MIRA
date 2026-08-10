@@ -18,10 +18,18 @@ with the real sweep, so the confirmation is computed by the code that will act o
 second estimate that could drift. Uids not belonging to the objective are ignored rather than
 rejected — the form diffs its own rows, so a stale one is a no-op, not worth blocking the dialog on.
 
-Two deliberate behaviours: the dialog opens *before* the counts arrive (`childCounts={null}` renders
-"Checking impact…"), so a slow or failed preview delays the numbers and not the question; and
-backing out cancels the **save**, not the edit — the removed row stays removed in the form, so the
-manager can put it back or confirm on the next attempt.
+The dialog opens *before* the counts arrive (`childCounts={null}` renders "Checking impact…"), so a
+slow or failed preview delays the numbers and not the question.
+
+**Backing out is a real undo** (added straight after, when Alan asked how a manager who balks at the
+cost would revert). The first cut left the removal staged, which was a dead end: `removeRow` drops
+the row *and its `criterion_uid`*, and re-typing the label mints a *new* criterion while the
+original is still deleted on save — so the escape hatch didn't escape anything short of abandoning
+the whole edit. Backing out now splices the removed rows back in, uid and all, via
+`lib/restoreCriteria.ts`: each goes after its last surviving loaded sibling, so edits to other rows,
+a reorder, and rows added during the same edit all survive the undo. `ConfirmDeleteModal` grew an
+optional `backLabel` — "Back" understates a button that undoes staged work — and this caller says
+"Keep criterion".
 
 ## ✅ A deleted criterion takes its evidence and its roll-up with it (2026-08-10)
 
