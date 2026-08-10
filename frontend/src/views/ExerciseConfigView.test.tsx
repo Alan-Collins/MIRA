@@ -2704,7 +2704,7 @@ describe('ExerciseConfigView — section filter', () => {
 });
 
 describe('ExerciseConfigView — unsaved-changes stash', () => {
-  const STASH_PREFIX = 'mira:exercise-config-stash:v3';
+  const STASH_PREFIX = 'mira:exercise-config-stash:v4';
   const entryKey = (key: string) => `${STASH_PREFIX}:entry:${key}`;
   const activeKey = `${STASH_PREFIX}:active`;
 
@@ -2819,6 +2819,211 @@ describe('ExerciseConfigView — unsaved-changes stash', () => {
     mockFetch.mockReturnValueOnce(makeResponse(EXERCISES)); // refetch list
     await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
     await waitFor(() => expect(readEntry('1')).toBeUndefined());
+  });
+
+  // The stash is the manager's protection against an idle logout or a reload
+  // mid-authoring, so anything they typed has to be in it. These fields live
+  // outside taForm/pairForm/metaForm and were the ones it missed.
+  describe('covers every authored field', () => {
+    function stubKind(kind: string, extra?: (url: string, opts?: RequestInit) => unknown) {
+      mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+        const hit = extra?.(url, opts);
+        if (hit) return hit;
+        if (url === `/exercises?kind=${kind}`) return makeResponse([]);
+        if (url === '/courses') return makeResponse([COURSE_RUN]);
+        if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+        return makeResponse([]);
+      });
+    }
+
+    async function openNewForm(user: ReturnType<typeof userEvent.setup>, tab: RegExp) {
+      await renderView();
+      await waitFor(() => screen.getByRole('button', { name: tab }));
+      await user.click(screen.getByRole('button', { name: tab }));
+      await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+      await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    }
+
+    it('stashes the ai_assisted_dev contract, points, checks and candidate tool', async () => {
+      const user = userEvent.setup();
+      stubKind('ai_assisted_dev');
+      await openNewForm(user, /ai-assisted dev/i);
+
+      await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+      await user.clear(screen.getByLabelText(/submission limit/i));
+      await user.type(screen.getByLabelText(/submission limit/i), '5');
+      await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank lines?');
+      await user.type(screen.getByLabelText(/decision point 1 hint/i), 'Look at the edges.');
+      await user.type(screen.getByLabelText(/check 1 label/i), 'empty file');
+      setCodeField(/check 1 code/i, 'seqstat empty.fa');
+      setCodeField(/candidate tool/i, 'import sys\nprint(sys.argv[1])\n');
+
+      await waitFor(() => {
+        const snapshot = readEntry('new')!.snapshot as unknown as Record<string, unknown>;
+        expect(snapshot.aidevContract).toBe('seqstat <file>');
+        expect(snapshot.aidevSubmissionLimit).toBe('5');
+        expect(snapshot.decisionPoints).toMatchObject([
+          { text: 'Blank lines?', hint: 'Look at the edges.' },
+        ]);
+        expect(snapshot.hiddenChecks).toMatchObject([
+          { label: 'empty file', code: 'seqstat empty.fa' },
+        ]);
+        expect(snapshot.aidevCandidate).toBe('import sys\nprint(sys.argv[1])\n');
+      });
+    });
+
+    it('stashes the hidden-tests candidate solution', async () => {
+      const user = userEvent.setup();
+      stubKind('pair_coding');
+      await openNewForm(user, /pair coding/i);
+      setCodeField(/hidden tests/i, 'assert solve() == 42');
+      setCodeField(/candidate solution/i, 'def solve():\n    return 42\n');
+
+      await waitFor(() => {
+        const snapshot = readEntry('new')!.snapshot as unknown as Record<string, unknown>;
+        expect(snapshot.hiddenTestsCandidate).toBe('def solve():\n    return 42\n');
+      });
+    });
+
+    // The idle-logout case: the manager comes back to a remounted view with no
+    // form open, and the active stash has to bring the whole thing back — not
+    // just the fields the snapshot happened to cover.
+    it('restores every stashed field on remount', async () => {
+      const snapshot = {
+        activeTab: 'ai_assisted_dev',
+        editingId: null,
+        testDraftId: null,
+        taForm: {
+          title: '', ta_topics: [], manager_prompt: '', allow_student_reset: true,
+        },
+        pairForm: {
+          title: 'Seq stats', description: '', manager_prompt: '', intended_behavior: '',
+          the_bug: '', the_fix: '', mode: 'cli', focus: '', starter_code: '',
+          starter_code_language: 'bash', before_script: '', run_mem_limit_mb: '',
+          runner_image_id: '', run_timeout_s: '', allow_student_reset: true,
+        },
+        metaForm: {
+          slug: '', course_run_id: '', module_id: '', status: 'draft', available_from: '',
+          available_until: '', archived_at: '', objective_references: [],
+          completion_criterion_uids: [], completion_criteria: '', hidden_tests: '',
+        },
+        predictionItems: [],
+        aidevContract: 'seqstat <file>',
+        aidevSubmissionLimit: '5',
+        decisionPoints: [{ uid: 'd1', text: 'Blank lines?', hint: 'Look at the edges.' }],
+        hiddenChecks: [{ uid: 'c1', label: 'empty file', code: 'seqstat empty.fa' }],
+        hiddenTestsCandidate: '',
+        aidevCandidate: 'import sys\nprint(sys.argv[1])\n',
+      };
+      localStorage.setItem(entryKey('new'), JSON.stringify({
+        snapshot, savedAt: '2026-08-10T10:00:00Z', baseUpdatedAt: null,
+      }));
+      localStorage.setItem(activeKey, 'new');
+      stubKind('ai_assisted_dev');
+      await renderView();
+
+      await waitFor(() => {
+        expect((screen.getByPlaceholderText(/seqstat <file>/i) as HTMLInputElement).value)
+          .toBe('seqstat <file>');
+      });
+      expect((screen.getByLabelText(/submission limit/i) as HTMLInputElement).value).toBe('5');
+      expect((screen.getByPlaceholderText(/what happens when a line is blank/i) as HTMLInputElement).value)
+        .toBe('Blank lines?');
+      expect((screen.getByLabelText(/decision point 1 hint/i) as HTMLInputElement).value)
+        .toBe('Look at the edges.');
+      expect((screen.getByLabelText(/check 1 label/i) as HTMLInputElement).value).toBe('empty file');
+      expect(readCodeField(/check 1 code/i)).toBe('seqstat empty.fa');
+      expect(readCodeField(/candidate tool/i)).toBe('import sys\nprint(sys.argv[1])\n');
+      expect(screen.queryByTestId('stash-restore')).toBeNull();
+    });
+
+    // The banner path (reopening an exercise with an unresolved stash) restores
+    // the same fields as the remount path — they used to diverge, so a restored
+    // aidev form silently kept the server's checks instead of the stashed ones.
+    it('applies the stashed aidev fields when the restore banner is accepted', async () => {
+      const saved = {
+        id: 51,
+        kind: 'ai_assisted_dev',
+        title: 'Seq stats',
+        description: null,
+        manager_prompt: null,
+        topics: null,
+        ta_topics: [],
+        persona_names: null,
+        mode: 'cli',
+        focus: null,
+        starter_code: null,
+        starter_code_language: 'bash',
+        allow_student_reset: true,
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z',
+        slug: 'seq-stats',
+        course_run_id: null,
+        module_id: null,
+        status: 'available',
+        available_from: null,
+        available_until: null,
+        archived_at: null,
+        objective_references: [],
+        completion_criteria: null,
+        invocation_contract: 'seqstat <file>',
+        decision_points: [{ point_uid: 'p1', text: 'SERVER POINT', hint: '' }],
+        hidden_checks: [{ check_uid: 'c1', label: 'server check', code: 'seqstat a.fa' }],
+        submission_limit: 3,
+        reference_solution: 'SERVER TOOL',
+      };
+      localStorage.setItem(entryKey('51'), JSON.stringify({
+        snapshot: {
+          activeTab: 'ai_assisted_dev',
+          editingId: 51,
+          testDraftId: null,
+          taForm: { title: '', ta_topics: [], manager_prompt: '', allow_student_reset: true },
+          pairForm: {
+            title: 'Seq stats', description: '', manager_prompt: '', intended_behavior: '',
+            the_bug: '', the_fix: '', mode: 'cli', focus: '', starter_code: '',
+            starter_code_language: 'bash', before_script: '', run_mem_limit_mb: '',
+            runner_image_id: '', run_timeout_s: '', allow_student_reset: true,
+          },
+          metaForm: {
+            slug: '', course_run_id: '', module_id: '', status: 'draft', available_from: '',
+            available_until: '', archived_at: '', objective_references: [],
+            completion_criterion_uids: [], completion_criteria: '', hidden_tests: '',
+          },
+          predictionItems: [],
+          aidevContract: 'seqstat <file> --min-length N',
+          aidevSubmissionLimit: '0',
+          decisionPoints: [{ uid: 'd1', point_uid: 'p1', text: 'STASHED POINT', hint: '' }],
+          hiddenChecks: [{ uid: 'c1', check_uid: 'c1', label: 'stashed check', code: 'seqstat b.fa' }],
+          hiddenTestsCandidate: '',
+          aidevCandidate: 'STASHED TOOL',
+        },
+        savedAt: '2026-08-10T10:00:00Z',
+        baseUpdatedAt: '2026-01-01T00:00:00Z',
+      }));
+      const user = userEvent.setup();
+      stubKind('ai_assisted_dev', (url) =>
+        url === '/exercises?kind=ai_assisted_dev' ? makeResponse([saved]) : undefined);
+      await renderView();
+      await waitFor(() => screen.getByRole('button', { name: /ai-assisted dev/i }));
+      await user.click(screen.getByRole('button', { name: /ai-assisted dev/i }));
+      await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+      await waitFor(() => screen.getByText('Seq stats'));
+      await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+
+      // The server copy is shown until the manager chooses.
+      expect(screen.getByTestId('stash-restore')).toBeInTheDocument();
+      expect(readCodeField(/candidate tool/i)).toBe('SERVER TOOL');
+      await user.click(screen.getByRole('button', { name: /restore/i }));
+
+      expect((screen.getByPlaceholderText(/seqstat <file>/i) as HTMLInputElement).value)
+        .toBe('seqstat <file> --min-length N');
+      expect((screen.getByLabelText(/submission limit/i) as HTMLInputElement).value).toBe('0');
+      expect((screen.getByPlaceholderText(/what happens when a line is blank/i) as HTMLInputElement).value)
+        .toBe('STASHED POINT');
+      expect((screen.getByLabelText(/check 1 label/i) as HTMLInputElement).value).toBe('stashed check');
+      expect(readCodeField(/check 1 code/i)).toBe('seqstat b.fa');
+      expect(readCodeField(/candidate tool/i)).toBe('STASHED TOOL');
+    });
   });
 });
 

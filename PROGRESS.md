@@ -1,5 +1,30 @@
 # Progress
 
+## ✅ The form stash covers every authored field (2026-08-10)
+
+The exercise-config stash exists so an idle logout, a reload, or a navigate-away to a test session
+leaves unsaved authoring recoverable — but its snapshot only carried `taForm` / `pairForm` /
+`metaForm` / `predictionItems`. Six fields live outside those and were silently dropped: the whole
+`ai_assisted_dev` half (contract, submission limit, decision points, checks) and both candidate
+solutions. A manager could write an exercise's hardest parts, idle out, and get back a form with
+the easy half intact.
+
+All six are now in `FormSnapshot`, written by the sync effect, and read back on **both** restore
+paths — the mount-time initializers (auto-restore of the active form, which is the idle-logout
+case) and `restoreStash()` (the banner path, which replaces a server copy `openEdit` has already
+loaded). The two are separate code paths and had to be changed separately; a test now covers each.
+
+**Stash version bumped to v4.** A snapshot is applied whole, so a v3 entry restored under v4 would
+blank the new fields over the server copy the form just loaded. Bumping makes an older build's
+stash ignored rather than misapplied, which is exactly what the version suffix is for.
+
+Deliberately still out of the snapshot: loaded course data, the diagnostics' run output (a verdict
+describes a form that is no longer on screen — `restoreStash` now clears those too), and which
+topic/snippet is expanded.
+
+`withSnippetUids` became the generic `withClientUids`, since decision points and checks carry the
+same client-side uid as prediction snippets and need the same re-minting on restore.
+
 ## ✅ The example solution is stored with the exercise (2026-08-10)
 
 The candidate a manager tests their checks against lived only in the open form. Reopening a saved

@@ -243,10 +243,11 @@ export function validateAiAssistedDev(
   return null;
 }
 
-// Snippets arriving from anywhere but makePredictionItem — the server, an AI
-// draft, a stash written before uids existed — get one here, so every item in
-// state can be identified while it is collapsed or moved.
-function withSnippetUids(items: PredictionItemDraft[]): PredictionItemDraft[] {
+// Repeatable form items arriving from anywhere but their make* factory — the
+// server, an AI draft, a hand-written stash — get a client-side uid here, so
+// every item in state can be identified while it is collapsed, moved, or
+// carrying its own test-run output.
+function withClientUids<T extends { uid: string }>(items: T[]): T[] {
   return items.map((it) => (it.uid ? it : { ...it, uid: makeSnippetUid() }));
 }
 
@@ -409,19 +410,25 @@ function authHeaders(): Record<string, string> {
 //
 // Bump the version suffix whenever the persisted form shape changes: an older
 // build's stash is simply ignored rather than restored into an incompatible
-// render. v3 = per-exercise keyed stash (was a single-slot snapshot); v2 was
-// per-topic TA objectives + expected_answers.
+// render. v4 = the ai_assisted_dev fields and both candidate solutions (a v3
+// entry restored under v4 would blank them, since a snapshot is applied whole);
+// v3 = per-exercise keyed stash (was a single-slot snapshot); v2 was per-topic
+// TA objectives + expected_answers.
 //
 // Each form is stored under its own key (`…:entry:<key>`) and a tiny pointer
 // (`…:active`) names the form open at the last write. Per-form keys keep the
 // hot path — persisting on every keystroke — a single small write, never a
 // read-modify-write of one big blob holding every exercise's stash.
-const STASH_PREFIX = 'mira:exercise-config-stash:v3';
+const STASH_PREFIX = 'mira:exercise-config-stash:v4';
 const STASH_ACTIVE_KEY = `${STASH_PREFIX}:active`;
 function stashEntryStorageKey(key: string): string {
   return `${STASH_PREFIX}:entry:${key}`;
 }
 
+// Everything the manager can author, so an idle logout or a reload gives the
+// whole form back rather than most of it. Purely derived or transient state is
+// deliberately out: loaded course data, the diagnostics' run output, and which
+// topic/snippet happens to be expanded.
 type FormSnapshot = {
   activeTab: TabKind;
   editingId: number | null;
@@ -435,6 +442,16 @@ type FormSnapshot = {
   draftSelection?: Record<string, string[]>;
   draftSubject?: string;
   predictionItems?: PredictionItemDraft[];
+  // ai_assisted_dev fields, which live outside pairForm/metaForm.
+  aidevContract?: string;
+  aidevSubmissionLimit?: string;
+  decisionPoints?: DecisionPointDraft[];
+  hiddenChecks?: HiddenCheckDraft[];
+  // The manager's worked solution for the form's own test runs, per kind. Saved
+  // with the exercise too (`reference_solution`), but stashed all the same:
+  // that only covers what has been saved, and this is the unsaved half.
+  hiddenTestsCandidate?: string;
+  aidevCandidate?: string;
 };
 
 // A stash entry pairs the form snapshot with when it was last touched and the
@@ -625,7 +642,7 @@ export function ExerciseConfigView() {
   // predict_run only: the ordered snippet items (reuses pairForm for title /
   // description / manager_prompt / allow_student_reset).
   const [predictionItems, setPredictionItems] = useState<PredictionItemDraft[]>(
-    restored?.predictionItems ? withSnippetUids(restored.predictionItems) : [makePredictionItem()],
+    restored?.predictionItems ? withClientUids(restored.predictionItems) : [makePredictionItem()],
   );
   // Which snippet is expanded, with the same rule as TA topics above: a snippet's
   // editor is a screenful (code, prompt, setup script and the test-run panel), so
@@ -636,10 +653,18 @@ export function ExerciseConfigView() {
   // contract the checks cannot name the tool they invoke, without decision
   // points a capable model just writes correct code, without checks there is
   // no completion.
-  const [aidevContract, setAidevContract] = useState('');
-  const [aidevSubmissionLimit, setAidevSubmissionLimit] = useState('3');
-  const [decisionPoints, setDecisionPoints] = useState<DecisionPointDraft[]>([makeDecisionPoint()]);
-  const [hiddenChecks, setHiddenChecks] = useState<HiddenCheckDraft[]>([makeHiddenCheck()]);
+  const [aidevContract, setAidevContract] = useState(restored?.aidevContract ?? '');
+  const [aidevSubmissionLimit, setAidevSubmissionLimit] = useState(
+    restored?.aidevSubmissionLimit ?? '3',
+  );
+  const [decisionPoints, setDecisionPoints] = useState<DecisionPointDraft[]>(
+    restored?.decisionPoints?.length
+      ? withClientUids(restored.decisionPoints)
+      : [makeDecisionPoint()],
+  );
+  const [hiddenChecks, setHiddenChecks] = useState<HiddenCheckDraft[]>(
+    restored?.hiddenChecks?.length ? withClientUids(restored.hiddenChecks) : [makeHiddenCheck()],
+  );
   const [metaForm, setMetaForm] = useState<MetaFormState>(
     restored?.metaForm ? { ...EMPTY_META_FORM, ...restored.metaForm } : EMPTY_META_FORM,
   );
@@ -672,13 +697,15 @@ export function ExerciseConfigView() {
   const [debugAt, setDebugAt] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
   const [editWarningCount, setEditWarningCount] = useState<number | null>(null);
-  const [hiddenTestsCandidate, setHiddenTestsCandidate] = useState('');
+  const [hiddenTestsCandidate, setHiddenTestsCandidate] = useState(
+    restored?.hiddenTestsCandidate ?? '',
+  );
   const [hiddenTestsRunning, setHiddenTestsRunning] = useState(false);
   const [hiddenTestsResult, setHiddenTestsResult] = useState<HiddenTestsDebugResult | null>(null);
   const [hiddenTestsError, setHiddenTestsError] = useState<string | null>(null);
   // ai_assisted_dev check harness: a manager-written stand-in for the tool the
   // persona will build, so the checks can be exercised before any session runs.
-  const [aidevCandidate, setAidevCandidate] = useState('');
+  const [aidevCandidate, setAidevCandidate] = useState(restored?.aidevCandidate ?? '');
   const [aidevChecksRunning, setAidevChecksRunning] = useState(false);
   const [aidevChecksResult, setAidevChecksResult] = useState<AidevChecksDebugResult | null>(null);
   const [aidevChecksError, setAidevChecksError] = useState<string | null>(null);
@@ -928,11 +955,16 @@ export function ExerciseConfigView() {
     if (!showForm) return;
     if (stashOffer) return;
     putStashEntry(formStashKey(editingId), {
-      snapshot: { activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems },
+      snapshot: {
+        activeTab, editingId, testDraftId, taForm, pairForm, metaForm,
+        draftSelection, draftSubject, predictionItems,
+        aidevContract, aidevSubmissionLimit, decisionPoints, hiddenChecks,
+        hiddenTestsCandidate, aidevCandidate,
+      },
       savedAt: new Date().toISOString(),
       baseUpdatedAt: editBaseUpdatedAt,
     });
-  }, [showForm, stashOffer, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems, editBaseUpdatedAt]);
+  }, [showForm, stashOffer, activeTab, editingId, testDraftId, taForm, pairForm, metaForm, draftSelection, draftSubject, predictionItems, aidevContract, aidevSubmissionLimit, decisionPoints, hiddenChecks, hiddenTestsCandidate, aidevCandidate, editBaseUpdatedAt]);
 
   // Once the card-triggered edit form is populated for the pending exercise,
   // launch its test session. Guarded so it fires exactly once per request.
@@ -1451,9 +1483,28 @@ export function ExerciseConfigView() {
     setTaForm(s.taForm);
     setPairForm(s.pairForm);
     setMetaForm({ ...EMPTY_META_FORM, ...s.metaForm });
-    setPredictionItems(s.predictionItems ? withSnippetUids(s.predictionItems) : [makePredictionItem()]);
+    setPredictionItems(s.predictionItems ? withClientUids(s.predictionItems) : [makePredictionItem()]);
     setDraftSelection(s.draftSelection ?? {});
     setDraftSubject(s.draftSubject ?? '');
+    // The ai_assisted_dev half of the form. Restored here as well as in the
+    // mount-time initializers, because the two paths are separate: this one
+    // replaces a server copy `openEdit` has already loaded.
+    setAidevContract(s.aidevContract ?? '');
+    setAidevSubmissionLimit(s.aidevSubmissionLimit ?? '3');
+    setDecisionPoints(
+      s.decisionPoints?.length ? withClientUids(s.decisionPoints) : [makeDecisionPoint()],
+    );
+    setHiddenChecks(
+      s.hiddenChecks?.length ? withClientUids(s.hiddenChecks) : [makeHiddenCheck()],
+    );
+    setHiddenTestsCandidate(s.hiddenTestsCandidate ?? '');
+    setAidevCandidate(s.aidevCandidate ?? '');
+    // Verdicts from before the restore describe a form that is no longer on
+    // screen; the manager reruns against what they just got back.
+    setHiddenTestsResult(null);
+    setHiddenTestsError(null);
+    setAidevChecksResult(null);
+    setAidevChecksError(null);
     setEditBaseUpdatedAt(entry.baseUpdatedAt);
   }
 
