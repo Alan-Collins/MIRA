@@ -11,6 +11,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 export const RUN_BACKSTOP_MS = 180_000;
 
 /**
+ * How long a persona turn may hold its gate closed with no word from the server.
+ *
+ * Same backstop reasoning as {@link RUN_BACKSTOP_MS}: long enough that a slow
+ * turn is never cut short, short enough that a dropped reply does not leave the
+ * buttons dead for the rest of the session.
+ */
+export const TURN_BACKSTOP_MS = 180_000;
+
+/**
  * Gates the Run button on the run already in flight.
  *
  * Running code is not a message to the persona — it is a container — but both
@@ -25,7 +34,31 @@ export const RUN_BACKSTOP_MS = 180_000;
  * setup script, a busy runner), or a throttle notice.
  */
 export function useRunGate() {
-  const [runInFlight, setRunInFlight] = useState(false);
+  const { inFlight, noteStarted, noteFinished } = useInFlightGate(RUN_BACKSTOP_MS);
+  return {
+    runInFlight: inFlight,
+    noteRunStarted: noteStarted,
+    noteRunFinished: noteFinished,
+  };
+}
+
+/**
+ * A boolean that is true between "I asked the server for something" and "the
+ * server answered", with a backstop so a lost answer cannot wedge it on.
+ *
+ * The shape :func:`useRunGate` is built from, exposed separately because runs
+ * are not the only thing worth gating on. The AI-assisted-development view
+ * gates on the *persona's turn* as well: its reply streams `response_message`
+ * while the `code` field is still being generated, so a finished-looking bubble
+ * sits on screen for seconds during which the tool on disk is still the
+ * previous build. Probing or submitting in that window tests the old tool.
+ *
+ * The caller decides which server frames end the wait, and should include every
+ * plausible terminator — a gate that never opens is worse than one that opens
+ * early.
+ */
+export function useInFlightGate(backstopMs: number) {
+  const [inFlight, setInFlight] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearTimer = useCallback(() => {
@@ -35,23 +68,23 @@ export function useRunGate() {
     }
   }, []);
 
-  const noteRunStarted = useCallback(() => {
+  const noteStarted = useCallback(() => {
     clearTimer();
-    setRunInFlight(true);
+    setInFlight(true);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      setRunInFlight(false);
-    }, RUN_BACKSTOP_MS);
-  }, [clearTimer]);
+      setInFlight(false);
+    }, backstopMs);
+  }, [clearTimer, backstopMs]);
 
-  const noteRunFinished = useCallback(() => {
+  const noteFinished = useCallback(() => {
     clearTimer();
-    setRunInFlight(false);
+    setInFlight(false);
   }, [clearTimer]);
 
-  // A view unmounted mid-run (navigating away, a session reset) must not leave
-  // a timer holding a setState on a gone component.
+  // A view unmounted mid-flight (navigating away, a session reset) must not
+  // leave a timer holding a setState on a gone component.
   useEffect(() => clearTimer, [clearTimer]);
 
-  return { runInFlight, noteRunStarted, noteRunFinished };
+  return { inFlight, noteStarted, noteFinished };
 }

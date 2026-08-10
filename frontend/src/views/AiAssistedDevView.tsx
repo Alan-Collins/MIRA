@@ -41,7 +41,7 @@ import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
-import { useRunGate } from '../hooks/useRunGate';
+import { useRunGate, useInFlightGate, TURN_BACKSTOP_MS } from '../hooks/useRunGate';
 import { AidevSurfacePanel } from '../components/aidev/AidevSurfacePanel';
 import { AidevCheckPanel } from '../components/aidev/AidevCheckPanel';
 
@@ -114,6 +114,15 @@ export function AiAssistedDevView({ routeState }: Props) {
   // Running is not a message to the persona; the Run button gates on the
   // run already in flight rather than on the conversation's rate limit.
   const { runInFlight, noteRunStarted, noteRunFinished } = useRunGate();
+  // Unique to this kind: the persona's *code* is part of the reply, and it is
+  // generated after the text the student is already reading. Until the turn
+  // closes, the tool in the sandbox is the previous build — so probing it
+  // silently tests the old one, and submitting spends budget on the old one.
+  const {
+    inFlight: turnInFlight,
+    noteStarted: noteTurnStarted,
+    noteFinished: noteTurnFinished,
+  } = useInFlightGate(TURN_BACKSTOP_MS);
 
   const isPhone = useIsPhone();
   const [activePanel, setActivePanel] = useState<'chat' | 'code' | 'terminal'>('chat');
@@ -163,6 +172,9 @@ export function AiAssistedDevView({ routeState }: Props) {
         break;
       case 'chat_message':
         if (msg.conv_id === convId) {
+          // A reply short enough never to have streamed arrives whole, with no
+          // ChatDone behind it — so this ends the turn too.
+          noteTurnFinished();
           appendPeer(msg.sender || 'AI Coder', msg.content, msg.timestamp);
           setCanRetry(false);
         }
@@ -175,7 +187,12 @@ export function AiAssistedDevView({ routeState }: Props) {
         }
         break;
       case 'chat_done':
-        if (msg.conv_id === convId) endPeerStream(msg.ts);
+        if (msg.conv_id === convId) {
+          // The turn is over only here: the server holds ChatDone back until
+          // the whole payload has been parsed and the new tool stored.
+          noteTurnFinished();
+          endPeerStream(msg.ts);
+        }
         break;
       case 'code_update':
         // Only ever the student's own probe script — the AI's code never
@@ -201,6 +218,10 @@ export function AiAssistedDevView({ routeState }: Props) {
         // A run that fails (setup script, busy runner) answers with a notice
         // and no terminal output, so the gate has to open here too.
         noteRunFinished();
+        // Same for a turn that errored before it produced a reply. Releasing on
+        // an unrelated notice re-enables the buttons a little early; never
+        // releasing strands them for the rest of the session.
+        noteTurnFinished();
         if (msg.content === INTERFACE_CHANGED_MARKER) {
           // A silent panel update would leave the student probing an interface
           // that has already moved, so say so in the conversation.
@@ -215,6 +236,7 @@ export function AiAssistedDevView({ routeState }: Props) {
         break;
       case 'rate_limited':
         noteRunFinished();
+        noteTurnFinished();
         appendSystem(
           msg.reason === 'daily_cap'
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
@@ -225,7 +247,7 @@ export function AiAssistedDevView({ routeState }: Props) {
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, noteRunFinished]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, noteRunFinished, noteTurnFinished]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -254,6 +276,7 @@ export function AiAssistedDevView({ routeState }: Props) {
   // The message is exactly what the student typed.
   const handleSend = (text: string) => {
     setCanRetry(false);
+    noteTurnStarted();
     lastSentRef.current = text;
     history.appendUser(text);
     send({ type: 'chat_message', conv_id: convId, content: text });
@@ -262,11 +285,12 @@ export function AiAssistedDevView({ routeState }: Props) {
   const handleRetry = () => {
     if (lastSentRef.current === null) return;
     setCanRetry(false);
+    noteTurnStarted();
     send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current, is_retry: true });
   };
 
   const handleRunProbe = () => {
-    if (!probe.trim() || runInFlight) return;
+    if (!probe.trim() || runInFlight || turnInFlight) return;
     noteRunStarted();
     send({
       type: 'run_code',
@@ -275,7 +299,10 @@ export function AiAssistedDevView({ routeState }: Props) {
     });
   };
 
-  const handleSubmit = () => send({ type: 'aidev_submit', conv_id: convId });
+  const handleSubmit = () => {
+    if (turnInFlight) return;
+    send({ type: 'aidev_submit', conv_id: convId });
+  };
   const handleReveal = () => send({ type: 'aidev_reveal', conv_id: convId, target: 'check' });
   const handleRevealHint = () =>
     send({ type: 'aidev_reveal', conv_id: convId, target: 'decision' });
@@ -380,8 +407,17 @@ export function AiAssistedDevView({ routeState }: Props) {
             title={routeState?.exercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
           >Start Again</button>
         </Tooltip>
-        <Tooltip text="Run your script. This is unlimited and is not shared with the AI." placement="below">
-          <button className="btn-primary" onClick={handleRunProbe} disabled={runInFlight}>Run</button>
+        <Tooltip
+          text={turnInFlight
+            ? 'Wait for the AI to finish — the tool is still being rewritten.'
+            : 'Run your script. This is unlimited and is not shared with the AI.'}
+          placement="below"
+        >
+          <button
+            className="btn-primary"
+            onClick={handleRunProbe}
+            disabled={runInFlight || turnInFlight}
+          >Run</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
         <HelpButton topicId="ai-assisted-development" />
@@ -445,6 +481,7 @@ export function AiAssistedDevView({ routeState }: Props) {
             onSubmit={handleSubmit}
             onReveal={handleReveal}
             onRevealHint={handleRevealHint}
+            turnInFlight={turnInFlight}
           />
         </div>
       </div>

@@ -11,6 +11,12 @@ type Props = {
   onSubmit: () => void;
   onReveal: () => void;
   onRevealHint: () => void;
+  /**
+   * The persona is mid-turn, so the tool in the sandbox is still the previous
+   * build — a submission now would spend budget checking code the student has
+   * already asked it to replace.
+   */
+  turnInFlight?: boolean;
 };
 
 function budgetLabel(state: AidevState): string {
@@ -19,7 +25,7 @@ function budgetLabel(state: AidevState): string {
   return `${left} of ${state.submission_limit} submission${state.submission_limit === 1 ? '' : 's'} left`;
 }
 
-export function AidevCheckPanel({ state, onSubmit, onReveal, onRevealHint }: Props) {
+export function AidevCheckPanel({ state, onSubmit, onReveal, onRevealHint, turnInFlight = false }: Props) {
   const exhausted = state.submission_limit > 0 && state.submissions_used >= state.submission_limit;
   const passed = state.checks_total - state.checks_failed;
   const moreToReveal = state.checks_failed > state.revealed.length;
@@ -84,10 +90,11 @@ export function AidevCheckPanel({ state, onSubmit, onReveal, onRevealHint }: Pro
             <button
               className="btn-primary"
               onClick={onSubmit}
-              disabled={exhausted || !state.tool_exists}
+              disabled={exhausted || !state.tool_exists || turnInFlight}
               title={
                 exhausted ? 'No submissions left.'
                 : !state.tool_exists ? "The AI hasn't written the tool yet."
+                : turnInFlight ? 'Wait for the AI to finish — the tool is still being rewritten.'
                 : undefined
               }
             >

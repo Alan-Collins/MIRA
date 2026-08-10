@@ -279,6 +279,57 @@ describe('AiAssistedDevView', () => {
     expect(screen.getByRole('button', { name: /^run$/i })).toBeEnabled();
   });
 
+  // The persona's reply streams `response_message` out of the JSON prefix while
+  // the `code` field is still being generated, so a finished-looking bubble sits
+  // on screen for seconds while the tool on disk is still the previous one. A
+  // probe fired in that window silently tests the old build and reads as a
+  // phantom bug.
+  it('will not run a probe against the old tool while the AI is still writing', async () => {
+    await renderView();
+    push({ type: 'code_update', filename: 'probe.sh', language: 'bash', content: 'ls' } as ServerMessage);
+
+    await userEvent.type(screen.getByPlaceholderText(/type/i), 'Add a --verbose flag');
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeDisabled();
+
+    // The whole message text arriving is not the turn ending — the code field
+    // is generated after it.
+    push({ type: 'chat_chunk', conv_id: CONV_ID, sender: 'AI Coder', delta: 'Added it.' } as ServerMessage);
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeDisabled();
+
+    push({ type: 'chat_done', conv_id: CONV_ID, ts: '2024-01-01T00:00:01' } as ServerMessage);
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeEnabled();
+  });
+
+  it('will not spend a submission while the AI is still writing', async () => {
+    // Worse than a stale probe: the checks run against the previous tool and
+    // the budget is spent all the same.
+    await renderView();
+    push(state({ tool_exists: true }));
+
+    await userEvent.type(screen.getByPlaceholderText(/type/i), 'Fix the strand check');
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: /submit for checking/i })).toBeDisabled();
+
+    push({ type: 'chat_done', conv_id: CONV_ID, ts: '2024-01-01T00:00:01' } as ServerMessage);
+    expect(screen.getByRole('button', { name: /submit for checking/i })).toBeEnabled();
+  });
+
+  it('releases the turn gate on a reply that never streamed', async () => {
+    // A short reply can arrive as one chat_message with no ChatDone behind it,
+    // and an errored turn answers with a system notice. Either way the buttons
+    // have to come back — a permanently dead Run is worse than a stale one.
+    await renderView();
+    push({ type: 'code_update', filename: 'probe.sh', language: 'bash', content: 'ls' } as ServerMessage);
+
+    await userEvent.type(screen.getByPlaceholderText(/type/i), 'What does it do with an empty file?');
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeDisabled();
+
+    push({ type: 'chat_message', conv_id: CONV_ID, sender: 'AI Coder', content: 'It writes nothing.' } as ServerMessage);
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeEnabled();
+  });
+
   it('words a throttled run as a run, not a message', async () => {
     await renderView();
     push({ type: 'rate_limited', reason: 'too_fast_run', retry_after_seconds: 1 } as ServerMessage);

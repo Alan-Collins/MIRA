@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ The AI may extend its interface, and cannot be probed mid-rewrite (2026-08-10)
+
+Three findings from the first real `ai_assisted_dev` test session
+(`aidev-pa4f4wgPSALQB_ySwGKmuA`, "Find homologs").
+
+**The contract was a ceiling, not a floor.** Asked to add an optional positional argument for
+diagnostic output, the persona refused: *"the command interface is fixed to its four required
+positional arguments."* The prompt said so — *"Adding an option the contract does not list … breaks
+the student's session"* — which also made the `[INTERFACE CHANGED]` breadcrumb a notice that could
+never fire for the reason it exists. What the contract must actually guarantee is that the
+manager's checks keep running, so it is now stated as a floor: never rename, reorder, remove or
+make-optional anything listed, but additions the *student asks for* are fine as long as the listed
+invocation still works with them omitted. `--help` documents what the tool accepts rather than what
+the contract lists, so an addition is visible in the interface panel.
+
+**A question is not an instruction.** The persona set `pinned_by_student: true` on decision points
+the student had merely *asked about* ("how are you currently checking for matches?"), reasoning in
+its scratchpad that the answer had settled them. That drives the open-points counter the student is
+shown, so it can reach zero while the behaviour it names is still wrong — which is exactly what
+happened. Spelled out in the prompt: answering pins nothing, and `pinned_by_student` records what
+the student settled, not what the persona settled well.
+
+**Probing mid-turn tested the previous build.** `response_message` streams out of the JSON prefix
+while the `code` field is still being generated, and `ChatDone` is held back until the reply is
+parsed and the new tool stored — so a finished-looking bubble sits on screen for seconds during
+which `_aidev_solution_code` is still the old build. Run stayed enabled throughout, and Submit
+would spend budget checking code the student had already asked to be replaced. Both now gate on a
+`turnInFlight` flag: set where the message frame is sent, released on `chat_done`, on a
+non-streamed `chat_message`, on a system notice and on a throttle notice, with a 180s backstop — a
+gate that opens early beats one that wedges shut. `useRunGate`'s mechanism is generalised as
+`useInFlightGate(backstopMs)`; `useRunGate` is now a thin wrapper over it and its six callers are
+untouched.
+
+Not changed: the ~1–2s between `chat_done` and `[INTERFACE CHANGED]` is `_capture_aidev_help`
+running a container to re-read `--help`. The code is already live by then; only the panel lags.
+
 ## ✅ Running code is metered as a run, not as a message (2026-08-10)
 
 Clicking Run twice quickly answered with **"Please wait a moment before sending another message."**
