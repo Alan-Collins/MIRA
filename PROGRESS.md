@@ -1,5 +1,48 @@
 # Progress
 
+## ✅ A deleted criterion takes its evidence and its roll-up with it (2026-08-10)
+
+Last piece of the criteria-editing work. `delete_criterion` raised `IntegrityError` —
+`learning_evidence_events.criterion_id` is a plain FK with no `ON DELETE` and foreign keys are
+enforced — and with per-statement commits and no transaction, the delete loop destroyed criteria
+one at a time until it reached an evidenced one, then 500'd having recreated nothing.
+
+**Considered and rejected: retiring the criterion** (a `retired_at` column, filtered out at read
+time). It buys reversibility and preserved history, but every one of the ~30 `list_criteria_for_objective`
+call sites plus coverage, the summarizer, the picker, analytics and package export would have to
+learn to filter, and the student's `student_criterion_states` row would survive — so they would
+keep seeing a rubric line that can never reach mastered, which is the exact thing the deletion was
+meant to remove. Alan's call: hard-delete, and delete the evidence with it.
+
+That turns out to be right for a second reason. An open `misconception` forces its objective to
+`misconception` and only an explicit resolution clears it, so one tagged to a deleted criterion
+would pin the objective below mastery *permanently*. Purging is what prevents it. The purge is safe
+against the mirror-image hazard too: a `misconception_resolved` event copies the `criterion_id` of
+the misconception it resolves (`summarizer.py` `_persist_misconceptions`), so both halves of a pair
+are always tagged alike and deleting by criterion can never strand a resolution and silently
+re-open its target. There is a test pinning that invariant.
+
+Ordering matters and cost a red test to find: **both** state tables carry a
+`latest_evidence_event_id` FK, so their rows must be deleted (or nulled) before the events they
+point at. Leaning on the criterion's `ON DELETE CASCADE` is not enough — it fires on the last
+statement, by which time the event delete has already been rejected.
+
+Purging alone would have left a worse bug than it fixed. `student_objective_states` is a cache only
+the evidence pipeline refreshes, and no future session ever produces evidence for a deleted
+criterion — so the row would report a status derived from it forever. New
+`LearningStateService.resettle_objective` recomputes one objective for one student and **deletes**
+the row when no evidence survives (the normal path only upserts, because evidence only accumulates).
+`_reconcile_criteria` captures the affected user ids *before* the purge, since afterwards there is
+no way to find them.
+
+The route reports `resettled_students` alongside `pruned_exercises`, and the notice
+(`views/objectiveSaveNotice.ts`, extracted from the view and unit-tested) tells the manager their
+evidence was deleted — it is destructive and was otherwise invisible.
+
+Gotcha for future work: a test here used `asyncio.run` to drive the repos, which closes the loop the
+test app's aiosqlite connections are bound to and broke 31 later tests in other files. Use
+`asyncio.get_event_loop().run_until_complete` (the `_run` helper in `test_course_routes.py`).
+
 ## ✅ Deleting a criterion prunes it out of the exercises targeting it (2026-08-10)
 
 Follow-on to the uid-churn fix below, which left one hole open: a *genuine* criterion deletion
@@ -29,8 +72,7 @@ The sweep is scoped to the course run, and the route returns `pruned_exercises` 
 view can name any exercise left targeting nothing (`prunedExercisesNotice`, rendered as a
 dismissible `alert--warning`).
 
-Still open: a genuine deletion hits the `learning_evidence_events` FK with no transaction around
-the delete loop — see the caveat at the end of the entry below. That is the last piece.
+(The evidence-FK hole this entry left open is closed by the entry above.)
 
 ## ✅ Editing a criterion no longer re-mints its siblings' uids (2026-08-10)
 
@@ -62,9 +104,8 @@ mentions is deleted; `reorder_criteria` puts the result in payload order. A uid-
 falls back to label matching, so an older client edits in place rather than churning. The objective
 edit form already fetched full criterion rows — it now stops dropping the uid on the way back.
 
-Not fixed (deliberately out of scope): a *genuine* deletion still hits the evidence FK with no
-transaction around it, and nothing sweeps `objective_criteria_uids_json` when a criterion really is
-removed, so an exercise keeps the dead uid.
+(Both caveats this entry left open — the evidence FK and the unswept exercise uids — are closed by
+the two entries above.)
 
 ## ✅ The AI may extend its interface, and cannot be probed mid-rewrite (2026-08-10)
 
