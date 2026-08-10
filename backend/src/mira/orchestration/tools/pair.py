@@ -17,7 +17,7 @@ from ...execution.hidden_tests import (
     format_hidden_test_result,
 )
 from ...storage.base import ConversationRepository
-from ...exercise.file_service import build_run_kwargs
+from ...exercise.file_service import build_run_kwargs, resolved_data_files
 from ...storage.evidence_repository import EvidenceRepository
 from ...storage.exercise_repository import Exercise
 
@@ -124,7 +124,7 @@ class PairToolExecutor:
             return "Error: no code snapshot is available to test yet."
 
         data_files = (
-            await self._file_store.files_for_run(exercise.id)
+            await resolved_data_files(exercise, self._file_store)
             if self._file_store is not None
             else None
         )

@@ -1,5 +1,32 @@
 # Progress
 
+## ✅ A test draft mounts the data files of the exercise it clones (2026-08-10)
+
+A test session of an `ai_assisted_dev` exercise died in setup —
+`mv: cannot stat '*.fna'` — while the very same setup script, checks and files worked in the
+authoring form. The asymmetry was the exercise id each path runs under. The authoring diagnostics
+post the **saved** exercise's id, so they mount its uploaded files; "Test exercise" runs against the
+**test-draft** row, which copies every authored field but holds `exercise_files` rows only for what
+was staged on it directly (uploads made before a new exercise had an id). Cloning an existing
+exercise therefore produced a draft with an empty working directory: the setup script failed, and
+because a failed script stores an `unknown` listing, the student Files panel — which shows nothing
+rather than a list it can't stand behind — was blank too. One cause, two symptoms.
+
+`file_service.data_file_exercise_ids(exercise)` now states the rule in one place: a run draws data
+files from the exercise itself, then from `test_draft_source_id`, own copies winning by name (the
+draft's staged file is the edit under test). `resolved_data_files` applies it to
+`build_run_kwargs` — so every session run, authoring diagnostic and listing probe inherits at once —
+and `sandbox_files_service` applies it to the cached listing's **contents and fingerprint**, so a
+file added to the saved exercise invalidates the draft's listing.
+
+Resolved at run time rather than by copying bytes onto the draft: the 10 MB of genomes here would
+be duplicated per draft, a file deleted from the exercise would linger in its clone, and the sync
+would be one more step to forget.
+
+`PairToolExecutor` mounted files by `exercise.id` outside `build_run_kwargs`, so it had the same
+defect — a coach's private hidden-test run in a pair-coding test session saw no data files. Fixed
+with the same helper.
+
 ## ✅ The form stash covers every authored field (2026-08-10)
 
 The exercise-config stash exists so an idle logout, a reload, or a navigate-away to a test session

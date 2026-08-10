@@ -121,6 +121,34 @@ def test_existing_exercise_uses_clone_and_lists_by_real_id(client: TestClient) -
     assert [item["conv_id"] for item in by_real] == [sess["conv_id"]]
 
 
+def test_clone_draft_lists_the_source_exercises_data_files(client: TestClient) -> None:
+    """The draft's cached listing feeds the student-facing Files panel of a test
+    session, so it must show the files the run will actually mount — the source
+    exercise's uploads, which the draft does not hold rows of its own for."""
+    token = _manager_token(client)
+    real_id = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "With Files", "status": "available"},
+        headers=_auth(token),
+    ).json()["id"]
+    up = client.post(
+        f"/exercises/{real_id}/files",
+        files={"file": ("genome.fna", b">c\nACGT\n", "text/plain")},
+        headers=_auth(token),
+    )
+    assert up.status_code == 201, up.text
+
+    clone_id = client.post(
+        "/exercises/test-draft",
+        json=_pair_draft_payload(title="With Files (edited)", source_exercise_id=real_id),
+        headers=_auth(token),
+    ).json()["draft_exercise_id"]
+
+    listing = client.get(f"/exercises/{clone_id}/sandbox-files", headers=_auth(token)).json()
+    assert listing["status"] == "ok"
+    assert [f["name"] for f in listing["files"]] == ["genome.fna"]
+
+
 def test_adopt_links_presave_sessions_to_new_exercise(client: TestClient) -> None:
     token = _manager_token(client)
     draft_id = client.post(

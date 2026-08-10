@@ -20,8 +20,27 @@ import hashlib
 import logging
 
 from ..execution.sandbox_listing import SandboxFile, compute_sandbox_listing
+from .file_service import data_file_exercise_ids
 
 logger = logging.getLogger(__name__)
+
+
+async def _data_file_records(exercise, file_store):
+    """The file rows a run for this exercise mounts, own copies winning by name.
+
+    Mirrors ``file_service.resolved_data_files`` on the metadata side: a test
+    draft's listing has to describe the source exercise's files too, or the
+    Files panel of a test session contradicts the sandbox it is describing.
+    """
+    records = []
+    seen: set[str] = set()
+    for exercise_id in data_file_exercise_ids(exercise):
+        for rec in await file_store.list(exercise_id):
+            if rec.filename in seen:
+                continue
+            seen.add(rec.filename)
+            records.append(rec)
+    return records
 
 
 async def listing_fingerprint(exercise, file_store, image_repo=None) -> str:
@@ -35,7 +54,7 @@ async def listing_fingerprint(exercise, file_store, image_repo=None) -> str:
     """
     parts: list[str] = [getattr(exercise, "before_script", None) or ""]
     if file_store is not None:
-        for rec in await file_store.list(exercise.id):
+        for rec in await _data_file_records(exercise, file_store):
             parts.append(f"{rec.filename}:{rec.content_sha256}")
     if image_repo is not None:
         options = await image_repo.run_options(
@@ -50,7 +69,7 @@ async def _files_from_store(exercise, file_store) -> list[SandboxFile]:
         return []
     return [
         SandboxFile(name=rec.filename, size_bytes=rec.size_bytes, is_dir=False)
-        for rec in await file_store.list(exercise.id)
+        for rec in await _data_file_records(exercise, file_store)
     ]
 
 

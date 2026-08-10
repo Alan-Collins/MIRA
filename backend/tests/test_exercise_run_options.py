@@ -60,6 +60,50 @@ async def test_build_run_kwargs_omits_absent_fields(sqlite_repo, store):
     assert await build_run_kwargs(ex, store) == {}
 
 
+async def test_test_draft_mounts_the_source_exercises_files(sqlite_repo, store):
+    """A test session runs against the draft row, so it has to see the files the
+    exercise it clones was authored against — otherwise the setup script that
+    moves them into place fails on a run the manager cannot tell from a student's."""
+    exercises = ExerciseRepository(sqlite_repo._conn)
+    source = await exercises.create(kind="ai_assisted_dev", title="Source")
+    await store.add(exercise_id=source.id, filename="genome.fna", data=b">c\nACGT\n")
+    draft = await exercises.create(
+        kind="ai_assisted_dev",
+        title="Test draft",
+        is_test_draft=True,
+        test_draft_source_id=source.id,
+    )
+
+    kwargs = await build_run_kwargs(draft, store)
+    assert kwargs["data_files"] == [
+        ("genome.fna", str(store.path_for(source.id, "genome.fna")))
+    ]
+
+
+async def test_test_draft_own_file_shadows_the_sources(sqlite_repo, store):
+    """Files staged on the draft belong to the config being tested, so a name it
+    holds itself wins over the saved exercise's copy of that name."""
+    exercises = ExerciseRepository(sqlite_repo._conn)
+    source = await exercises.create(kind="ai_assisted_dev", title="Source")
+    await store.add(exercise_id=source.id, filename="in.txt", data=b"saved\n")
+    await store.add(exercise_id=source.id, filename="only-saved.txt", data=b"x\n")
+    draft = await exercises.create(
+        kind="ai_assisted_dev",
+        title="Test draft",
+        is_test_draft=True,
+        test_draft_source_id=source.id,
+    )
+    await store.add(exercise_id=draft.id, filename="in.txt", data=b"staged\n")
+
+    kwargs = await build_run_kwargs(draft, store)
+    assert sorted(kwargs["data_files"]) == sorted(
+        [
+            ("in.txt", str(store.path_for(draft.id, "in.txt"))),
+            ("only-saved.txt", str(store.path_for(source.id, "only-saved.txt"))),
+        ]
+    )
+
+
 class _CapturingRunner:
     def __init__(self):
         self.kwargs: dict | None = None
@@ -100,3 +144,46 @@ async def test_hidden_test_executor_forwards_run_options():
     assert runner.kwargs["data_files"] == [("data.csv", "/tmp/data.csv")]
     assert runner.kwargs["mem_limit_mb"] == 256
     assert runner.kwargs["timeout_s"] == 20
+
+
+class _FakeConvRepo:
+    async def get_code_snapshot(self, conv_id):
+        return ("python", "x = 1")
+
+
+async def test_hidden_tests_in_a_test_session_see_the_source_files(sqlite_repo, store):
+    """The coach's private test run is the manager's own exercise under test, so
+    it mounts the same files a student's run would — via the draft's source."""
+    from mira.orchestration.tools.pair import PairToolExecutor
+
+    exercises = ExerciseRepository(sqlite_repo._conn)
+    source = await exercises.create(
+        kind="pair_coding", title="Source", hidden_tests="assert x == 1"
+    )
+    await store.add(exercise_id=source.id, filename="data.csv", data=b"1,2,3")
+    draft = await exercises.create(
+        kind="pair_coding",
+        title="Test draft",
+        hidden_tests="assert x == 1",
+        is_test_draft=True,
+        test_draft_source_id=source.id,
+    )
+
+    runner = _CapturingRunner()
+    executor = PairToolExecutor(
+        runner=runner,
+        evidence_repo=_FakeEvidenceRepo(),
+        conv_repo=_FakeConvRepo(),
+        file_store=store,
+    )
+    await executor.execute(
+        conv_id="pair-1",
+        user_id=1,
+        exercise=draft,
+        code_state_fallback=None,
+        tool_name="run_hidden_tests",
+        tool_input={},
+    )
+    assert runner.kwargs["data_files"] == [
+        ("data.csv", str(store.path_for(source.id, "data.csv")))
+    ]

@@ -1629,8 +1629,9 @@ async def upsert_test_draft(
             **storage,
         )
     # A test session should show the same Files panel a student would see, so the
-    # draft gets its own listing (drafts have no uploaded files of their own —
-    # only what their setup script creates).
+    # draft gets its own listing: whatever its setup script creates, on top of the
+    # data files the run mounts — the source exercise's, plus anything staged on
+    # the draft itself (see ``file_service.data_file_exercise_ids``).
     await _refresh_sandbox_listing(request, ex.id)
     return TestDraftResponse(draft_exercise_id=ex.id)
 

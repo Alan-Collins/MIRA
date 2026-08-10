@@ -132,6 +132,42 @@ class ExerciseFileStore:
         return pairs
 
 
+def data_file_exercise_ids(exercise) -> list[int]:
+    """The exercise ids a run for ``exercise`` draws data files from, own first.
+
+    Normally just the exercise itself. A **test draft** also draws on the
+    exercise it clones: the draft copies the config being edited but holds file
+    rows only for what was staged on it directly (uploads made before the
+    exercise had an id of its own). Without the source's files, a manager's test
+    session runs in an empty working directory — the setup script that unpacks
+    them fails, and the Files panel shows nothing — while every authoring
+    diagnostic, which runs against the saved exercise id, passes. Own files come
+    first because they are the edit under test.
+
+    Resolved at run time rather than by copying bytes onto the draft, so a file
+    added to (or replaced on) the exercise reaches the next test session without
+    a sync step to forget.
+    """
+    ids = [exercise.id]
+    source = getattr(exercise, "test_draft_source_id", None)
+    if source is not None and source != exercise.id:
+        ids.append(source)
+    return ids
+
+
+async def resolved_data_files(exercise, file_store) -> list[tuple[str, str]]:
+    """``(arcname, host_path)`` pairs to mount for ``exercise``, deduped by name."""
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for exercise_id in data_file_exercise_ids(exercise):
+        for name, path in await file_store.files_for_run(exercise_id):
+            if name in seen:
+                continue
+            seen.add(name)
+            pairs.append((name, path))
+    return pairs
+
+
 async def build_run_kwargs(
     exercise,
     file_store: "ExerciseFileStore | None",
@@ -155,7 +191,7 @@ async def build_run_kwargs(
     if getattr(exercise, "before_script", None):
         kwargs["before_script"] = exercise.before_script
     if file_store is not None:
-        files = await file_store.files_for_run(exercise.id)
+        files = await resolved_data_files(exercise, file_store)
         if files:
             kwargs["data_files"] = files
 
