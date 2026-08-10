@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ Deleting a criterion prunes it out of the exercises targeting it (2026-08-10)
+
+Follow-on to the uid-churn fix below, which left one hole open: a *genuine* criterion deletion
+still left its uid behind in every exercise that named it. Three storage sites carry criterion
+uids — `objective_criteria_uids_json`, `completion_criterion_uids_json`, and each TA topic's own
+scope inside `ta_topics_json` — and nothing downstream can distinguish a dead uid from a criterion
+the manager deliberately left out. The picker counted it, coverage counted it, the summarizer
+filtered the rubric to nothing.
+
+The objective PUT now sweeps the run's exercises through `course/criterion_pruning.py` (pure,
+JSON-in/JSON-out, so it stays clear of the exercise route models and tests without a DB).
+
+The case that needed a decision: a subset the prune *empties*. An empty subset is the storage
+convention for "targets every criterion of this objective", so leaving it would silently widen the
+exercise onto criteria it was never built to elicit — the summarizer would start scoring them.
+**Alan chose to unlink the objective from the exercise instead.** The exercise really does assess
+nothing on it any more, coverage drops it to `needs_attention`, and the publish gate surfaces it.
+Loud and honest beats silent and wrong.
+
+TA office hours prune per topic and the exercise-level aggregate is re-derived from the pruned
+topics rather than patched independently (the topics are the source of truth). A topic reference
+that empties is dropped rather than collapsed to "whole objective"; the topic's question survives.
+Note the consequence: such an exercise now fails `_ta_topics_to_storage` validation ("must target
+at least one objective") on the manager's next save of it, which is the intended nudge to retarget.
+
+The sweep is scoped to the course run, and the route returns `pruned_exercises` so the objectives
+view can name any exercise left targeting nothing (`prunedExercisesNotice`, rendered as a
+dismissible `alert--warning`).
+
+Still open: a genuine deletion hits the `learning_evidence_events` FK with no transaction around
+the delete loop — see the caveat at the end of the entry below. That is the last piece.
+
 ## ✅ Editing a criterion no longer re-mints its siblings' uids (2026-08-10)
 
 `_reconcile_criteria` matched an objective's criteria **by label**. Unless the set of labels was
