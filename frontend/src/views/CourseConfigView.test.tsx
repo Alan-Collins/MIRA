@@ -1552,6 +1552,73 @@ describe('CourseConfigView', () => {
     });
   });
 
+  it('warns when deleting a criterion left an exercise targeting nothing', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse([
+      { id: 1, criterion_uid: 'crit_aaa', objective_id: OBJECTIVE.id, position: 0,
+        label: 'Writes an if check', verb: 'literal' },
+      { id: 2, criterion_uid: 'crit_bbb', objective_id: OBJECTIVE.id, position: 1,
+        label: 'Writes if/elif/else', verb: 'literal' },
+    ]));
+    mockFetch.mockReturnValueOnce(makeResponse({
+      ...OBJECTIVE,
+      pruned_exercises: [
+        { id: 12, title: 'Branching drill', unlinked_objective_slugs: ['list-mutation'] },
+        { id: 19, title: 'Quiz 3', unlinked_objective_slugs: [] },
+      ],
+    }));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
+
+    const editRow = await screen.findByTestId('objective-edit-row');
+    await userEvent.click(within(editRow).getAllByRole('button', { name: /remove criterion/i })[1]);
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+
+    const notice = await screen.findByTestId('criterion-prune-notice');
+    // The exercise that lost its last targeted criterion is named, because that is the
+    // consequence a manager would not predict from "I deleted a criterion".
+    expect(notice).toHaveTextContent(/Branching drill/);
+    expect(notice).toHaveTextContent(/no longer targets/i);
+    // The one that merely had a uid pruned is counted, not alarmed about.
+    expect(notice).toHaveTextContent(/2 exercises/);
+  });
+
+  it('says nothing when an objective edit pruned no exercise', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse([
+      { id: 1, criterion_uid: 'crit_aaa', objective_id: OBJECTIVE.id, position: 0,
+        label: 'Writes an if check', verb: 'literal' },
+    ]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...OBJECTIVE, pruned_exercises: [] }));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
+
+    const editRow = await screen.findByTestId('objective-edit-row');
+    const input = within(editRow).getByLabelText(/^criterion$/i);
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Writes any if check');
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+
+    await waitFor(() => expect(screen.queryByTestId('objective-edit-row')).toBeNull());
+    expect(screen.queryByTestId('criterion-prune-notice')).toBeNull();
+  });
+
   it('deletes a module via the × button after a delete-impact preview', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
     mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));

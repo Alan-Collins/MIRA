@@ -200,6 +200,28 @@ type CriterionPayload = {
   seed_origin?: SeedOrigin | null;
 };
 
+type PrunedExercise = { id: number; title: string; unlinked_objective_slugs: string[] };
+
+/** Summarise the exercises an objective save re-targeted, or null if it touched none.
+ *
+ * Deleting a criterion strips its uid from every exercise that targeted it. That is
+ * usually invisible bookkeeping, but an exercise whose *only* targeted criterion was
+ * the deleted one stops targeting the objective altogether — it is named outright,
+ * since it is now a coverage gap the manager has to decide about. */
+export function prunedExercisesNotice(payload: unknown): string | null {
+  const pruned = (payload as { pruned_exercises?: PrunedExercise[] } | null)?.pruned_exercises;
+  if (!Array.isArray(pruned) || pruned.length === 0) return null;
+  const count = `${pruned.length} exercise${pruned.length === 1 ? '' : 's'}`;
+  const unlinked = pruned.filter((e) => (e.unlinked_objective_slugs ?? []).length > 0);
+  const base = `Removing that criterion updated ${count} that targeted it.`;
+  if (unlinked.length === 0) return base;
+  const names = unlinked.map((e) => e.title).join(', ');
+  return (
+    `${base} ${names} no longer targets any criterion of this objective, so it does not` +
+    ' count towards coverage — retarget it, or exclude the objective from practice.'
+  );
+}
+
 type CriterionWarning = { code: string; message: string };
 
 type ObjectiveCandidate = {
@@ -1135,6 +1157,10 @@ export function CourseConfigView() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Set after an objective save that deleted a criterion some exercise was targeting.
+  // Not an error — the prune is the correct outcome — but the manager has to be told,
+  // because an exercise can come out of it targeting nothing at all.
+  const [pruneNotice, setPruneNotice] = useState<string | null>(null);
 
   // Selectable sandbox images for the section/module pickers. Declared before
   // loadCourses so this request is deterministically the page's first, and
@@ -1773,6 +1799,7 @@ export function CourseConfigView() {
       setError(`Save objective failed (${resp.status})`);
       return;
     }
+    setPruneNotice(prunedExercisesNotice(await resp.json().catch(() => null)));
     const savedId = editingObjective.id;
     setEditingObjective(null);
     setEditingCriteria([]);
@@ -2762,6 +2789,18 @@ export function CourseConfigView() {
       </header>
       <main>
         {error && <p className="error-message" role="alert">{error}</p>}
+        {pruneNotice && (
+          <p className="alert alert--warning" role="status" data-testid="criterion-prune-notice">
+            {pruneNotice}
+            <button
+              type="button"
+              className="alert__action-link"
+              onClick={() => setPruneNotice(null)}
+            >
+              Dismiss
+            </button>
+          </p>
+        )}
         {loading && <p>Loading…</p>}
 
         {!loading && courses.length === 0 && (

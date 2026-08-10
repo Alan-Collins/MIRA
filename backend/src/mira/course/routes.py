@@ -17,6 +17,7 @@ from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
 from ..course.coverage import untargeted_criteria
 from ..course.criterion_lint import lint_criteria, lint_objective
+from ..course.criterion_pruning import prune_exercise_targeting
 from ..course.verbs import DEFAULT_VERB, normalize_verb
 from ..course.assignment_digest_service import (
     AssignmentDigestAlreadyRunning,
@@ -1577,9 +1578,19 @@ async def update_objective(
         updated = await repo.update_objective(objective_id, **fields)
     else:
         updated = objective
+    pruned: list[dict[str, Any]] = []
     if new_criteria is not None:
-        await _reconcile_criteria(repo, objective_id, _require_criteria(new_criteria))
-    return _dump(updated)
+        removed = await _reconcile_criteria(
+            repo, objective_id, _require_criteria(new_criteria)
+        )
+        pruned = await _prune_deleted_criteria_from_exercises(
+            _exercise_repo(request), run.id, removed
+        )
+    payload = _dump(updated)
+    # What the sweep touched, so the UI can tell the manager an exercise stopped
+    # targeting this objective — the one consequence they would not predict.
+    payload["pruned_exercises"] = pruned
+    return payload
 
 
 _NO_CRITERIA_DETAIL = (
@@ -1604,7 +1615,7 @@ def _require_criteria(criteria: list[dict[str, Any]] | None) -> list[dict[str, A
 
 async def _reconcile_criteria(
     repo: "CourseRepository", objective_id: int, payload: list[dict[str, Any]]
-) -> None:
+) -> set[str]:
     """Apply an edited criteria list, preserving the identity of every criterion that
     survives the edit.
 
@@ -1619,6 +1630,9 @@ async def _reconcile_criteria(
     predates the uid round-trip still edits in place rather than churning the whole
     list. A uid that names no criterion *of this objective* (stale, or belonging to
     another objective) is treated as new rather than re-keying someone else's row.
+
+    Returns the uids of the criteria actually deleted, so the caller can prune them out
+    of the exercises that target them (``_prune_deleted_criteria_from_exercises``).
     """
     existing = await repo.list_criteria_for_objective(objective_id)
     by_uid = {c.criterion_uid: c for c in existing}
@@ -1645,9 +1659,11 @@ async def _reconcile_criteria(
             claimed.add(current.id)
 
     # Removals first, so a survivor can be reordered into a freed position.
+    removed_uids: set[str] = set()
     for criterion in existing:
         if criterion.id not in claimed:
             await repo.delete_criterion(criterion.id)
+            removed_uids.add(criterion.criterion_uid)
 
     # New rows land past every surviving position; the final reorder puts the whole
     # list in payload order (it owns the two-phase dance around UNIQUE(objective, pos)).
@@ -1673,6 +1689,42 @@ async def _reconcile_criteria(
         ordered_ids.append(current.id)
 
     await repo.reorder_criteria(objective_id, ordered_ids)
+    return removed_uids
+
+
+async def _prune_deleted_criteria_from_exercises(
+    exercise_repo: ExerciseRepository, course_run_id: int, removed_uids: set[str]
+) -> list[dict[str, Any]]:
+    """Strip deleted criterion uids out of every exercise in the run that names them.
+
+    Without this an exercise keeps targeting a criterion that no longer exists, and
+    nothing downstream can tell that dead uid from one the manager deliberately left
+    out: the picker counts it, coverage counts it, and the summarizer silently scores
+    an empty rubric. Scoped to the run — uids are globally unique, but reaching into
+    another course to rewrite its exercises is not what the manager asked for.
+
+    Returns one entry per exercise touched, naming any objective it stopped targeting.
+    """
+    if not removed_uids:
+        return []
+    touched: list[dict[str, Any]] = []
+    for ex in await exercise_repo.list_by_course_run(course_run_id):
+        prune = prune_exercise_targeting(
+            objective_ids_json=ex.objective_ids_json,
+            objective_criteria_uids_json=ex.objective_criteria_uids_json,
+            completion_criterion_uids_json=ex.completion_criterion_uids_json,
+            ta_topics_json=ex.ta_topics_json,
+            removed_uids=removed_uids,
+        )
+        if prune is None:
+            continue
+        await exercise_repo.update(ex.id, **prune.fields)
+        touched.append({
+            "id": ex.id,
+            "title": ex.title,
+            "unlinked_objective_slugs": prune.unlinked_slugs,
+        })
+    return touched
 
 
 @router.get("/{run_slug}/objectives/{objective_id}/criteria")

@@ -570,6 +570,248 @@ def test_editing_a_criterion_keeps_exercise_targeting_intact(client: TestClient)
     ]
 
 
+def _pair_exercise(
+    client: TestClient, headers: dict, course: dict, module: dict, **extra
+) -> dict:
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": extra.pop("title", "Drill"),
+            "course_run_id": course["id"],
+            "module_id": module["id"],
+            "status": "available",
+            **extra,
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+def _reload_exercise(client: TestClient, headers: dict, exercise_id: int) -> dict:
+    listed = client.get("/exercises?kind=pair_coding", headers=headers).json()
+    return next(e for e in listed if e["id"] == exercise_id)
+
+
+def test_deleting_a_criterion_prunes_it_from_exercise_targeting(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    crits = _criteria_of(client, headers, course, objective["id"])
+    ex = _pair_exercise(
+        client, headers, course, module,
+        objective_references=[{
+            "objective_slug": "branching",
+            "criterion_uids": [crits[0]["criterion_uid"], crits[1]["criterion_uid"]],
+        }],
+        completion_criterion_uids=[crits[1]["criterion_uid"]],
+    )
+
+    # Drop the second criterion entirely.
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [
+            {"criterion_uid": crits[0]["criterion_uid"], "label": crits[0]["label"]},
+        ]},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    stored = _reload_exercise(client, headers, ex["id"])
+    assert stored["objective_references"] == [
+        {"objective_slug": "branching", "criterion_uids": [crits[0]["criterion_uid"]]}
+    ]
+    assert stored["completion_criterion_uids"] == []
+
+
+def test_deleting_the_only_targeted_criterion_unlinks_the_objective(
+    client: TestClient,
+) -> None:
+    """Pruning to an empty subset would mean 'targets every criterion' — a silent
+    widening onto criteria the exercise was never built for. It unlinks instead."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    crits = _criteria_of(client, headers, course, objective["id"])
+    ex = _pair_exercise(
+        client, headers, course, module,
+        objective_references=[{
+            "objective_slug": "branching",
+            "criterion_uids": [crits[1]["criterion_uid"]],
+        }],
+    )
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [
+            {"criterion_uid": crits[0]["criterion_uid"], "label": crits[0]["label"]},
+        ]},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["pruned_exercises"] == [
+        {"id": ex["id"], "title": "Drill", "unlinked_objective_slugs": ["branching"]}
+    ]
+
+    stored = _reload_exercise(client, headers, ex["id"])
+    assert stored["objective_references"] == []
+    # Coverage now reports the gap rather than quietly counting the exercise.
+    coverage = client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()
+    entry = next(e for e in coverage["objectives"] if e["objective"]["slug"] == "branching")
+    assert entry["status"] == "needs_attention"
+
+
+def test_rewording_a_criterion_prunes_nothing(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    crits = _criteria_of(client, headers, course, objective["id"])
+    ex = _pair_exercise(
+        client, headers, course, module,
+        objective_references=[{
+            "objective_slug": "branching",
+            "criterion_uids": [crits[1]["criterion_uid"]],
+        }],
+    )
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [
+            {"criterion_uid": crits[0]["criterion_uid"], "label": crits[0]["label"]},
+            {"criterion_uid": crits[1]["criterion_uid"], "label": "Writes any if check"},
+        ]},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["pruned_exercises"] == []
+
+    stored = _reload_exercise(client, headers, ex["id"])
+    assert stored["objective_references"] == [
+        {"objective_slug": "branching", "criterion_uids": [crits[1]["criterion_uid"]]}
+    ]
+
+
+def test_pruning_does_not_touch_exercises_in_another_course_run(
+    client: TestClient,
+) -> None:
+    """Criterion uids are globally unique, but the sweep is still scoped to the run —
+    a cross-run write would be a surprise the manager never asked for."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    other = _create_course_with_slug(client, headers, slug="cs2-fall", title="CS2 Fall")
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    other_module = _create_module(client, headers, other, slug="m2", title="M2")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    crits = _criteria_of(client, headers, course, objective["id"])
+    # An exercise in the other run that (wrongly, but harmlessly) names the same uid.
+    _create_objective(
+        client, headers, other, module_id=other_module["id"], slug="branching",
+        criteria=["Something else"],
+    )
+    stray = _pair_exercise(
+        client, headers, other, other_module, title="Stray",
+        objective_references=[{
+            "objective_slug": "branching",
+            "criterion_uids": [crits[1]["criterion_uid"]],
+        }],
+    )
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [
+            {"criterion_uid": crits[0]["criterion_uid"], "label": crits[0]["label"]},
+        ]},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    stored = _reload_exercise(client, headers, stray["id"])
+    assert stored["objective_references"] == [
+        {"objective_slug": "branching", "criterion_uids": [crits[1]["criterion_uid"]]}
+    ]
+
+
+def test_deleting_a_criterion_prunes_ta_topic_scopes(client: TestClient) -> None:
+    """TA office hours keep a per-topic scope and derive the exercise-level aggregate
+    from it, so the prune has to reach into the topics and re-derive."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    crits = _criteria_of(client, headers, course, objective["id"])
+
+    def _topic(uid: str, uids: list[str]) -> dict:
+        return {
+            "uid": uid,
+            "question": f"Question for {uid}",
+            "objective_references": [
+                {"objective_slug": "branching", "criterion_uids": uids}
+            ],
+            "expected_answers": ["An answer."],
+        }
+
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "ta_office_hours",
+            "title": "Branching hours",
+            "course_run_id": course["id"],
+            "module_id": module["id"],
+            "status": "available",
+            "ta_topics": [
+                _topic("both", [crits[0]["criterion_uid"], crits[1]["criterion_uid"]]),
+                _topic("second-only", [crits[1]["criterion_uid"]]),
+            ],
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    ex_id = resp.json()["id"]
+
+    put = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [
+            {"criterion_uid": crits[0]["criterion_uid"], "label": crits[0]["label"]},
+        ]},
+        headers=headers,
+    )
+    assert put.status_code == 200
+
+    listed = client.get("/exercises?kind=ta_office_hours", headers=headers).json()
+    stored = next(e for e in listed if e["id"] == ex_id)
+    topics = stored["ta_topics"]
+    assert topics[0]["objective_references"] == [
+        {"objective_slug": "branching", "criterion_uids": [crits[0]["criterion_uid"]]}
+    ]
+    # The second topic targeted only the deleted criterion. Its reference goes rather
+    # than collapsing to "the whole objective", but the question survives.
+    assert topics[1]["objective_references"] == []
+    assert topics[1]["question"] == "Question for second-only"
+    # The aggregate is re-derived from the pruned topics, not patched independently.
+    assert stored["objective_references"] == [
+        {"objective_slug": "branching", "criterion_uids": [crits[0]["criterion_uid"]]}
+    ]
+
+
 def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
