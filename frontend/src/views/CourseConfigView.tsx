@@ -14,6 +14,7 @@ import {
   localInputToIso,
 } from '../lib/datetime';
 import { sortModulesBySection } from '../lib/moduleOrder';
+import { restoreRemovedCriteria } from '../lib/restoreCriteria';
 import { objectiveSaveNotice } from './objectiveSaveNotice';
 import { navigate } from '../lib/navigate';
 import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
@@ -4380,10 +4381,24 @@ export function CourseConfigView() {
             <strong>{pendingCriteriaDelete.map((c) => c.label).join(', ')}</strong>
           }
           childCounts={pendingCriteriaImpact}
+          // The only undo there is. Removing a row dropped its criterion_uid, and
+          // re-typing the label would mint a different criterion while still deleting
+          // this one — so backing out has to restore the original rows itself.
+          backLabel={
+            pendingCriteriaDelete.length === 1 ? 'Keep criterion' : 'Keep criteria'
+          }
           onBack={() => {
-            // The removal stays pending in the form, so the manager can put the row
-            // back or confirm on the next attempt — backing out cancels the save, not
-            // the edit.
+            setEditingCriteria((current) =>
+              restoreRemovedCriteria(
+                current,
+                loadedCriteria.map((c) => c.criterion_uid),
+                pendingCriteriaDelete.map((c) => ({
+                  criterion_uid: c.criterion_uid,
+                  label: c.label,
+                  verb: normalizeVerb(c.verb),
+                })),
+              ),
+            );
             setPendingCriteriaDelete(null);
             setPendingCriteriaImpact(null);
           }}

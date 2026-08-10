@@ -4,6 +4,10 @@ type ConfirmDeleteModalProps = {
   title: string;
   itemLabel: ReactNode;
   childCounts?: Record<string, number> | null;
+  // Wording for the escape hatch. Defaults to "Back", which fits a dialog opened from a
+  // Delete button — nothing has happened yet, so leaving changes nothing. Callers where
+  // backing out actually *undoes* staged work should say so instead.
+  backLabel?: string;
   onConfirm: () => void;
   onBack: () => void;
 };
@@ -12,6 +16,7 @@ export function ConfirmDeleteModal({
   title,
   itemLabel,
   childCounts,
+  backLabel = 'Back',
   onConfirm,
   onBack,
 }: ConfirmDeleteModalProps) {
@@ -39,7 +44,7 @@ export function ConfirmDeleteModal({
         )}
         <div className="modal-actions">
           <button type="button" className="btn-secondary" onClick={onBack}>
-            Back
+            {backLabel}
           </button>
           <button type="button" className="btn-danger" onClick={onConfirm}>
             Confirm delete

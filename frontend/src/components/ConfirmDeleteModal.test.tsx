@@ -84,6 +84,28 @@ describe('ConfirmDeleteModal', () => {
     expect(onBack).toHaveBeenCalledOnce();
   });
 
+  it('labels the back button for callers where backing out undoes something', async () => {
+    // The objective editor's removal is only revertible from here, so "Back" would
+    // understate what the button does.
+    const user = userEvent.setup();
+    const onBack = vi.fn();
+    render(
+      <ConfirmDeleteModal
+        title="Delete mastery criterion"
+        itemLabel={<strong>Writes if/elif/else</strong>}
+        childCounts={{}}
+        backLabel="Keep criterion"
+        onBack={onBack}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Keep criterion' }));
+
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
   it('calls onConfirm when Confirm delete is clicked', async () => {
     const user = userEvent.setup();
     const onConfirm = vi.fn();

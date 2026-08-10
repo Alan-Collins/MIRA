@@ -1705,20 +1705,54 @@ describe('CourseConfigView', () => {
     );
   });
 
-  it('backing out of the confirmation saves nothing and keeps the edit open', async () => {
+  it('backing out saves nothing and puts the removed criterion back', async () => {
+    // "Back" has to be a real undo: re-typing the label would mint a *new* criterion,
+    // so without this the manager has no way to revert once they have seen the cost.
     mockObjectiveEditWithTwoCriteria();
     mockFetch.mockReturnValueOnce(makeResponse(IMPACT));
 
-    await openEditAndRemoveSecondCriterion();
-    await userEvent.click(await screen.findByRole('button', { name: /^back$/i }));
+    const editRow = await openEditAndRemoveSecondCriterion();
+    await userEvent.click(await screen.findByRole('button', { name: /keep criterion/i }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(
       mockFetch.mock.calls.some(([, opts]) => (opts as RequestInit)?.method === 'PUT'),
     ).toBe(false);
-    // The edit row survives, with the removal still pending, so the manager can undo
-    // it or confirm on the next attempt.
-    expect(screen.getByTestId('objective-edit-row')).toBeTruthy();
+    const inputs = within(editRow).getAllByLabelText(/^criterion$/i) as HTMLInputElement[];
+    expect(inputs.map((i) => i.value)).toEqual([
+      'Writes an if check',
+      'Writes if/elif/else',
+    ]);
+  });
+
+  it('a restored criterion keeps its uid, so re-saving deletes nothing', async () => {
+    mockObjectiveEditWithTwoCriteria();
+    mockFetch.mockReturnValueOnce(makeResponse(IMPACT));
+    mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    const editRow = await openEditAndRemoveSecondCriterion();
+    await userEvent.click(await screen.findByRole('button', { name: /keep criterion/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === `/courses/cs1-spring/objectives/${OBJECTIVE.id}` &&
+          (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String((put![1] as RequestInit).body));
+      // Both uids present ⇒ the backend updates in place and deletes nothing.
+      expect(body.criteria).toEqual([
+        { criterion_uid: 'crit_aaa', label: 'Writes an if check', verb: 'literal' },
+        { criterion_uid: 'crit_bbb', label: 'Writes if/elif/else', verb: 'literal' },
+      ]);
+    });
+    // The save went straight through — no second confirmation, nothing to confirm.
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('does not ask when the edit deletes no criterion', async () => {
