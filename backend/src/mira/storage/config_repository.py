@@ -29,6 +29,8 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "max_tokens": "8096",
     "mentor_personality": DEFAULT_MENTOR_PERSONALITY,
     "ws_min_message_interval": "3.0",
+    # Runs are metered separately from messages — see ws/routes.py.
+    "ws_min_run_interval": "1.0",
     "daily_input_token_cap": "200000",
     "daily_output_token_cap": "50000",
     "cap_cache_read_weight": "0.10",

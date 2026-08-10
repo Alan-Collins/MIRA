@@ -18,6 +18,7 @@ import { useIsPhone } from '../hooks/useIsPhone';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { MentorModal } from '../components/mentor/MentorModal';
+import { useRunGate } from '../hooks/useRunGate';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -134,6 +135,10 @@ export function PredictRunView({ routeState }: Props) {
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem } = history;
 
+  // Running is not a message to the persona; the Run button gates on the
+  // run already in flight rather than on the conversation's rate limit.
+  const { runInFlight, noteRunStarted, noteRunFinished } = useRunGate();
+
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
@@ -169,6 +174,7 @@ export function PredictRunView({ routeState }: Props) {
         }
         break;
       case 'terminal_output':
+        noteRunFinished();
         setTermLines((prev) => [...prev, ...msg.lines]);
         setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         break;
@@ -177,6 +183,8 @@ export function PredictRunView({ routeState }: Props) {
         setLastRunAt(null);
         break;
       case 'system':
+        // A run that fails answers with a notice and no terminal output.
+        noteRunFinished();
         appendSystem(msg.content);
         if (msg.retryable) setCanRetry(true);
         // A notice means no coach turn is coming — don't strand the student on a
@@ -184,16 +192,19 @@ export function PredictRunView({ routeState }: Props) {
         setAwaitingCoach(false);
         break;
       case 'rate_limited':
+        noteRunFinished();
         appendSystem(
           msg.reason === 'daily_cap'
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
+            : msg.reason === 'too_fast_run'
+            ? 'Please wait a moment before running again.'
             : 'Please wait a moment before sending another message.'
         );
         if (msg.reason === 'daily_cap') setCanRetry(true);
         setAwaitingCoach(false);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, noteRunFinished]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -259,8 +270,9 @@ export function PredictRunView({ routeState }: Props) {
   };
 
   const handleRunCode = () => {
-    if (phase !== 'armed' || !currentItem) return;
+    if (phase !== 'armed' || !currentItem || runInFlight) return;
     setAwaitingCoach(true);
+    noteRunStarted();
     send({ type: 'run_code', conv_id: convId, code: { language: currentItem.language, content: currentItem.code, args: '' } });
   };
 
@@ -355,7 +367,7 @@ export function PredictRunView({ routeState }: Props) {
           >Start Again</button>
         </Tooltip>
         {phase === 'armed' && (
-          <button className="btn-primary" onClick={handleRunCode}>Run</button>
+          <button className="btn-primary" onClick={handleRunCode} disabled={runInFlight}>Run</button>
         )}
         <div style={{ flex: 1 }} />
       </TopBar>

@@ -10,6 +10,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
+import { useRunGate } from '../hooks/useRunGate';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -58,6 +59,10 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
     document.title = 'Test Out';
   }, []);
 
+  // Running is not a message to the persona; the Run button gates on the
+  // run already in flight rather than on the conversation's rate limit.
+  const { runInFlight, noteRunStarted, noteRunFinished } = useRunGate();
+
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
@@ -89,6 +94,7 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
         setCodeLanguage(msg.language);
         break;
       case 'terminal_output':
+        noteRunFinished();
         setTermLines((prev) => [...prev, ...msg.lines]);
         pendingTerminalRef.current = [...pendingTerminalRef.current, ...msg.lines];
         setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -101,13 +107,18 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
         if (msg.conv_id === convId) setAssessing(msg.state === 'running');
         break;
       case 'system':
+        // A run that fails answers with a notice and no terminal output.
+        noteRunFinished();
         history.appendSystem(msg.content);
         if (msg.retryable) setCanRetry(true);
         break;
       case 'rate_limited':
+        noteRunFinished();
         history.appendSystem(
           msg.reason === 'daily_cap'
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
+            : msg.reason === 'too_fast_run'
+            ? 'Please wait a moment before running again.'
             : 'Please wait a moment before sending another message.'
         );
         if (msg.reason === 'daily_cap') setCanRetry(true);
@@ -115,7 +126,7 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
       default:
         break;
     }
-  }, [convId, history]);
+  }, [convId, history, noteRunFinished]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -159,7 +170,8 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
   };
 
   const handleRunCode = () => {
-    if (!convId || !codeValue.trim()) return;
+    if (!convId || !codeValue.trim() || runInFlight) return;
+    noteRunStarted();
     send({ type: 'run_code', conv_id: convId, code: { language: codeLanguage, content: codeValue, args: '' } });
   };
 
@@ -193,7 +205,7 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
         <button className="btn-secondary" onClick={() => navigate('objectives')}>
           Back to My Skills
         </button>
-        {codeEnabled && <button className="btn-primary" onClick={handleRunCode}>Run</button>}
+        {codeEnabled && <button className="btn-primary" onClick={handleRunCode} disabled={runInFlight}>Run</button>}
       </TopBar>
 
       {!convId ? (

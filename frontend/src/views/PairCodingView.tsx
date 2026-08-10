@@ -24,6 +24,7 @@ import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
+import { useRunGate } from '../hooks/useRunGate';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -126,6 +127,10 @@ export function PairCodingView({ routeState }: Props) {
     }));
   }, []);
 
+  // Running is not a message to the persona; the Run button gates on the
+  // run already in flight rather than on the conversation's rate limit.
+  const { runInFlight, noteRunStarted, noteRunFinished } = useRunGate();
+
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'history_snapshot':
@@ -176,6 +181,7 @@ export function PairCodingView({ routeState }: Props) {
         setSelectedMsgTs(null);
         break;
       case 'terminal_output':
+        noteRunFinished();
         setTermLines((prev) => [...prev, ...msg.lines]);
         pendingTerminalRef.current = [...pendingTerminalRef.current, ...msg.lines];
         setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -193,6 +199,8 @@ export function PairCodingView({ routeState }: Props) {
         if (msg.conv_id === convId) appendMarker(msg.mentor_conv_id, msg.ts);
         break;
       case 'system':
+        // A run that fails answers with a notice and no terminal output.
+        noteRunFinished();
         appendSystem(msg.content);
         // A retryable notice (e.g. a transient API connection issue) leaves the
         // just-sent message un-answered — offer Retry to resend it verbatim.
@@ -202,15 +210,18 @@ export function PairCodingView({ routeState }: Props) {
         setShowResetModal(true);
         break;
       case 'rate_limited':
+        noteRunFinished();
         appendSystem(
           msg.reason === 'daily_cap'
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
+            : msg.reason === 'too_fast_run'
+            ? 'Please wait a moment before running again.'
             : 'Please wait a moment before sending another message.'
         );
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, setCanRetry, stampSnapshotTs]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, setCanRetry, stampSnapshotTs, noteRunFinished]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -269,7 +280,8 @@ export function PairCodingView({ routeState }: Props) {
   };
 
   const handleRunCode = () => {
-    if (!codeValue.trim()) return;
+    if (!codeValue.trim() || runInFlight) return;
+    noteRunStarted();
     send({ type: 'run_code', conv_id: convId, code: { language: codeLanguage, content: codeValue, args: '' } });
   };
 
@@ -424,7 +436,7 @@ export function PairCodingView({ routeState }: Props) {
             title={routeState?.exercise?.allow_student_reset === false ? 'This option has been turned off for this exercise by the exercise manager.' : undefined}
           >Start Again</button>
         </Tooltip>
-        <button className="btn-primary" onClick={handleRunCode}>Run</button>
+        <button className="btn-primary" onClick={handleRunCode} disabled={runInFlight}>Run</button>
         <div style={{ flex: 1 }} />
         <HelpButton topicId="pair-coding" />
       </TopBar>

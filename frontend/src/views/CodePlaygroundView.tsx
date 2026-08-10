@@ -10,6 +10,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { Tooltip } from '../components/Tooltip';
 import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
+import { useRunGate } from '../hooks/useRunGate';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -69,9 +70,14 @@ export function CodePlaygroundView() {
     return () => { cancelled = true; };
   }, []);
 
+  // Running is not a message to the persona; the Run button gates on the
+  // run already in flight rather than on the conversation's rate limit.
+  const { runInFlight, noteRunStarted, noteRunFinished } = useRunGate();
+
   const handleServerMessage = useCallback((msg: ServerMessage) => {
     switch (msg.type) {
       case 'terminal_output':
+        noteRunFinished();
         setTermLines((prev) => [...prev, ...msg.lines]);
         setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         break;
@@ -79,10 +85,17 @@ export function CodePlaygroundView() {
         setTermLines([]);
         setLastRunAt(null);
         break;
+      // A run that fails (a broken image, a busy runner) or is throttled answers
+      // with a notice and no terminal output. The playground shows neither, but
+      // the Run button still has to come back.
+      case 'system':
+      case 'rate_limited':
+        noteRunFinished();
+        break;
       // The server echoes a code_update after each run; the editor already holds
       // the code the manager typed, so it is intentionally ignored here.
     }
-  }, []);
+  }, [noteRunFinished]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -99,7 +112,8 @@ export function CodePlaygroundView() {
   }, [onOpen, convId, send]);
 
   const handleRunCode = () => {
-    if (!convId || !codeValue.trim()) return;
+    if (!convId || !codeValue.trim() || runInFlight) return;
+    noteRunStarted();
     send({
       type: 'run_code',
       conv_id: convId,
@@ -151,7 +165,7 @@ export function CodePlaygroundView() {
           </label>
         )}
         <Tooltip text="Run the code in a sandboxed container." placement="below">
-          <button className="btn-primary" onClick={handleRunCode} disabled={!convId}>Run</button>
+          <button className="btn-primary" onClick={handleRunCode} disabled={!convId || runInFlight}>Run</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
       </TopBar>

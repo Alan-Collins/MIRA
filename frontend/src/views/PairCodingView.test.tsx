@@ -387,6 +387,25 @@ describe('PairCodingView — Run Code button', () => {
     expect(runCalls[0][0].code.language).toBe('python');
   });
 
+  it('will not fire a second run while the first is still going', async () => {
+    // Shared with every other run view via useRunGate: a double-click used to
+    // put two run frames inside the server's floor and come back as a throttle
+    // notice worded as though a message had been sent to the coach.
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'print(42)', language: 'python' }));
+    mockSend.mockClear();
+
+    const run = screen.getByRole('button', { name: /run/i });
+    await user.click(run);
+    await user.click(run);
+    expect(mockSend.mock.calls.filter((c) => c[0].type === 'run_code').length).toBe(1);
+
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: '42' }]));
+    await user.click(screen.getByRole('button', { name: /run/i }));
+    expect(mockSend.mock.calls.filter((c) => c[0].type === 'run_code').length).toBe(2);
+  });
+
   it('terminal_output from server is displayed', async () => {
     await renderView();
     injectMessage(makeTerminalOutput([{ stream: 'stdout', text: '42' }]));

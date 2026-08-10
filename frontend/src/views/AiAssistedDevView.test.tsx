@@ -247,4 +247,42 @@ describe('AiAssistedDevView', () => {
     expect(screen.getByText('What about blank lines?')).toBeInTheDocument();
     expect(screen.getByText('AI decided')).toBeInTheDocument();
   });
+  it('will not fire a second run while the first is still going', async () => {
+    // Running is not a message to the persona, but both frames used to share
+    // one per-user timer, so an impatient double-click came back as "wait
+    // before sending another message" in the chat panel.
+    await renderView();
+    push({ type: 'code_update', filename: 'probe.sh', language: 'bash', content: 'ls' } as ServerMessage);
+
+    const run = screen.getByRole('button', { name: /^run$/i });
+    await userEvent.click(run);
+    expect(run).toBeDisabled();
+
+    await userEvent.click(run);
+    const runs = mockSend.mock.calls.filter(c => (c[0] as { type: string }).type === 'run_code');
+    expect(runs).toHaveLength(1);
+
+    // Terminal output is the run reporting back; the button comes alive again.
+    push({ type: 'terminal_output', lines: [{ stream: 'stdout', text: 'done' }] } as ServerMessage);
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeEnabled();
+  });
+
+  it('re-enables Run when the run fails instead of printing', async () => {
+    // A failed setup script or a busy runner answers with a system notice and
+    // no terminal output — the gate has to open on that too.
+    await renderView();
+    push({ type: 'code_update', filename: 'probe.sh', language: 'bash', content: 'ls' } as ServerMessage);
+    await userEvent.click(screen.getByRole('button', { name: /^run$/i }));
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeDisabled();
+
+    push({ type: 'system', content: 'The code runner is currently busy.', retryable: false } as ServerMessage);
+    expect(screen.getByRole('button', { name: /^run$/i })).toBeEnabled();
+  });
+
+  it('words a throttled run as a run, not a message', async () => {
+    await renderView();
+    push({ type: 'rate_limited', reason: 'too_fast_run', retry_after_seconds: 1 } as ServerMessage);
+    expect(screen.getByText(/before running again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/sending another message/i)).not.toBeInTheDocument();
+  });
 });

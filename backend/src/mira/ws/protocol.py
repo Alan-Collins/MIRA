@@ -274,8 +274,12 @@ class ConversationTitleUpdated(BaseModel):
 
 
 class RateLimitedMessage(BaseModel):
+    """Throttle notice. ``reason`` says which budget was hit, because the notice
+    renders in the chat panel: a throttled *run* worded as a message reads as
+    "your run was sent to the AI", which is the one thing it never is."""
+
     type: Literal["rate_limited"] = "rate_limited"
-    reason: Literal["too_fast", "daily_cap"] = "too_fast"
+    reason: Literal["too_fast", "too_fast_run", "daily_cap"] = "too_fast"
     retry_after_seconds: float | None = None
 
 

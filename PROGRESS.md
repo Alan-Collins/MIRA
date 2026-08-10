@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Running code is metered as a run, not as a message (2026-08-10)
+
+Clicking Run twice quickly answered with **"Please wait a moment before sending another message."**
+in the chat panel — of a frame that is never sent to the persona. `ws/routes.py` gated
+`chat_message` and `run_code` through one per-user timer (3s), so a run spent the conversation's
+allowance, a message delayed the next run, and the notice described the wrong thing. Not specific to
+`ai_assisted_dev`: every view with a Run button shares the gate. That kind just shows it worst,
+because probing the tool is meant to be the unlimited half of the loop.
+
+**Server — separate budgets.** `rate_limiter` keys on `(user_id, bucket)` instead of `user_id`, and
+runs carry their own interval (`ws_min_run_interval`, default **1.0s** against chat's 3.0s) and their
+own `reason: "too_fast_run"`. The floor stays because the runner's semaphore bounds *concurrent*
+containers, not how often one client asks — without it a looping tab can starve other students'
+runs. Deleting the limit was considered and rejected for that reason.
+
+**Client — `hooks/useRunGate.ts`.** Run is disabled from the moment the frame is sent until the run
+reports back, so a double-click cannot put a second frame on the wire at all. That is the honest
+reading of the gesture: an impatient student wants *one* run, not a queued second one against a
+script they are still editing. The gate opens on terminal output, on a system notice (a failed setup
+script, a busy runner), and on a throttle notice; a 180s backstop covers a completion signal that
+never arrives, set well above any `run_timeout_s` so it cannot fire against a legitimate long run.
+
+Wired into all six run views (`AiAssistedDev`, `PairCoding`, `BrokenCode`, `PredictRun`, `Assessor`,
+`CodePlayground`). The playground displays neither system nor throttle notices, so it releases the
+gate on them without rendering anything.
+
 ## ✅ A stored JSON reply shows only its response_message, whatever the kind (2026-08-10)
 
 Rejoining an `ai_assisted_dev` session replayed the persona's whole payload into the chat panel —

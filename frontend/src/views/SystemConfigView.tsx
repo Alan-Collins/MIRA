@@ -40,6 +40,7 @@ const FIELD_TOOLTIPS: Record<string, string> = {
 const HIDDEN_KEYS = new Set([
   'max_tokens',
   'ws_min_message_interval',
+  'ws_min_run_interval',
   'mentor_tool_use_cap',
   // Managed by the dedicated Student Banner section below.
   'student_banner_text',

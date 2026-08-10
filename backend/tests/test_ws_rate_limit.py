@@ -47,6 +47,22 @@ async def test_different_users_do_not_interfere():
     assert allowed is True
 
 
+async def test_chat_and_run_are_metered_separately():
+    """Running code and talking to the persona are different resources: a run
+    costs a container, a message costs an LLM turn. Sharing one timer made each
+    delay the other, which is why probing between messages hit the throttle."""
+    allowed_chat, _ = check_and_update(user_id=1, min_interval=3.0)
+    allowed_run, retry_run = check_and_update(user_id=1, min_interval=3.0, bucket="run")
+
+    assert allowed_chat is True
+    assert allowed_run is True
+    assert retry_run == 0.0
+
+    # Each bucket still throttles its own second event.
+    assert check_and_update(user_id=1, min_interval=3.0)[0] is False
+    assert check_and_update(user_id=1, min_interval=3.0, bucket="run")[0] is False
+
+
 async def test_lru_cap_evicts_oldest_entry():
     """When the LRU cap is exceeded, the oldest entry is evicted."""
     from mira.ws import rate_limiter
@@ -184,3 +200,48 @@ async def test_ws_route_retry_bypasses_rate_limit():
     assert not rate_limited_frames, f"retry should not be throttled, got: {ws.sent_text}"
     # Both frames reach the dispatcher (the retry is not dropped).
     assert ws.app.state.ws_handler.dispatch.await_count == 2
+
+
+async def _run_route(messages: list[dict]) -> "_FakeWS":
+    from mira.config import Settings
+    from mira.ws.routes import websocket_endpoint
+
+    ws = _FakeWS(messages)
+    settings = Settings(
+        ANTHROPIC_API_KEY="test-key",
+        MIRA_JWT_SECRET="a" * 32,
+        MIRA_ALLOWED_ORIGINS="http://localhost:5173",
+    )
+    with patch("mira.ws.routes.get_settings", return_value=settings), \
+         patch("mira.ws.routes.consume_ticket", return_value=_FakeUser()):
+        await websocket_endpoint(ws, ticket="dummy")
+    return ws
+
+
+async def test_a_run_right_after_a_message_is_not_throttled():
+    """Running the probe is not talking to the persona, so it must not spend the
+    conversation's allowance — the two frames go to different buckets."""
+    ws = await _run_route([
+        {"type": "chat_message", "conv_id": "aidev-u", "content": "build it"},
+        {"type": "run_code", "conv_id": "aidev-u",
+         "code": {"language": "bash", "content": "seqstat x.fa", "args": ""}},
+    ])
+    assert not [t for t in ws.sent_text if "rate_limited" in t]
+    assert ws.app.state.ws_handler.dispatch.await_count == 2
+
+
+async def test_a_throttled_run_says_it_was_a_run():
+    """The notice lands in the chat panel, so a run that says 'message' reads as
+    'your run was sent to the AI' — the one thing it never is."""
+    import json
+
+    ws = await _run_route([
+        {"type": "run_code", "conv_id": "aidev-u",
+         "code": {"language": "bash", "content": "seqstat x.fa", "args": ""}},
+        {"type": "run_code", "conv_id": "aidev-u",
+         "code": {"language": "bash", "content": "seqstat y.fa", "args": ""}},
+    ])
+    frames = [json.loads(t) for t in ws.sent_text if "rate_limited" in t]
+    assert frames, f"expected a rate_limited frame, got: {ws.sent_text}"
+    assert frames[0]["reason"] == "too_fast_run"
+    assert frames[0]["retry_after_seconds"] > 0

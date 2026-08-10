@@ -19,6 +19,13 @@ logger = logging.getLogger(__name__)
 
 MIN_INTERVAL_DEFAULT = 3.0
 
+# Runs get their own, much shorter floor. It is not metering an LLM turn — it
+# exists so one looping client cannot monopolise the runner's concurrency slots,
+# which bound how many containers run at once but not how often one client asks.
+# A second is far below a human's click cadence (the Run button is disabled for
+# the duration of a run anyway) and far above what a script would want.
+RUN_INTERVAL_DEFAULT = 1.0
+
 _LLM_ERROR_NOTICE = (
     "The assistant is temporarily unavailable. Your message was saved — "
     "please try again in a moment."
@@ -26,15 +33,23 @@ _LLM_ERROR_NOTICE = (
 _GENERIC_ERROR_NOTICE = "Something went wrong handling that message. Please try again."
 
 
-async def _get_min_interval(app: object) -> float:
+async def _get_interval(app: object, key: str, default: float) -> float:
     try:
         config_repo = app.state.config_repo  # type: ignore[attr-defined]
-        val = await config_repo.get("ws_min_message_interval")
+        val = await config_repo.get(key)
         if val is not None:
             return float(val)
     except Exception:
         pass
-    return MIN_INTERVAL_DEFAULT
+    return default
+
+
+async def _get_min_interval(app: object) -> float:
+    return await _get_interval(app, "ws_min_message_interval", MIN_INTERVAL_DEFAULT)
+
+
+async def _get_run_interval(app: object) -> float:
+    return await _get_interval(app, "ws_min_run_interval", RUN_INTERVAL_DEFAULT)
 
 
 @router.websocket("/ws")
@@ -71,13 +86,22 @@ async def websocket_endpoint(ws: WebSocket, ticket: str | None = None) -> None:
             # unsure whether the failed message went through. Resend-spam is instead
             # gated client-side by a 5s cooldown on the Retry button.
             is_retry = bool(raw.get("is_retry")) if isinstance(raw, dict) else False
+            # Chat and run are throttled against separate budgets: one meters LLM
+            # turns, the other sandbox containers, and a run is never sent to the
+            # persona. Sharing a timer made a run consume the conversation's
+            # allowance and report itself as a message.
             if msg_type in ("chat_message", "run_code") and not is_retry:
-                min_interval = await _get_min_interval(ws.app)
-                allowed, retry_after = rate_limiter.check_and_update(user.id, min_interval)
+                is_run = msg_type == "run_code"
+                interval = await (
+                    _get_run_interval(ws.app) if is_run else _get_min_interval(ws.app)
+                )
+                allowed, retry_after = rate_limiter.check_and_update(
+                    user.id, interval, rate_limiter.RUN if is_run else rate_limiter.CHAT
+                )
                 if not allowed:
                     await ws.send_text(
                         RateLimitedMessage(
-                            reason="too_fast",
+                            reason="too_fast_run" if is_run else "too_fast",
                             retry_after_seconds=retry_after,
                         ).model_dump_json()
                     )

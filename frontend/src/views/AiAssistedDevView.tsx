@@ -41,6 +41,7 @@ import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
+import { useRunGate } from '../hooks/useRunGate';
 import { AidevSurfacePanel } from '../components/aidev/AidevSurfacePanel';
 import { AidevCheckPanel } from '../components/aidev/AidevCheckPanel';
 
@@ -110,6 +111,9 @@ export function AiAssistedDevView({ routeState }: Props) {
   const startLeftPctRef = useRef(leftPct);
   const startTermHeightRef = useRef(termHeight);
   const filesPanel = useFilesPanelHeight(termHeight, setTermHeight);
+  // Running is not a message to the persona; the Run button gates on the
+  // run already in flight rather than on the conversation's rate limit.
+  const { runInFlight, noteRunStarted, noteRunFinished } = useRunGate();
 
   const isPhone = useIsPhone();
   const [activePanel, setActivePanel] = useState<'chat' | 'code' | 'terminal'>('chat');
@@ -182,6 +186,7 @@ export function AiAssistedDevView({ routeState }: Props) {
         if (msg.conv_id === convId) setAidev(msg);
         break;
       case 'terminal_output':
+        noteRunFinished();
         setTermLines(prev => [...prev, ...msg.lines]);
         setLastRunAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         break;
@@ -193,6 +198,9 @@ export function AiAssistedDevView({ routeState }: Props) {
         if (msg.conv_id === convId) appendMarker(msg.mentor_conv_id, msg.ts);
         break;
       case 'system':
+        // A run that fails (setup script, busy runner) answers with a notice
+        // and no terminal output, so the gate has to open here too.
+        noteRunFinished();
         if (msg.content === INTERFACE_CHANGED_MARKER) {
           // A silent panel update would leave the student probing an interface
           // that has already moved, so say so in the conversation.
@@ -206,15 +214,18 @@ export function AiAssistedDevView({ routeState }: Props) {
         setShowResetModal(true);
         break;
       case 'rate_limited':
+        noteRunFinished();
         appendSystem(
           msg.reason === 'daily_cap'
             ? "You've reached your daily usage limit. Access resets at midnight UTC."
+            : msg.reason === 'too_fast_run'
+            ? 'Please wait a moment before running again.'
             : 'Please wait a moment before sending another message.'
         );
         if (msg.reason === 'daily_cap') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, noteRunFinished]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -255,7 +266,8 @@ export function AiAssistedDevView({ routeState }: Props) {
   };
 
   const handleRunProbe = () => {
-    if (!probe.trim()) return;
+    if (!probe.trim() || runInFlight) return;
+    noteRunStarted();
     send({
       type: 'run_code',
       conv_id: convId,
@@ -369,7 +381,7 @@ export function AiAssistedDevView({ routeState }: Props) {
           >Start Again</button>
         </Tooltip>
         <Tooltip text="Run your script. This is unlimited and is not shared with the AI." placement="below">
-          <button className="btn-primary" onClick={handleRunProbe}>Run</button>
+          <button className="btn-primary" onClick={handleRunProbe} disabled={runInFlight}>Run</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
         <HelpButton topicId="ai-assisted-development" />

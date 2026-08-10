@@ -200,7 +200,12 @@ export interface ExerciseCreated {
 
 export interface RateLimitedMessage {
   type: 'rate_limited';
-  reason: 'too_fast' | 'daily_cap';
+  /**
+   * Which budget was hit. `too_fast_run` is a throttled *run*, metered against
+   * sandbox containers rather than LLM turns — the notice renders in the chat
+   * panel, so it must not read as though a message went to the persona.
+   */
+  reason: 'too_fast' | 'too_fast_run' | 'daily_cap';
   retry_after_seconds: number | null;
 }
 
