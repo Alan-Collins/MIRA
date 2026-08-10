@@ -71,6 +71,9 @@ function state(overrides: Partial<AidevState> = {}): AidevState {
     submitted: false,
     complete: false,
     revealed: [],
+    decisions_open: null,
+    decisions_total: null,
+    revealed_hints: [],
     decisions: [],
     missed_first_time: [],
     ...overrides,
@@ -145,6 +148,54 @@ describe('AiAssistedDevView', () => {
     }));
     expect(screen.queryByRole('button', { name: /reveal a failing check/i })).not.toBeInTheDocument();
     expect(screen.getByText('empty file')).toBeInTheDocument();
+  });
+
+  // Checks answer "is the tool right". They cannot answer "what have you still
+  // not told it" — and for decision points that compose into one output, no
+  // arrangement of checks can. This is the second half of a submission's
+  // verdict, and it comes from the persona's own decision log.
+  it('reports how many decisions the brief still leaves open', async () => {
+    await renderView();
+    push(state({
+      tool_exists: true, submitted: true, checks_total: 2, checks_failed: 1,
+      decisions_open: 4, decisions_total: 6,
+    }));
+    expect(screen.getByText(/4 of 6 decisions/i)).toBeInTheDocument();
+  });
+
+  it('says nothing about decisions before a submission has been spent', async () => {
+    await renderView();
+    push(state({ tool_exists: true, decisions_open: null, decisions_total: null }));
+    expect(screen.queryByText(/decisions/i)).not.toBeInTheDocument();
+  });
+
+  it('buys one hint at a time, and shows the hint rather than the decision', async () => {
+    await renderView();
+    push(state({
+      tool_exists: true, submitted: true, checks_total: 2, checks_failed: 1,
+      decisions_open: 2, decisions_total: 3,
+    }));
+    await userEvent.click(screen.getByRole('button', { name: /hint/i }));
+    const sent = mockSend.mock.calls.map(c => JSON.stringify(c[0])).join('\n');
+    expect(sent).toContain('"type":"aidev_reveal"');
+    expect(sent).toContain('"target":"decision"');
+
+    push(state({
+      tool_exists: true, submitted: true, checks_total: 2, checks_failed: 1,
+      decisions_open: 2, decisions_total: 3,
+      revealed_hints: [{ point_uid: 'dp_case', hint: 'Files disagree about case.' }],
+    }));
+    expect(screen.getByText('Files disagree about case.')).toBeInTheDocument();
+  });
+
+  it('stops offering hints once every open decision has been bought', async () => {
+    await renderView();
+    push(state({
+      tool_exists: true, submitted: true, checks_total: 2, checks_failed: 1,
+      decisions_open: 1, decisions_total: 3,
+      revealed_hints: [{ point_uid: 'dp_case', hint: 'Files disagree about case.' }],
+    }));
+    expect(screen.queryByRole('button', { name: /hint/i })).not.toBeInTheDocument();
   });
 
   it('disables submitting once the budget is spent', async () => {

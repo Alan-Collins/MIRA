@@ -87,14 +87,18 @@ class AidevSubmitRequest(BaseModel):
 
 
 class AidevRevealRequest(BaseModel):
-    """Reveal one more failing check's message.
+    """Reveal one more failing check's message, or one open decision's hint.
 
     Unlimited but recorded: the point is that nobody abandons the exercise, and
     how many reveals a student needed is a difficulty signal worth measuring
-    rather than a penalty worth charging."""
+    rather than a penalty worth charging.
+
+    ``target`` defaults to ``check`` so the frame a client sent before hints
+    existed still means what it meant."""
 
     type: Literal["aidev_reveal"] = "aidev_reveal"
     conv_id: str
+    target: Literal["check", "decision"] = "check"
 
 
 class ArchiveSession(BaseModel):
@@ -317,6 +321,18 @@ class AidevRevealedCheck(BaseModel):
     message: str
 
 
+class AidevRevealedHint(BaseModel):
+    """An open decision point the student has spent a reveal on.
+
+    Carries the manager's *hint*, never the point's own text: the text names the
+    behaviour, and naming it is what the exercise asks the student to do. The
+    point's text is theirs only at the debrief, once it can no longer be used.
+    """
+
+    point_uid: str
+    hint: str
+
+
 class AidevDecision(BaseModel):
     """One decision point, revealed only after the exercise is complete.
 
@@ -352,6 +368,16 @@ class AidevState(BaseModel):
     submitted: bool = False
     complete: bool = False
     revealed: list[AidevRevealedCheck] = []
+    # How many decision points the student's instructions have still not
+    # settled, as of their last submission. `None` until they have submitted:
+    # this is a verdict, priced like every other verdict here, and shown live it
+    # would be a counter to hill-climb rather than a reason to probe. It is a
+    # snapshot, not a live figure, for the same reason — see
+    # `ChatService._aidev_open_points`.
+    decisions_open: int | None = None
+    decisions_total: int | None = None
+    # Hints bought against those open points, in the order they were bought.
+    revealed_hints: list[AidevRevealedHint] = []
     # Populated only once complete — the end-of-exercise debrief.
     decisions: list[AidevDecision] = []
     # Labels of the checks still failing on the student'''s *first* submission:

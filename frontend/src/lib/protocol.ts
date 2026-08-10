@@ -70,10 +70,12 @@ export interface AidevSubmitRequest {
   conv_id: string;
 }
 
-/** Reveal one more failing check's message. Unlimited but recorded. */
+/** Reveal one more failing check's message, or one open decision's hint.
+ *  Unlimited but recorded. `target` defaults to `check` server-side. */
 export interface AidevRevealRequest {
   type: 'aidev_reveal';
   conv_id: string;
+  target?: 'check' | 'decision';
 }
 
 export type ClientMessage = JoinMessage | ClientChatMessage | ChatCleared | RunCodeRequest | PredictRunNextRequest | AidevSubmitRequest | AidevRevealRequest | ArchiveSession | EndSession;
@@ -266,6 +268,14 @@ export interface AidevRevealedCheck {
   message: string;
 }
 
+/** An open decision point the student has spent a reveal on. Carries the
+ *  manager's hint, never the point's own text — the text names the behaviour,
+ *  and naming it is what the student is being asked to do. */
+export interface AidevRevealedHint {
+  point_uid: string;
+  hint: string;
+}
+
 /** One decision point, revealed only after the exercise is complete. */
 export interface AidevDecision {
   point_uid: string;
@@ -293,6 +303,14 @@ export interface AidevState {
   submitted: boolean;
   complete: boolean;
   revealed: AidevRevealedCheck[];
+  /** How many decision points the student's instructions still haven't settled,
+   *  as of their last submission. null until they have submitted: it is a
+   *  verdict, priced like the check counts, and a live figure would be a
+   *  counter to hill-climb rather than a reason to probe. */
+  decisions_open: number | null;
+  decisions_total: number | null;
+  /** Hints bought against those open points. */
+  revealed_hints: AidevRevealedHint[];
   /** Populated only once complete — the end-of-exercise debrief. */
   decisions: AidevDecision[];
   /** Labels of the checks still failing on the student's *first* submission:

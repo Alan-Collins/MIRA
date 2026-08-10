@@ -57,6 +57,25 @@ def test_create_round_trips_the_new_fields(client: TestClient):
     assert data["submission_limit"] == 3
 
 
+def test_a_decision_points_hint_round_trips(client: TestClient):
+    """The hint is what a stuck student can buy mid-session. It is stored beside
+    the point's own text, which stays private until the debrief."""
+    token = _manager_token(client)
+    resp = _create(client, token, decision_points=[
+        {"text": "Is lowercase sequence counted?", "hint": "Files disagree about case."},
+    ])
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["decision_points"][0]["hint"] == "Files disagree about case."
+
+
+def test_a_decision_point_without_a_hint_is_still_valid(client: TestClient):
+    """Hints are optional — exercises authored before them must keep saving."""
+    token = _manager_token(client)
+    resp = _create(client, token, decision_points=[{"text": "Blank lines?"}])
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["decision_points"][0]["hint"] == ""
+
+
 def test_uids_are_assigned_and_stable_across_an_edit(client: TestClient):
     """The debrief names a decision point by uid and a reveal names a check by
     uid, so a uid that changed on every save would break both."""

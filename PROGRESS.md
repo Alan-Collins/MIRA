@@ -1,5 +1,39 @@
 # Progress
 
+## ✅ ai_assisted_dev: a submission now reports what the brief still leaves open (2026-08-09)
+
+Authoring `find-homologs` surfaced a structural limit of the kind. Alan's decision points are all
+*processing* semantics in one pipeline — what counts as a match, strand, containment, contig,
+duplicates — so their effects don't decompose: the output is a product of six choices, and an
+upstream one (match definition finds nothing) makes every downstream check fail for a reason that
+has nothing to do with the point it was written for. One check ⇄ one label ⇄ one decision point
+cannot hold there, and no arrangement of checks fixes it.
+
+**Split the two jobs checks were doing.** Completion stays deterministic — checks, in a sandbox,
+measured. What checks cannot answer ("what have you still not told it") now comes from the
+persona's own `decision_log`, which it already maintains and the debrief already reads.
+
+- A **submission** reports `decisions_open` / `decisions_total` beside the check counts.
+- A **reveal** can now be spent on an open point (`target: "decision"`), buying the manager's
+  authored **hint** — a new optional field beside the point's text.
+- A hint gestures at the area; the point's own text names the behaviour and stays private until
+  the debrief. `AidevRevealedHint` deliberately carries no `text`, with a test that the point's
+  wording never reaches the wire.
+
+**Three deliberate constraints, each with a test.**
+1. **Never the gate.** `pinned_by_student` is the persona's judgement about whether the student's
+   words covered a point — fine as feedback, wrong as a pass/fail condition, and no nonce fixes
+   that (it isn't tampering, it's that the quantity isn't measurable). Completion is still "every
+   check passed".
+2. **Withheld until a submission.** `None` before then. Shown live it is a counter to hill-climb —
+   talk until it hits zero, never run the tool.
+3. **A snapshot, not a live figure** (`_aidev_open_points`), for the same reason: pinning a point
+   after submitting must not tick the counter down for free.
+
+Bought hints survive a resubmission (a hint is not a verdict on one run); revealed *checks* are
+still cleared, because their messages describe a run that no longer holds. A point with no hint is
+counted but not sellable, so exercises authored before this keep working.
+
 ## ✅ ai_assisted_dev: the tool was never installed, and the diagnostic wouldn't say so (2026-08-09)
 
 Alan's `find-homologs` checks all failed with "The setup script failed, so no tool was

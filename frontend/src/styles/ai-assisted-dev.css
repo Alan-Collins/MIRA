@@ -108,8 +108,41 @@
 .aidev-checks__verdict--fail { color: var(--danger, #b3261e); }
 .aidev-checks__verdict--pass { color: var(--success, #1b7f3b); }
 
+/* The open-decision count is the softer half of the verdict: a failing check
+   says the tool is wrong, this says the brief is unfinished. Muted so the two
+   don't compete. */
+.aidev-checks__verdict--open {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* Both reveals sit on one row, wrapping on a narrow panel — they are the same
+   kind of purchase against the same submission. */
+.aidev-checks__reveals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .aidev-checks__reveal {
   margin-top: 8px;
+}
+
+.aidev-checks__hints {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aidev-checks__hint-item {
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm, 4px);
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .aidev-checks__revealed {

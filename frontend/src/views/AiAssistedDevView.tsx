@@ -78,6 +78,9 @@ const EMPTY_STATE: AidevState = {
   submitted: false,
   complete: false,
   revealed: [],
+  decisions_open: null,
+  decisions_total: null,
+  revealed_hints: [],
   decisions: [],
   missed_first_time: [],
 };
@@ -261,7 +264,9 @@ export function AiAssistedDevView({ routeState }: Props) {
   };
 
   const handleSubmit = () => send({ type: 'aidev_submit', conv_id: convId });
-  const handleReveal = () => send({ type: 'aidev_reveal', conv_id: convId });
+  const handleReveal = () => send({ type: 'aidev_reveal', conv_id: convId, target: 'check' });
+  const handleRevealHint = () =>
+    send({ type: 'aidev_reveal', conv_id: convId, target: 'decision' });
   const handleClearTerminal = () => setTermLines([]);
 
   const resetLocalSession = (newConvId: string) => {
@@ -427,6 +432,7 @@ export function AiAssistedDevView({ routeState }: Props) {
             state={aidev}
             onSubmit={handleSubmit}
             onReveal={handleReveal}
+            onRevealHint={handleRevealHint}
           />
         </div>
       </div>

@@ -63,7 +63,7 @@ type Exercise = {
   run_timeout_s?: number | null;
   // ai_assisted_dev only.
   invocation_contract?: string | null;
-  decision_points?: { point_uid?: string; text: string }[];
+  decision_points?: { point_uid?: string; text: string; hint?: string }[];
   hidden_checks?: { check_uid?: string; label: string; code: string }[];
   submission_limit?: number;
 };
@@ -177,11 +177,11 @@ function makeSnippetUid(): string {
   return `snippet-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-type DecisionPointDraft = { uid: string; point_uid?: string; text: string };
+type DecisionPointDraft = { uid: string; point_uid?: string; text: string; hint: string };
 type HiddenCheckDraft = { uid: string; check_uid?: string; label: string; code: string };
 
 function makeDecisionPoint(): DecisionPointDraft {
-  return { uid: makeSnippetUid(), text: '' };
+  return { uid: makeSnippetUid(), text: '', hint: '' };
 }
 
 function makeHiddenCheck(): HiddenCheckDraft {
@@ -1149,7 +1149,9 @@ export function ExerciseConfigView() {
     setAidevSubmissionLimit(String(ex.submission_limit ?? 3));
     setDecisionPoints(
       ex.decision_points?.length
-        ? ex.decision_points.map((d) => ({ uid: makeSnippetUid(), point_uid: d.point_uid, text: d.text }))
+        ? ex.decision_points.map((d) => ({
+            uid: makeSnippetUid(), point_uid: d.point_uid, text: d.text, hint: d.hint ?? '',
+          }))
         : [makeDecisionPoint()],
     );
     setHiddenChecks(
@@ -1347,7 +1349,11 @@ export function ExerciseConfigView() {
                 submission_limit: Number(aidevSubmissionLimit) || 0,
                 decision_points: decisionPoints
                   .filter((d) => d.text.trim() !== '')
-                  .map((d) => ({ ...(d.point_uid ? { point_uid: d.point_uid } : {}), text: d.text })),
+                  .map((d) => ({
+                    ...(d.point_uid ? { point_uid: d.point_uid } : {}),
+                    text: d.text,
+                    hint: d.hint,
+                  })),
                 hidden_checks: hiddenChecks
                   .filter((c) => c.code.trim() !== '')
                   .map((c) => ({ ...(c.check_uid ? { check_uid: c.check_uid } : {}), label: c.label, code: c.code })),
@@ -2917,25 +2923,40 @@ export function ExerciseConfigView() {
                     <div className="topics-field">
                       <span className="topics-field__label">
                         Decision points
-                        <HelpIcon text="The questions your description deliberately leaves open — blank lines, empty files, lowercase input, a missing file. The AI resolves each one in the cheapest way the student's instructions allow, so these are what make the exercise work. Write them about observable behaviour, never about which message the tool prints." />
+                        <HelpIcon text="The questions your description deliberately leaves open — blank lines, empty files, lowercase input, a missing file. The AI resolves each one in the cheapest way the student's instructions allow, so these are what make the exercise work. Write them about observable behaviour, never about which message the tool prints. A submission tells the student how many of these their instructions still haven't settled; the hint is what they can buy for one of them." />
                       </span>
                       {decisionPoints.map((point, i) => (
-                        <div key={point.uid} className="topics-field__row">
-                          <span className="topics-field__index">{i + 1}</span>
+                        <div key={point.uid} className="topics-field__row topics-field__row--stacked">
+                          <div className="topics-field__row">
+                            <span className="topics-field__index">{i + 1}</span>
+                            <input
+                              type="text"
+                              value={point.text}
+                              placeholder="What happens when a line is blank?"
+                              aria-label={`Decision point ${i + 1}`}
+                              onChange={(e) => setDecisionPoints((ps) =>
+                                ps.map((x) => (x.uid === point.uid ? { ...x, text: e.target.value } : x)))}
+                            />
+                            <button
+                              type="button"
+                              className="btn-icon"
+                              aria-label={`Remove decision point ${i + 1}`}
+                              onClick={() => setDecisionPoints((ps) =>
+                                ps.length > 1 ? ps.filter((x) => x.uid !== point.uid) : ps)}
+                            >×</button>
+                          </div>
+                          {/* The hint is student-facing mid-session, so it must
+                              gesture at the area without naming the behaviour —
+                              which is exactly what the point above it does. */}
                           <input
                             type="text"
-                            value={point.text}
-                            placeholder="What happens when a line is blank?"
+                            className="topics-field__hint"
+                            value={point.hint}
+                            placeholder="Hint (optional): points at the area without naming the behaviour"
+                            aria-label={`Decision point ${i + 1} hint`}
                             onChange={(e) => setDecisionPoints((ps) =>
-                              ps.map((x) => (x.uid === point.uid ? { ...x, text: e.target.value } : x)))}
+                              ps.map((x) => (x.uid === point.uid ? { ...x, hint: e.target.value } : x)))}
                           />
-                          <button
-                            type="button"
-                            className="btn-icon"
-                            aria-label={`Remove decision point ${i + 1}`}
-                            onClick={() => setDecisionPoints((ps) =>
-                              ps.length > 1 ? ps.filter((x) => x.uid !== point.uid) : ps)}
-                          >×</button>
                         </div>
                       ))}
                       <button

@@ -83,6 +83,7 @@ from ..llm.base import (
 from ..ws.protocol import (
     AidevDecision,
     AidevRevealedCheck,
+    AidevRevealedHint,
     AidevState,
     CodeClear,
     CodeSnapshot,
@@ -298,6 +299,13 @@ class ChatService:
         self._aidev_last_run: dict[str, list] = {}
         self._aidev_first_run: dict[str, list] = {}
         self._aidev_revealed: dict[str, list[str]] = {}
+        # conv_id → the decision points still unpinned *as of the last
+        # submission*, and the ones whose hint has been bought. A snapshot, not a
+        # live figure: recomputed on every turn it would tick down as the student
+        # talks, turning a verdict they spent a submission on into a counter to
+        # hill-climb against without ever running the tool.
+        self._aidev_open_points: dict[str, list[str]] = {}
+        self._aidev_revealed_hints: dict[str, list[str]] = {}
         # Overridable in tests so a run's marker is predictable.
         self._aidev_marker: str | None = None
         # conv_id → topic index for student persona (None means all topics).
@@ -1495,6 +1503,34 @@ class ChatService:
         finally:
             self._greeting_in_flight.discard(conv_id)
 
+    def _aidev_points(self, conv_id: str) -> list[dict]:
+        """The exercise's authored decision points, or an empty list."""
+        exercise = self._session_exercise.get(conv_id)
+        try:
+            points = json.loads(exercise.decision_points_json or "[]") if exercise else []
+        except json.JSONDecodeError:
+            return []
+        return [p for p in points if isinstance(p, dict) and str(p.get("text", "")).strip()]
+
+    def _aidev_unpinned_uids(self, conv_id: str) -> list[str]:
+        """Points the student's instructions have not settled, in authored order.
+
+        A point the persona never logged counts as open: "not recorded" is not
+        "settled", and the debrief already reads it that way. Judged from the
+        persona's own log, which is why this is feedback and never the completion
+        gate — a check is measured, this is the persona's opinion of what the
+        student's words covered.
+        """
+        logged = {
+            str(entry.get("point_uid", "")): entry
+            for entry in self._aidev_decisions.get(conv_id, [])
+            if isinstance(entry, dict)
+        }
+        return [
+            uid for uid in (str(p.get("point_uid", "")) for p in self._aidev_points(conv_id))
+            if not bool(logged.get(uid, {}).get("pinned_by_student", False))
+        ]
+
     def _build_aidev_state(self, conv_id: str) -> AidevState:
         exercise = self._session_exercise.get(conv_id)
         outcomes = self._aidev_last_run.get(conv_id, [])
@@ -1503,6 +1539,10 @@ class ChatService:
         complete = submitted and not failed
         revealed_uids = self._aidev_revealed.get(conv_id, [])
         by_uid = {o.check_uid: o for o in outcomes}
+        hints = {
+            str(p.get("point_uid", "")): str(p.get("hint", ""))
+            for p in self._aidev_points(conv_id)
+        }
         return AidevState(
             conv_id=conv_id,
             invocation_contract=(exercise.invocation_contract or "") if exercise else "",
@@ -1521,6 +1561,20 @@ class ChatService:
                     message=by_uid[uid].message,
                 )
                 for uid in revealed_uids if uid in by_uid
+            ],
+            # Both are `None` until a submission has been spent — see AidevState.
+            decisions_open=(
+                len(self._aidev_open_points[conv_id])
+                if conv_id in self._aidev_open_points else None
+            ),
+            decisions_total=(
+                len(self._aidev_points(conv_id))
+                if conv_id in self._aidev_open_points else None
+            ),
+            revealed_hints=[
+                AidevRevealedHint(point_uid=uid, hint=hints[uid])
+                for uid in self._aidev_revealed_hints.get(conv_id, [])
+                if uid in hints
             ],
             decisions=self._aidev_decisions_for_debrief(conv_id) if complete else [],
             # The coverage gap, shown only at the end: which checks were still
@@ -1591,8 +1645,14 @@ class ChatService:
         # clean pass must not erase it, so it is recorded once and never again.
         self._aidev_first_run.setdefault(conv_id, outcomes)
         # A resubmission is a fresh verdict: reveals from the previous run refer
-        # to check outcomes that no longer hold.
+        # to check outcomes that no longer hold. Bought *hints* are not cleared —
+        # a hint is not a verdict on one run, and the student paid for the words.
         self._aidev_revealed[conv_id] = []
+        # What the brief still leaves open, frozen at the moment of the
+        # submission. The checks say whether the tool is right; this says how
+        # much the student has still not told it — the question no arrangement of
+        # checks can answer once several decisions compose into one output.
+        self._aidev_open_points[conv_id] = self._aidev_unpinned_uids(conv_id)
         passed = sum(1 for o in outcomes if o.passed)
         # The deterministic breadcrumb the summarizer reads for completion. The
         # student never learns which checks failed, so a narrative verdict would
@@ -1606,15 +1666,29 @@ class ChatService:
         )
         await self._broadcast_aidev_state(conv_id)
 
-    async def on_aidev_reveal(self, *, conv_id: str, user: UserRef | None = None) -> None:
-        """Reveal one more failing check's message.
+    async def on_aidev_reveal(
+        self,
+        *,
+        conv_id: str,
+        target: str = "check",
+        user: UserRef | None = None,
+    ) -> None:
+        """Reveal one more failing check's message, or one open point's hint.
 
         Unlimited and free: the budget's job is to stop the checks replacing the
         student's own testing, not to leave a stuck student with nowhere to go.
         The count is recorded, which makes it a difficulty signal rather than a
         penalty.
+
+        Both kinds are earned by a submission: a check message describes that
+        run's failure, and an open point is only known to be open as of the
+        snapshot that submission took.
         """
         if not await self._require_owner(conv_id, user):
+            return
+        if target == "decision":
+            self._reveal_next_hint(conv_id)
+            await self._broadcast_aidev_state(conv_id)
             return
         outcomes = self._aidev_last_run.get(conv_id)
         if not outcomes:
@@ -1625,6 +1699,26 @@ class ChatService:
                 revealed.append(outcome.check_uid)
                 break
         await self._broadcast_aidev_state(conv_id)
+
+    def _reveal_next_hint(self, conv_id: str) -> None:
+        """Buy the hint for the first open point that has one.
+
+        A point authored without a hint is skipped rather than revealed empty:
+        hints are optional, so an exercise written before they existed still
+        reports its open count and simply has nothing to sell.
+        """
+        open_uids = self._aidev_open_points.get(conv_id)
+        if not open_uids:
+            return
+        hints = {
+            str(p.get("point_uid", "")): str(p.get("hint", "")).strip()
+            for p in self._aidev_points(conv_id)
+        }
+        bought = self._aidev_revealed_hints.setdefault(conv_id, [])
+        for uid in open_uids:
+            if hints.get(uid) and uid not in bought:
+                bought.append(uid)
+                return
 
     async def _handle_pair_reply(
         self,

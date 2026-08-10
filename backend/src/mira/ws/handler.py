@@ -153,7 +153,9 @@ class WSHandler:
             if isinstance(msg, AidevSubmitRequest):
                 await self._chat.on_aidev_submit(conv_id=msg.conv_id, user=user)
             else:
-                await self._chat.on_aidev_reveal(conv_id=msg.conv_id, user=user)
+                await self._chat.on_aidev_reveal(
+                    conv_id=msg.conv_id, target=msg.target, user=user
+                )
             return None
 
         if isinstance(msg, ArchiveSession):

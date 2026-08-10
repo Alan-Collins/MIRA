@@ -10,6 +10,7 @@ type Props = {
   state: AidevState;
   onSubmit: () => void;
   onReveal: () => void;
+  onRevealHint: () => void;
 };
 
 function budgetLabel(state: AidevState): string {
@@ -18,10 +19,15 @@ function budgetLabel(state: AidevState): string {
   return `${left} of ${state.submission_limit} submission${state.submission_limit === 1 ? '' : 's'} left`;
 }
 
-export function AidevCheckPanel({ state, onSubmit, onReveal }: Props) {
+export function AidevCheckPanel({ state, onSubmit, onReveal, onRevealHint }: Props) {
   const exhausted = state.submission_limit > 0 && state.submissions_used >= state.submission_limit;
   const passed = state.checks_total - state.checks_failed;
   const moreToReveal = state.checks_failed > state.revealed.length;
+  // The other half of a submission's verdict: how much of the brief is still
+  // unsaid. null means no submission has been spent yet, and 0 is a real answer
+  // ("you have told it everything"), so compare explicitly.
+  const open = state.decisions_open;
+  const hintsLeft = open !== null && open > state.revealed_hints.length;
 
   return (
     <div className="aidev-checks">
@@ -99,10 +105,31 @@ export function AidevCheckPanel({ state, onSubmit, onReveal }: Props) {
               {passed > 0 && ` (${passed} passed)`}.
             </p>
           )}
-          {state.submitted && moreToReveal && (
-            <button className="btn-secondary aidev-checks__reveal" onClick={onReveal}>
-              Reveal a failing check
-            </button>
+          {open !== null && (
+            <p className="aidev-checks__verdict aidev-checks__verdict--open">
+              {open === 0
+                ? `Your instructions have settled all ${state.decisions_total} decisions.`
+                : `${open} of ${state.decisions_total} decisions are still yours to make — the AI has chosen for you until you say otherwise.`}
+            </p>
+          )}
+          <div className="aidev-checks__reveals">
+            {state.submitted && moreToReveal && (
+              <button className="btn-secondary aidev-checks__reveal" onClick={onReveal}>
+                Reveal a failing check
+              </button>
+            )}
+            {hintsLeft && (
+              <button className="btn-secondary aidev-checks__reveal" onClick={onRevealHint}>
+                Get a hint about an open decision
+              </button>
+            )}
+          </div>
+          {state.revealed_hints.length > 0 && (
+            <ul className="aidev-checks__hints">
+              {state.revealed_hints.map(h => (
+                <li key={h.point_uid} className="aidev-checks__hint-item">{h.hint}</li>
+              ))}
+            </ul>
           )}
           {state.revealed.length > 0 && (
             <ul className="aidev-checks__revealed">

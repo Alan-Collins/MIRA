@@ -129,6 +129,7 @@ def _exercise(
     submission_limit: int = 3,
     checks: list[dict] | None = None,
     starter_code_language: str | None = None,
+    decision_points: list[dict] | None = None,
 ) -> Exercise:
     return Exercise(
         id=1,
@@ -143,7 +144,7 @@ def _exercise(
         mode="cli",
         starter_code="# probe here",
         invocation_contract="seqstat <file> [--min-length N]",
-        decision_points_json=json.dumps([
+        decision_points_json=json.dumps(decision_points if decision_points is not None else [
             {"point_uid": "dp_blank", "text": "What happens when a line is blank?"},
         ]),
         hidden_checks_json=json.dumps(CHECKS if checks is None else checks),
@@ -381,6 +382,202 @@ async def test_reveal_before_a_submission_does_nothing():
     await service.on_aidev_reveal(conv_id="aidev-abc")
     states = _states(ws)
     assert not states or states[-1]["revealed"] == []
+
+
+# ---------------------------------------------------------------------------
+# open decision points: the count, and its hints
+#
+# Checks answer "is the tool right"; they cannot answer "what have you still not
+# told it", and for an exercise whose decision points compose into one output
+# (each divergence changing the same numbers) no arrangement of checks can. The
+# persona already tracks that in its decision log, so a submission reports how
+# many points remain unpinned, and a reveal buys the authored hint for one.
+#
+# It is a *count*, never the point's own text: the text names the behaviour, and
+# naming it is the whole exercise.
+# ---------------------------------------------------------------------------
+
+TWO_POINTS = [
+    {
+        "point_uid": "dp_blank",
+        "text": "What happens when a line is blank?",
+        "hint": "Consider what the tool does with lines carrying no sequence.",
+    },
+    {
+        "point_uid": "dp_case",
+        "text": "Is lowercase sequence counted?",
+        "hint": "Sequence files are not consistent about case.",
+    },
+]
+
+
+def _reply_with_log(log: list[dict], code: str | None = SOLUTION) -> str:
+    return json.dumps({
+        "response_message": "Done.",
+        "code": (
+            {"language": "python", "content": code} if code is not None
+            else {"language": "none", "content": ""}
+        ),
+        "decision_log": log,
+    })
+
+
+async def _turn(service, ws, runner, log: list[dict]) -> None:
+    """One persona turn carrying a specific decision log.
+
+    Clears the socket *before* the turn, so the state the turn broadcasts is the
+    last one on the wire and a test can read it.
+    """
+    service._llm.complete = AsyncMock(return_value=_reply_with_log(log))
+    runner.queue = [RunResult(stdout="usage: seqstat", stderr="", exit_code=0)]
+    ws.sent.clear()
+    await service.on_chat_message(conv_id="aidev-abc", content="Build it.")
+
+
+async def test_submission_reports_how_many_points_are_still_open():
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": True},
+        {"point_uid": "dp_case", "reading": "ignored", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+
+    state = _states(ws)[-1]
+    assert state["decisions_total"] == 2
+    assert state["decisions_open"] == 1
+
+
+async def test_a_point_the_persona_never_logged_counts_as_open():
+    """"Not recorded" is not "settled" — the debrief already treats it that way."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": True},
+    ])
+    await _submit_with_failures(service, ws, runner)
+    assert _states(ws)[-1]["decisions_open"] == 1
+
+
+async def test_the_count_is_withheld_until_a_submission():
+    """Shown live it would be a counter to hill-climb: talk until it hits zero,
+    no probing required. It costs a submission, like every other verdict here."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": False},
+    ])
+    assert _states(ws)[-1]["decisions_open"] is None
+    assert _states(ws)[-1]["decisions_total"] is None
+
+
+async def test_the_count_is_a_snapshot_of_the_last_submission():
+    """Pinning a point after submitting must not tick the counter down live —
+    that would restore the hill-climb the submission cost exists to prevent."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": False},
+        {"point_uid": "dp_case", "reading": "ignored", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+    assert _states(ws)[-1]["decisions_open"] == 2
+
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": True},
+        {"point_uid": "dp_case", "reading": "ignored", "pinned_by_student": True},
+    ])
+    assert _states(ws)[-1]["decisions_open"] == 2
+
+
+async def test_reveal_buys_one_hint_at_a_time():
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": False},
+        {"point_uid": "dp_case", "reading": "ignored", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+
+    await service.on_aidev_reveal(conv_id="aidev-abc", target="decision")
+    hints = _states(ws)[-1]["revealed_hints"]
+    assert [h["hint"] for h in hints] == [TWO_POINTS[0]["hint"]]
+
+    await service.on_aidev_reveal(conv_id="aidev-abc", target="decision")
+    assert len(_states(ws)[-1]["revealed_hints"]) == 2
+
+
+async def test_a_revealed_hint_never_carries_the_point_itself():
+    """The hint gestures at the area; the text names the behaviour, which is the
+    answer the student is being asked to find."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+    await service.on_aidev_reveal(conv_id="aidev-abc", target="decision")
+    assert TWO_POINTS[0]["text"] not in json.dumps(ws.sent)
+
+
+async def test_reveal_skips_a_point_the_student_has_pinned():
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": True},
+        {"point_uid": "dp_case", "reading": "ignored", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+    for _ in range(4):
+        await service.on_aidev_reveal(conv_id="aidev-abc", target="decision")
+    uids = [h["point_uid"] for h in _states(ws)[-1]["revealed_hints"]]
+    assert uids == ["dp_case"]
+
+
+async def test_a_point_with_no_hint_is_counted_but_not_revealable():
+    """Hints are optional, so an exercise authored before them still counts its
+    open points — it just has nothing to sell."""
+    runner = _ScriptedRunner()
+    points = [{"point_uid": "dp_blank", "text": "Blank lines?", "hint": ""}]
+    service, ws = await _session(_exercise(decision_points=points), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+    assert _states(ws)[-1]["decisions_open"] == 1
+
+    await service.on_aidev_reveal(conv_id="aidev-abc", target="decision")
+    assert _states(ws)[-1]["revealed_hints"] == []
+
+
+async def test_a_bought_hint_survives_the_next_submission():
+    """Unlike a check message, a hint is not a verdict on one run — the point it
+    points at is either settled by now or still open, and either way the student
+    paid for the words."""
+    runner = _ScriptedRunner()
+    service, ws = await _session(_exercise(decision_points=TWO_POINTS), runner)
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+    await service.on_aidev_reveal(conv_id="aidev-abc", target="decision")
+    await _submit_with_failures(service, ws, runner)
+    assert len(_states(ws)[-1]["revealed_hints"]) == 1
+    # A check reveal is a verdict on one run, so it is still cleared.
+    assert _states(ws)[-1]["revealed"] == []
+
+
+async def test_revealing_a_hint_does_not_spend_a_submission():
+    runner = _ScriptedRunner()
+    service, ws = await _session(
+        _exercise(submission_limit=1, decision_points=TWO_POINTS), runner
+    )
+    await _turn(service, ws, runner, [
+        {"point_uid": "dp_blank", "reading": "counted", "pinned_by_student": False},
+    ])
+    await _submit_with_failures(service, ws, runner)
+    await service.on_aidev_reveal(conv_id="aidev-abc", target="decision")
+    assert _states(ws)[-1]["submissions_used"] == 1
 
 
 # ---------------------------------------------------------------------------

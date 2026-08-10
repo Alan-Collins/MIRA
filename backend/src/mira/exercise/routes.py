@@ -127,6 +127,11 @@ class DecisionPoint(BaseModel):
 
     point_uid: str | None = None
     text: Annotated[str, Field(max_length=500)]
+    # Optional. What a stuck student may buy with a reveal: it gestures at the
+    # area without naming the behaviour, which is what ``text`` does and what the
+    # student is being asked to work out. Absent means the point is counted among
+    # the open ones but has nothing to sell.
+    hint: Annotated[str, Field(max_length=500)] = ""
 
 
 class HiddenCheck(BaseModel):
@@ -1309,7 +1314,7 @@ async def create_exercise(
         prediction_items_json=_prediction_items_to_storage(body.prediction_items),
         invocation_contract=body.invocation_contract,
         decision_points_json=_uid_assigned_items(
-            body.decision_points, ("text",), "point_uid"
+            body.decision_points, ("text", "hint"), "point_uid"
         ),
         hidden_checks_json=_uid_assigned_items(
             body.hidden_checks, ("label", "code"), "check_uid"
@@ -1405,7 +1410,7 @@ async def update_exercise(
         )
     if "decision_points" in fields:
         fields["decision_points_json"] = _uid_assigned_items(
-            body.decision_points, ("text",), "point_uid"
+            body.decision_points, ("text", "hint"), "point_uid"
         )
         fields.pop("decision_points", None)
     if "hidden_checks" in fields:
@@ -1562,7 +1567,7 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
         prediction_items_json=_prediction_items_to_storage(body.prediction_items),
         invocation_contract=body.invocation_contract,
         decision_points_json=_uid_assigned_items(
-            body.decision_points, ("text",), "point_uid"
+            body.decision_points, ("text", "hint"), "point_uid"
         ),
         hidden_checks_json=_uid_assigned_items(
             body.hidden_checks, ("label", "code"), "check_uid"

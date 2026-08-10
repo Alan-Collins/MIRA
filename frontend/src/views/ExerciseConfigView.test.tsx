@@ -2929,6 +2929,37 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     expect(field.closest('.form-col--full')).not.toBeNull();
   });
 
+  // The hint is what a stuck student buys with a reveal. It has to be authored
+  // beside the point it belongs to, and it must survive the save — the point's
+  // own text stays private until the debrief, so the hint is the only thing
+  // there is to sell mid-session.
+  it('posts a hint alongside its decision point', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises' && opts?.method === 'POST'
+        ? makeResponse({ id: 42, kind: 'ai_assisted_dev', title: 'Seq stats' }, true, 201)
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Seq stats');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(
+      screen.getByPlaceholderText(/what happens when a line is blank/i),
+      'Are lowercase bases counted?',
+    );
+    await user.type(screen.getByLabelText(/decision point 1 hint/i), 'Files disagree about case.');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      const body = JSON.parse((post![1] as RequestInit).body as string);
+      expect(body.decision_points[0].hint).toBe('Files disagree about case.');
+    });
+  });
+
   // A decision point is a sentence-long question, and it sat in a half-column
   // input that showed about five words of it.
   it('gives the decision points the same full width', async () => {
@@ -2971,7 +3002,7 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
       const body = JSON.parse((post![1] as RequestInit).body as string);
       expect(body.kind).toBe('ai_assisted_dev');
       expect(body.invocation_contract).toBe('seqstat <file>');
-      expect(body.decision_points).toEqual([{ text: 'Blank lines?' }]);
+      expect(body.decision_points).toEqual([{ text: 'Blank lines?', hint: '' }]);
       expect(body.hidden_checks).toEqual([{ label: 'empty file', code: 'seqstat empty.fa' }]);
       expect(body.submission_limit).toBe(3);
     });
