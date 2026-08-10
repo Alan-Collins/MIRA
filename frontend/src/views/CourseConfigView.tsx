@@ -1140,6 +1140,16 @@ export function CourseConfigView() {
   // Not an error — the prune is the correct outcome — but the manager has to be told,
   // because an exercise can come out of it targeting nothing at all.
   const [pruneNotice, setPruneNotice] = useState<string | null>(null);
+  // The criteria as they were when the edit form opened. Diffing the submitted rows
+  // against these is what identifies a *deletion*, as opposed to a rewording — the
+  // form itself cannot tell them apart once a row is gone.
+  const [loadedCriteria, setLoadedCriteria] = useState<MasteryCriterion[]>([]);
+  const [pendingCriteriaDelete, setPendingCriteriaDelete] = useState<
+    MasteryCriterion[] | null
+  >(null);
+  const [pendingCriteriaImpact, setPendingCriteriaImpact] = useState<
+    Record<string, number> | null
+  >(null);
 
   // Selectable sandbox images for the section/module pickers. Declared before
   // loadCourses so this request is deterministically the page's first, and
@@ -1346,6 +1356,7 @@ export function CourseConfigView() {
 
   async function beginEditObjective(objective: CourseObjective) {
     setEditingObjective(objective);
+    setLoadedCriteria([]);
     if (!selectedSlug) {
       setEditingCriteria([{ label: '' }]);
       return;
@@ -1357,6 +1368,7 @@ export function CourseConfigView() {
       );
       if (resp.ok) {
         const rows = (await resp.json()) as MasteryCriterion[];
+        setLoadedCriteria(rows);
         if (rows.length === 0) {
           setEditingCriteria([{ label: '' }]);
         } else {
@@ -1746,7 +1758,49 @@ export function CourseConfigView() {
     await loadDetail(selectedSlug);
   }
 
-  async function saveObjective() {
+  /** Open the confirmation for a set of criteria about to be deleted, and fill in what
+   *  it will cost. The dialog opens immediately with the counts pending, so a slow or
+   *  failed impact call delays the numbers rather than the question. */
+  async function requestCriteriaDeleteConfirmation(
+    objectiveId: number,
+    dropped: MasteryCriterion[],
+  ) {
+    setPendingCriteriaDelete(dropped);
+    setPendingCriteriaImpact(null);
+    if (!selectedSlug) return;
+    const query = dropped
+      .map((c) => `criterion_uids=${encodeURIComponent(c.criterion_uid)}`)
+      .join('&');
+    try {
+      const resp = await authedFetch(
+        `/courses/${selectedSlug}/objectives/${objectiveId}/criteria-delete-impact?${query}`,
+        { headers: authHeaders() },
+      );
+      if (!resp.ok) return;
+      const impact = (await resp.json()) as {
+        students: number;
+        exercises: number;
+        unlinked_exercises: number;
+        unlinked_exercise_titles: string[];
+      };
+      // Keyed by the sentence fragment the modal renders after the count, so each line
+      // reads as a consequence rather than a bare noun.
+      const counts: Record<string, number> = {
+        'students’ recorded evidence for it (deleted for good)': impact.students,
+        'exercises that target it (their targeting is updated)': impact.exercises,
+      };
+      if (impact.unlinked_exercises > 0) {
+        counts[
+          `exercises left targeting nothing on this objective: ${impact.unlinked_exercise_titles.join(', ')}`
+        ] = impact.unlinked_exercises;
+      }
+      setPendingCriteriaImpact(counts);
+    } catch {
+      // Leave the counts pending — the question still stands without them.
+    }
+  }
+
+  async function saveObjective({ confirmed = false }: { confirmed?: boolean } = {}) {
     if (!selectedSlug || !editingObjective) return;
     const submittedCriteria = editingCriteria
       .map((c) => ({
@@ -1761,6 +1815,18 @@ export function CourseConfigView() {
       setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');
       return;
     }
+    // Saving is where a removed row actually becomes a deletion — and a deletion takes
+    // the students' evidence with it and can leave an exercise targeting nothing.
+    // Irreversible and invisible from the form, so ask first, with real numbers.
+    const dropped = loadedCriteria.filter(
+      (c) => !submittedCriteria.some((s) => s.criterion_uid === c.criterion_uid),
+    );
+    if (dropped.length > 0 && !confirmed) {
+      await requestCriteriaDeleteConfirmation(editingObjective.id, dropped);
+      return;
+    }
+    setPendingCriteriaDelete(null);
+    setPendingCriteriaImpact(null);
     const resp = await authedFetch(`/courses/${selectedSlug}/objectives/${editingObjective.id}`, {
       method: 'PUT',
       headers: authHeaders(),
@@ -4300,6 +4366,28 @@ export function CourseConfigView() {
             setPendingDeleteCounts(null);
           }}
           onConfirm={confirmDelete}
+        />
+      )}
+
+      {pendingCriteriaDelete && (
+        <ConfirmDeleteModal
+          title={
+            pendingCriteriaDelete.length === 1
+              ? 'Delete mastery criterion'
+              : `Delete ${pendingCriteriaDelete.length} mastery criteria`
+          }
+          itemLabel={
+            <strong>{pendingCriteriaDelete.map((c) => c.label).join(', ')}</strong>
+          }
+          childCounts={pendingCriteriaImpact}
+          onBack={() => {
+            // The removal stays pending in the form, so the manager can put the row
+            // back or confirm on the next attempt — backing out cancels the save, not
+            // the edit.
+            setPendingCriteriaDelete(null);
+            setPendingCriteriaImpact(null);
+          }}
+          onConfirm={() => void saveObjective({ confirmed: true })}
         />
       )}
     </div>

@@ -1562,6 +1562,11 @@ describe('CourseConfigView', () => {
       { id: 2, criterion_uid: 'crit_bbb', objective_id: OBJECTIVE.id, position: 1,
         label: 'Writes if/elif/else', verb: 'literal' },
     ]));
+    // Deleting a criterion is confirmed first; this test is about what it reports after.
+    mockFetch.mockReturnValueOnce(makeResponse({
+      students: 0, exercises: 2, unlinked_exercises: 1,
+      unlinked_exercise_titles: ['Branching drill'],
+    }));
     mockFetch.mockReturnValueOnce(makeResponse({
       ...OBJECTIVE,
       pruned_exercises: [
@@ -1581,6 +1586,7 @@ describe('CourseConfigView', () => {
     const editRow = await screen.findByTestId('objective-edit-row');
     await userEvent.click(within(editRow).getAllByRole('button', { name: /remove criterion/i })[1]);
     await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /confirm delete/i }));
 
     const notice = await screen.findByTestId('criterion-prune-notice');
     // The exercise that lost its last targeted criterion is named, because that is the
@@ -1617,6 +1623,130 @@ describe('CourseConfigView', () => {
 
     await waitFor(() => expect(screen.queryByTestId('objective-edit-row')).toBeNull());
     expect(screen.queryByTestId('criterion-prune-notice')).toBeNull();
+  });
+
+  function mockObjectiveEditWithTwoCriteria() {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse([
+      { id: 1, criterion_uid: 'crit_aaa', objective_id: OBJECTIVE.id, position: 0,
+        label: 'Writes an if check', verb: 'literal' },
+      { id: 2, criterion_uid: 'crit_bbb', objective_id: OBJECTIVE.id, position: 1,
+        label: 'Writes if/elif/else', verb: 'literal' },
+    ]));
+  }
+
+  async function openEditAndRemoveSecondCriterion() {
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
+    const editRow = await screen.findByTestId('objective-edit-row');
+    await userEvent.click(within(editRow).getAllByRole('button', { name: /remove criterion/i })[1]);
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+    return editRow;
+  }
+
+  const IMPACT = {
+    students: 3,
+    exercises: 2,
+    unlinked_exercises: 1,
+    unlinked_exercise_titles: ['Branching drill'],
+  };
+
+  it('asks before a save that would delete a criterion, showing the impact', async () => {
+    mockObjectiveEditWithTwoCriteria();
+    mockFetch.mockReturnValueOnce(makeResponse(IMPACT));
+
+    await openEditAndRemoveSecondCriterion();
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/Writes if\/elif\/else/);
+    expect(dialog).toHaveTextContent(/3 students/);
+    expect(dialog).toHaveTextContent(/Branching drill/);
+    // Nothing has been written yet — the PUT waits on the manager.
+    expect(
+      mockFetch.mock.calls.some(([, opts]) => (opts as RequestInit)?.method === 'PUT'),
+    ).toBe(false);
+    // And the impact was fetched for exactly the criterion being dropped.
+    const impactCall = mockFetch.mock.calls.find(([u]) =>
+      String(u).includes('criteria-delete-impact'),
+    );
+    expect(String(impactCall![0])).toContain('criterion_uids=crit_bbb');
+    expect(String(impactCall![0])).not.toContain('crit_aaa');
+  });
+
+  it('saves once the criterion deletion is confirmed', async () => {
+    mockObjectiveEditWithTwoCriteria();
+    mockFetch.mockReturnValueOnce(makeResponse(IMPACT));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...OBJECTIVE, resettled_students: 3 }));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await openEditAndRemoveSecondCriterion();
+    await userEvent.click(await screen.findByRole('button', { name: /confirm delete/i }));
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === `/courses/cs1-spring/objectives/${OBJECTIVE.id}` &&
+          (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String((put![1] as RequestInit).body));
+      expect(body.criteria).toEqual([
+        { criterion_uid: 'crit_aaa', label: 'Writes an if check', verb: 'literal' },
+      ]);
+    });
+    expect(await screen.findByTestId('criterion-prune-notice')).toHaveTextContent(
+      /3 students/,
+    );
+  });
+
+  it('backing out of the confirmation saves nothing and keeps the edit open', async () => {
+    mockObjectiveEditWithTwoCriteria();
+    mockFetch.mockReturnValueOnce(makeResponse(IMPACT));
+
+    await openEditAndRemoveSecondCriterion();
+    await userEvent.click(await screen.findByRole('button', { name: /^back$/i }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      mockFetch.mock.calls.some(([, opts]) => (opts as RequestInit)?.method === 'PUT'),
+    ).toBe(false);
+    // The edit row survives, with the removal still pending, so the manager can undo
+    // it or confirm on the next attempt.
+    expect(screen.getByTestId('objective-edit-row')).toBeTruthy();
+  });
+
+  it('does not ask when the edit deletes no criterion', async () => {
+    mockObjectiveEditWithTwoCriteria();
+    mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
+    const editRow = await screen.findByTestId('objective-edit-row');
+    const inputs = within(editRow).getAllByLabelText(/^criterion$/i);
+    await userEvent.clear(inputs[1]);
+    await userEvent.type(inputs[1], 'Writes any if check');
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+
+    await waitFor(() => {
+      expect(
+        mockFetch.mock.calls.some(([, opts]) => (opts as RequestInit)?.method === 'PUT'),
+      ).toBe(true);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      mockFetch.mock.calls.some(([u]) => String(u).includes('criteria-delete-impact')),
+    ).toBe(false);
   });
 
   it('deletes a module via the × button after a delete-impact preview', async () => {

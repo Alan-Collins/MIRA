@@ -1752,9 +1752,30 @@ async def _prune_deleted_criteria_from_exercises(
 
     Returns one entry per exercise touched, naming any objective it stopped targeting.
     """
+    touched: list[dict[str, Any]] = []
+    for ex, prune in await _exercises_affected_by_criterion_removal(
+        exercise_repo, course_run_id, removed_uids
+    ):
+        await exercise_repo.update(ex.id, **prune.fields)
+        touched.append({
+            "id": ex.id,
+            "title": ex.title,
+            "unlinked_objective_slugs": prune.unlinked_slugs,
+        })
+    return touched
+
+
+async def _exercises_affected_by_criterion_removal(
+    exercise_repo: ExerciseRepository, course_run_id: int, removed_uids: set[str]
+) -> list[tuple[Any, Any]]:
+    """Which of the run's exercises would change, and how — without writing anything.
+
+    Shared by the sweep and the delete-impact preview, so the confirmation a manager
+    sees is computed by the same code that will act on it, not a second estimate of it.
+    """
     if not removed_uids:
         return []
-    touched: list[dict[str, Any]] = []
+    affected: list[tuple[Any, Any]] = []
     for ex in await exercise_repo.list_by_course_run(course_run_id):
         prune = prune_exercise_targeting(
             objective_ids_json=ex.objective_ids_json,
@@ -1763,15 +1784,49 @@ async def _prune_deleted_criteria_from_exercises(
             ta_topics_json=ex.ta_topics_json,
             removed_uids=removed_uids,
         )
-        if prune is None:
-            continue
-        await exercise_repo.update(ex.id, **prune.fields)
-        touched.append({
-            "id": ex.id,
-            "title": ex.title,
-            "unlinked_objective_slugs": prune.unlinked_slugs,
-        })
-    return touched
+        if prune is not None:
+            affected.append((ex, prune))
+    return affected
+
+
+@router.get("/{run_slug}/objectives/{objective_id}/criteria-delete-impact")
+async def criteria_delete_impact(
+    run_slug: str,
+    objective_id: int,
+    request: Request,
+    criterion_uids: Annotated[list[str] | None, Query()] = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict[str, Any]:
+    """What saving this objective would destroy, if it drops these criteria.
+
+    Deleting a criterion deletes the evidence students recorded against it and can
+    leave an exercise targeting nothing — irreversible, and invisible from the edit
+    form, which is why the manager is asked first. Uids that name no criterion *of
+    this objective* are ignored rather than rejected: the form diffs its own rows, so a
+    stale one is a no-op, not an error worth blocking the dialog on.
+    """
+    repo = _repo(request)
+    run = await _run_or_404(repo, run_slug)
+    objective = await repo.get_objective(objective_id)
+    if objective is None or objective.course_run_id != run.id:
+        raise HTTPException(status_code=404, detail="Objective not found")
+    wanted = set(criterion_uids or [])
+    doomed = [
+        c for c in await repo.list_criteria_for_objective(objective_id)
+        if c.criterion_uid in wanted
+    ]
+    affected = await _exercises_affected_by_criterion_removal(
+        _exercise_repo(request), run.id, {c.criterion_uid for c in doomed}
+    )
+    unlinked = [ex for ex, prune in affected if prune.unlinked_slugs]
+    return {
+        "students": len(
+            await repo.user_ids_with_criterion_evidence([c.id for c in doomed])
+        ),
+        "exercises": len(affected),
+        "unlinked_exercises": len(unlinked),
+        "unlinked_exercise_titles": [ex.title for ex in unlinked],
+    }
 
 
 @router.get("/{run_slug}/objectives/{objective_id}/criteria")

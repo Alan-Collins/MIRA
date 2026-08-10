@@ -912,6 +912,114 @@ def _criterion_row_id(client: TestClient, criterion_uid: str) -> int:
         con.close()
 
 
+def test_criteria_delete_impact_counts_students_and_exercises(client: TestClient) -> None:
+    """The preview behind the confirmation step. It must report the same thing the save
+    would do — and change nothing itself."""
+    headers = _manager_headers(client)
+    _user_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    crits = _criteria_of(client, headers, course, objective["id"])
+    doomed = crits[1]["criterion_uid"]
+    # One exercise loses its only targeted criterion, one merely gets tidied.
+    _pair_exercise(
+        client, headers, course, module, title="Elif drill",
+        objective_references=[{"objective_slug": "branching", "criterion_uids": [doomed]}],
+    )
+    _pair_exercise(
+        client, headers, course, module, title="Both drill",
+        objective_references=[{
+            "objective_slug": "branching",
+            "criterion_uids": [crits[0]["criterion_uid"], doomed],
+        }],
+    )
+
+    evidence_repo = client.app.state.evidence_repo
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        student_id = con.execute(
+            "SELECT id FROM users WHERE username = 'regular'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+
+    async def _seed():
+        await evidence_repo.append_event(
+            event_uid="ev-1", user_id=str(student_id), course_run_id=course["id"],
+            objective_id=objective["id"],
+            criterion_id=_criterion_row_id(client, doomed), exercise_id=None,
+            conv_id="conv-1", session_id="session-1", status="partial",
+            evidence_kind="student_statement", evidence_excerpt="x",
+            interpretation="y", confidence="high",
+        )
+    _run(_seed())
+
+    resp = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria-delete-impact",
+        params={"criterion_uids": [doomed]},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "students": 1,
+        "exercises": 2,
+        "unlinked_exercises": 1,
+        "unlinked_exercise_titles": ["Elif drill"],
+    }
+
+    # Purely a preview: the criterion, its evidence and the exercises are all intact.
+    assert len(_criteria_of(client, headers, course, objective["id"])) == 2
+
+    async def _still_there():
+        return await evidence_repo.list_events(user_id=str(student_id))
+    assert len(_run(_still_there())) == 1
+
+
+def test_criteria_delete_impact_is_zero_when_nothing_is_removed(
+    client: TestClient,
+) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="branching", criteria=["A"],
+    )
+    resp = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria-delete-impact",
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "students": 0, "exercises": 0, "unlinked_exercises": 0,
+        "unlinked_exercise_titles": [],
+    }
+
+
+def test_criteria_delete_impact_ignores_a_uid_from_another_objective(
+    client: TestClient,
+) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="branching", criteria=["A"],
+    )
+    other = _create_objective(
+        client, headers, course, module_id=None, slug="loops", criteria=["B"],
+    )
+    foreign = _criteria_of(client, headers, course, other["id"])[0]["criterion_uid"]
+
+    resp = client.get(
+        f"/courses/{course['slug']}/objectives/{objective['id']}/criteria-delete-impact",
+        params={"criterion_uids": [foreign]},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json()["students"] == 0
+
+
 def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
