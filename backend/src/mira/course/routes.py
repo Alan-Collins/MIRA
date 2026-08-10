@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 import base64
 from typing import Annotated, Any, Literal
@@ -1579,17 +1579,25 @@ async def update_objective(
     else:
         updated = objective
     pruned: list[dict[str, Any]] = []
+    resettled = 0
     if new_criteria is not None:
-        removed = await _reconcile_criteria(
+        change = await _reconcile_criteria(
             repo, objective_id, _require_criteria(new_criteria)
         )
         pruned = await _prune_deleted_criteria_from_exercises(
-            _exercise_repo(request), run.id, removed
+            _exercise_repo(request), run.id, change.removed_uids
         )
+        await _resettle_students_after_criterion_deletion(
+            request, run.id, objective_id, change.affected_user_ids
+        )
+        resettled = len(change.affected_user_ids)
     payload = _dump(updated)
-    # What the sweep touched, so the UI can tell the manager an exercise stopped
-    # targeting this objective — the one consequence they would not predict.
+    # What the edit destroyed beyond the objective itself. Both are consequences a
+    # manager would not predict from "I reworded my rubric": an exercise can stop
+    # targeting the objective, and deleting a criterion deletes the evidence students
+    # recorded against it.
     payload["pruned_exercises"] = pruned
+    payload["resettled_students"] = resettled
     return payload
 
 
@@ -1613,9 +1621,21 @@ def _require_criteria(criteria: list[dict[str, Any]] | None) -> list[dict[str, A
     return valid
 
 
+@dataclass(frozen=True)
+class _CriteriaChange:
+    """What a criteria edit destroyed, and therefore who has to be cleaned up after.
+
+    ``affected_user_ids`` is captured *before* the delete — once the evidence is gone
+    there is no way to find the students whose roll-up it was holding up.
+    """
+
+    removed_uids: set[str]
+    affected_user_ids: set[str]
+
+
 async def _reconcile_criteria(
     repo: "CourseRepository", objective_id: int, payload: list[dict[str, Any]]
-) -> set[str]:
+) -> _CriteriaChange:
     """Apply an edited criteria list, preserving the identity of every criterion that
     survives the edit.
 
@@ -1659,11 +1679,13 @@ async def _reconcile_criteria(
             claimed.add(current.id)
 
     # Removals first, so a survivor can be reordered into a freed position.
-    removed_uids: set[str] = set()
-    for criterion in existing:
-        if criterion.id not in claimed:
-            await repo.delete_criterion(criterion.id)
-            removed_uids.add(criterion.criterion_uid)
+    doomed = [c for c in existing if c.id not in claimed]
+    affected_user_ids = set(
+        await repo.user_ids_with_criterion_evidence([c.id for c in doomed])
+    )
+    removed_uids = {c.criterion_uid for c in doomed}
+    for criterion in doomed:
+        await repo.delete_criterion(criterion.id)
 
     # New rows land past every surviving position; the final reorder puts the whole
     # list in payload order (it owns the two-phase dance around UNIQUE(objective, pos)).
@@ -1689,7 +1711,32 @@ async def _reconcile_criteria(
         ordered_ids.append(current.id)
 
     await repo.reorder_criteria(objective_id, ordered_ids)
-    return removed_uids
+    return _CriteriaChange(
+        removed_uids=removed_uids, affected_user_ids=affected_user_ids
+    )
+
+
+async def _resettle_students_after_criterion_deletion(
+    request: Request, course_run_id: int, objective_id: int, user_ids: set[str]
+) -> None:
+    """Recompute the cached objective roll-up for everyone who held evidence on a
+    criterion this edit deleted.
+
+    ``student_objective_states`` is a cache that only the evidence pipeline refreshes,
+    and no future session produces evidence for a criterion that no longer exists — so
+    without this the row keeps reporting a status derived from the deleted criterion
+    forever. That is the exact trap deleting the criterion was meant to spring the
+    student from: an objective stuck below mastery on a line nobody can move.
+    """
+    if not user_ids:
+        return
+    service = getattr(request.app.state, "learning_state_service", None)
+    if service is None:
+        return
+    for user_id in sorted(user_ids):
+        await service.resettle_objective(
+            user_id=user_id, course_run_id=course_run_id, objective_id=objective_id
+        )
 
 
 async def _prune_deleted_criteria_from_exercises(

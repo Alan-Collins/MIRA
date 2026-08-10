@@ -14,6 +14,7 @@ import {
   localInputToIso,
 } from '../lib/datetime';
 import { sortModulesBySection } from '../lib/moduleOrder';
+import { objectiveSaveNotice } from './objectiveSaveNotice';
 import { navigate } from '../lib/navigate';
 import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
 import { NotebookParseError, ipynbToMarkdown } from '../lib/notebook';
@@ -199,28 +200,6 @@ type CriterionPayload = {
   verb?: Verb;
   seed_origin?: SeedOrigin | null;
 };
-
-type PrunedExercise = { id: number; title: string; unlinked_objective_slugs: string[] };
-
-/** Summarise the exercises an objective save re-targeted, or null if it touched none.
- *
- * Deleting a criterion strips its uid from every exercise that targeted it. That is
- * usually invisible bookkeeping, but an exercise whose *only* targeted criterion was
- * the deleted one stops targeting the objective altogether — it is named outright,
- * since it is now a coverage gap the manager has to decide about. */
-export function prunedExercisesNotice(payload: unknown): string | null {
-  const pruned = (payload as { pruned_exercises?: PrunedExercise[] } | null)?.pruned_exercises;
-  if (!Array.isArray(pruned) || pruned.length === 0) return null;
-  const count = `${pruned.length} exercise${pruned.length === 1 ? '' : 's'}`;
-  const unlinked = pruned.filter((e) => (e.unlinked_objective_slugs ?? []).length > 0);
-  const base = `Removing that criterion updated ${count} that targeted it.`;
-  if (unlinked.length === 0) return base;
-  const names = unlinked.map((e) => e.title).join(', ');
-  return (
-    `${base} ${names} no longer targets any criterion of this objective, so it does not` +
-    ' count towards coverage — retarget it, or exclude the objective from practice.'
-  );
-}
 
 type CriterionWarning = { code: string; message: string };
 
@@ -1799,7 +1778,7 @@ export function CourseConfigView() {
       setError(`Save objective failed (${resp.status})`);
       return;
     }
-    setPruneNotice(prunedExercisesNotice(await resp.json().catch(() => null)));
+    setPruneNotice(objectiveSaveNotice(await resp.json().catch(() => null)));
     const savedId = editingObjective.id;
     setEditingObjective(null);
     setEditingCriteria([]);

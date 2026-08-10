@@ -192,6 +192,55 @@ class LearningStateService:
             states.append(state)
         return states
 
+    async def resettle_objective(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int,
+        objective_id: int,
+    ) -> StudentObjectiveState | None:
+        """Recompute one objective's cached roll-up after its rubric itself changed.
+
+        ``derive_for_student`` runs when new evidence arrives and can only ever add to
+        what is known, so it upserts. Deleting a criterion moves the other way: the
+        roll-up is computed over the objective's *current* criteria, so removing one
+        can promote a student (the criterion that held them at ``partial`` is gone) or
+        remove the last signal entirely. The second case has to delete the row —
+        leaving it would report a status derived from a criterion that no longer
+        exists, and nothing would ever recompute it, since no future session produces
+        evidence for a deleted criterion.
+        """
+        events = [
+            event
+            for event in await self._evidence_repo.list_events(
+                user_id=user_id, course_run_id=course_run_id, objective_id=objective_id
+            )
+        ]
+        derived = await self._derive_objective_with_criteria(
+            user_id=user_id,
+            course_run_id=course_run_id,
+            objective_id=objective_id,
+            events=events,
+        )
+        if derived.latest_evidence_event_id is None:
+            await self._evidence_repo.delete_objective_state(
+                user_id=user_id,
+                course_run_id=course_run_id,
+                objective_id=objective_id,
+            )
+            return None
+        return await self._evidence_repo.upsert_objective_state(
+            user_id=user_id,
+            course_run_id=course_run_id,
+            objective_id=objective_id,
+            current_status=derived.current_status,
+            trend=derived.trend,
+            latest_evidence_event_id=derived.latest_evidence_event_id,
+            mastered_at=derived.mastered_at,
+            regressed_at=derived.regressed_at,
+            pending_unassisted=derived.pending_unassisted,
+        )
+
     async def _derive_objective_with_criteria(
         self,
         *,

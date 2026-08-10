@@ -1490,7 +1490,63 @@ class CourseRepository:
             self.get_criterion,
         )
 
+    async def user_ids_with_criterion_evidence(
+        self, criterion_ids: list[int]
+    ) -> list[str]:
+        """Students holding evidence against any of these criteria.
+
+        Call it *before* deleting them: it is the set whose cached objective roll-up
+        goes stale the moment the evidence is purged.
+        """
+        if not criterion_ids:
+            return []
+        placeholders = ",".join("?" for _ in criterion_ids)
+        async with self._conn.execute(
+            "SELECT DISTINCT user_id FROM learning_evidence_events"
+            f" WHERE criterion_id IN ({placeholders})",
+            tuple(criterion_ids),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [str(row[0]) for row in rows]
+
     async def delete_criterion(self, criterion_id: int) -> None:
+        """Delete a criterion and the evidence recorded against it.
+
+        The evidence has to go with it, for two independent reasons. Mechanically,
+        ``learning_evidence_events.criterion_id`` is a plain FK with no ``ON DELETE``
+        and foreign keys are enforced, so leaving the rows makes the delete raise.
+        Substantively, a manager deletes a criterion because it should never have been
+        assessed — keeping evidence against a rubric line that no longer exists gives a
+        student a row they can never move, and an open ``misconception`` tagged to it
+        would pin the whole objective below mastery permanently.
+
+        A ``misconception_resolved`` event copies the ``criterion_id`` of the
+        misconception it resolves, so both halves of a pair are always tagged alike and
+        this can never strand a resolution (which would silently re-open its target).
+
+        ``student_learning_notes`` and ``objective_material_summaries`` null their
+        reference and survive, since neither is rubric scoring. The caller still has to
+        re-settle the objective's cached roll-up — see
+        ``LearningStateService.resettle_objective``.
+
+        Order matters: both state tables carry a ``latest_evidence_event_id`` FK, so the
+        rows pointing at the doomed events have to go (or let go) before the events do.
+        Relying on the criterion cascade alone is not enough — it fires only on the last
+        statement, by which time the event delete has already been rejected.
+        """
+        await self._conn.execute(
+            "DELETE FROM student_criterion_states WHERE criterion_id = ?", (criterion_id,)
+        )
+        for table in ("student_objective_states", "student_criterion_states"):
+            await self._conn.execute(
+                f"UPDATE {table} SET latest_evidence_event_id = NULL"
+                " WHERE latest_evidence_event_id IN"
+                " (SELECT id FROM learning_evidence_events WHERE criterion_id = ?)",
+                (criterion_id,),
+            )
+        await self._conn.execute(
+            "DELETE FROM learning_evidence_events WHERE criterion_id = ?", (criterion_id,)
+        )
         await self._conn.execute(
             "DELETE FROM objective_mastery_criteria WHERE id = ?", (criterion_id,)
         )

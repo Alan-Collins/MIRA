@@ -448,6 +448,26 @@ class EvidenceRepository:
             row = await cur.fetchone()
         return _row_to_state(row) if row is not None else None
 
+    async def delete_objective_state(
+        self,
+        *,
+        user_id: str,
+        course_run_id: int,
+        objective_id: int,
+    ) -> None:
+        """Drop a cached roll-up that no longer has any evidence behind it.
+
+        The normal path only ever upserts, because evidence only accumulates. Deleting
+        criteria is the one operation that can take an objective's last scoring signal
+        away, and a row left behind then reports a status nothing will ever recompute.
+        """
+        await self._conn.execute(
+            "DELETE FROM student_objective_states"
+            " WHERE user_id = ? AND course_run_id = ? AND objective_id = ?",
+            (user_id, course_run_id, objective_id),
+        )
+        await self._conn.commit()
+
     async def list_objective_states(
         self,
         *,

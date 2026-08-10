@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -810,6 +811,105 @@ def test_deleting_a_criterion_prunes_ta_topic_scopes(client: TestClient) -> None
     assert stored["objective_references"] == [
         {"objective_slug": "branching", "criterion_uids": [crits[0]["criterion_uid"]]}
     ]
+
+
+def test_deleting_a_criterion_unsticks_a_students_objective(client: TestClient) -> None:
+    """End to end: the manager drops the criterion a student was stuck on, and the
+    student's objective settles to mastered instead of sitting at partial forever."""
+    headers = _manager_headers(client)
+    _user_headers(client)  # creates the student
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    crits = _criteria_of(client, headers, course, objective["id"])
+
+    evidence_repo = client.app.state.evidence_repo
+    state_service = client.app.state.learning_state_service
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        student_id = con.execute(
+            "SELECT id FROM users WHERE username = 'regular'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+
+    async def _seed_and_derive() -> str:
+        for uid, crit, status in (
+            ("ev-mastered", crits[0], "mastered"),
+            ("ev-stuck", crits[1], "partial"),
+        ):
+            await evidence_repo.append_event(
+                event_uid=uid,
+                user_id=str(student_id),
+                course_run_id=course["id"],
+                objective_id=objective["id"],
+                criterion_id=None if crit is None else _criterion_row_id(
+                    client, crit["criterion_uid"]
+                ),
+                exercise_id=None,
+                conv_id=f"conv-{uid}",
+                session_id=f"session-{uid}",
+                status=status,
+                evidence_kind="student_statement",
+                evidence_excerpt="excerpt",
+                interpretation="interpretation",
+                confidence="high",
+            )
+        await state_service.derive_for_student(
+            user_id=str(student_id), course_run_id=course["id"]
+        )
+        state = await evidence_repo.get_objective_state(
+            user_id=str(student_id),
+            course_run_id=course["id"],
+            objective_id=objective["id"],
+        )
+        return state.current_status
+
+    assert _run(_seed_and_derive()) == "partial"
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [
+            {"criterion_uid": crits[0]["criterion_uid"], "label": crits[0]["label"]},
+        ]},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    # The manager is told their edit reached a student's record.
+    assert resp.json()["resettled_students"] == 1
+
+    async def _read_state():
+        return await evidence_repo.get_objective_state(
+            user_id=str(student_id),
+            course_run_id=course["id"],
+            objective_id=objective["id"],
+        )
+
+    assert _run(_read_state()).current_status == "mastered"
+
+
+def _run(coro):
+    """Drive a coroutine on the *existing* loop.
+
+    ``asyncio.run`` would create and then close a fresh loop, orphaning the aiosqlite
+    connections the test app opened on the current one — which breaks every later test
+    in the session, not this one.
+    """
+    return asyncio.get_event_loop().run_until_complete(coro)
+
+
+def _criterion_row_id(client: TestClient, criterion_uid: str) -> int:
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        return con.execute(
+            "SELECT id FROM objective_mastery_criteria WHERE criterion_uid = ?",
+            (criterion_uid,),
+        ).fetchone()[0]
+    finally:
+        con.close()
 
 
 def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> None:
