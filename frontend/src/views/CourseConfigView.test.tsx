@@ -1495,7 +1495,59 @@ describe('CourseConfigView', () => {
       expect(put).toBeTruthy();
       const body = JSON.parse(String((put![1] as RequestInit).body));
       expect(body.criteria).toEqual([
-        { label: 'Predicts the result of append', verb: 'predicts_traces' },
+        { criterion_uid: 'c', label: 'Predicts the result of append', verb: 'predicts_traces' },
+      ]);
+    });
+  });
+
+  it('Approved Objectives Edit objective sends each criterion back with its uid', async () => {
+    // The uid is the criterion's identity everywhere else in MIRA (exercises target
+    // criteria by uid). Dropping it on save makes the backend fall back to matching on
+    // label, which re-mints the uid of every criterion whenever one is reworded — and
+    // silently unlinks the untouched ones from the exercises that target them.
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse([
+      { id: 1, criterion_uid: 'crit_aaa', objective_id: OBJECTIVE.id, position: 0,
+        label: 'Writes an if check', verb: 'literal' },
+      { id: 2, criterion_uid: 'crit_bbb', objective_id: OBJECTIVE.id, position: 1,
+        label: 'Writes if/elif/else', verb: 'literal' },
+    ]));
+    mockFetch.mockReturnValueOnce(makeResponse(OBJECTIVE));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /approved objectives/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^Edit$/ }));
+
+    const editRow = await screen.findByTestId('objective-edit-row');
+    const inputs = within(editRow).getAllByLabelText(/^criterion$/i);
+    await userEvent.clear(inputs[1]);
+    await userEvent.type(inputs[1], 'Writes any well-formed if check');
+    // A criterion added in this edit has no uid yet — the backend creates it.
+    await userEvent.click(within(editRow).getByRole('button', { name: /add criterion/i }));
+    const withNew = within(editRow).getAllByLabelText(/^criterion$/i);
+    await userEvent.type(withNew[2], 'Explains truthiness');
+    await userEvent.click(within(editRow).getByRole('button', { name: /save objective/i }));
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === `/courses/cs1-spring/objectives/${OBJECTIVE.id}` &&
+          (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String((put![1] as RequestInit).body));
+      expect(body.criteria).toEqual([
+        { criterion_uid: 'crit_aaa', label: 'Writes an if check', verb: 'literal' },
+        // The verb follows the rewritten label, as it does for any criterion edit —
+        // but the uid rides along unchanged, which is the point.
+        { criterion_uid: 'crit_bbb', label: 'Writes any well-formed if check', verb: 'writes_implements' },
+        { label: 'Explains truthiness', verb: 'explains_justifies' },
       ]);
     });
   });

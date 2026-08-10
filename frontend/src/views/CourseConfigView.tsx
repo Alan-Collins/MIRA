@@ -188,7 +188,17 @@ type SeedOrigin = {
   reason: string | null;
 };
 
-type CriterionPayload = { label: string; verb?: Verb; seed_origin?: SeedOrigin | null };
+// `criterion_uid` is present only for a criterion that already exists (the objective
+// edit form loads it and sends it straight back). It is the criterion's identity
+// everywhere else in MIRA — exercises target criteria by uid — so round-tripping it is
+// what lets the backend edit a criterion in place instead of re-minting the whole
+// objective's rubric whenever one label changes. Candidate criteria have no uid yet.
+type CriterionPayload = {
+  criterion_uid?: string;
+  label: string;
+  verb?: Verb;
+  seed_origin?: SeedOrigin | null;
+};
 
 type CriterionWarning = { code: string; message: string };
 
@@ -1345,7 +1355,13 @@ export function CourseConfigView() {
         if (rows.length === 0) {
           setEditingCriteria([{ label: '' }]);
         } else {
-          setEditingCriteria(rows.map((r) => ({ label: r.label, verb: normalizeVerb(r.verb) })));
+          setEditingCriteria(
+            rows.map((r) => ({
+              criterion_uid: r.criterion_uid,
+              label: r.label,
+              verb: normalizeVerb(r.verb),
+            })),
+          );
         }
         return;
       }
@@ -1728,7 +1744,13 @@ export function CourseConfigView() {
   async function saveObjective() {
     if (!selectedSlug || !editingObjective) return;
     const submittedCriteria = editingCriteria
-      .map((c) => ({ label: c.label.trim(), verb: normalizeVerb(c.verb) }))
+      .map((c) => ({
+        // Omitted entirely for a criterion added in this edit, which is how the
+        // backend tells "update this one" from "create a new one".
+        ...(c.criterion_uid ? { criterion_uid: c.criterion_uid } : {}),
+        label: c.label.trim(),
+        verb: normalizeVerb(c.verb),
+      }))
       .filter((c) => c.label.length > 0);
     if (submittedCriteria.length === 0) {
       setError('An objective needs at least one mastery criterion — it is the rubric the objective is graded against.');

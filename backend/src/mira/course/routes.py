@@ -327,6 +327,11 @@ class AssignmentUpdateRequest(BaseModel):
 
 
 class CriterionPayload(BaseModel):
+    # Identity of an *existing* criterion the manager is editing in place. Absent (or
+    # unknown) means "create a new one". Carrying it is what lets a reworded criterion
+    # keep its uid — and therefore keep every exercise, evidence row and mastery state
+    # that references it. See `_reconcile_criteria`.
+    criterion_uid: Annotated[str | None, Field(max_length=64)] = None
     label: Annotated[str, Field(min_length=1, max_length=400)]
     verb: str = DEFAULT_VERB
 
@@ -1600,34 +1605,74 @@ def _require_criteria(criteria: list[dict[str, Any]] | None) -> list[dict[str, A
 async def _reconcile_criteria(
     repo: "CourseRepository", objective_id: int, payload: list[dict[str, Any]]
 ) -> None:
+    """Apply an edited criteria list, preserving the identity of every criterion that
+    survives the edit.
+
+    A ``criterion_uid`` is the objective's rubric identity everywhere else in MIRA:
+    exercises target criteria by uid, evidence rows and mastery states hang off the
+    row, module-review suppressions hash it. So this reconciles **by uid** — a matched
+    criterion is updated in place, an unmatched payload item is created, and only a
+    criterion the payload no longer mentions is deleted. Rewording one criterion
+    therefore leaves its siblings bit-for-bit untouched.
+
+    A payload item with no uid falls back to matching on its label, so a client that
+    predates the uid round-trip still edits in place rather than churning the whole
+    list. A uid that names no criterion *of this objective* (stale, or belonging to
+    another objective) is treated as new rather than re-keying someone else's row.
+    """
     existing = await repo.list_criteria_for_objective(objective_id)
-    existing_by_label = {c.label: c for c in existing}
-    payload_labels = [item["label"] for item in payload]
-    payload_set = set(payload_labels)
-    existing_set = set(existing_by_label.keys())
+    by_uid = {c.criterion_uid: c for c in existing}
 
-    if existing_set == payload_set and len(payload_labels) == len(payload_set):
-        # Same labels in possibly different order — reorder without delete-and-recreate
-        # (preserves criterion_uids that evidence rows reference). A verb-only edit on an
-        # otherwise-unchanged label lands here, so update any verb that changed.
-        ordered_ids = [existing_by_label[label].id for label in payload_labels]
-        await repo.reorder_criteria(objective_id, ordered_ids)
-        for item in payload:
-            current = existing_by_label[item["label"]]
-            new_verb = normalize_verb(item.get("verb"))
-            if new_verb != current.verb:
-                await repo.update_criterion(current.id, verb=new_verb)
-        return
+    matched: dict[int, Any] = {}
+    claimed: set[int] = set()
+    for idx, item in enumerate(payload):
+        uid = item.get("criterion_uid")
+        current = by_uid.get(uid) if isinstance(uid, str) and uid else None
+        if current is not None and current.id not in claimed:
+            matched[idx] = current
+            claimed.add(current.id)
 
+    by_label: dict[str, Any] = {}
     for criterion in existing:
-        await repo.delete_criterion(criterion.id)
-    for position, item in enumerate(payload):
-        await repo.create_criterion(
-            objective_id,
-            position=position,
-            label=item["label"],
-            verb=item.get("verb", DEFAULT_VERB),
-        )
+        if criterion.id not in claimed:
+            by_label.setdefault(criterion.label, criterion)
+    for idx, item in enumerate(payload):
+        if idx in matched or item.get("criterion_uid"):
+            continue
+        current = by_label.get(item["label"])
+        if current is not None and current.id not in claimed:
+            matched[idx] = current
+            claimed.add(current.id)
+
+    # Removals first, so a survivor can be reordered into a freed position.
+    for criterion in existing:
+        if criterion.id not in claimed:
+            await repo.delete_criterion(criterion.id)
+
+    # New rows land past every surviving position; the final reorder puts the whole
+    # list in payload order (it owns the two-phase dance around UNIQUE(objective, pos)).
+    next_position = max((c.position for c in existing if c.id in claimed), default=-1) + 1
+    ordered_ids: list[int] = []
+    for idx, item in enumerate(payload):
+        verb = normalize_verb(item.get("verb"))
+        current = matched.get(idx)
+        if current is None:
+            created = await repo.create_criterion(
+                objective_id, position=next_position, label=item["label"], verb=verb
+            )
+            next_position += 1
+            ordered_ids.append(created.id)
+            continue
+        changes: dict[str, str] = {}
+        if item["label"] != current.label:
+            changes["label"] = item["label"]
+        if verb != current.verb:
+            changes["verb"] = verb
+        if changes:
+            await repo.update_criterion(current.id, **changes)
+        ordered_ids.append(current.id)
+
+    await repo.reorder_criteria(objective_id, ordered_ids)
 
 
 @router.get("/{run_slug}/objectives/{objective_id}/criteria")

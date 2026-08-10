@@ -336,6 +336,240 @@ def test_update_objective_rejects_emptying_criteria(client: TestClient) -> None:
     assert resp.status_code == 200
 
 
+def _criteria_of(client: TestClient, headers: dict, course: dict, objective_id: int) -> list[dict]:
+    resp = client.get(
+        f"/courses/{course['slug']}/objectives/{objective_id}/criteria", headers=headers
+    )
+    assert resp.status_code == 200
+    return resp.json()
+
+
+def test_editing_one_criterion_leaves_the_others_uids_untouched(client: TestClient) -> None:
+    """Rewording one criterion must not re-mint its siblings' uids.
+
+    Exercises target criteria by ``criterion_uid``, so churning an untouched
+    criterion's uid silently unlinks it from every exercise that targets it."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="conditionals",
+        criteria=["Writes an if check", "Writes if/elif/else", "Explains truthiness"],
+    )
+    before = _criteria_of(client, headers, course, objective["id"])
+
+    payload = [
+        {"criterion_uid": before[0]["criterion_uid"], "label": before[0]["label"]},
+        {"criterion_uid": before[1]["criterion_uid"], "label": "Writes any well-formed if check"},
+        {"criterion_uid": before[2]["criterion_uid"], "label": before[2]["label"]},
+    ]
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": payload},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    after = _criteria_of(client, headers, course, objective["id"])
+    assert [c["criterion_uid"] for c in after] == [c["criterion_uid"] for c in before]
+    assert [c["label"] for c in after] == [
+        "Writes an if check", "Writes any well-formed if check", "Explains truthiness",
+    ]
+
+
+def test_adding_a_criterion_leaves_the_existing_uids_untouched(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="loops",
+        criteria=["Writes a for loop", "Writes a while loop"],
+    )
+    before = _criteria_of(client, headers, course, objective["id"])
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"criterion_uid": before[0]["criterion_uid"], "label": before[0]["label"]},
+                {"criterion_uid": before[1]["criterion_uid"], "label": before[1]["label"]},
+                {"label": "Chooses the right loop for the job"},
+            ]
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    after = _criteria_of(client, headers, course, objective["id"])
+    assert [c["criterion_uid"] for c in after[:2]] == [c["criterion_uid"] for c in before]
+    assert after[2]["label"] == "Chooses the right loop for the job"
+    assert after[2]["criterion_uid"] not in {c["criterion_uid"] for c in before}
+    assert [c["position"] for c in after] == [0, 1, 2]
+
+
+def test_removing_a_criterion_leaves_the_survivors_uids_untouched(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="strings",
+        criteria=["Slices a string", "Uses an f-string", "Explains immutability"],
+    )
+    before = _criteria_of(client, headers, course, objective["id"])
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"criterion_uid": before[0]["criterion_uid"], "label": before[0]["label"]},
+                {"criterion_uid": before[2]["criterion_uid"], "label": before[2]["label"]},
+            ]
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    after = _criteria_of(client, headers, course, objective["id"])
+    assert [c["criterion_uid"] for c in after] == [
+        before[0]["criterion_uid"], before[2]["criterion_uid"]
+    ]
+    assert [c["position"] for c in after] == [0, 1]
+
+
+def test_reordering_by_uid_keeps_uids_and_applies_the_new_order(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="dicts",
+        criteria=["Reads a key", "Writes a key"],
+    )
+    before = _criteria_of(client, headers, course, objective["id"])
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"criterion_uid": before[1]["criterion_uid"], "label": before[1]["label"]},
+                {"criterion_uid": before[0]["criterion_uid"], "label": before[0]["label"]},
+            ]
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    after = _criteria_of(client, headers, course, objective["id"])
+    assert [c["criterion_uid"] for c in after] == [
+        before[1]["criterion_uid"], before[0]["criterion_uid"]
+    ]
+    assert [c["label"] for c in after] == ["Writes a key", "Reads a key"]
+
+
+def test_criteria_payload_without_uids_still_matches_by_label(client: TestClient) -> None:
+    """Back-compat: an older client (or a payload built from labels alone) must not
+    churn uids just because it omits them."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="legacy",
+        criteria=["Alpha", "Beta"],
+    )
+    before = _criteria_of(client, headers, course, objective["id"])
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={"criteria": [{"label": "Alpha"}, {"label": "Beta"}, {"label": "Gamma"}]},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    after = _criteria_of(client, headers, course, objective["id"])
+    assert [c["criterion_uid"] for c in after[:2]] == [c["criterion_uid"] for c in before]
+    assert after[2]["label"] == "Gamma"
+
+
+def test_unknown_criterion_uid_in_payload_is_treated_as_new(client: TestClient) -> None:
+    """A uid from another objective (or a stale one) must never re-key someone
+    else's criterion — it creates a fresh row instead."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    objective = _create_objective(
+        client, headers, course, module_id=None, slug="sets", criteria=["Builds a set"],
+    )
+    other = _create_objective(
+        client, headers, course, module_id=None, slug="tuples", criteria=["Builds a tuple"],
+    )
+    foreign_uid = _criteria_of(client, headers, course, other["id"])[0]["criterion_uid"]
+    before = _criteria_of(client, headers, course, objective["id"])
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"criterion_uid": before[0]["criterion_uid"], "label": "Builds a set"},
+                {"criterion_uid": foreign_uid, "label": "Smuggled in"},
+            ]
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    after = _criteria_of(client, headers, course, objective["id"])
+    assert after[1]["criterion_uid"] != foreign_uid
+    # The other objective's criterion is untouched.
+    assert _criteria_of(client, headers, course, other["id"])[0]["criterion_uid"] == foreign_uid
+
+
+def test_editing_a_criterion_keeps_exercise_targeting_intact(client: TestClient) -> None:
+    """The whole point: an exercise targeting a criterion subset still targets it
+    after an unrelated criterion on the same objective is reworded."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="m1", title="M1")
+    objective = _create_objective(
+        client, headers, course, module_id=module["id"], slug="branching",
+        criteria=["Writes an if check", "Writes if/elif/else"],
+    )
+    before = _criteria_of(client, headers, course, objective["id"])
+    targeted_uid = before[0]["criterion_uid"]
+
+    ex = client.post(
+        "/exercises",
+        json={
+            "title": "Branching drill",
+            "kind": "pair_coding",
+            "course_run_id": course["id"],
+            "module_id": module["id"],
+            "status": "available",
+            "objective_references": [
+                {"objective_slug": "branching", "criterion_uids": [targeted_uid]},
+            ],
+        },
+        headers=headers,
+    )
+    assert ex.status_code == 201, ex.text
+
+    resp = client.put(
+        f"/courses/{course['slug']}/objectives/{objective['id']}",
+        json={
+            "criteria": [
+                {"criterion_uid": before[0]["criterion_uid"], "label": before[0]["label"]},
+                {"criterion_uid": before[1]["criterion_uid"], "label": "Writes any if check"},
+            ]
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200
+
+    listed = client.get("/exercises?kind=pair_coding", headers=headers).json()
+    stored = next(e for e in listed if e["id"] == ex.json()["id"])
+    assert stored["objective_references"] == [
+        {"objective_slug": "branching", "criterion_uids": [targeted_uid]}
+    ]
+    # And coverage still sees the second criterion as the only untargeted one.
+    coverage = client.get(f"/courses/{course['slug']}/coverage", headers=headers).json()
+    entry = next(e for e in coverage["objectives"] if e["objective"]["slug"] == "branching")
+    assert [u["criterion_uid"] for u in entry["untargeted_criteria"]] == [
+        before[1]["criterion_uid"]
+    ]
+
+
 def test_coverage_endpoint_reports_per_objective_status(client: TestClient) -> None:
     headers = _manager_headers(client)
     course = _create_course(client, headers)
