@@ -1,5 +1,28 @@
 # Progress
 
+## ✅ Deleting a criterion is confirmed before it happens (2026-08-10)
+
+Closes the criteria-editing series. The three entries below made criterion deletion *correct*;
+this makes it *asked about*. Removing a row in the objective edit form silently became an
+irreversible deletion on save — students' evidence gone, an exercise possibly left targeting
+nothing — and the only word about it came after the fact, in a notice.
+
+Saving now diffs the submitted criteria against the ones the form loaded (new `loadedCriteria`
+state — the form alone cannot tell a deletion from a rewording once a row is gone), and any
+deletion routes through the existing `ConfirmDeleteModal` first.
+
+New `GET /{run}/objectives/{id}/criteria-delete-impact?criterion_uids=…` supplies the numbers:
+students whose evidence will be deleted, exercises whose targeting will be updated, and exercises
+that will be left targeting nothing (named). It shares `_exercises_affected_by_criterion_removal`
+with the real sweep, so the confirmation is computed by the code that will act on it rather than a
+second estimate that could drift. Uids not belonging to the objective are ignored rather than
+rejected — the form diffs its own rows, so a stale one is a no-op, not worth blocking the dialog on.
+
+Two deliberate behaviours: the dialog opens *before* the counts arrive (`childCounts={null}` renders
+"Checking impact…"), so a slow or failed preview delays the numbers and not the question; and
+backing out cancels the **save**, not the edit — the removed row stays removed in the form, so the
+manager can put it back or confirm on the next attempt.
+
 ## ✅ A deleted criterion takes its evidence and its roll-up with it (2026-08-10)
 
 Last piece of the criteria-editing work. `delete_criterion` raised `IntegrityError` —
