@@ -1766,6 +1766,64 @@ describe('ExerciseConfigView — hidden tests debug panel', () => {
     expect(readCodeField(/candidate solution/i)).toBe('def solve():\n    pass\n');
   });
 
+  // The candidate is what proves a hidden test is right, and it was form-local:
+  // reopening the exercise to add one assertion meant pasting the whole solution
+  // back in from wherever the manager had kept it.
+  it('seeds the candidate from the exercise\'s stored reference solution', async () => {
+    const user = userEvent.setup();
+    const withSolution = {
+      ...PAIR_WITH_TESTS,
+      reference_solution: 'def solve():\n    return 42\n',
+    };
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([withSolution]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    expect(readCodeField(/candidate solution/i)).toBe('def solve():\n    return 42\n');
+  });
+
+  it('saves the candidate solution with the exercise', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([PAIR_WITH_TESTS]);
+      if (url === `/exercises/${PAIR_WITH_TESTS.id}/session-count`) {
+        return makeResponse({ active_count: 0 });
+      }
+      if (url === `/exercises/${PAIR_WITH_TESTS.id}` && opts?.method === 'PUT') {
+        return makeResponse({ ...PAIR_WITH_TESTS });
+      }
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      return makeResponse([]);
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+    await waitFor(() => screen.getByText('Tuple Drill'));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+    setCodeField(/candidate solution/i, 'def solve():\n    return 42\n');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        (args) => args[0] === `/exercises/${PAIR_WITH_TESTS.id}`
+          && (args[1] as RequestInit).method === 'PUT'
+      );
+      expect(put).toBeDefined();
+      const body = JSON.parse((put![1] as RequestInit).body as string);
+      expect(body.reference_solution).toBe('def solve():\n    return 42\n');
+    });
+  });
+
   it('posts the candidate solution to the debug endpoint and renders the result', async () => {
     const user = userEvent.setup();
     mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
@@ -2897,6 +2955,59 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     });
   }
 
+  const SAVED_AIDEV = {
+    id: 51,
+    kind: 'ai_assisted_dev',
+    title: 'Seq stats',
+    description: null,
+    manager_prompt: null,
+    topics: null,
+    ta_topics: [],
+    persona_names: null,
+    mode: 'cli',
+    focus: null,
+    starter_code: null,
+    starter_code_language: 'bash',
+    allow_student_reset: true,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    slug: 'seq-stats',
+    course_run_id: null,
+    module_id: null,
+    status: 'available',
+    available_from: null,
+    available_until: null,
+    archived_at: null,
+    objective_references: [],
+    completion_criteria: null,
+    invocation_contract: 'seqstat <file>',
+    decision_points: [{ point_uid: 'p1', text: 'Blank lines?', hint: '' }],
+    hidden_checks: [{ check_uid: 'c1', label: 'empty file', code: 'seqstat empty.fa' }],
+    submission_limit: 3,
+  };
+
+  // Open the edit form for one saved ai_assisted_dev exercise.
+  async function openEditAidevForm(
+    user: ReturnType<typeof userEvent.setup>,
+    exercise: Record<string, unknown>,
+    extra?: (url: string, opts?: RequestInit) => unknown,
+  ) {
+    stubList((url, opts) => {
+      const hit = extra?.(url, opts);
+      if (hit) return hit;
+      if (url === '/exercises?kind=ai_assisted_dev') return makeResponse([exercise]);
+      return undefined;
+    });
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /ai-assisted dev/i }));
+    await user.click(screen.getByRole('button', { name: /ai-assisted dev/i }));
+    // Module-less fixtures live in the "No module" bucket; the list is gated
+    // until a module is chosen when the course has modules.
+    await user.selectOptions(await screen.findByLabelText(/filter by module/i), 'unassigned');
+    await waitFor(() => screen.getByText(exercise.title as string));
+    await user.click(screen.getAllByRole('button', { name: /^edit$/i })[0]);
+  }
+
   it('offers the contract, decision points and checks', async () => {
     const user = userEvent.setup();
     stubList();
@@ -3006,6 +3117,50 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
       expect(body.hidden_checks).toEqual([{ label: 'empty file', code: 'seqstat empty.fa' }]);
       expect(body.submission_limit).toBe(3);
     });
+  });
+
+  // The candidate tool is how a check gets proved, and it lived only in the open
+  // form: reopening the exercise to add a check meant pasting the whole tool back
+  // in from outside MIRA. It is stored with the exercise, and — being the answer
+  // — goes to neither the student nor the persona.
+  it('saves the candidate tool with the exercise', async () => {
+    const user = userEvent.setup();
+    stubList((url, opts) =>
+      url === '/exercises' && opts?.method === 'POST'
+        ? makeResponse({ id: 45, kind: 'ai_assisted_dev', title: 'Seq stats' }, true, 201)
+        : undefined
+    );
+    await openNewAidevForm(user);
+    await user.type(screen.getByLabelText(/title/i), 'Seq stats');
+    await user.type(screen.getByPlaceholderText(/seqstat <file>/i), 'seqstat <file>');
+    await user.type(screen.getByPlaceholderText(/what happens when a line is blank/i), 'Blank?');
+    setCodeField(/check 1 code/i, 'seqstat empty.fa');
+    setCodeField(/candidate tool/i, 'import sys\nprint(sys.argv[1])\n');
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        (args) => args[0] === '/exercises' && (args[1] as RequestInit).method === 'POST'
+      );
+      expect(post).toBeDefined();
+      const body = JSON.parse((post![1] as RequestInit).body as string);
+      expect(body.reference_solution).toBe('import sys\nprint(sys.argv[1])\n');
+    });
+  });
+
+  it('restores the saved candidate tool when the exercise is reopened', async () => {
+    const user = userEvent.setup();
+    await openEditAidevForm(user, {
+      ...SAVED_AIDEV,
+      reference_solution: 'import sys\nprint(sys.argv[1])\n',
+    });
+    expect(readCodeField(/candidate tool/i)).toBe('import sys\nprint(sys.argv[1])\n');
+  });
+
+  it('leaves the candidate tool empty for an exercise saved without one', async () => {
+    const user = userEvent.setup();
+    await openEditAidevForm(user, { ...SAVED_AIDEV, reference_solution: null });
+    expect(readCodeField(/candidate tool/i)).toBe('');
   });
 
   // The probe editor is bash-only and the run resolves its language from the

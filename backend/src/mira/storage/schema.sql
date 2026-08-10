@@ -126,6 +126,14 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- probe script against the tool is always unlimited — that is the
     -- interrogation loop. 0 means unlimited submissions.
     submission_limit INTEGER NOT NULL DEFAULT 3,
+    -- The manager's own worked solution, kept purely so the authoring form can
+    -- rerun the checks against it when the exercise is reopened. Stands in for
+    -- the `ai_assisted_dev` tool the persona will build, or the candidate the
+    -- `hidden_tests` are tried on — one column, since no kind uses both. Same
+    -- trust class as `hidden_checks_json`: manager-only, and reaching neither
+    -- the student (StudentExerciseResponse whitelists its fields) nor any
+    -- persona prompt.
+    reference_solution TEXT,
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL,
     mode           TEXT,

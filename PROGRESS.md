@@ -1,5 +1,32 @@
 # Progress
 
+## ✅ The example solution is stored with the exercise (2026-08-10)
+
+The candidate a manager tests their checks against lived only in the open form. Reopening a saved
+exercise to add or tweak one check meant pasting the whole worked solution back in from wherever
+it had been kept outside MIRA — the one artefact the authoring loop depends on was the one thing
+the exercise didn't keep.
+
+**`exercises.reference_solution`**, one nullable TEXT column serving both fields, since no kind
+uses both: the `ai_assisted_dev` **candidate tool** and the **candidate solution** the
+`hidden_tests` run against. Added through the existing additive-column migration (renamed
+`_add_missing_ai_assisted_dev_columns` → `_add_missing_exercise_authoring_columns`, as it is no
+longer aidev-only).
+
+**Same trust class as `hidden_checks_json`: stored, manager-only, and reaching neither the student
+nor any persona.** That holds because every path out of the row is an explicit whitelist, not a
+row dump — `StudentExerciseResponse.from_exercise` names its fields (the new one has no field on
+that model at all, rather than a nulled-out one), the persona handlers read named columns, and the
+data export selects explicit columns. A test asserts the solution's text appears nowhere in the
+student-facing `active-list` response body.
+
+On reopen the stored solution wins over `starter_code` as the hidden-tests seed — it is what the
+tests were last proved against, where starter code is only a starting point. An update that
+doesn't send the field leaves it alone, so renaming an exercise can't wipe it.
+
+Rejected localStorage: it is per-browser and per-device, so a second machine or a co-manager still
+means pasting the solution in by hand — the original problem, only narrower.
+
 ## ✅ ai_assisted_dev: a submission now reports what the brief still leaves open (2026-08-09)
 
 Authoring `find-homologs` surfaced a structural limit of the kind. Alan's decision points are all

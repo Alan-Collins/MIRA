@@ -73,6 +73,12 @@ class Exercise:
     # Hidden-check runs the student may spend. Probe runs against the tool are
     # never metered. 0 = unlimited.
     submission_limit: int = 3
+    # The manager's own worked solution, stored so the authoring form can rerun
+    # the checks against it after the exercise is reopened. Stands in for the
+    # `ai_assisted_dev` tool the persona will build, or the candidate the
+    # `hidden_tests` run against — one field, as no kind uses both. Manager-only,
+    # like `hidden_checks_json`: it reaches neither the student nor any persona.
+    reference_solution: str | None = None
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -109,7 +115,8 @@ _SELECT_COLS = (
     " run_mem_limit_mb, run_timeout_s, is_test_draft, test_draft_source_id,"
     " objective_criteria_uids_json, completion_criterion_uids_json,"
     " prediction_items_json, runner_image_id,"
-    " invocation_contract, decision_points_json, hidden_checks_json, submission_limit"
+    " invocation_contract, decision_points_json, hidden_checks_json, submission_limit,"
+    " reference_solution"
 )
 
 
@@ -170,6 +177,7 @@ def _row_to_exercise(row: tuple) -> Exercise:
         submission_limit=(
             row[40] if len(row) > 40 and row[40] is not None else 3
         ),
+        reference_solution=row[41] if len(row) > 41 else None,
     )
 
 
@@ -210,6 +218,7 @@ class ExerciseRepository:
         decision_points_json: str = "[]",
         hidden_checks_json: str = "[]",
         submission_limit: int = 3,
+        reference_solution: str | None = None,
         before_script: str | None = None,
         run_mem_limit_mb: int | None = None,
         run_timeout_s: int | None = None,
@@ -231,8 +240,9 @@ class ExerciseRepository:
             "  mode, focus, starter_code, starter_code_language, allow_student_reset, persona_names,"
             "  before_script, run_mem_limit_mb, run_timeout_s, runner_image_id,"
             "  is_test_draft, test_draft_source_id,"
-            "  invocation_contract, decision_points_json, hidden_checks_json, submission_limit)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  invocation_contract, decision_points_json, hidden_checks_json, submission_limit,"
+            "  reference_solution)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
@@ -243,7 +253,7 @@ class ExerciseRepository:
                 persona_names, before_script, run_mem_limit_mb, run_timeout_s,
                 runner_image_id, int(is_test_draft), test_draft_source_id,
                 invocation_contract, decision_points_json, hidden_checks_json,
-                submission_limit,
+                submission_limit, reference_solution,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -398,7 +408,7 @@ class ExerciseRepository:
             "run_mem_limit_mb", "run_timeout_s", "runner_image_id",
             "is_test_draft", "test_draft_source_id",
             "invocation_contract", "decision_points_json", "hidden_checks_json",
-            "submission_limit",
+            "submission_limit", "reference_solution",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()

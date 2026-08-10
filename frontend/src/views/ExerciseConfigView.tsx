@@ -57,6 +57,10 @@ type Exercise = {
   completion_criterion_uids?: string[];
   completion_criteria: string | null;
   hidden_tests?: string | null;
+  // The manager's worked solution, kept so the form's own test runs survive a
+  // reopen: the ai_assisted_dev candidate tool, or the candidate the hidden
+  // tests run against. Manager-only — it is never in a student response.
+  reference_solution?: string | null;
   prediction_items?: PredictionItemDraft[];
   run_mem_limit_mb?: number | null;
   runner_image_id?: number | null;
@@ -1107,8 +1111,11 @@ export function ExerciseConfigView() {
       module_id: prefillModule,
     });
     setHiddenTestsCandidate('');
+    setAidevCandidate('');
     setHiddenTestsResult(null);
     setHiddenTestsError(null);
+    setAidevChecksResult(null);
+    setAidevChecksError(null);
     setTestDraftId(null);
     setTestSessions([]);
     setTestError(null);
@@ -1129,9 +1136,14 @@ export function ExerciseConfigView() {
     setLangOverridden(true);
     // An existing exercise keeps its stored slug — never auto-derive over it.
     setSlugEdited(true);
-    setHiddenTestsCandidate(ex.starter_code ?? '');
+    // The stored solution wins over the starter code: it is the thing the tests
+    // were last proved against, where the starter code is only a starting point.
+    setHiddenTestsCandidate(ex.reference_solution ?? ex.starter_code ?? '');
+    setAidevCandidate(ex.reference_solution ?? '');
     setHiddenTestsResult(null);
     setHiddenTestsError(null);
+    setAidevChecksResult(null);
+    setAidevChecksError(null);
     setTestDraftId(null);
     setTestError(null);
     resetDraftState();
@@ -1334,6 +1346,11 @@ export function ExerciseConfigView() {
           // Broken-code uses the three-field answer key, not completion criteria.
           ...(activeTab === 'broken_code' ? { completion_criteria: null } : {}),
           hidden_tests: metaForm.hidden_tests || null,
+          // The worked solution the form's own test runs use. Stored so
+          // reopening the exercise to add a test doesn't mean pasting it back
+          // in; the aidev branch below swaps in that kind's candidate, since
+          // only one of the two fields is on screen for a given kind.
+          reference_solution: hiddenTestsCandidate || null,
           ...(activeTab === 'ai_assisted_dev'
             ? {
                 mode: 'cli',
@@ -1347,6 +1364,7 @@ export function ExerciseConfigView() {
                 completion_criterion_uids: [],
                 invocation_contract: aidevContract.trim() || null,
                 submission_limit: Number(aidevSubmissionLimit) || 0,
+                reference_solution: aidevCandidate || null,
                 decision_points: decisionPoints
                   .filter((d) => d.text.trim() !== '')
                   .map((d) => ({
@@ -2787,7 +2805,7 @@ export function ExerciseConfigView() {
                   <div className="hidden-tests-debug">
                     <span className="label-header">
                       Try hidden tests against a candidate solution
-                      <HelpIcon text="Manager-only. Runs the hidden tests currently in the field above against the solution you paste below, exactly as a session would, using the selected language. Stdout/stderr are returned raw so you can iterate on tests — no need to save first." />
+                      <HelpIcon text="Manager-only. Runs the hidden tests currently in the field above against the solution you paste below, exactly as a session would, using the selected language. Stdout/stderr are returned raw so you can iterate on tests — no need to save first. The solution is saved with the exercise and restored when you reopen it, so a later test can be tried against it as-is; it is never shown to the student or any AI persona." />
                     </span>
                     <CodeField
                       language={pairForm.starter_code_language as Language}
@@ -3013,7 +3031,7 @@ export function ExerciseConfigView() {
                   <div className="hidden-tests-debug">
                     <span className="label-header">
                       Try the checks against a candidate tool
-                      <HelpIcon text="Manager-only. Write the tool you expect the AI to produce, and MIRA installs it exactly as a session would — compiled to bytecode, source deleted, invokable under the contract's command name — then runs the checks above against it and reports each one. Your data files and setup script are mounted too. This is the only way to find out which check is wrong: a real submission reports 'n of m failed' on purpose." />
+                      <HelpIcon text="Manager-only. Write the tool you expect the AI to produce, and MIRA installs it exactly as a session would — compiled to bytecode, source deleted, invokable under the contract's command name — then runs the checks above against it and reports each one. Your data files and setup script are mounted too. This is the only way to find out which check is wrong: a real submission reports 'n of m failed' on purpose. The tool is saved with the exercise and restored when you reopen it, so a check added later can be tried against it as-is; it is never shown to the student or the persona." />
                     </span>
                     <CodeField
                       language="python"

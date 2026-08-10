@@ -47,7 +47,7 @@ class SqliteRepository:
         await self._add_missing_batch_job_columns()
         await self._add_missing_runner_image_columns()
         await self._add_missing_runner_image_build_columns()
-        await self._add_missing_ai_assisted_dev_columns()
+        await self._add_missing_exercise_authoring_columns()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
         await self._seed_system_config()
@@ -158,8 +158,8 @@ class SqliteRepository:
         if added:
             await self._db.commit()
 
-    async def _add_missing_ai_assisted_dev_columns(self) -> None:
-        """Add the ``ai_assisted_dev`` columns to an ``exercises`` table that predates them.
+    async def _add_missing_exercise_authoring_columns(self) -> None:
+        """Add later authoring columns to an ``exercises`` table that predates them.
 
         Same shape as ``_add_missing_batch_job_columns``: ``schema.sql`` is applied
         with ``CREATE TABLE IF NOT EXISTS``, so a table an earlier run created never
@@ -174,6 +174,7 @@ class SqliteRepository:
             "decision_points_json": "TEXT NOT NULL DEFAULT '[]'",
             "hidden_checks_json": "TEXT NOT NULL DEFAULT '[]'",
             "submission_limit": "INTEGER NOT NULL DEFAULT 3",
+            "reference_solution": "TEXT",
         }
         async with self._db.execute("PRAGMA table_info(exercises)") as cur:
             existing = {row[1] for row in await cur.fetchall()}

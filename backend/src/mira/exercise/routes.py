@@ -588,6 +588,11 @@ class ExerciseResponse(BaseModel):
     decision_points: list[DecisionPoint] = Field(default_factory=list)
     hidden_checks: list[HiddenCheck] = Field(default_factory=list)
     submission_limit: int = 3
+    # Manager-only authoring scaffolding: the worked solution the form runs the
+    # checks (or hidden tests) against, kept so reopening the exercise does not
+    # mean pasting it in again. Deliberately absent from
+    # ``StudentExerciseResponse`` — see the note on its ``from_exercise``.
+    reference_solution: str | None = None
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -636,6 +641,7 @@ class ExerciseResponse(BaseModel):
                 ex.hidden_checks_json, HiddenCheck, "check_uid"
             ),
             submission_limit=ex.submission_limit,
+            reference_solution=ex.reference_solution,
             before_script=ex.before_script,
             run_mem_limit_mb=ex.run_mem_limit_mb,
             run_timeout_s=ex.run_timeout_s,
@@ -698,6 +704,9 @@ class StudentExerciseResponse(BaseModel):
             archived_at=ex.archived_at,
             # Grading rubric fields are never sent to students: the evidence
             # extractor scores against them (W7 — applies to every kind).
+            # `reference_solution` is absent for the same reason and one more —
+            # it is the answer, so it has no field on this model at all rather
+            # than a nulled-out one.
             objective_references=[],
             completion_criteria=None,
         )
@@ -753,6 +762,8 @@ class CreateExerciseRequest(BaseModel):
     # 0 means unlimited. Caps hidden-check runs only; probing the tool is
     # never metered.
     submission_limit: Annotated[int, Field(ge=0, le=99)] = 3
+    # The manager's worked solution, for the authoring form's own test runs.
+    reference_solution: Annotated[str | None, Field(max_length=32000)] = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
@@ -790,6 +801,7 @@ class UpdateExerciseRequest(BaseModel):
     decision_points: list[DecisionPoint] | None = None
     hidden_checks: list[HiddenCheck] | None = None
     submission_limit: Annotated[int | None, Field(ge=0, le=99)] = None
+    reference_solution: Annotated[str | None, Field(max_length=32000)] = None
     before_script: Annotated[str | None, Field(max_length=32000)] = None
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
@@ -1320,6 +1332,7 @@ async def create_exercise(
             body.hidden_checks, ("label", "code"), "check_uid"
         ),
         submission_limit=body.submission_limit,
+        reference_solution=body.reference_solution,
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
@@ -1573,6 +1586,7 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
             body.hidden_checks, ("label", "code"), "check_uid"
         ),
         submission_limit=body.submission_limit,
+        reference_solution=body.reference_solution,
         before_script=body.before_script,
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
