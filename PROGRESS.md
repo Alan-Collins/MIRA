@@ -1,5 +1,27 @@
 # Progress
 
+## ✅ Fix: AI-assisted dev sessions could never be started (2026-08-11)
+
+`POST /conversations` 422'd for `kind: "ai_assisted_dev"`, so the exercise was unstartable for
+every user since the kind shipped. The accepted-kind list is written twice in
+`conversations/routes.py` — once as the request model's `kind` Literal, once as `_KIND_MAP` — and
+`a4da86d` added the kind to the map (and to the persona registry's `aidev` prefix routing) but not
+to the Literal. Pydantic rejected the body before the handler ran, so every correctly-wired piece
+downstream was unreachable.
+
+The one-line fix is the Literal member. The reason it's worth an entry is the drift: two hand-kept
+copies of one set, with a failure mode invisible until someone opens the view in a browser — no
+test, no type error, no startup check. `tests/test_conversation_create.py` now pins them together
+(set equality between the Literal's args and `_KIND_MAP`) and walks *every* kind through the route,
+asserting the mapped `conv_id` prefix and that the id routes back to a persona kind.
+
+Deliberately not generated from `_KIND_MAP` at runtime (`Literal[tuple(...)]` works): it's opaque
+to type checkers and editors, and puts an unreadable schema in the OpenAPI docs. An explicit list
+guarded by a test is worth more than the deduplication.
+
+Scope note: this restores the *create* call. The rest of an `ai_assisted_dev` session end-to-end
+has never been exercised against a live DB, because the 422 blocked reaching it.
+
 ## ✅ Exercise kinds introduce themselves on a student's first session (2026-08-11)
 
 The `?` in an exercise's top bar now opens a **tabbed intro window** for that exercise *kind*, and

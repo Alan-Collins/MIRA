@@ -28,11 +28,15 @@ _KIND_MAP: dict[str, tuple[str, str]] = {
 
 
 class CreateConversationRequest(BaseModel):
+    # Must stay in step with ``_KIND_MAP`` — a kind missing here is rejected with a
+    # 422 before the handler runs, however well-wired the rest of its session is.
+    # ``test_conversation_create.py`` pins the two together.
     kind: Literal[
         "ta_office_hours",
         "pair_coding",
         "broken_code",
         "predict_run",
+        "ai_assisted_dev",
         "mentor_standalone",
         "mentor",
         "testout",
