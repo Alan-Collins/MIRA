@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import aiosqlite
@@ -40,6 +40,10 @@ class BatchJob:
     applied_at: str | None
     provider_submitted_at: int | None = None
     provider_completed_at: int | None = None
+    # Per-item billing attribution ({custom_id: {"user_id", "label"}}), written
+    # at submit time because a result's tokens are only known hours later, when
+    # the caller's own context is long gone.
+    item_meta: dict = field(default_factory=dict)
 
 
 def _row_to_job(row) -> BatchJob:
@@ -56,13 +60,14 @@ def _row_to_job(row) -> BatchJob:
         applied_at=row[9],
         provider_submitted_at=row[10],
         provider_completed_at=row[11],
+        item_meta=json.loads(row[12] or "{}"),
     )
 
 
 _COLUMNS = (
     "batch_id, provider, kind, status, payload_json, item_count, "
     "error, submitted_at, completed_at, applied_at, "
-    "provider_submitted_at, provider_completed_at"
+    "provider_submitted_at, provider_completed_at, item_meta_json"
 )
 
 
@@ -78,14 +83,16 @@ class BatchJobRepository:
         kind: str,
         payload: dict,
         item_count: int,
+        item_meta: dict | None = None,
     ) -> None:
         now = _now()
         await self._conn.execute(
             """INSERT INTO llm_batch_jobs
                (batch_id, provider, kind, status, payload_json, item_count,
-                submitted_at, created_at)
-               VALUES (?, ?, ?, 'submitted', ?, ?, ?, ?)""",
-            (batch_id, provider, kind, json.dumps(payload), item_count, now, now),
+                item_meta_json, submitted_at, created_at)
+               VALUES (?, ?, ?, 'submitted', ?, ?, ?, ?, ?)""",
+            (batch_id, provider, kind, json.dumps(payload), item_count,
+             json.dumps(item_meta or {}), now, now),
         )
         await self._conn.commit()
 

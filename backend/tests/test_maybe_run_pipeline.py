@@ -589,7 +589,7 @@ class RecordingSummarizer2:
 
 
 class CapThenSucceedSummarizer:
-    """Raises DailyCapExceededError on the first run, then records normally."""
+    """Raises SpendLimitExceededError on the first run, then records normally."""
 
     def __init__(self) -> None:
         self.calls = 0
@@ -598,8 +598,8 @@ class CapThenSucceedSummarizer:
                            prior_events=None) -> None:
         self.calls += 1
         if self.calls == 1:
-            from mira.llm.base import DailyCapExceededError
-            raise DailyCapExceededError()
+            from mira.llm.base import SpendLimitExceededError
+            raise SpendLimitExceededError()
 
 
 async def test_daily_cap_defers_without_advancing_watermark(

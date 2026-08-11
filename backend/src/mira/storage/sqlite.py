@@ -44,6 +44,7 @@ class SqliteRepository:
         await self._post_connect_setup()
 
     async def _post_connect_setup(self) -> None:
+        await self._add_llm_usage_batch_column()
         await self._add_missing_batch_job_columns()
         await self._add_missing_runner_image_columns()
         await self._add_missing_runner_image_build_columns()
@@ -74,6 +75,46 @@ class SqliteRepository:
         if rows:
             await self._db.commit()
 
+    async def _add_llm_usage_batch_column(self) -> None:
+        """Rebuild ``llm_usage`` with ``batch`` in its primary key.
+
+        Unlike every other migration here this cannot be an ``ADD COLUMN``:
+        ``batch`` has to be part of the key, or a batched call and a live one
+        sharing a (user, date, model, label) would upsert into the same row and
+        be priced at a single rate. SQLite cannot alter a primary key, so the
+        table is rebuilt and copied — existing rows predate batch tracking
+        entirely, so they are all live calls (``batch = 0``).
+        """
+        async with self._db.execute("PRAGMA table_info(llm_usage)") as cur:
+            existing = {row[1] for row in await cur.fetchall()}
+        if not existing or "batch" in existing:
+            return  # fresh DB (schema.sql builds it), or already migrated
+        await self._db.executescript(
+            """
+            CREATE TABLE llm_usage_rebuild (
+                user_id               INTEGER NOT NULL REFERENCES users(id),
+                date                  TEXT NOT NULL,
+                model                 TEXT NOT NULL DEFAULT '',
+                label                 TEXT NOT NULL DEFAULT '',
+                batch                 INTEGER NOT NULL DEFAULT 0,
+                input_tokens          INTEGER NOT NULL DEFAULT 0,
+                output_tokens         INTEGER NOT NULL DEFAULT 0,
+                cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+                cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, date, model, label, batch)
+            );
+            INSERT INTO llm_usage_rebuild
+                (user_id, date, model, label, batch, input_tokens, output_tokens,
+                 cache_read_tokens, cache_creation_tokens)
+            SELECT user_id, date, model, label, 0, input_tokens, output_tokens,
+                   cache_read_tokens, cache_creation_tokens
+            FROM llm_usage;
+            DROP TABLE llm_usage;
+            ALTER TABLE llm_usage_rebuild RENAME TO llm_usage;
+            """
+        )
+        await self._db.commit()
+
     async def _add_missing_batch_job_columns(self) -> None:
         """Add llm_batch_jobs columns introduced after the table first shipped.
 
@@ -84,6 +125,7 @@ class SqliteRepository:
         wanted = {
             "provider_submitted_at": "INTEGER",
             "provider_completed_at": "INTEGER",
+            "item_meta_json": "TEXT NOT NULL DEFAULT '{}'",
         }
         async with self._db.execute("PRAGMA table_info(llm_batch_jobs)") as cur:
             existing = {row[1] for row in await cur.fetchall()}

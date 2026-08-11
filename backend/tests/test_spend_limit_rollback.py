@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mira.llm.base import DailyCapExceededError
+from mira.llm.base import SpendLimitExceededError
 from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -23,10 +23,10 @@ class CappedLLM:
     """Every completion is rejected pre-flight as over the daily cap."""
 
     async def complete(self, **kwargs):
-        raise DailyCapExceededError()
+        raise SpendLimitExceededError()
 
     async def complete_with_tools(self, **kwargs):
-        raise DailyCapExceededError()
+        raise SpendLimitExceededError()
 
 
 @pytest.fixture

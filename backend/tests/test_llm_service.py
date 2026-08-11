@@ -17,7 +17,8 @@ import pytest
 from mira.llm import base as llm_base
 from mira.llm.base import (
     BatchNotSupportedError,
-    DailyCapExceededError,
+    BatchResult,
+    SpendLimitExceededError,
     LLMProvider,
     LLMProviderError,
     LLMRequest,
@@ -135,29 +136,42 @@ class FakeConfigRepo:
 class RecordingUsageRepo:
     def __init__(self) -> None:
         self.increments: list[tuple] = []
-        self._data: dict[tuple[int, str], tuple[int, int, int, int]] = {}
+        self._data: dict[tuple[int, str, bool], tuple[int, int, int, int]] = {}
 
     async def increment_usage(
         self, user_id, date, model, input_tokens, output_tokens,
-        cache_read_tokens=0, cache_creation_tokens=0, label="",
+        cache_read_tokens=0, cache_creation_tokens=0, label="", batch=False,
     ) -> None:
         self.increments.append(
-            (user_id, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, label)
+            (user_id, model, input_tokens, output_tokens, cache_read_tokens,
+             cache_creation_tokens, label, batch)
         )
-        existing = self._data.get((user_id, date), (0, 0, 0, 0))
-        self._data[(user_id, date)] = (
+        key = (user_id, date, batch)
+        existing = self._data.get(key, (0, 0, 0, 0))
+        self._data[key] = (
             existing[0] + input_tokens,
             existing[1] + output_tokens,
             existing[2] + cache_read_tokens,
             existing[3] + cache_creation_tokens,
         )
 
-    async def get_effective_input_usage(
-        self, user_id, date, *, cache_read_weight=0.10, cache_creation_weight=1.25,
-    ) -> tuple[int, int]:
-        inp, out, cr, cc = self._data.get((user_id, date), (0, 0, 0, 0))
-        effective = inp + int(round(cr * cache_read_weight)) + int(round(cc * cache_creation_weight))
-        return (effective, out)
+    async def totals_in_range(self, user_id, start_date, end_date):
+        from mira.storage.usage_repository import UsageTotals
+
+        summed: dict[bool, list[int]] = {}
+        for (uid, date, batch), row in self._data.items():
+            if uid != user_id or not (start_date <= date <= end_date):
+                continue
+            acc = summed.setdefault(batch, [0, 0, 0, 0])
+            for i in range(4):
+                acc[i] += row[i]
+        return [
+            UsageTotals(
+                batch=batch, input_tokens=acc[0], output_tokens=acc[1],
+                cache_read_tokens=acc[2], cache_creation_tokens=acc[3],
+            )
+            for batch, acc in sorted(summed.items())
+        ]
 
 
 def _service(responses, *, max_tokens=8096, config=None, usage_repo=None, provider_cls=None):
@@ -266,7 +280,7 @@ async def test_complete_records_usage():
         usage_repo=usage_repo,
     )
     await svc.complete(system="sys", messages=[], user_id=7, label="student")
-    assert usage_repo.increments == [(7, "claude-x", 42, 17, 3, 2, "student")]
+    assert usage_repo.increments == [(7, "claude-x", 42, 17, 3, 2, "student", False)]
 
 
 async def test_complete_logs_provider_error_and_reraises(caplog):
@@ -450,7 +464,7 @@ async def test_complete_with_tools_raises_max_tokens_on_final():
 
 
 async def test_complete_with_tools_rechecks_cap_each_iteration():
-    """The daily cap is re-checked at the top of every loop iteration, so usage
+    """The spend limit is re-checked at the top of every loop iteration, so usage
     recorded during the loop can abort the next iteration."""
     usage_repo = RecordingUsageRepo()
     svc, provider = _service(
@@ -459,8 +473,9 @@ async def test_complete_with_tools_rechecks_cap_each_iteration():
             _text_response("should not be reached"),
         ],
         config={
-            "daily_input_token_cap": "100",
-            "daily_output_token_cap": "999999",
+            # 100 input tokens at $3/MTok is $0.0003 — exactly the limit.
+            "llm_price_input": "3.00",
+            "student_spend_limit_usd": "0.0003",
             "tool_use_loop_cap": "20",
         },
         usage_repo=usage_repo,
@@ -469,7 +484,7 @@ async def test_complete_with_tools_rechecks_cap_each_iteration():
     async def executor(name, tool_input):
         return "result"
 
-    with pytest.raises(DailyCapExceededError):
+    with pytest.raises(SpendLimitExceededError):
         await svc.complete_with_tools(
             system="sys",
             messages=[{"role": "user", "content": "go"}],
@@ -1019,3 +1034,76 @@ async def test_submit_batch_honours_a_per_item_model_and_max_tokens():
     request = provider.submitted[0][0].request
     assert request.model == "pinned"
     assert request.max_tokens == 512
+
+
+# ---------------------------------------------------------------------------
+# Batch usage attribution (results arrive hours later, priced at batch rates)
+# ---------------------------------------------------------------------------
+
+
+async def test_submit_batch_records_who_to_bill_for_each_item():
+    """The tokens are only known when results land, by which time the live
+    request is long gone — so the attribution is stored with the job."""
+    svc, _ = _service([_text_response("ok")], provider_cls=_BatchProvider)
+    repo = _RecordingBatchRepo()
+    svc._batch_repo = repo
+
+    await svc.submit_batch(
+        kind="session_summary",
+        items=[
+            ("conv-a", {"system": "s", "messages": [], "user_id": 7, "label": "pipeline:x"}),
+            ("conv-b", {"system": "s", "messages": []}),
+        ],
+        payload={},
+    )
+
+    assert repo.created[0]["item_meta"] == {
+        "conv-a": {"user_id": 7, "label": "pipeline:x"},
+        "conv-b": {"user_id": None, "label": ""},
+    }
+
+
+class _Job:
+    def __init__(self, item_meta) -> None:
+        self.batch_id = "b-1"
+        self.item_meta = item_meta
+
+
+async def test_record_batch_usage_bills_each_item_to_its_student():
+    usage_repo = RecordingUsageRepo()
+    svc, _ = _service([_text_response("ok")], usage_repo=usage_repo)
+
+    await svc.record_batch_usage(
+        _Job({"conv-a": {"user_id": 7, "label": "pipeline:x"}}),
+        [BatchResult(custom_id="conv-a", response=_text_response("done", input_tokens=90, output_tokens=20))],
+    )
+
+    assert usage_repo.increments == [(7, "claude-test", 90, 20, 0, 0, "pipeline:x", True)]
+
+
+async def test_record_batch_usage_marks_the_row_as_batch():
+    """Batch tokens bill at the batch rates, so the row must say so."""
+    usage_repo = RecordingUsageRepo()
+    svc, _ = _service([_text_response("ok")], usage_repo=usage_repo)
+
+    await svc.record_batch_usage(
+        _Job({"a": {"user_id": 1, "label": ""}}),
+        [BatchResult(custom_id="a", response=_text_response("done"))],
+    )
+
+    assert usage_repo.increments[0][-1] is True
+
+
+async def test_record_batch_usage_skips_failed_and_unknown_items():
+    usage_repo = RecordingUsageRepo()
+    svc, _ = _service([_text_response("ok")], usage_repo=usage_repo)
+
+    await svc.record_batch_usage(
+        _Job({"a": {"user_id": 1, "label": ""}}),
+        [
+            BatchResult(custom_id="a", error="item blew up"),
+            BatchResult(custom_id="ghost", response=_text_response("done")),
+        ],
+    )
+
+    assert usage_repo.increments == []

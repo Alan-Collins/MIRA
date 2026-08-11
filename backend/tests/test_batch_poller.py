@@ -223,3 +223,82 @@ async def test_poll_once_processes_every_open_job(repo):
     ])
     await _poller(repo, provider, handler).poll_once()
     assert sorted(provider.polled) == ["b-1", "b-2"]
+
+
+# ---------------------------------------------------------------------------
+# Usage attribution
+# ---------------------------------------------------------------------------
+
+
+class _RecordingUsage:
+    def __init__(self, *, raises=False) -> None:
+        self.calls: list[tuple[str, list]] = []
+        self.raises = raises
+
+    async def __call__(self, job, results):
+        if self.raises:
+            raise RuntimeError("usage write failed")
+        self.calls.append((job.batch_id, results))
+
+
+def _poller_with_usage(repo, provider, handler, usage):
+    return BatchPollerService(
+        repo=repo,
+        provider_for=lambda name: provider,
+        handlers={handler.kind: handler},
+        usage_recorder=usage,
+    )
+
+
+async def test_completed_batch_records_its_usage(repo):
+    """Batched tokens are real spend; nothing else in the system sees them."""
+    await _submit(repo)
+    handler = _RecordingHandler()
+    usage = _RecordingUsage()
+    results = [BatchResult(custom_id="a", response=_response())]
+    provider = _FakeProvider([BatchPoll(status="completed", results=results)])
+
+    await _poller_with_usage(repo, provider, handler, usage).poll_once()
+
+    assert [batch_id for batch_id, _ in usage.calls] == ["b-1"]
+
+
+async def test_usage_is_not_recorded_when_the_write_back_fails(repo):
+    """The job is retried whole, so billing before it succeeds double-counts."""
+    await _submit(repo)
+    handler = _RecordingHandler(raises=True)
+    usage = _RecordingUsage()
+    results = [BatchResult(custom_id="a", response=_response())]
+    provider = _FakeProvider([BatchPoll(status="completed", results=results)])
+
+    await _poller_with_usage(repo, provider, handler, usage).poll_once()
+
+    assert usage.calls == []
+    assert (await repo.get("b-1")).applied_at is None
+
+
+async def test_failed_batch_records_no_usage(repo):
+    await _submit(repo)
+    handler = _RecordingHandler()
+    usage = _RecordingUsage()
+    provider = _FakeProvider([BatchPoll(status="failed", results=[])])
+
+    await _poller_with_usage(repo, provider, handler, usage).poll_once()
+
+    assert usage.calls == []
+
+
+async def test_a_usage_recording_failure_does_not_strand_the_job(repo):
+    """Results are already written back; losing the billing row must not make
+    the poller re-apply them forever."""
+    await _submit(repo)
+    handler = _RecordingHandler()
+    usage = _RecordingUsage(raises=True)
+    results = [BatchResult(custom_id="a", response=_response())]
+    provider = _FakeProvider([BatchPoll(status="completed", results=results)])
+
+    await _poller_with_usage(repo, provider, handler, usage).poll_once()
+
+    job = await repo.get("b-1")
+    assert job.status == "applied"
+    assert job.applied_at is not None

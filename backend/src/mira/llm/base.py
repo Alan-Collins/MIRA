@@ -3,7 +3,7 @@
 Everything an ``LLMProvider`` implementation needs — the request/response
 dataclasses (MIRA's internal, Anthropic-shaped wire format), the provider ABC,
 and the errors that cross the provider boundary — lives here so no call site
-depends on a vendor SDK. ``DailyCapExceededError`` and ``MaxTokensExceededError``
+depends on a vendor SDK. ``SpendLimitExceededError`` and ``MaxTokensExceededError``
 are MIRA-level policy signals raised by ``LLMService`` rather than a provider,
 but this module is their natural shared home (they are imported widely).
 """
@@ -54,13 +54,13 @@ class LLMRequest:
 
 @dataclass
 class LLMUsage:
-    """Token accounting for one turn (feeds daily-cap weighting and pricing).
+    """Token accounting for one turn (feeds the spend limit and spend reporting).
 
     The four token fields are **disjoint** — this is Anthropic's convention, and
     MIRA's internal contract. ``input_tokens`` counts only *uncached* input;
-    cached input is reported separately so the cap weighting
-    (``cap_cache_read_weight``) and the per-MTok cached-input rate can apply to
-    it. APIs that report an *inclusive* input total (both OpenAI surfaces do)
+    cached input is reported separately so each per-MTok rate (cache write,
+    cache read) can apply to the tokens it actually prices. APIs that report an
+    *inclusive* input total (both OpenAI surfaces do)
     must subtract the cached half before filling this in, or every cached token
     is charged twice.
 
@@ -174,8 +174,13 @@ class LLMProviderError(Exception):
         self.request_id = request_id
 
 
-class DailyCapExceededError(Exception):
-    """Raised when a user has exhausted their daily token budget."""
+class SpendLimitExceededError(Exception):
+    """Raised when a user has exhausted their spend limit for the current period.
+
+    The period is the manager-set day or week (see ``mira/usage/spend_limit.py``);
+    this used to be a pair of daily token caps, which could not express the one
+    thing a course actually needs to bound — dollars.
+    """
 
 
 class MaxTokensExceededError(Exception):

@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from ..auth.middleware import require_role
 from ..auth.models import User
-from ..llm import pricing
+from ..llm.pricing import Prices, load_prices
 from ..personas.registry import kind_for_conv_id
 from .identity import resolve_student_key
 from .spend_breakdown import (
@@ -24,25 +24,15 @@ from .spend_breakdown import (
 router = APIRouter(prefix="/manager/stats")
 
 
-_DEFAULT_CACHE_READ_WEIGHT = 0.10
-_DEFAULT_CACHE_CREATION_WEIGHT = 1.25
+async def _resolve_prices(config_repo) -> Prices:
+    """The manager's configured rate card, used for every figure on this page.
 
-
-async def _resolve_cache_weights(config_repo) -> tuple[float, float]:
-    """Read the cache-weight config keys with safe fallbacks."""
-    if config_repo is None:
-        return _DEFAULT_CACHE_READ_WEIGHT, _DEFAULT_CACHE_CREATION_WEIGHT
-    read_val = await config_repo.get("cap_cache_read_weight")
-    write_val = await config_repo.get("cap_cache_creation_weight")
-    try:
-        read_w = float(read_val) if read_val is not None else _DEFAULT_CACHE_READ_WEIGHT
-    except ValueError:
-        read_w = _DEFAULT_CACHE_READ_WEIGHT
-    try:
-        write_w = float(write_val) if write_val is not None else _DEFAULT_CACHE_CREATION_WEIGHT
-    except ValueError:
-        write_w = _DEFAULT_CACHE_CREATION_WEIGHT
-    return read_w, write_w
+    Cache weights come from it too (``Prices.cache_weights``): "effective input
+    tokens" restates cached tokens as their equivalent in uncached input, which
+    *is* the price ratio — deriving it means the reported spend and the reported
+    token equivalence can never disagree.
+    """
+    return await load_prices(config_repo)
 
 
 class KindStat(BaseModel):
@@ -134,7 +124,8 @@ async def get_summary(
 ) -> SummaryResponse:
     conn = request.app.state.repo._conn
     config_repo = getattr(request.app.state, "config_repo", None)
-    cache_read_w, cache_creation_w = await _resolve_cache_weights(config_repo)
+    prices = await _resolve_prices(config_repo)
+    cache_read_w, cache_creation_w = prices.cache_weights()
 
     async with conn.execute(
         """
@@ -178,11 +169,11 @@ async def get_summary(
     # was recorded under a student's user_id by the post-session pipeline.
     async with conn.execute(
         """
-        SELECT u.user_id, u.model, u.label,
+        SELECT u.user_id, u.model, u.label, u.batch,
                SUM(u.input_tokens), SUM(u.output_tokens),
                SUM(u.cache_read_tokens), SUM(u.cache_creation_tokens)
         FROM llm_usage u
-        GROUP BY u.user_id, u.model, u.label
+        GROUP BY u.user_id, u.model, u.label, u.batch
         """
     ) as cur:
         usage_rows = await cur.fetchall()
@@ -195,7 +186,7 @@ async def get_summary(
     # Roll all manager-driven usage (pipelines + impersonated sessions) into one bucket
     # so it is visible but kept out of per-student totals.
     mgr = _empty_bucket()
-    for uid_int, model, label, inp, out, cr, cc in usage_rows:
+    for uid_int, model, label, batch, inp, out, cr, cc in usage_rows:
         is_manager_activity = (
             uid_int in manager_ids
             or categorize_label(parse_label(label or "")[0]) == "manager_activities"
@@ -205,12 +196,12 @@ async def get_summary(
         bucket["output"] += out or 0
         bucket["cache_read"] += cr or 0
         bucket["cache_creation"] += cc or 0
-        bucket["spend"] += pricing.estimated_spend_usd(
-            model=model or "",
+        bucket["spend"] += prices.spend_usd(
             input_tokens=inp or 0,
             output_tokens=out or 0,
             cache_creation_tokens=cc or 0,
             cache_read_tokens=cr or 0,
+            batch=bool(batch),
         )
 
     by_user: list[UserStat] = []
@@ -296,7 +287,7 @@ async def get_spend_trend(
     """
     conn = request.app.state.repo._conn
     config_repo = getattr(request.app.state, "config_repo", None)
-    cache_read_w, cache_creation_w = await _resolve_cache_weights(config_repo)
+    prices = await _resolve_prices(config_repo)
 
     if days < 1:
         days = 1
@@ -309,11 +300,11 @@ async def get_spend_trend(
         params.append(user_id)
 
     sql = (
-        f"SELECT date, label, model,"
+        f"SELECT date, label, model, batch,"
         f" COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),"
         f" COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_creation_tokens), 0)"
         f" FROM llm_usage {where}"
-        f" GROUP BY date, label, model ORDER BY date"
+        f" GROUP BY date, label, model, batch ORDER BY date"
     )
     async with conn.execute(sql, params) as cur:
         rows = await cur.fetchall()
@@ -323,18 +314,15 @@ async def get_spend_trend(
             date=r[0],
             label=r[1] or "",
             model=r[2] or "",
-            input_tokens=r[3] or 0,
-            output_tokens=r[4] or 0,
-            cache_read_tokens=r[5] or 0,
-            cache_creation_tokens=r[6] or 0,
+            batch=bool(r[3]),
+            input_tokens=r[4] or 0,
+            output_tokens=r[5] or 0,
+            cache_read_tokens=r[6] or 0,
+            cache_creation_tokens=r[7] or 0,
         )
         for r in rows
     ]
-    points = aggregate_spend_trend(
-        trend_rows,
-        cache_read_weight=cache_read_w,
-        cache_creation_weight=cache_creation_w,
-    )
+    points = aggregate_spend_trend(trend_rows, prices=prices)
     return [
         SpendTrendPoint(
             date=p.date,
@@ -384,28 +372,30 @@ async def get_spend_breakdown(
 ) -> SpendBreakdownResponse:
     """Hierarchical semester-to-date spend split by category / label / sub_label."""
     conn = request.app.state.repo._conn
+    prices = await _resolve_prices(getattr(request.app.state, "config_repo", None))
     async with conn.execute(
-        """SELECT label, model,
+        """SELECT label, model, batch,
                   COALESCE(SUM(input_tokens), 0),
                   COALESCE(SUM(output_tokens), 0),
                   COALESCE(SUM(cache_read_tokens), 0),
                   COALESCE(SUM(cache_creation_tokens), 0)
            FROM llm_usage
-           GROUP BY label, model"""
+           GROUP BY label, model, batch"""
     ) as cur:
         rows = await cur.fetchall()
     breakdown_rows = [
         BreakdownRow(
             label=r[0] or "",
             model=r[1] or "",
-            input_tokens=r[2] or 0,
-            output_tokens=r[3] or 0,
-            cache_read_tokens=r[4] or 0,
-            cache_creation_tokens=r[5] or 0,
+            batch=bool(r[2]),
+            input_tokens=r[3] or 0,
+            output_tokens=r[4] or 0,
+            cache_read_tokens=r[5] or 0,
+            cache_creation_tokens=r[6] or 0,
         )
         for r in rows
     ]
-    result = aggregate_spend_breakdown(breakdown_rows)
+    result = aggregate_spend_breakdown(breakdown_rows, prices=prices)
     return SpendBreakdownResponse(
         total_spend_usd=result.total_spend_usd,
         by_model=result.by_model,

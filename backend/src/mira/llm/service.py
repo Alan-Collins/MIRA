@@ -1,17 +1,16 @@
 """MIRA policy layer over an ``LLMProvider``.
 
 ``LLMService`` is the object injected everywhere as ``llm``. It owns everything
-that is *not* API transport: daily token-cap enforcement, per-user usage
-recording and tracing, config-driven defaults, the tool-use loop with its
-callbacks, and the ``max_tokens`` truncation signal. The actual model call is
-delegated to a provider via ``generate(LLMRequest) -> LLMResponse``.
+that is *not* API transport: spend-limit enforcement, per-user usage recording
+and tracing, config-driven defaults, the tool-use loop with its callbacks, and
+the ``max_tokens`` truncation signal. The actual model call is delegated to a
+provider via ``generate(LLMRequest) -> LLMResponse``.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from .base import (
@@ -21,7 +20,7 @@ from .base import (
     DEFAULT_REASONING_EFFORT,
     MODEL_TIER_NAMES,
     REASONING_EFFORT_LEVELS,
-    DailyCapExceededError,
+    SpendLimitExceededError,
     LLMProvider,
     LLMProviderError,
     LLMRequest,
@@ -29,6 +28,8 @@ from .base import (
     MaxTokensExceededError,
     pinned_reasoning_effort,
 )
+from ..usage.periods import now_utc, resolve_usage_timezone, usage_date
+from ..usage.spend_limit import compute_period_spend
 from .request_logger import trace_llm_call
 
 if TYPE_CHECKING:
@@ -94,6 +95,7 @@ class LLMService:
         config_repo: "ConfigRepository | None" = None,
         usage_repo: "UsageRepository | None" = None,
         batch_repo: "BatchJobRepository | None" = None,
+        course_repo=None,
     ) -> None:
         if provider is None and registry is None:
             raise ValueError("LLMService requires either a provider or a registry")
@@ -104,6 +106,9 @@ class LLMService:
         self._config_repo = config_repo
         self._usage_repo = usage_repo
         self._batch_repo = batch_repo
+        # Only ever read for the usage timezone's default (the course run's own
+        # zone); the service does nothing else with course state.
+        self._course_repo = course_repo
 
     # ---- Provider resolution -----------------------------------------------
 
@@ -257,33 +262,24 @@ class LLMService:
         except ValueError:
             return default
 
-    async def _get_config_float(self, key: str, default: float) -> float:
-        if self._config_repo is None:
-            return default
-        val = await self._config_repo.get(key)
-        if val is None:
-            return default
-        try:
-            return float(val)
-        except ValueError:
-            return default
-
     # ---- Usage helpers (Layer C) -------------------------------------------
 
-    async def _is_over_cap(self, user_id: int) -> bool:
+    async def _is_over_spend_limit(self, user_id: int) -> bool:
+        """Whether this student has spent their day's (or week's) budget.
+
+        Priced from the manager's own rate card, so raising the limit or
+        re-pricing a model takes effect on the very next call — no restart, and
+        no token budget standing in for a dollar figure.
+        """
         if self._usage_repo is None:
             return False
-        today = datetime.now(timezone.utc).date().isoformat()
-        cache_read_weight = await self._get_config_float("cap_cache_read_weight", 0.10)
-        cache_creation_weight = await self._get_config_float("cap_cache_creation_weight", 1.25)
-        effective_input, out = await self._usage_repo.get_effective_input_usage(
-            user_id, today,
-            cache_read_weight=cache_read_weight,
-            cache_creation_weight=cache_creation_weight,
+        spend = await compute_period_spend(
+            user_id=user_id,
+            usage_repo=self._usage_repo,
+            config_repo=self._config_repo,
+            course_repo=self._course_repo,
         )
-        input_cap = await self._get_config_int("daily_input_token_cap", 200_000)
-        output_cap = await self._get_config_int("daily_output_token_cap", 50_000)
-        return effective_input >= input_cap or out >= output_cap
+        return spend.over_limit
 
     async def _record_usage(
         self,
@@ -291,6 +287,7 @@ class LLMService:
         response: LLMResponse,
         label: str = "",
         request: LLMRequest | None = None,
+        batch: bool = False,
     ) -> None:
         usage = response.usage
         model = response.model
@@ -323,12 +320,16 @@ class LLMService:
         )
         if self._usage_repo is None or user_id is None:
             return
-        today = datetime.now(timezone.utc).date().isoformat()
+        # The row's date is the student's *local* date: it is what the spend
+        # limit's day and week boundaries are measured in, so it has to be
+        # decided here, when the tokens are recorded.
+        tz = await resolve_usage_timezone(self._config_repo, self._course_repo)
         await self._usage_repo.increment_usage(
-            user_id, today, model,
+            user_id, usage_date(now_utc(), tz), model,
             usage.input_tokens, usage.output_tokens,
             cache_read, cache_create,
             label=label,
+            batch=batch,
         )
 
     # ---- Public API --------------------------------------------------------
@@ -347,8 +348,8 @@ class LLMService:
         label: str = "",
         on_delta: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
-        if user_id is not None and await self._is_over_cap(user_id):
-            raise DailyCapExceededError()
+        if user_id is not None and await self._is_over_spend_limit(user_id):
+            raise SpendLimitExceededError()
 
         provider = await self._resolve_provider()
         resolved_model = model or await self._resolve_model(provider)
@@ -440,8 +441,8 @@ class LLMService:
         last_text = ""
 
         while True:
-            if user_id is not None and await self._is_over_cap(user_id):
-                raise DailyCapExceededError()
+            if user_id is not None and await self._is_over_spend_limit(user_id):
+                raise SpendLimitExceededError()
 
             iterations += 1
             if iterations > max_iterations:
@@ -556,7 +557,15 @@ class LLMService:
         default_model = await self._resolve_model(provider)
 
         batch_items: list[BatchRequestItem] = []
+        # Who to bill for each item. The tokens are only known when results land
+        # — hours later, in a different process — by which time the caller's
+        # kwargs are gone, so the attribution travels with the job row.
+        item_meta: dict[str, dict] = {}
         for custom_id, kwargs in items:
+            item_meta[custom_id] = {
+                "user_id": kwargs.get("user_id"),
+                "label": kwargs.get("label", ""),
+            }
             batch_items.append(
                 BatchRequestItem(
                     custom_id=custom_id,
@@ -584,9 +593,39 @@ class LLMService:
             kind=kind,
             payload=payload,
             item_count=len(batch_items),
+            item_meta=item_meta,
         )
         logger.info(
             "submitted batch %s kind=%s items=%d provider=%s",
             batch_id, kind, len(batch_items), provider.name,
         )
         return batch_id
+
+    async def record_batch_usage(self, job, results: list) -> None:
+        """Attribute a finished batch's tokens to the students who queued it.
+
+        Batched work is billed at the provider's batch rates, so the rows are
+        written with ``batch=True`` and priced apart from live usage. Called by
+        the poller once results are safely applied — recording earlier would
+        double-bill every item if the write-back had to be retried.
+        """
+        if self._usage_repo is None:
+            return
+        meta = getattr(job, "item_meta", None) or {}
+        for result in results:
+            if not result.succeeded:
+                continue
+            item = meta.get(result.custom_id)
+            if item is None:
+                # An id we never submitted: nothing to bill it to.
+                logger.warning(
+                    "batch %s returned unattributable custom_id %r; usage not recorded",
+                    getattr(job, "batch_id", "?"), result.custom_id,
+                )
+                continue
+            await self._record_usage(
+                item.get("user_id"),
+                result.response,
+                item.get("label", ""),
+                batch=True,
+            )

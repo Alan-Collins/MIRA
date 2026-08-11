@@ -42,6 +42,13 @@ class BatchResultHandler(Protocol):
         ...
 
 
+class UsageRecorder(Protocol):
+    """Bills a finished batch's tokens to the students who queued the work."""
+
+    async def __call__(self, job: "BatchJob", results: list[BatchResult]) -> None:
+        ...
+
+
 class BatchPollerService:
     def __init__(
         self,
@@ -49,10 +56,12 @@ class BatchPollerService:
         repo: "BatchJobRepository",
         provider_for: Callable[[str], "LLMProvider"],
         handlers: dict[str, BatchResultHandler],
+        usage_recorder: "UsageRecorder | None" = None,
     ) -> None:
         self._repo = repo
         self._provider_for = provider_for
         self._handlers = handlers
+        self._usage_recorder = usage_recorder
 
     async def poll_once(self) -> None:
         """Poll every open job once. Never raises — one bad job must not stop the rest."""
@@ -111,12 +120,29 @@ class BatchPollerService:
         )
         # A raise here leaves applied_at unset, so the next tick retries.
         await handler.apply(job, poll.results)
+        # Bill only now: a retried job re-applies every item, so recording usage
+        # before the write-back succeeds would charge the same tokens twice.
+        await self._record_usage(job, poll.results)
         await self._repo.mark_applied(job.batch_id)
         failed_items = [r for r in poll.results if not r.succeeded]
         logger.info(
             "batch job %s (%s) applied: %d item(s), %d failed",
             job.batch_id, job.kind, len(poll.results), len(failed_items),
         )
+
+    async def _record_usage(self, job: "BatchJob", results: list[BatchResult]) -> None:
+        """Best-effort billing. The results are already written back by now, so
+        a failure here must not send the job round the retry loop again — that
+        would re-apply work that is done. Lost tokens are logged instead."""
+        if self._usage_recorder is None:
+            return
+        try:
+            await self._usage_recorder(job, results)
+        except Exception:  # noqa: BLE001 - applied results outrank a usage row
+            logger.exception(
+                "could not record usage for batch %s; its tokens go unbilled",
+                job.batch_id,
+            )
 
     async def _close_out_failure(
         self,

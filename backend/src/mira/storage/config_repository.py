@@ -31,10 +31,29 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "ws_min_message_interval": "3.0",
     # Runs are metered separately from messages — see ws/routes.py.
     "ws_min_run_interval": "1.0",
-    "daily_input_token_cap": "200000",
-    "daily_output_token_cap": "50000",
-    "cap_cache_read_weight": "0.10",
-    "cap_cache_creation_weight": "1.25",
+    # What a student may spend before MIRA stops answering them, and over what
+    # period ("day" | "week"; a week starts Monday 00:00 local). 0 = unlimited.
+    # This replaces the former daily_input_token_cap / daily_output_token_cap
+    # pair — two token budgets can only ever be hit one at a time, so a student
+    # was stopped well below the dollar figure they were derived from. Rows for
+    # the old keys are inert on an existing deployment; nothing reads them.
+    "student_spend_limit_usd": "1.50",
+    "student_spend_limit_period": "day",
+    # IANA zone that decides when a student's day and week roll over, and the
+    # date every llm_usage row is filed under. Blank = the published course
+    # run's own timezone, falling back to UTC.
+    "usage_timezone": "",
+    # The deployment's LLM rate card, USD per 1,000,000 tokens. One set governs
+    # every model; batch_* applies to tokens billed through a provider's batch
+    # API. Defaults are Anthropic Sonnet's published rates (batch at 50%).
+    "llm_price_input": "3.00",
+    "llm_price_cache_write": "3.75",
+    "llm_price_cache_read": "0.30",
+    "llm_price_output": "15.00",
+    "llm_price_batch_input": "1.50",
+    "llm_price_batch_cache_write": "1.875",
+    "llm_price_batch_cache_read": "0.15",
+    "llm_price_batch_output": "7.50",
     "tool_use_loop_cap": "20",
     # Free-form warning banner shown on student home pages. Empty = no banner.
     # `student_banner_updated_at` is bumped whenever the text changes and acts as

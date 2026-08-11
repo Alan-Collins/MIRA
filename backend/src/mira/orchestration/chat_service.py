@@ -76,7 +76,7 @@ from ..storage.profile_repository import ProfileRepository
 from ..storage.user_exercise_state_repository import UserExerciseStateRepository
 from ..ws.connection_manager import ConnectionManager
 from ..llm.base import (
-    DailyCapExceededError,
+    SpendLimitExceededError,
     LLMProviderError,
     MaxTokensExceededError,
 )
@@ -750,7 +750,7 @@ class ChatService:
                 history=history,
                 user_id=user_id,
             )
-        except DailyCapExceededError:
+        except SpendLimitExceededError:
             # The turn was rejected pre-flight (over daily cap) with no AI reply.
             # Roll back the just-persisted user message so a later retry of the
             # same text doesn't leave a duplicate turn in the transcript once the
@@ -1027,7 +1027,7 @@ class ChatService:
                 )
                 await self._repo.set_last_summarized_message_id(conv_id, max_message_id)
                 await self._repo.set_pipeline_status(conv_id, "complete")
-            except DailyCapExceededError:
+            except SpendLimitExceededError:
                 # The student is over their daily cap, so the (uncached) pipeline
                 # call was rejected pre-flight — no cost, no output. This is a
                 # deferral, not a failure: leave the watermark unadvanced so the
@@ -2308,7 +2308,7 @@ class ChatService:
             await self._dispatch_llm(
                 conv_id=conv_id, kind="predict_run", history=history, user_id=user_id
             )
-        except DailyCapExceededError:
+        except SpendLimitExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
         except LLMProviderError:
             logger.exception("predict_run %s LLM call failed for %s", what, conv_id)
@@ -2437,7 +2437,7 @@ class ChatService:
             await self._dispatch_llm(
                 conv_id=conv_id, kind=kind, history=history, user_id=user_id
             )
-        except DailyCapExceededError:
+        except SpendLimitExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
         except LLMProviderError:
             logger.exception("auto first-turn LLM call failed for %s", conv_id)

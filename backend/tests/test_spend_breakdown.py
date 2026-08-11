@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from mira.llm.pricing import DEFAULT_PRICES
 from mira.manager.spend_breakdown import (
     MANAGER_ACTIVITY_LABELS,
     BreakdownRow,
@@ -13,6 +14,12 @@ from mira.manager.spend_breakdown import (
     categorize_label,
     parse_label,
 )
+
+
+# The default rate card (input $3, output $15, cache write $3.75, cache read
+# $0.30 per MTok). One price set governs every model, so the numbers below are
+# the manager's rates, not the row's model's.
+PRICES = DEFAULT_PRICES
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +86,7 @@ def test_aggregate_isolates_test_runs_category() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     categories = {c.category for c in result.categories}
     assert "test_runs" in categories
     assert "live_conversation" not in categories
@@ -91,7 +98,7 @@ def test_aggregate_isolates_test_runs_category() -> None:
 
 
 def test_aggregate_empty_returns_zero_total() -> None:
-    result = aggregate_spend_breakdown([])
+    result = aggregate_spend_breakdown([], prices=PRICES)
     assert result.total_spend_usd == 0.0
     assert result.categories == []
 
@@ -105,7 +112,7 @@ def test_aggregate_single_live_chat_row() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     assert result.total_spend_usd == pytest.approx(3.00)
     assert len(result.categories) == 1
     cat = result.categories[0]
@@ -125,7 +132,7 @@ def test_aggregate_compound_label_yields_sub_label() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     assert result.total_spend_usd == pytest.approx(3.00)
     cat = result.categories[0]
     assert cat.category == "post_session_pipeline"
@@ -153,7 +160,7 @@ def test_aggregate_multiple_sub_labels_under_same_parent() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     cat = result.categories[0]
     label = cat.labels[0]
     assert label.spend_usd == pytest.approx(9.00)  # 1M * $3 + 2M * $3
@@ -162,8 +169,8 @@ def test_aggregate_multiple_sub_labels_under_same_parent() -> None:
     assert sub_by_name["pair_coder"].spend_usd == pytest.approx(6.00)
 
 
-def test_aggregate_model_aware_pricing() -> None:
-    """Haiku rate $1/M is applied to Haiku rows; Sonnet $3/M to Sonnet rows."""
+def test_aggregate_prices_every_model_the_same() -> None:
+    """One manager-set rate card governs all models; by_model still splits the total."""
     rows = [
         BreakdownRow(
             label="auto_title", model="claude-haiku-4-5-20251001",
@@ -176,11 +183,34 @@ def test_aggregate_model_aware_pricing() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
-    assert result.total_spend_usd == pytest.approx(1.00 + 3.00)
-    # by_model preserves the per-model split
-    assert result.by_model["claude-haiku-4-5-20251001"] == pytest.approx(1.00)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
+    assert result.total_spend_usd == pytest.approx(6.00)
+    assert result.by_model["claude-haiku-4-5-20251001"] == pytest.approx(3.00)
     assert result.by_model["claude-sonnet-4-6"] == pytest.approx(3.00)
+
+
+def test_aggregate_prices_batch_rows_at_batch_rates() -> None:
+    """A batched row is half price on the default card, from the same tokens."""
+    rows = [
+        BreakdownRow(
+            label="learning_evidence_extraction", model="m",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0, batch=True,
+        ),
+    ]
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
+    assert result.total_spend_usd == pytest.approx(1.50)
+
+
+def test_aggregate_trend_prices_batch_rows_at_batch_rates() -> None:
+    rows = [
+        TrendRow(
+            date="2026-05-01", label="learning_evidence_extraction", model="m",
+            input_tokens=1_000_000, output_tokens=0,
+            cache_read_tokens=0, cache_creation_tokens=0, batch=True,
+        ),
+    ]
+    assert aggregate_spend_trend(rows, prices=PRICES)[0].spend_usd == pytest.approx(1.50)
 
 
 def test_aggregate_groups_by_category() -> None:
@@ -202,7 +232,7 @@ def test_aggregate_groups_by_category() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     categories = {c.category: c for c in result.categories}
     assert "live_conversation" in categories
     assert "course_setup" in categories
@@ -218,7 +248,7 @@ def test_aggregate_broken_code_grouped_with_live_conversation() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     assert [c.category for c in result.categories] == ["live_conversation"]
     assert result.categories[0].labels[0].label == "broken_code"
 
@@ -233,7 +263,7 @@ def test_aggregate_manager_activity_labels_share_one_category() -> None:
         )
         for label in MANAGER_ACTIVITY_LABELS
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     categories = {c.category: c for c in result.categories}
     assert "manager_activities" in categories
     labels = {lb.label for lb in categories["manager_activities"].labels}
@@ -259,7 +289,7 @@ def test_aggregate_categories_sorted_by_spend_desc() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     cat_names = [c.category for c in result.categories]
     assert cat_names == ["live_conversation", "course_setup", "utility"]
 
@@ -273,7 +303,7 @@ def test_aggregate_token_counts_preserved() -> None:
             cache_read_tokens=200, cache_creation_tokens=10,
         ),
     ]
-    result = aggregate_spend_breakdown(rows)
+    result = aggregate_spend_breakdown(rows, prices=PRICES)
     label = result.categories[0].labels[0]
     assert label.input_tokens == 100
     assert label.output_tokens == 50
@@ -287,7 +317,7 @@ def test_aggregate_token_counts_preserved() -> None:
 
 
 def test_aggregate_trend_empty() -> None:
-    assert aggregate_spend_trend([]) == []
+    assert aggregate_spend_trend([], prices=PRICES) == []
 
 
 def test_aggregate_trend_one_date_one_label() -> None:
@@ -298,7 +328,7 @@ def test_aggregate_trend_one_date_one_label() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    points = aggregate_spend_trend(rows)
+    points = aggregate_spend_trend(rows, prices=PRICES)
     assert len(points) == 1
     p = points[0]
     assert p.date == "2026-05-01"
@@ -324,7 +354,7 @@ def test_aggregate_trend_compound_labels_roll_up_to_top() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    points = aggregate_spend_trend(rows)
+    points = aggregate_spend_trend(rows, prices=PRICES)
     p = points[0]
     assert set(p.by_top_label.keys()) == {"learning_evidence_extraction"}
     assert p.by_top_label["learning_evidence_extraction"] == pytest.approx(0.90)
@@ -344,12 +374,13 @@ def test_aggregate_trend_multiple_dates_sorted_chronologically() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    points = aggregate_spend_trend(rows)
+    points = aggregate_spend_trend(rows, prices=PRICES)
     assert [p.date for p in points] == ["2026-05-01", "2026-05-02"]
 
 
 def test_aggregate_trend_effective_input_uses_weights() -> None:
-    """Effective input weights cache reads at 0.10 and cache writes at 1.25 by default."""
+    """Effective input weights cached tokens by their price ratio: on the default
+    card that is 0.30/3.00 for reads and 3.75/3.00 for writes."""
     rows = [
         TrendRow(
             date="2026-05-01", label="student", model="claude-sonnet-4-6",
@@ -357,7 +388,7 @@ def test_aggregate_trend_effective_input_uses_weights() -> None:
             cache_read_tokens=2000, cache_creation_tokens=400,
         ),
     ]
-    points = aggregate_spend_trend(rows)
+    points = aggregate_spend_trend(rows, prices=PRICES)
     # 100 + 2000 * 0.10 + 400 * 1.25 = 100 + 200 + 500 = 800
     assert points[0].effective_input_tokens == 800
 
@@ -384,6 +415,6 @@ def test_aggregate_trend_total_matches_sum_of_top_label_spend() -> None:
             cache_read_tokens=0, cache_creation_tokens=0,
         ),
     ]
-    points = aggregate_spend_trend(rows)
+    points = aggregate_spend_trend(rows, prices=PRICES)
     p = points[0]
     assert sum(p.by_top_label.values()) == pytest.approx(p.spend_usd)

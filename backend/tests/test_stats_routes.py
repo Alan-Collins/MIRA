@@ -393,8 +393,9 @@ def test_summary_zero_tokens_has_zero_spend_and_zero_rate(client: TestClient):
     assert alice["cache_hit_rate"] == 0.0
 
 
-def test_summary_spend_combines_sonnet_and_haiku_correctly(client: TestClient):
-    """When a user has spend across two models, the dollar total uses each model's rates."""
+def test_summary_spend_uses_one_rate_card_for_every_model(client: TestClient):
+    """Spend across two models is priced from the manager's single rate card —
+    there is no per-model table to disagree with it."""
     token = _manager_token(client)
     ids = _seed_data(client, token)
     user_id = ids["user_id"]
@@ -403,7 +404,7 @@ def test_summary_spend_combines_sonnet_and_haiku_correctly(client: TestClient):
     import asyncio
 
     async def _seed_usage():
-        # 1M input on Sonnet => $3.00
+        # 1M input at the configured $3.00/MTok
         await repo._conn.execute(
             """INSERT INTO llm_usage
                (user_id, date, model, input_tokens, output_tokens,
@@ -411,7 +412,7 @@ def test_summary_spend_combines_sonnet_and_haiku_correctly(client: TestClient):
                VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (user_id, "2025-01-01", "claude-sonnet-4-6", 1_000_000, 0, 0, 0),
         )
-        # 1M output on Haiku => $5.00
+        # 1M output at the configured $15.00/MTok, whatever the model
         await repo._conn.execute(
             """INSERT INTO llm_usage
                (user_id, date, model, input_tokens, output_tokens,
@@ -428,7 +429,7 @@ def test_summary_spend_combines_sonnet_and_haiku_correctly(client: TestClient):
     resp = client.get("/manager/stats/summary", headers={"Authorization": f"Bearer {token}"})
     by_user = {row["user_id"]: row for row in resp.json()["by_user"]}
     alice = by_user[ids["username"]]
-    assert alice["estimated_spend_usd"] == pytest.approx(3.00 + 5.00)
+    assert alice["estimated_spend_usd"] == pytest.approx(3.00 + 15.00)
 
 
 # ---------------------------------------------------------------------------

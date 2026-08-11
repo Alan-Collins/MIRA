@@ -2,14 +2,15 @@
 
 This module is deliberately I/O-free so it can be unit-tested without a DB.
 The route in `stats_routes.py` queries `llm_usage`, builds a list of
-`BreakdownRow`s, and passes them here.
+`BreakdownRow`s, and passes them here along with the manager's configured
+`Prices` — reading those is I/O, so it stays on the route's side.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ..llm import pricing
+from ..llm.pricing import Prices
 
 
 # ---------------------------------------------------------------------------
@@ -83,13 +84,15 @@ def categorize_label(label: str) -> str:
 
 @dataclass
 class BreakdownRow:
-    """A single (label, model) row from llm_usage with summed token counts."""
+    """A single (label, model, batch) row from llm_usage with summed token counts."""
     label: str
     model: str
     input_tokens: int
     output_tokens: int
     cache_read_tokens: int
     cache_creation_tokens: int
+    # Batched tokens bill at their own rates, so they are priced separately.
+    batch: bool = False
 
 
 @dataclass
@@ -132,18 +135,20 @@ class SpendBreakdown:
 # ---------------------------------------------------------------------------
 
 
-def _row_spend(row: BreakdownRow) -> float:
-    return pricing.estimated_spend_usd(
-        model=row.model,
+def _row_spend(row: BreakdownRow, prices: Prices) -> float:
+    return prices.spend_usd(
         input_tokens=row.input_tokens,
         output_tokens=row.output_tokens,
         cache_creation_tokens=row.cache_creation_tokens,
         cache_read_tokens=row.cache_read_tokens,
+        batch=row.batch,
     )
 
 
-def aggregate_spend_breakdown(rows: list[BreakdownRow]) -> SpendBreakdown:
-    """Roll up raw (label, model) rows into a hierarchical breakdown."""
+def aggregate_spend_breakdown(
+    rows: list[BreakdownRow], *, prices: Prices
+) -> SpendBreakdown:
+    """Roll up raw (label, model, batch) rows into a hierarchical breakdown."""
     # category -> top_label -> LabelBreakdown
     by_category: dict[str, dict[str, LabelBreakdown]] = {}
     # category -> spend total
@@ -152,7 +157,7 @@ def aggregate_spend_breakdown(rows: list[BreakdownRow]) -> SpendBreakdown:
     total = 0.0
 
     for row in rows:
-        spend = _row_spend(row)
+        spend = _row_spend(row, prices)
         top_label, sub_label = parse_label(row.label)
         category = categorize_label(top_label)
 
@@ -215,7 +220,7 @@ def _find_or_create_sub(label: LabelBreakdown, sub_label: str) -> SubLabelBreakd
 
 @dataclass
 class TrendRow:
-    """A single (date, label, model) row from llm_usage with summed token counts."""
+    """A single (date, label, model, batch) row from llm_usage with summed token counts."""
     date: str
     label: str
     model: str
@@ -223,6 +228,7 @@ class TrendRow:
     output_tokens: int
     cache_read_tokens: int
     cache_creation_tokens: int
+    batch: bool = False
 
 
 @dataclass
@@ -233,30 +239,27 @@ class TrendPoint:
     by_top_label: dict[str, float]
 
 
-def aggregate_spend_trend(
-    rows: list[TrendRow],
-    *,
-    cache_read_weight: float = 0.10,
-    cache_creation_weight: float = 1.25,
-) -> list[TrendPoint]:
-    """Roll (date, label, model) rows into daily TrendPoints.
+def aggregate_spend_trend(rows: list[TrendRow], *, prices: Prices) -> list[TrendPoint]:
+    """Roll (date, label, model, batch) rows into daily TrendPoints.
 
     Each point carries the total spend, the effective-input-token total
-    (using the same weights as the daily cap), and a `by_top_label` dict
+    (cached tokens restated as their equivalent in uncached input, at the
+    configured price ratios), and a `by_top_label` dict
     keyed by the *top* label only (compound suffixes are stripped, so e.g.
     `learning_evidence_extraction:student` and `learning_evidence_extraction:pair_coder`
     both contribute to the `learning_evidence_extraction` entry).
     """
+    cache_read_weight, cache_creation_weight = prices.cache_weights()
     # date -> { 'spend', 'input', 'cache_read', 'cache_creation', 'by_top_label' }
     per_day: dict[str, dict] = {}
 
     for row in rows:
-        spend = pricing.estimated_spend_usd(
-            model=row.model,
+        spend = prices.spend_usd(
             input_tokens=row.input_tokens,
             output_tokens=row.output_tokens,
             cache_creation_tokens=row.cache_creation_tokens,
             cache_read_tokens=row.cache_read_tokens,
+            batch=row.batch,
         )
         top_label, _ = parse_label(row.label)
         bucket = per_day.setdefault(

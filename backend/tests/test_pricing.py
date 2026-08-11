@@ -1,131 +1,122 @@
-"""Tests for LLM pricing helpers."""
+"""Tests for the manager-settable LLM price set."""
 
 from __future__ import annotations
 
 import pytest
 
-from mira.llm.pricing import estimated_spend_usd, resolve_rates
+from mira.llm.pricing import (
+    DEFAULT_PRICES,
+    PRICE_CONFIG_KEYS,
+    Prices,
+    load_prices,
+)
 
 
-def test_sonnet_rates() -> None:
-    rates = resolve_rates("claude-sonnet-4-6")
-    assert rates == {
-        "input": 3.00,
-        "output": 15.00,
-        "cache_creation": 3.75,
-        "cache_read": 0.30,
-    }
+class FakeConfigRepo:
+    def __init__(self, values: dict[str, str] | None = None) -> None:
+        self._values = dict(values or {})
+
+    async def get(self, key: str) -> str | None:
+        return self._values.get(key)
 
 
-def test_haiku_rates() -> None:
-    rates = resolve_rates("claude-haiku-4-5-20251001")
-    assert rates == {
-        "input": 1.00,
-        "output": 5.00,
-        "cache_creation": 1.25,
-        "cache_read": 0.10,
-    }
-
-
-def test_unknown_model_defaults_to_sonnet() -> None:
-    """Unknown model names fall back to Sonnet rates (conservative default)."""
-    assert resolve_rates("some-future-model") == resolve_rates("claude-sonnet-4-6")
-    assert resolve_rates("") == resolve_rates("claude-sonnet-4-6")
-
-
-def test_estimated_spend_usd_sonnet_pure_input() -> None:
-    """1,000,000 input tokens on Sonnet = $3.00."""
-    spend = estimated_spend_usd(
-        model="claude-sonnet-4-6",
-        input_tokens=1_000_000, output_tokens=0,
+def _prices(**overrides) -> Prices:
+    base = dict(
+        input=3.00, cache_write=3.75, cache_read=0.30, output=15.00,
+        batch_input=1.50, batch_cache_write=1.875, batch_cache_read=0.15,
+        batch_output=7.50,
     )
-    assert spend == pytest.approx(3.00)
+    base.update(overrides)
+    return Prices(**base)
 
 
-def test_estimated_spend_usd_sonnet_pure_output() -> None:
-    """1,000,000 output tokens on Sonnet = $15.00."""
-    spend = estimated_spend_usd(
-        model="claude-sonnet-4-6",
-        input_tokens=0, output_tokens=1_000_000,
-    )
-    assert spend == pytest.approx(15.00)
+# --- spend_usd -------------------------------------------------------------
 
 
-def test_estimated_spend_usd_sonnet_cache() -> None:
-    """1M cache_creation = $3.75; 1M cache_read = $0.30."""
-    spend = estimated_spend_usd(
-        model="claude-sonnet-4-6",
+def test_standard_input_priced_per_million_tokens() -> None:
+    assert _prices().spend_usd(input_tokens=1_000_000, output_tokens=0) == pytest.approx(3.00)
+
+
+def test_standard_output_priced_per_million_tokens() -> None:
+    assert _prices().spend_usd(input_tokens=0, output_tokens=1_000_000) == pytest.approx(15.00)
+
+
+def test_cache_write_and_read_use_their_own_rates() -> None:
+    spend = _prices().spend_usd(
         input_tokens=0, output_tokens=0,
         cache_creation_tokens=1_000_000, cache_read_tokens=1_000_000,
     )
     assert spend == pytest.approx(3.75 + 0.30)
 
 
-def test_estimated_spend_usd_haiku() -> None:
-    """1M of each on Haiku = $1 + $5 + $1.25 + $0.10 = $7.35."""
-    spend = estimated_spend_usd(
-        model="claude-haiku-4-5-20251001",
+def test_batch_tokens_use_the_batch_rates() -> None:
+    spend = _prices().spend_usd(
         input_tokens=1_000_000, output_tokens=1_000_000,
         cache_creation_tokens=1_000_000, cache_read_tokens=1_000_000,
+        batch=True,
     )
-    assert spend == pytest.approx(7.35)
+    assert spend == pytest.approx(1.50 + 7.50 + 1.875 + 0.15)
 
 
-def test_estimated_spend_usd_combined_sonnet() -> None:
-    """Realistic chat-session token mix on Sonnet."""
-    spend = estimated_spend_usd(
-        model="claude-sonnet-4-6",
-        input_tokens=10_000, output_tokens=5_000,
-        cache_creation_tokens=20_000, cache_read_tokens=100_000,
+def test_prices_apply_to_every_model() -> None:
+    """One price set governs all models — there is no per-model table any more."""
+    prices = _prices()
+    mixed = prices.spend_usd(input_tokens=10_000, output_tokens=5_000)
+    assert mixed == pytest.approx(10_000 * 3.00 / 1e6 + 5_000 * 15.00 / 1e6)
+
+
+def test_zero_tokens_cost_nothing() -> None:
+    assert _prices().spend_usd(input_tokens=0, output_tokens=0) == 0.0
+
+
+# --- cache weights ---------------------------------------------------------
+
+
+def test_cache_weights_are_price_ratios() -> None:
+    """"Effective input tokens" is the price ratio, not a separate setting."""
+    read_w, write_w = _prices().cache_weights()
+    assert read_w == pytest.approx(0.30 / 3.00)
+    assert write_w == pytest.approx(3.75 / 3.00)
+
+
+def test_cache_weights_are_zero_when_input_is_free() -> None:
+    read_w, write_w = _prices(input=0.0).cache_weights()
+    assert (read_w, write_w) == (0.0, 0.0)
+
+
+# --- load_prices -----------------------------------------------------------
+
+
+async def test_load_prices_returns_defaults_when_unset() -> None:
+    assert await load_prices(FakeConfigRepo()) == DEFAULT_PRICES
+
+
+async def test_load_prices_reads_every_configured_field() -> None:
+    values = {key: str(i + 1) for i, key in enumerate(PRICE_CONFIG_KEYS.values())}
+    prices = await load_prices(FakeConfigRepo(values))
+    for field_name, key in PRICE_CONFIG_KEYS.items():
+        assert getattr(prices, field_name) == pytest.approx(float(values[key]))
+
+
+async def test_load_prices_falls_back_per_field_on_bad_values() -> None:
+    prices = await load_prices(
+        FakeConfigRepo({"llm_price_input": "not-a-number", "llm_price_output": "20"})
     )
-    expected = (
-        10_000 * 3.00 / 1_000_000
-        + 5_000 * 15.00 / 1_000_000
-        + 20_000 * 3.75 / 1_000_000
-        + 100_000 * 0.30 / 1_000_000
-    )
-    assert spend == pytest.approx(expected)
+    assert prices.input == DEFAULT_PRICES.input
+    assert prices.output == pytest.approx(20.0)
 
 
-def test_estimated_spend_usd_zero_tokens() -> None:
-    spend = estimated_spend_usd(model="claude-sonnet-4-6", input_tokens=0, output_tokens=0)
-    assert spend == 0.0
+async def test_load_prices_rejects_negative_values() -> None:
+    """A negative rate would credit usage back; fall back to the default."""
+    prices = await load_prices(FakeConfigRepo({"llm_price_input": "-1"}))
+    assert prices.input == DEFAULT_PRICES.input
 
 
-# --- OpenAI models ---------------------------------------------------------
+async def test_load_prices_accepts_zero() -> None:
+    """Zero is a legitimate rate (e.g. a provider that doesn't bill cache writes)."""
+    prices = await load_prices(FakeConfigRepo({"llm_price_cache_write": "0"}))
+    assert prices.cache_write == 0.0
 
 
-def test_openai_default_model_rates() -> None:
-    rates = resolve_rates("gpt-5.6-terra")
-    # cache_creation equals input (OpenAI doesn't bill cache writes separately).
-    assert rates == {
-        "input": 2.50,
-        "output": 15.00,
-        "cache_creation": 2.50,
-        "cache_read": 0.25,
-    }
-
-
-def test_openai_mini_and_nano_win_over_base_prefix() -> None:
-    """More specific substrings must beat the bare 'gpt-5.4' prefix."""
-    assert resolve_rates("gpt-5.4-mini")["input"] == 0.75
-    assert resolve_rates("gpt-5.4-nano")["input"] == 0.20
-    assert resolve_rates("gpt-5.4")["input"] == 2.50
-
-
-def test_openai_flagship_rates() -> None:
-    assert resolve_rates("gpt-5.6-sol") == {
-        "input": 5.00,
-        "output": 30.00,
-        "cache_creation": 5.00,
-        "cache_read": 0.50,
-    }
-
-
-def test_openai_estimated_spend_uses_cached_read_discount() -> None:
-    spend = estimated_spend_usd(
-        model="gpt-5.6-terra",
-        input_tokens=0, output_tokens=0,
-        cache_read_tokens=1_000_000,
-    )
-    assert spend == pytest.approx(0.25)
+async def test_load_prices_without_a_config_repo() -> None:
+    assert await load_prices(None) == DEFAULT_PRICES

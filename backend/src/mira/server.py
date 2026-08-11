@@ -54,6 +54,7 @@ from .manager.runner_image_routes import router as manager_runner_image_router
 from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
+from .usage.routes import router as usage_router
 from .lti.embedding import (
     X_FRAME_OPTIONS_VALUE,
     compute_frame_ancestors,
@@ -224,6 +225,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config_repo=config_repo,
         usage_repo=usage_repo,
         batch_repo=batch_repo,
+        # Only for the usage timezone's default (the course run's own zone).
+        course_repo=course_repo,
     )
     app.state.provider_registry = provider_registry
     app.state.batch_repo = batch_repo
@@ -371,6 +374,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.optout_repo = optout_repo
     app.state.course_repo = course_repo
     app.state.config_repo = config_repo
+    app.state.usage_repo = usage_repo
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
     app.state.issue_report_repo = issue_report_repo
@@ -444,6 +448,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 summarizer=summarizer, repo=repo,
             ),
         },
+        # Batched tokens are real spend; nothing else in the system sees them.
+        usage_recorder=llm.record_batch_usage,
     )
     app.state.batch_poller = batch_poller
     batch_task = asyncio.create_task(
@@ -551,6 +557,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_issue_router)
     app.include_router(manager_runner_image_router)
     app.include_router(learning_router)
+    app.include_router(usage_router)
     app.include_router(mentor_router)
     app.include_router(lti_router)
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
@@ -13,11 +15,17 @@ from ..llm.base import (
     MODEL_TIER_NAMES,
     REASONING_EFFORT_LEVELS,
 )
+from ..llm.pricing import PRICE_CONFIG_KEYS
 from ..llm.service import (
     DEFAULT_PROVIDER_NAME,
     MODEL_TIER_CONFIG_KEY,
     PROVIDER_CONFIG_KEY,
     REASONING_EFFORT_CONFIG_KEY,
+)
+from ..usage.periods import SPEND_LIMIT_PERIODS, USAGE_TIMEZONE_CONFIG_KEY
+from ..usage.spend_limit import (
+    SPEND_LIMIT_CONFIG_KEY,
+    SPEND_LIMIT_PERIOD_CONFIG_KEY,
 )
 
 router = APIRouter(prefix="/manager/config")
@@ -111,9 +119,67 @@ async def patch_config(
                     f"{', '.join(REASONING_EFFORT_LEVELS)}."
                 ),
             )
+    _validate_spend_settings(body.updates)
     for key, value in body.updates.items():
         await config_repo.set(key, value)
     return ConfigResponse(config=await config_repo.list_all())
+
+
+def _validate_spend_settings(updates: dict[str, str]) -> None:
+    """Reject anything that would silently fall back to a default.
+
+    The loaders behind these keys are deliberately forgiving — a corrupt row
+    must not take the deployment down — which is exactly why the write has to be
+    strict. A rate saved as "$3.00" would be read as the default and misprice
+    every student's limit with nothing on screen to say so.
+    """
+    price_keys = set(PRICE_CONFIG_KEYS.values())
+    for key in price_keys & updates.keys():
+        _require_non_negative_number(key, updates[key], "price")
+
+    if SPEND_LIMIT_CONFIG_KEY in updates:
+        _require_non_negative_number(
+            SPEND_LIMIT_CONFIG_KEY, updates[SPEND_LIMIT_CONFIG_KEY], "spend limit"
+        )
+
+    if SPEND_LIMIT_PERIOD_CONFIG_KEY in updates:
+        period = updates[SPEND_LIMIT_PERIOD_CONFIG_KEY]
+        if period not in SPEND_LIMIT_PERIODS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unknown spend-limit period {period!r}; expected one of "
+                    f"{', '.join(SPEND_LIMIT_PERIODS)}."
+                ),
+            )
+
+    if USAGE_TIMEZONE_CONFIG_KEY in updates:
+        name = updates[USAGE_TIMEZONE_CONFIG_KEY].strip()
+        if name:  # blank = fall back to the course run's timezone
+            try:
+                ZoneInfo(name)
+            except (ZoneInfoNotFoundError, ValueError):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Unknown timezone {name!r}; expected an IANA name such "
+                        "as 'America/New_York'."
+                    ),
+                ) from None
+
+
+def _require_non_negative_number(key: str, raw: str, what: str) -> None:
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{key} must be a number (got {raw!r}).",
+        ) from None
+    if value < 0:
+        raise HTTPException(
+            status_code=400, detail=f"A {what} cannot be negative ({key} = {raw!r})."
+        )
 
 
 async def _active_provider_name(config_repo, registry, env_provider: str | None) -> str:

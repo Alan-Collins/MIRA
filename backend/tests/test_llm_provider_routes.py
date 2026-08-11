@@ -312,3 +312,128 @@ def test_patch_config_still_writes_other_keys_normally(client: TestClient):
     )
     assert resp.status_code == 200
     assert resp.json()["config"]["student_banner_text"] == "hi there"
+
+
+# ---------------------------------------------------------------------------
+# Pricing and the student spend limit
+# ---------------------------------------------------------------------------
+
+
+def test_patch_config_accepts_a_price_change(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_price_input": "2.00", "llm_price_batch_output": "6.25"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+    cfg = resp.json()["config"]
+    assert cfg["llm_price_input"] == "2.00"
+    assert cfg["llm_price_batch_output"] == "6.25"
+
+
+def test_patch_config_accepts_a_zero_price(client: TestClient):
+    """Zero is a real rate — OpenAI does not bill cache writes."""
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_price_cache_write": "0"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+
+
+def test_patch_config_rejects_an_unparseable_price(client: TestClient):
+    """A price that silently fell back to a default would misprice every limit."""
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_price_input": "$3.00"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 400
+    cfg = client.get("/manager/config", headers=_auth(token)).json()["config"]
+    assert cfg["llm_price_input"] != "$3.00"
+
+
+def test_patch_config_rejects_a_negative_price(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"llm_price_output": "-1"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 400
+
+
+def test_patch_config_accepts_a_spend_limit_and_period(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={
+            "updates": {
+                "student_spend_limit_usd": "12.50",
+                "student_spend_limit_period": "week",
+            }
+        },
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+    cfg = resp.json()["config"]
+    assert cfg["student_spend_limit_usd"] == "12.50"
+    assert cfg["student_spend_limit_period"] == "week"
+
+
+def test_patch_config_rejects_an_unknown_spend_period(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"student_spend_limit_period": "fortnight"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 400
+    assert "fortnight" in resp.json()["detail"]
+
+
+def test_patch_config_rejects_a_negative_spend_limit(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"student_spend_limit_usd": "-5"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 400
+
+
+def test_patch_config_accepts_a_valid_usage_timezone(client: TestClient):
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"usage_timezone": "Europe/Dublin"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["config"]["usage_timezone"] == "Europe/Dublin"
+
+
+def test_patch_config_accepts_a_blank_usage_timezone(client: TestClient):
+    """Blank means "use the course run's zone", which is the shipped default."""
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"usage_timezone": ""}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 200
+
+
+def test_patch_config_rejects_an_unknown_usage_timezone(client: TestClient):
+    """Saved unchecked, it would silently fall back and file usage under the
+    wrong day for everyone."""
+    token = _manager_token(client)
+    resp = client.patch(
+        "/manager/config",
+        json={"updates": {"usage_timezone": "Mars/Olympus_Mons"}},
+        headers=_auth(token),
+    )
+    assert resp.status_code == 400

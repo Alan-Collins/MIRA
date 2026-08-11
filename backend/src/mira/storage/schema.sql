@@ -738,16 +738,27 @@ CREATE TABLE IF NOT EXISTS user_shared_exercises (
 CREATE INDEX IF NOT EXISTS idx_user_shared_exercises_user_pending
     ON user_shared_exercises(user_id, consumed_at);
 
+-- Per-user token accounting, one row per (user, date, model, label, batch).
+--
+-- `date` is a LOCAL calendar date in the deployment's usage timezone (config
+-- key `usage_timezone`), not a UTC date: a student's day and week roll over at
+-- their own midnight, and a row is the finest grain this table has, so the
+-- boundary is decided at record time. See mira/usage/periods.py.
+--
+-- `batch` marks tokens billed through a provider's batch API, which prices at
+-- its own (usually halved) rates. It is part of the primary key because the two
+-- sides must not merge into one row — the spend calculation prices them apart.
 CREATE TABLE IF NOT EXISTS llm_usage (
     user_id               INTEGER NOT NULL REFERENCES users(id),
     date                  TEXT NOT NULL,
     model                 TEXT NOT NULL DEFAULT '',
     label                 TEXT NOT NULL DEFAULT '',
+    batch                 INTEGER NOT NULL DEFAULT 0,
     input_tokens          INTEGER NOT NULL DEFAULT 0,
     output_tokens         INTEGER NOT NULL DEFAULT 0,
     cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
     cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (user_id, date, model, label)
+    PRIMARY KEY (user_id, date, model, label, batch)
 );
 
 -- Human-labelled calibration rows for the evidence-extractor agreement loop.
@@ -877,6 +888,9 @@ CREATE TABLE IF NOT EXISTS llm_batch_jobs (
                           'failed', 'expired', 'cancelled', 'applied')),
     -- Caller context needed to apply results, keyed by custom_id.
     payload_json   TEXT NOT NULL DEFAULT '{}',
+    -- Billing attribution per custom_id ({"user_id", "label"}): a batched call's
+    -- tokens are only known when results land, so who to charge is recorded now.
+    item_meta_json TEXT NOT NULL DEFAULT '{}',
     item_count     INTEGER NOT NULL DEFAULT 0,
     error          TEXT,
     submitted_at   TEXT NOT NULL,
