@@ -5,6 +5,9 @@
 // (`HelpView`) renders the full set grouped into its left nav, and each interface's
 // `?` button (`HelpButton` → `HelpModal`) renders a single topic by id.
 
+import type { ExerciseKind } from '../lib/exerciseCounts';
+import { KIND_INTROS, kindIntroBody } from './kindIntros';
+
 import welcome from './content/welcome.md?raw';
 import learningToolsOverview from './content/learning-tools-overview.md?raw';
 import howMiraLearns from './content/how-mira-learns-about-you.md?raw';
@@ -12,6 +15,7 @@ import exerciseLibrary from './content/exercise-library.md?raw';
 import taOfficeHours from './content/ta-office-hours.md?raw';
 import pairCoding from './content/pair-coding.md?raw';
 import brokenCode from './content/broken-code.md?raw';
+import predictRun from './content/predict-run.md?raw';
 import aiAssistedDevelopment from './content/ai-assisted-development.md?raw';
 import mentorChat from './content/mentor-chat.md?raw';
 import mySkills from './content/my-skills.md?raw';
@@ -28,6 +32,7 @@ export type HelpTopicId =
   | 'ta-office-hours'
   | 'pair-coding'
   | 'broken-code'
+  | 'predict-run'
   | 'ai-assisted-development'
   | 'mentor-chat'
   | 'my-skills'
@@ -51,6 +56,18 @@ export interface HelpTopic {
   body: string;
 }
 
+/**
+ * Body for an exercise kind's help page: the same Intro text its in-session `?`
+ * window opens with, followed by the long-form detail that would not fit in a
+ * modal. Composing it here is what stops the two surfaces drifting — there is
+ * one copy of the introduction, and the long-form file starts at its first
+ * `##` section rather than restating it.
+ */
+function kindPage(kind: ExerciseKind, longForm: string): string {
+  const intro = KIND_INTROS[kind];
+  return `# ${intro.title}\n\n${kindIntroBody(kind).trim()}\n\n${longForm}`;
+}
+
 // Ordered: nav groups render in first-appearance order, topics in array order.
 export const HELP_TOPICS: HelpTopic[] = [
   { id: 'welcome', title: 'Welcome to MIRA', group: 'Getting Started', body: welcome },
@@ -59,10 +76,11 @@ export const HELP_TOPICS: HelpTopic[] = [
 
   { id: 'exercise-library', title: 'Managing exercises', group: 'Using Exercises', body: exerciseLibrary },
 
-  { id: 'ta-office-hours', title: 'TA Office Hours', group: 'The Learning Tools', body: taOfficeHours },
-  { id: 'pair-coding', title: 'Pair Coding', group: 'The Learning Tools', body: pairCoding },
-  { id: 'broken-code', title: 'Broken Code', group: 'The Learning Tools', body: brokenCode },
-  { id: 'ai-assisted-development', title: 'AI-Assisted Development', group: 'The Learning Tools', body: aiAssistedDevelopment },
+  { id: 'ta-office-hours', title: 'TA Office Hours', group: 'The Learning Tools', body: kindPage('ta_office_hours', taOfficeHours) },
+  { id: 'pair-coding', title: 'Pair Coding', group: 'The Learning Tools', body: kindPage('pair_coding', pairCoding) },
+  { id: 'broken-code', title: 'Broken Code', group: 'The Learning Tools', body: kindPage('broken_code', brokenCode) },
+  { id: 'predict-run', title: 'Predict & Run', group: 'The Learning Tools', body: kindPage('predict_run', predictRun) },
+  { id: 'ai-assisted-development', title: 'AI-Assisted Development', group: 'The Learning Tools', body: kindPage('ai_assisted_dev', aiAssistedDevelopment) },
   { id: 'mentor-chat', title: 'Mentor Chat', group: 'The Learning Tools', body: mentorChat },
   { id: 'my-skills', title: 'My Skills', group: 'The Learning Tools', body: mySkills },
 
@@ -78,6 +96,7 @@ export const WIRED_HELP_TOPICS: HelpTopicId[] = [
   'ta-office-hours',
   'pair-coding',
   'broken-code',
+  'predict-run',
   'ai-assisted-development',
   'mentor-chat',
   'my-skills',

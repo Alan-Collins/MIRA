@@ -1,9 +1,3 @@
-# TA Office Hours
-
-In TA Office Hours, you play the role of a teaching assistant holding offic hours.
-An AI plays a student who has come to office hours confused about a concept. Your
-job is to help them understand whatever they are confused about.
-
 ## Your role vs. the AI's
 
 - **You explain; the AI learns.** Walk them through the topic step by step. Don't just state

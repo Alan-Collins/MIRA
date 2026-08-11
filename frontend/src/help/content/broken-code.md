@@ -1,10 +1,3 @@
-# Broken Code
-
-You're given some code with something wrong with it. It might be that the code won't run
-or it might just be that there is something in the code which is bad practice. This exercise
-provides an opportunity to practice your debugging skills. It also forces you to think through
-the problem before you try to fix it.
-
 ## The diagnosis gate
 
 The editor starts **locked** — you can't edit or run the code yet. First you fill in a short

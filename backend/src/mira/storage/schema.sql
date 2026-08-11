@@ -981,3 +981,16 @@ CREATE TABLE IF NOT EXISTS runner_image_files (
 
 CREATE INDEX IF NOT EXISTS idx_runner_image_files_image
     ON runner_image_files(image_id);
+
+-- Small per-user UI flags that must outlive one browser: "has this student met
+-- the intro for pair coding?" and anything like it. Deliberately a generic
+-- key/value table rather than a column per flag — the alternative, localStorage,
+-- re-nags on a lab machine or a second device and cannot be reset centrally.
+-- Client-writable, so key/value shape is constrained at the route.
+CREATE TABLE IF NOT EXISTS user_ui_state (
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    key        TEXT    NOT NULL,
+    value      TEXT    NOT NULL,
+    updated_at TEXT    NOT NULL,
+    PRIMARY KEY (user_id, key)
+);

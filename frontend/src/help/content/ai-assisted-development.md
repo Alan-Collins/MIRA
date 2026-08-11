@@ -1,13 +1,3 @@
-# AI-Assisted Development
-
-You are given a description of a command-line tool. The AI is **not**. Your job is to
-instruct it until the tool does what the description says, and then work out whether it
-actually does — without ever seeing the code it wrote.
-
-This is practice for working with AI on real projects, where the AI writes more code than
-you could read, or code you couldn't have written yourself. The skills are describing
-software precisely and checking that code you can't read behaves correctly.
-
 ## What you can and can't see
 
 You can see:

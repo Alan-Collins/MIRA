@@ -1,5 +1,43 @@
 # Progress
 
+## ✅ Exercise kinds introduce themselves on a student's first session (2026-08-11)
+
+The `?` in an exercise's top bar now opens a **tabbed intro window** for that exercise *kind*, and
+opens it unprompted the first time a student ever runs one. The help section was never going to
+carry this load: nobody's first move in unfamiliar software is the help menu, and a student who
+doesn't know what Broken Code is *for* has no reason to go looking.
+
+**Four tabs**, per kind: Intro (what it is, the flow, how it ends), Why it helps, How to do well,
+Getting around. The last two are what earn the window rather than a page. "Getting around" maps the
+panels and controls — where code runs versus where it's checked, what Start Again does, what a
+submission budget is — and it is the tab a student reopens *while working*. "How to do well" ends
+with what the AI will and won't do, which heads off the first-session failure mode of concluding the
+model is broken when it is declining to hand over an answer on purpose.
+
+**The two surfaces can't drift.** Each kind's help page is now composed in `help/registry.ts` from
+that kind's Intro tab file plus its long-form Markdown; the long-form files were trimmed to start at
+their first `##` section, and their opening paragraphs *moved into* the Intro tabs (ai-assisted
+dev's second paragraph was already a "why it helps" argument, so it moved there instead). One copy
+of the introduction, two places it appears. Tests assert the composition, single `# ` heading and
+ordering, so a future edit can't quietly reintroduce a second copy.
+
+**Predict & Run had nothing at all** — no help topic and no `?` button, four topics for five kinds.
+It now has both. Tab bodies are placeholders for Alan's writing pass; predict-run's long-form page
+is a skeleton of headings, deliberately not invented prose.
+
+**First-session state is server-side** (`user_ui_state`, key `kind-intro:<kind>`, via
+`GET`/`PUT /me/ui-state`), not localStorage: a per-browser flag re-nags on a lab machine or a second
+device and nothing could reset it centrally. Generic key/value, so the next onboarding flag costs no
+migration. The flag is written when the window **opens**, not when it's dismissed — a reload
+mid-read would otherwise re-nag — and a failed lookup stays shut rather than showing an intro it
+can't record. Auto-show is held back for a manager test-driving a draft (`isTest`), during
+impersonation (the flag would land on the impersonated student), during the tour, and while a view's
+own reset modal is up.
+
+`HelpButton` survives unchanged for the pages that aren't exercise sessions (Settings, My Skills,
+Mentor Chat, the exercise library). On a phone the four tabs become stacked sections — a tab bar
+that wide has nowhere to go at 700px.
+
 ## ✅ Student usage is limited in dollars, at prices a manager can change (2026-08-11)
 
 Replaces the two daily token caps with one dollar spend limit, priced from a rate card the manager

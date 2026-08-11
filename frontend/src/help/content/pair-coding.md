@@ -1,8 +1,3 @@
-# Pair Coding
-
-You and an AI partner solve a coding problem together. Each exercise puts you in one of two
-roles.
-
 ## Driver vs. Navigator
 
 - **Driver** — *you* write the code. The AI guides, asks questions, and suggests directions,

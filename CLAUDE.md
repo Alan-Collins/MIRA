@@ -161,6 +161,27 @@ Managers author three required pieces — the invocation contract, the decision 
 deliberately leaves open, and the completion checks. Submitting for checking is budgeted
 (0 = unlimited); running your own probe script never is.
 
+### Orienting students in an exercise
+
+Every exercise kind has **two** help surfaces, and they are not the same document. In-session,
+the `?` in the top bar opens a tabbed intro window (`KindIntroButton` → `KindIntroModal`) —
+Intro / Why it helps / How to do well / Getting around — which also **auto-opens once**, on a
+student's first ever session of that kind. The Help section keeps the long-form page, read
+deliberately rather than mid-task.
+
+They cannot drift at the top: each kind's help topic is composed in `help/registry.ts` from that
+kind's **Intro tab file** (`help/content/kinds/<kind>/intro.md`) plus its long-form Markdown,
+which starts at its first `##` section rather than restating the introduction.
+
+"Getting around" (a map of the panels and controls) and the *what the AI will and won't do* half
+of "How to do well" are the tabs that earn the window: they are what a student reopens
+mid-session, and neither reads well as a page in another part of the app.
+
+First-session state lives in `user_ui_state` under `kind-intro:<kind>`, not localStorage, and is
+recorded when the window **opens** so a reload does not re-nag. The auto-show is held back for a
+manager test-driving a draft (`isTest`), during impersonation (the flag would be written against
+the impersonated student), during the tour, and while a view's own entry modal is up.
+
 ## TDD Workflow
 
 When a code change is requested, follow this sequence:

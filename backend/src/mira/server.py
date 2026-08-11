@@ -55,6 +55,7 @@ from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
 from .usage.routes import router as usage_router
+from .ui_state.routes import router as ui_state_router
 from .lti.embedding import (
     X_FRAME_OPTIONS_VALUE,
     compute_frame_ancestors,
@@ -92,6 +93,7 @@ from .storage.shared_exercise_repository import SharedExerciseRepository
 from .storage.sqlite import SqliteRepository
 from .storage.batch_repository import BatchJobRepository
 from .storage.usage_repository import UsageRepository
+from .storage.ui_state_repository import UiStateRepository
 from .storage.user_exercise_state_repository import UserExerciseStateRepository
 from .summarization.summarizer import Summarizer
 from .ws.connection_manager import ConnectionManager
@@ -197,6 +199,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         RunnerImageFileRepository(repo._conn), settings.runner_image_files_dir
     )
     usage_repo = UsageRepository(repo._conn)
+    ui_state_repo = UiStateRepository(repo._conn)
     batch_repo = BatchJobRepository(repo._conn)
     learning_state_service = LearningStateService(
         evidence_repo=evidence_repo,
@@ -375,6 +378,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.course_repo = course_repo
     app.state.config_repo = config_repo
     app.state.usage_repo = usage_repo
+    app.state.ui_state_repo = ui_state_repo
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
     app.state.issue_report_repo = issue_report_repo
@@ -558,6 +562,7 @@ def create_app() -> FastAPI:
     app.include_router(manager_runner_image_router)
     app.include_router(learning_router)
     app.include_router(usage_router)
+    app.include_router(ui_state_router)
     app.include_router(mentor_router)
     app.include_router(lti_router)
 

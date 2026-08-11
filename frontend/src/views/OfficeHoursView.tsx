@@ -10,7 +10,7 @@ import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { SPEND_LIMIT_MESSAGE, TOO_FAST_MESSAGE } from '../lib/limitMessages';
 import { TopBar } from '../components/TopBar';
-import { HelpButton } from '../components/HelpButton';
+import { KindIntroButton } from '../components/KindIntroButton';
 import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
@@ -380,7 +380,7 @@ export function OfficeHoursView({ routeState }: Props) {
           >Start Again</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
-        <HelpButton topicId="ta-office-hours" />
+        <KindIntroButton kind="ta_office_hours" suppressed={showResetModal || isTest} />
       </TopBar>
       {isPhone && (
         <div className="phone-panel-bar">

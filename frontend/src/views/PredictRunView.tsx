@@ -17,6 +17,7 @@ import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
+import { KindIntroButton } from '../components/KindIntroButton';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { MentorModal } from '../components/mentor/MentorModal';
 import { useRunGate } from '../hooks/useRunGate';
@@ -371,6 +372,7 @@ export function PredictRunView({ routeState }: Props) {
           <button className="btn-primary" onClick={handleRunCode} disabled={runInFlight}>Run</button>
         )}
         <div style={{ flex: 1 }} />
+        <KindIntroButton kind="predict_run" suppressed={isTest} />
       </TopBar>
       {isPhone && (
         <div className="phone-panel-bar">

@@ -10,7 +10,7 @@ import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { SPEND_LIMIT_MESSAGE, TOO_FAST_MESSAGE } from '../lib/limitMessages';
 import { TopBar } from '../components/TopBar';
-import { HelpButton } from '../components/HelpButton';
+import { KindIntroButton } from '../components/KindIntroButton';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
@@ -518,7 +518,7 @@ export function BrokenCodeView({ routeState }: Props) {
           <button className="btn-primary" onClick={handleRunCode} disabled={runInFlight}>Run</button>
         )}
         <div style={{ flex: 1 }} />
-        <HelpButton topicId="broken-code" />
+        <KindIntroButton kind="broken_code" suppressed={showResetModal || isTest} />
       </TopBar>
       {isPhone && (
         <div className="phone-panel-bar">
