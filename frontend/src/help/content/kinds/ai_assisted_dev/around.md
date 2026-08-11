@@ -1,12 +1,10 @@
-<!-- PLACEHOLDER — replace with the real text.
-
-- **Chat** — the only channel to the AI. It sees nothing else.
-- **Terminal** — where you invoke the tool and probe its behaviour. Running your
-  own commands here is never limited.
-- **Invocation contract** — the exact command name and arguments, fixed.
-- **Submit for checking** — runs the completion checks; may be limited to a set
-  number of attempts, so probe first.
-- **About** — this exercise's own brief from your manager.
-
-Note for the author: the tool's source is compiled away and cannot be read, and a
-traceback shows file and line with no source text. -->
+- **Chat** — where you and the AI talk.
+- **The Tool** - Shows the help message of the software the AI has written.
+- **Submit for checking** - Check how many design choices are yet to be nailed down and how many tests the AI code fails. You can only check three times.
+- **Code** — where you write code to test the AI-written software. Your code is never shown to the AI.
+- **Output** - A read-only terminal to show the output of the code in the code panel. The terminal output is never shared with the AI.
+- **files** - A list of the files and directories included in your environment for this exercise.
+- **Start Again** — archive this conversation and begin a fresh one.
+- **Ask mentor** — a second AI you can step aside and consult.
+- **End session** — finish and hand the transcript to the summarizer.
+- **?** - Show this help message again.

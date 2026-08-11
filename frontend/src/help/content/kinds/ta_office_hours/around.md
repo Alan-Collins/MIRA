@@ -1,11 +1,7 @@
-<!-- PLACEHOLDER — replace with the real text.
-A map of this screen, so a student can find things mid-session:
-
 - **Chat** — where you and the AI student talk.
-- **Code / Terminal** — write and run code to demonstrate a point.
-- **Files** — the exercise's working directory.
-- **About** — this exercise's own brief from your manager (different from this
-  window, which describes the exercise *type*).
+- **Code** — where the AI can write code to demonstrate a point. Run the code to see its output in the terminal panel. Use the "diff" view to see what changed since the last code version. Use the arrows to go back and forward through code changes.
+- **Output** - A read-only terminal to show the output of the code in the code panel. Use the "clear" button to reset the if you want to tidy it up.
 - **Start Again** — archive this conversation and begin a fresh one.
-- **Ask a mentor** — a second AI you can step aside and consult.
-- **End session** — finish and hand the transcript to the summarizer. -->
+- **Ask mentor** — a second AI you can step aside and consult.
+- **End session** — finish and hand the transcript to the summarizer.
+- **?** - Show this help message again.

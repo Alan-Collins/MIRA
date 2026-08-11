@@ -1,8 +1,3 @@
-<!-- PLACEHOLDER — replace with the real text.
-What each role is training:
+Perhaps the most important part of learning to code is, of course, writing code. However, almost as important is communicating clearly about code. Pair coding is a real approach where two prople work together to write code. One person writes, the other reviews. Pair coding has been shown to result in better, less bug-prone code. Pair coding is also an excellent way to incorporate AI into your real-world development.
 
-- **Driver** — writing code while explaining your reasoning to someone else.
-- **Navigator** — directing work you did not write, and reviewing it closely
-  enough to catch what is wrong.
-
-Both are the everyday shape of working with an AI on real code. -->
+One of the hardest parts of communicating about code is learning how to express your ideas precisely. There are lots of options available, including code blocks, pseudocode, and plain English prose. Use this exercise as a chance to practice different ways of talking about code. You might find that a mixture of different approaches works best and that each is more effective in different situations. By practicing talking about code in these exercises, you will get a better feel for when to use each style.

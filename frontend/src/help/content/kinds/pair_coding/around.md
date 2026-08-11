@@ -1,9 +1,9 @@
-<!-- PLACEHOLDER — replace with the real text.
-
-- **Chat** — where you and your partner agree what to do.
-- **Code editor** — yours to type in as Driver; read-only as Navigator.
-- **Run** — execute the current code; output lands in the Terminal.
-- **Files** — the exercise's working directory.
-- **About** — this exercise's own brief, as written by your manager.
-- **Start Again** — archive this session and start fresh.
-- **Ask a mentor** — a second AI to consult without your partner hearing. -->
+- **About** - Instructions your course instructor provided about the exercise.
+- **Chat** — where you and the AI talk.
+- **Code** — where you write code to complete the exercise. When you write code, those changes are only shared with your AI partner when you send a message.
+- **Output** - A read-only terminal to show the output of the code in the code panel. When you run code, the most recent output is shared with your AI partner when you send a message.
+- **files** - A list of the files and directories included in your environment for this exercise.
+- **Start Again** — archive this conversation and begin a fresh one.
+- **Ask mentor** — a second AI you can step aside and consult.
+- **End session** — finish and hand the transcript to the summarizer.
+- **?** - Show this help message again.

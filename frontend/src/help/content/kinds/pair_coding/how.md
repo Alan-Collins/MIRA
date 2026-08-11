@@ -1,12 +1,14 @@
-<!-- PLACEHOLDER — replace with the real text.
+**How to approach the exercise**
 
-**How to approach it**
-
-- Agree the approach in chat before any code is written.
-- As Navigator, be specific: name the behaviour you want, not just the fix.
-- Read what your partner produces before you run it.
+- Discuss the approach with your partner before implementing it.
+- Review your code in conceptual chunks before proceeding. Your partner might have questions or suggestions for alternatives.
+- Experiment with multiple approaches to figure out the best one to take.
+- Try to practice writing precisely about your code. Use markdown syntax to structure your messages.
+- Treat your partner like a person. Answer their questions and discuss their suggestions earnestly, as if they were a real coworker.
 
 **What the AI will and won't do**
 
-- As Navigator you cannot edit the code — you steer entirely through chat.
-- The AI sometimes makes deliberate mistakes, so review rather than assume. -->
+- The AI won't write the code.
+- The AI will provide suggestions and hints.
+- The AI will run hiddent tests to check if you have completed the task.
+- The AI won't reveal the tests or their actual output - they'll just give you hints.

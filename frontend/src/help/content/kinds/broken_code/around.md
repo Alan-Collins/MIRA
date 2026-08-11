@@ -1,9 +1,9 @@
-<!-- PLACEHOLDER — replace with the real text.
-
-- **Code panel** — the broken code; editable once the diagnosis gate is passed.
-- **Run** — execute the code and see it fail (or stop failing).
-- **Terminal** — output from your runs.
-- **Files** — the exercise's working directory.
-- **About** — this exercise's own brief from your manager.
-- **Start Again** — archive this attempt and begin again.
-- **Ask a mentor** — a second AI you can consult. -->
+- **Chat** — where you and the AI talk.
+- **Diagnose** - The form where you provide the three elements of your diagnosis.
+- **Code** — where you write code to complete the exercise. When you write code, those changes are only shared with your AI partner when you send a message.
+- **Output** - A read-only terminal to show the output of the code in the code panel. When you run code, the most recent output is shared with your AI partner when you send a message.
+- **files** - A list of the files and directories included in your environment for this exercise.
+- **Start Again** — archive this conversation and begin a fresh one.
+- **Ask mentor** — a second AI you can step aside and consult.
+- **End session** — finish and hand the transcript to the summarizer.
+- **?** - Show this help message again.

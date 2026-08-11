@@ -1,13 +1,10 @@
-<!-- PLACEHOLDER — replace with the real text.
-
 **How to approach it**
 
-- Commit to a specific prediction — exact output, not "an error".
-- When you are wrong, work out *why* before moving to the next snippet.
-- Say when you are unsure; a hedged prediction you can explain beats a confident
-  guess you can't.
+- Make your prediction as specific as you can. It needs to be clear if you were right or not when the real output shows.
+- Include your reasoning in your prediction. If there's a specific part of the code that has a big impact on the output, name it and explain what it does.
+- Don't be afraid to be wrong. Incorrect predictions help you identify areas you need to work on.
 
 **What the AI will and won't do**
 
-- The coach will not tell you the answer before you have predicted.
-- It will press you on a prediction that is too vague to be right or wrong. -->
+- The AI will not tell you the answer before you have locked in your prediction.
+- The AI will ask for more details if your prediction is too vague.

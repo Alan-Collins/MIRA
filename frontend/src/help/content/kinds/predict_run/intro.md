@@ -1,7 +1,3 @@
-<!-- PLACEHOLDER — replace with the real text.
-This is the only exercise type with no help page written yet, so this tab is the
-first place the idea gets explained.
+You are shown one or more snippets of code, one at a time. For each snippet, your task is to predict the output that will appear in the terminal when the code is run (or the output specified in the exercise description). These exercises give you a chance to practice reading code and tracing the logic to determine what the result will be. Sometimes the result will be some data. Other times it might be an error.
 
-Cover: you are shown a snippet, you say what it will do *before* running it, then
-you run it and reconcile the difference. What a session looks like from the first
-snippet to the last, and how it ends. -->
+After providing your predition in the form, the code panel will unlock, allowing you to run the snippet. The output will be automatically shared with the AI who may then ask a followup question about the code or about mismatches between your prediction and the actual output. Once you have finished discussing the snippet, you can use the "Next snippet" button to proceed.

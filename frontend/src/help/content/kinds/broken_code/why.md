@@ -1,5 +1,5 @@
-<!-- PLACEHOLDER — replace with the real text.
+Debugging is one of the most important skills you can develop while learning to code. However, debugging isn't just the process of taking code that doesn't run and changing it so that it does. Code is an expression of intent - the human author trying to tell the computer what to do. The resolution has to stay true to that intent (or fix issues with that intent) in order to be a good fix.
 
-- Debugging is a skill of reading and reasoning, not of trying changes.
-- Naming the fault before touching it is what separates a fix from a guess.
-- Explaining a bug is most of what a bug report or a code review asks of you. -->
+This exercise does not allow you to run the code. That's to encourage you to reason through the code to figure out the intent as well as the issue. If you ran the code and saw an error, it would be tempting to charge ahead with a resolution. However, the line that throws an error isn't always where the problem started. Taking a step back and considering what the code is supposed to do, why it might have been written the way it was, and what design decisions caused the bug is likely to produce better fixes.
+
+If you try to resolve bugs without considering the intent of the code, there is a risk that your change will simply suppress an issue that remains unresolved. Following the process used in this exercise will help you to be a more effective developer.

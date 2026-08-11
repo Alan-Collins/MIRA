@@ -1,9 +1,3 @@
-<!-- PLACEHOLDER — replace with the real text.
-What this exercise is *for*. Suggested ground to cover:
+Teaching a topic is an excellent way to build your own understanding of it. Working through examples and relating concepts to related ideas is both an effective teaching strategy **and** an important part of learning.
 
-- Explaining a concept out loud is what exposes the parts you only half know.
-- Teaching forces you to sequence ideas, not just recall them.
-- The AI's confusion is a stand-in for the questions you will get from real
-  colleagues and students.
-
-Keep this to about eighty words — it is the tab a student reads once. -->
+Some of the questions you'll get here are common questions asked by real students in this class. You'll get experience explaining the sorts of topics that you or your peers genuinely ask about.

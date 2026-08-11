@@ -1,16 +1,13 @@
-<!-- PLACEHOLDER — replace with the real text.
+**How to approach the exercise**
 
-**How to approach it**
-
-- Decide what the tool must do at the edges before you brief the AI — the brief
-  deliberately leaves decisions open, and they are yours to make.
-- Probe the built tool with your own commands rather than asking the AI whether
-  it works.
-- Test the boundaries: empty input, missing arguments, the awkward case.
+- You are given a specification of what the software should do. Don't copy and paste that to the AI. Instead, think through what details the AI will need to know to implement the software and write them out in your own words. Imagine you had come up with the software yourself - how would you explain it?
+- Use the code panel to investigate the AI software behavior rather than relying on the AI to tell you.
+- Use the scientific method to build a mental model of how the AI-authored software works. Come up with a hypothesis and then design an experiment to test that hypothesis. e.g., "I think the AI did X. If it did X then I would expect the output to be Y." Then write code to check if the output is Y.
+- Try to thik of edge cases and then test whether the AI covered them.
 
 **What the AI will and won't do**
 
-- It has never seen the exercise description. Everything it knows, you told it.
-- It cannot see your test commands or their output unless you paste them, so it
-  cannot quietly special-case the input you were about to try.
-- It will build exactly what you asked for, including the parts you left vague. -->
+- The AI hasn't seen the exercise instructions. It won't implement something you don't tell it to.
+- The AI can't see the code you write or its output. It won't code around your tests to trick you.
+- The AI won't leave in bugs after you provide clear instruction about how to fix an issue.
+- The AI will build exactly what you ask for. Once you cover all the design choices in the exercise, the software should work.
