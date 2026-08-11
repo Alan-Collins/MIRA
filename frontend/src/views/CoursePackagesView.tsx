@@ -56,6 +56,43 @@ async function fileToBase64(file: File): Promise<string> {
   return btoa(binary);
 }
 
+// A package is posted as base64 inside a JSON body, so a course of any size
+// arrives as a multi-megabyte request — the first thing a reverse proxy in front
+// of a remote deployment refuses, and it answers with its own HTML error page
+// rather than JSON. Read the status before the body: parsing first turned every
+// such rejection into an unhandled promise rejection, so the click did nothing
+// visible and the request never reached the backend to be logged.
+async function readBody(resp: { text?: () => Promise<string> }): Promise<string> {
+  try {
+    return resp.text ? await resp.text() : '';
+  } catch {
+    return '';
+  }
+}
+
+// `detail` is FastAPI's error field: a string for a plain rejection, a list of
+// {path, message} for the structured validation/conflict answers. A proxy's HTML
+// page parses to neither, which is the case that has to stay quiet rather than throw.
+function errorDetail(body: string): unknown {
+  try {
+    return JSON.parse(body)?.detail ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function failureMessage(status: number, body: string): string {
+  if (status === 413) {
+    return (
+      'Rejected (413): the package is too large for the server to accept. It was ' +
+      'refused before reaching MIRA, so raise the upload body limit on the proxy in ' +
+      'front of it (nginx: client_max_body_size).'
+    );
+  }
+  const detail = errorDetail(body);
+  return typeof detail === 'string' ? `Failed (${status}): ${detail}` : `Failed (${status})`;
+}
+
 function FieldId({ label, value }: { label: string; value: string | number | null }) {
   return <span className="course-id">{label}: {value ?? 'none'}</span>;
 }
@@ -104,11 +141,19 @@ export function CoursePackagesView() {
 
   async function handlePackageFile(file: File | undefined) {
     if (!file) return;
+    setError(null);
     setPackageFileName(file.name);
-    setPackageBase64(await fileToBase64(file));
     setPackagePreview(null);
     setPackageResult(null);
     setSelectedImportModules({});
+    try {
+      setPackageBase64(await fileToBase64(file));
+    } catch (e) {
+      // Preview is gated on the encoded bytes, so a read that fails here leaves
+      // a named file and a button that silently does nothing when clicked.
+      setPackageBase64('');
+      setError(`Could not read ${file.name}: ${(e as Error).message}`);
+    }
   }
 
   function packagePayload() {
@@ -127,14 +172,21 @@ export function CoursePackagesView() {
 
   async function previewPackageImport() {
     if (!packageBase64) return;
-    const resp = await authedFetch('/courses/packages/preview', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(packagePayload()),
-    });
-    const data = await resp.json();
-    if (!resp.ok) {
-      setError(`Import preview failed (${resp.status})`);
+    setError(null);
+    let data: PackagePreview;
+    try {
+      const resp = await authedFetch('/courses/packages/preview', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(packagePayload()),
+      });
+      if (!resp.ok) {
+        setError(`Import preview ${failureMessage(resp.status, await readBody(resp))}`);
+        return;
+      }
+      data = await resp.json();
+    } catch (e) {
+      setError(`Import preview failed: ${(e as Error).message}`);
       return;
     }
     setPackagePreview(data);
@@ -147,25 +199,34 @@ export function CoursePackagesView() {
 
   async function executePackageImport() {
     if (!packageBase64) return;
-    const resp = await authedFetch('/courses/packages/import', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(packagePayload()),
-    });
-    const data = await resp.json();
-    if (!resp.ok) {
-      setPackageResult({
-        valid: false,
-        creates: [],
-        conflicts: [],
-        skips: [],
-        errors: Array.isArray(data.detail)
-          ? data.detail
-          : [{ path: 'package', message: `Import failed (${resp.status})` }],
+    setError(null);
+    try {
+      const resp = await authedFetch('/courses/packages/import', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(packagePayload()),
       });
+      if (!resp.ok) {
+        // 422/409 answer with a structured list naming each offending record;
+        // anything else (including a proxy's HTML) collapses to one message.
+        const body = await readBody(resp);
+        const detail = errorDetail(body);
+        setPackageResult({
+          valid: false,
+          creates: [],
+          conflicts: [],
+          skips: [],
+          errors: Array.isArray(detail)
+            ? detail
+            : [{ path: 'package', message: `Import ${failureMessage(resp.status, body)}` }],
+        });
+        return;
+      }
+      setPackageResult(await resp.json());
+    } catch (e) {
+      setError(`Import failed: ${(e as Error).message}`);
       return;
     }
-    setPackageResult(data);
     await loadCourses();
   }
 

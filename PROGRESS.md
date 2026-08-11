@@ -1,5 +1,28 @@
 # Progress
 
+## ✅ Fix: a failed course import was completely silent (2026-08-11)
+
+Reported from a remote deployment: **Preview import** did nothing at all — no message in the page,
+no line in the backend log — which leaves a manager with no thread to pull and no way to tell a
+rejected request from one that was never sent.
+
+Four paths through `CoursePackagesView` could fail with zero output, all for the same two reasons:
+the handlers parsed the response body **before** checking `resp.ok`, and neither they nor the file
+reader had a `try`/`catch`. So `await resp.json()` on a non-JSON error body threw, the unhandled
+rejection went to the console at best, and the status-code branch below it was dead code for
+exactly the responses that need it. A rejected `fetch` (CORS, TLS, dropped connection) and an
+unreadable file did the same; the latter is the nastiest, since it leaves "Selected package: …"
+on screen next to a Preview button whose handler returns immediately on the empty base64.
+
+A package is posted as **base64 inside a JSON body** — the 3.5 MB `biol7200` ZIP becomes a ~4.7 MB
+request — which makes "refused by a reverse proxy that answers in HTML" the single most likely
+remote failure. nginx caps bodies at **1 MB** by default and rejects with a 413 the app never sees.
+So 413 gets a message naming the cause and the setting (`client_max_body_size`); every other status
+reports the code plus FastAPI's `detail` when the body has one.
+
+Not addressed: the endpoint still takes base64 JSON rather than a multipart upload, which is what
+inflates the request by a third in the first place. Worth revisiting if packages keep growing.
+
 ## ✅ Fix: test drafts leaked into course exports, making the package un-importable (2026-08-11)
 
 Selecting an exported course ZIP left **Execute import** greyed out. The preview was returning

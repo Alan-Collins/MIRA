@@ -126,6 +126,82 @@ describe('CoursePackagesView', () => {
     );
   });
 
+  // Every one of these used to be a click that did nothing at all: the handlers
+  // parsed the body before checking `ok` and had no try/catch, so a proxy's HTML
+  // error page, a dropped connection, or an unreadable file threw an unhandled
+  // rejection and the page just sat there. A remote import failed with no message
+  // in the UI and no line in the backend log.
+  async function uploadPackage() {
+    const file = new File(['zipdata'], 'package.zip', { type: 'application/zip' });
+    const fileInput = screen.getByLabelText(/package file/i) as HTMLInputElement;
+    await userEvent.upload(fileInput, file);
+  }
+
+  it('reports a preview rejected before it reached the app, with a non-JSON body', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE_A]));
+    mockFetch.mockReturnValueOnce(
+      Promise.resolve({
+        ok: false,
+        status: 413,
+        json: () => Promise.reject(new SyntaxError('Unexpected token < in JSON')),
+        text: () => Promise.resolve('<html><body><h1>413 Request Entity Too Large</h1></body></html>'),
+      }),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Course A'));
+    await uploadPackage();
+    await userEvent.click(screen.getByRole('button', { name: /preview import/i }));
+
+    await waitFor(() => expect(screen.getByText(/413/)).toBeInTheDocument());
+    // 413 is the one status with an actionable cause the app can name.
+    expect(screen.getByText(/too large/i)).toBeInTheDocument();
+  });
+
+  it('reports a preview that never got a response at all', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE_A]));
+    mockFetch.mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Course A'));
+    await uploadPackage();
+    await userEvent.click(screen.getByRole('button', { name: /preview import/i }));
+
+    await waitFor(() => expect(screen.getByText(/failed to fetch/i)).toBeInTheDocument());
+  });
+
+  it('reports a package file that could not be read', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE_A]));
+    await renderView();
+    await waitFor(() => screen.getByText('Course A'));
+
+    const file = new File(['zipdata'], 'package.zip', { type: 'application/zip' });
+    // jsdom's File has no arrayBuffer, so define the rejecting one the encoder prefers.
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: () => Promise.reject(new Error('NotReadableError')),
+    });
+    await userEvent.upload(screen.getByLabelText(/package file/i) as HTMLInputElement, file);
+
+    await waitFor(() => expect(screen.getByText(/notreadableerror/i)).toBeInTheDocument());
+    // Nothing to preview, so the button must not look ready.
+    expect(screen.getByRole('button', { name: /preview import/i })).toBeDisabled();
+  });
+
+  it('reports an execute rejected by the server', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE_A]));
+    mockFetch.mockReturnValueOnce(makeResponse(PREVIEW));
+    mockFetch.mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Course A'));
+    await uploadPackage();
+    await userEvent.click(screen.getByRole('button', { name: /preview import/i }));
+    await waitFor(() => screen.getByRole('button', { name: /execute import/i }));
+    await userEvent.click(screen.getByRole('button', { name: /execute import/i }));
+
+    await waitFor(() => expect(screen.getByText(/failed to fetch/i)).toBeInTheDocument());
+  });
+
   it('executes the import POST when Execute is clicked', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([COURSE_A]));
     mockFetch.mockReturnValueOnce(makeResponse(PREVIEW));
