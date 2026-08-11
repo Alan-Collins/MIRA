@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel
 
+from ...auth.repository import MAX_PREFERRED_NAME, sanitize_preferred_name
 from ...course.verb_kind_fit import evaluate_verb_kind_fit
 from ...exercise.constants import EXERCISE_FIELD_LIMITS as _EXERCISE_FIELD_LIMITS
 from ...execution.base import CodeRunner
@@ -69,6 +70,7 @@ SET_STUDENT_NAME_TOOL: dict = {
         "properties": {
             "name": {
                 "type": "string",
+                "maxLength": MAX_PREFERRED_NAME,
                 "description": "The student's preferred name or how they'd like to be addressed.",
             }
         },
@@ -1221,7 +1223,12 @@ class MentorStandaloneToolExecutor:
             return f"Error: failed to create exercise — {exc}"
 
     async def _set_student_name(self, tool_input: dict) -> str:
-        name = tool_input.get("name", "").strip()
+        # Sanitize here as well as in the repository: `_set_preferred_name`
+        # updates the *live session's* cached name, which feeds
+        # `mentor_student_name_block` on the next turn. Cleaning only on the way
+        # to storage would leave a multi-line name shaping this session's system
+        # prompt until the student reconnected.
+        name = sanitize_preferred_name(tool_input.get("name", ""))
         if not name:
             return "Error: name cannot be empty."
         numeric_uid = self._owner_uid

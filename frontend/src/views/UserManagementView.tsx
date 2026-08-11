@@ -309,7 +309,9 @@ export function UserManagementView() {
                             value={nameDraft}
                             onChange={(e) => setNameDraft(e.target.value)}
                             placeholder="e.g. Alex"
-                            maxLength={64}
+                            // Matches MAX_PREFERRED_NAME in the backend, which
+                            // 422s above it.
+                            maxLength={60}
                             aria-label="Preferred name"
                           />
                           <button

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from ..rate_limit import limiter
 from ..storage.config_repository import MENTOR_PERSONALITIES
@@ -14,6 +15,7 @@ from .backoff import get_retry_after, record_failure, record_success
 from .middleware import require_auth
 from .models import User
 from .password import hash_password, verify_password
+from .repository import MAX_PREFERRED_NAME
 from .tokens import create_access_token, refresh_access_token
 from .ws_tickets import issue_ticket
 
@@ -50,7 +52,10 @@ class ChangePasswordRequest(BaseModel):
 
 
 class UpdateProfileRequest(BaseModel):
-    preferred_name: str | None = None
+    # Rejected at the edge rather than truncated downstream: the repository
+    # clamps to the same bound, but a silent truncation gives the student no
+    # sign their name was altered.
+    preferred_name: Annotated[str | None, Field(max_length=MAX_PREFERRED_NAME)] = None
     mentor_personality: str | None = None
 
     @field_validator("mentor_personality")

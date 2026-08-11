@@ -19,7 +19,10 @@ _DUMMY_HASH: str = hash_password("dummy-timing-constant-value-not-a-real-passwor
 # student-controlled at many institutions and preferred_name is interpolated into
 # mentor system prompts (see orchestration/tools/mentor.py), so the defense is a
 # hard format limit, not content filtering.
-_MAX_PREFERRED_NAME = 60
+#
+# Public because the write routes reject over-long input at the edge (422) rather
+# than letting it reach here to be silently truncated — one number, one meaning.
+MAX_PREFERRED_NAME = 60
 
 
 def _now_iso() -> str:
@@ -31,8 +34,9 @@ def sanitize_preferred_name(name: str | None) -> str | None:
 
     Strips control characters (newlines, tabs, NULs, format chars), collapses
     runs of whitespace to a single space, caps length, and maps an empty result
-    to None. Used at the JIT-provisioning boundary before an LTI claim reaches
-    storage or any LLM prompt.
+    to None. Applied on every write to preferred_name — the create paths call it
+    directly, and ``update_preferred_name`` applies it to whatever it is given —
+    so no name reaches storage or an LLM prompt unclamped.
     """
     if name is None:
         return None
@@ -42,7 +46,7 @@ def sanitize_preferred_name(name: str | None) -> str | None:
     collapsed = re.sub(r"\s+", " ", stripped).strip()
     if not collapsed:
         return None
-    return collapsed[:_MAX_PREFERRED_NAME].strip() or None
+    return collapsed[:MAX_PREFERRED_NAME].strip() or None
 
 
 def _synthetic_lti_username(issuer: str, subject: str) -> str:
@@ -121,8 +125,17 @@ class UserRepository:
         return row[0] if row is not None else None
 
     async def update_preferred_name(self, user_id: int, name: str | None) -> None:
+        """Store a display name, clamped to the safe single-line form.
+
+        Sanitizing *here* rather than in each caller is deliberate: this is the
+        only write path for preferred_name, and the field is interpolated into
+        the mentor system prompt, so a caller that forgot to clean its input was
+        handing a student a way to write prompt structure. Idempotent, so the
+        provisioning callers that already sanitize stay correct.
+        """
         await self._conn.execute(
-            "UPDATE users SET preferred_name = ? WHERE id = ?", (name, user_id)
+            "UPDATE users SET preferred_name = ? WHERE id = ?",
+            (sanitize_preferred_name(name), user_id),
         )
         await self._conn.commit()
 

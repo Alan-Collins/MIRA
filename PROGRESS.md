@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ preferred_name is clamped on every write, not just at provisioning (2026-08-11)
+
+`preferred_name` is interpolated near the top of the mentor system prompt
+(`mentor_student_name_block` → `{student_name_block}`, line 7 of
+`mentor_standalone_persona.md`). `sanitize_preferred_name` already existed to make that safe —
+strips Unicode category `C`, collapses whitespace, caps at 60 — but it was only called from the
+three *create* paths. All three **update** paths (`PATCH /auth/me`, `PATCH /manager/users/{id}`,
+the `set_student_name` mentor tool) called `update_preferred_name` with a bare `.strip()`, and the
+field had no `max_length` on either request model. So a student could set a name containing
+newlines and have it render as prompt structure, persistently, in every future session — reachable
+self-service, without having to talk the mentor into anything.
+
+The fix is a chokepoint, not three patches: **`update_preferred_name` sanitizes what it is given**.
+It is the only write path for the column, so no future caller can miss it, and it is idempotent, so
+the create callers that already sanitize stay correct.
+
+Two pieces do not follow from that:
+
+- **The request models cap at `MAX_PREFERRED_NAME` (422)** rather than letting the repository
+  truncate silently — a name that comes back shortened with no explanation is worse than a refusal.
+  The constant lost its underscore so the routes can share the one number, and both name inputs
+  moved from `maxLength={64}` to 60; the 61–64 gap would otherwise have surfaced to a student as a
+  bare "Failed to save".
+- **`_set_student_name` sanitizes explicitly**, before both the repository call and
+  `set_preferred_name`. That callback updates the *live session's* cached name, which feeds the
+  prompt block on the very next turn — cleaning only on the way to SQLite would have left the
+  injection working until the student reconnected.
+
+Not a SQL or XSS issue in either direction: every query is parameterized (the two f-string sites
+interpolate a literal table name against an allowlist, and a generated `?,?,?`), and names render
+as JSX text or through DOMPurify. Nothing authorizes on the field either, so a name of
+"administrator" is cosmetic. Scope was the name field; two adjacent findings from the same review
+are **not** addressed here — `credentialsCsv` has no formula-injection guard (manager-to-manager,
+low severity), and the pipeline-worker prompts have no "transcript is data, not instructions"
+framing, which is prompt work rather than a code change.
+
 ## ✅ Fix: AI-assisted dev sessions could never be started (2026-08-11)
 
 `POST /conversations` 422'd for `kind: "ai_assisted_dev"`, so the exercise was unstartable for

@@ -78,6 +78,17 @@ describe('SettingsView — Account category / Preferred Name form', () => {
     );
   });
 
+  it('caps the input at the length the backend accepts', async () => {
+    // PATCH /auth/me rejects a preferred_name over MAX_PREFERRED_NAME (60) with
+    // a 422, which this form can only report as a generic failure. Keep the two
+    // bounds equal so the student is stopped by the field, not by a save error.
+    mockFetch.mockReturnValueOnce(makeMeResponse('Alex'));
+    await renderView();
+    await waitFor(() => expect(screen.getByLabelText(/preferred name/i)).toBeInTheDocument());
+    const input = screen.getByLabelText(/preferred name/i) as HTMLInputElement;
+    expect(input.maxLength).toBe(60);
+  });
+
   it('calls PATCH /auth/me with the new name on submit', async () => {
     mockFetch.mockReturnValueOnce(makeMeResponse(null));
     mockFetch.mockReturnValueOnce(makeMeResponse('Jordan'));

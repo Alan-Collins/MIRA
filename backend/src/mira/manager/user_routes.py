@@ -3,14 +3,17 @@ POST /manager/users/{id}/reset-password."""
 
 from __future__ import annotations
 
+from typing import Annotated
+
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_role
 from ..auth.models import User
 from ..auth.password import hash_password
 from ..auth.password_gen import generate_passphrase
+from ..auth.repository import MAX_PREFERRED_NAME
 
 router = APIRouter(prefix="/manager/users")
 
@@ -33,7 +36,7 @@ class ResetPasswordResponse(BaseModel):
 
 class UserPatchRequest(BaseModel):
     role: str | None = None
-    preferred_name: str | None = None
+    preferred_name: Annotated[str | None, Field(max_length=MAX_PREFERRED_NAME)] = None
 
 
 @router.get("", response_model=list[UserResponse])

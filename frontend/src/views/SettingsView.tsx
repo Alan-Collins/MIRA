@@ -62,7 +62,10 @@ function PreferredNameForm({ initialName }: { initialName: string }) {
           value={name}
           onChange={(e) => { setName(e.target.value); setSuccess(false); }}
           placeholder="e.g. Alex"
-          maxLength={64}
+          // Matches MAX_PREFERRED_NAME in backend/src/mira/auth/repository.py,
+          // which 422s above it — over-typing here would surface as a bare
+          // "Failed to save".
+          maxLength={60}
         />
       </div>
       {error && <div className="alert alert--error">{error}</div>}

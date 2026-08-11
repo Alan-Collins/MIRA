@@ -81,6 +81,17 @@ describe('UserManagementView — user list', () => {
     await waitFor(() => screen.getByText('Alice'));
     expect(screen.getByText('Alice')).toBeInTheDocument();
   });
+
+  it('caps the inline name editor at the length the backend accepts', async () => {
+    // PATCH /manager/users/{id} 422s above MAX_PREFERRED_NAME (60); the inline
+    // editor reports that only as "Failed to save name", so match the bound.
+    mockFetch.mockReturnValueOnce(makeResponse(USERS));
+    await renderView();
+    await waitFor(() => screen.getByText('Alice'));
+    await userEvent.click(screen.getByText('Alice'));
+    const input = screen.getByLabelText('Preferred name') as HTMLInputElement;
+    expect(input.maxLength).toBe(60);
+  });
 });
 
 describe('UserManagementView — delete flow', () => {
