@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from .base import (
     Session,
 )
 
+
+logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
@@ -49,6 +52,7 @@ class SqliteRepository:
         await self._add_missing_runner_image_columns()
         await self._add_missing_runner_image_build_columns()
         await self._add_missing_exercise_authoring_columns()
+        await self._create_exercise_slug_index()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
         await self._seed_system_config()
@@ -231,6 +235,45 @@ class SqliteRepository:
                 added = True
         if added:
             await self._db.commit()
+
+    async def _create_exercise_slug_index(self) -> None:
+        """One slug per course run, for the exercises a package actually carries.
+
+        Slug is an exercise's identity in a course package: two rows sharing one
+        make the export invalid (the importer rejects duplicate slugs) and collide
+        the files the exporter names after them. The index is partial because two
+        row kinds legitimately reuse a slug — a **test draft** is a scratch copy of
+        the exercise being edited, and a **user-scoped** custom exercise belongs to
+        one student rather than to the run.
+
+        Lives here rather than in ``schema.sql`` because that file is executed on
+        every connect: a deployment that already collected duplicates has to keep
+        opening. Such a database is left exactly as it is — rewriting a manager's
+        slugs at startup would silently break links held elsewhere — and the route
+        check stops the count from growing.
+        """
+        try:
+            await self._db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ux_exercises_course_run_slug"
+                " ON exercises (course_run_id, slug)"
+                " WHERE slug IS NOT NULL AND course_run_id IS NOT NULL"
+                " AND COALESCE(is_test_draft, 0) = 0 AND target_user_id IS NULL"
+            )
+            await self._db.commit()
+        except aiosqlite.IntegrityError:
+            async with self._db.execute(
+                "SELECT course_run_id, slug, COUNT(*) FROM exercises"
+                " WHERE slug IS NOT NULL AND course_run_id IS NOT NULL"
+                " AND COALESCE(is_test_draft, 0) = 0 AND target_user_id IS NULL"
+                " GROUP BY course_run_id, slug HAVING COUNT(*) > 1"
+            ) as cur:
+                clashes = await cur.fetchall()
+            logger.warning(
+                "exercise slug uniqueness not enforced: duplicate slugs already in"
+                " this database (%s). Course export/import of the affected run(s)"
+                " will fail until one of each pair is renamed.",
+                ", ".join(f"run {run_id}: {slug!r} x{count}" for run_id, slug, count in clashes),
+            )
 
     async def _seed_builtin_runner_image(self) -> None:
         from .runner_image_repository import seed_builtin_image

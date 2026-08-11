@@ -1,5 +1,43 @@
 # Progress
 
+## ✅ Fix: test drafts leaked into course exports, making the package un-importable (2026-08-11)
+
+Selecting an exported course ZIP left **Execute import** greyed out. The preview was returning
+`valid: false` on two duplicate exercise slugs (`find-homologs`, `shared-genes`) — reported, but
+at the bottom of the results panel under empty Creates/Conflicts/Skips headings, so it read as
+"nothing happened".
+
+Both duplicates were **test-draft rows** (`is_test_draft = 1`): the scratch copy MIRA persists so a
+manager can test-drive an exercise from the authoring form. A draft carries its source's slug on
+purpose. `list_by_course_run` was the one lister that did not filter them out — every sibling
+(`list_by_kind`, `list_by_module`, and two call sites that re-filtered by hand) does — so the
+exporter wrote each draft into the manifest as a second exercise with an existing slug. Since the
+exporter also names files by slug, the ZIP additionally contained two colliding entries
+(`exercises/find-homologs.before.sh`, one `shared-genes` data file): even had validation passed,
+one exercise of each pair would have imported against the other's setup script.
+
+So test-driving an exercise silently made the whole course un-exportable, and nothing said so until
+someone tried to import it somewhere else.
+
+Three layers, because the first alone would leave the underlying data free to collide again:
+
+- **`list_by_course_run` excludes test drafts**, matching every other lister. This is the actual
+  export fix.
+- **A partial unique index on `(course_run_id, slug)`** — real exercises only, so test drafts and
+  user-scoped custom exercises still reuse a slug legitimately. It is created in
+  `sqlite.py::_create_exercise_slug_index`, *not* `schema.sql`: that file runs on every connect, so
+  a deployment that already holds duplicates has to keep opening. On such a database the index is
+  skipped with a warning naming the collisions — startup never rewrites a manager's slugs.
+- **A 409 on create/update** (`slug_exists_for_run`), mirroring the existing duplicate-title check.
+  The slug field is hand-editable and auto-follows the title only until touched, so a unique title
+  never implied a unique slug. The manager UI already renders a rejected save's `detail` beside the
+  Save button; a test pins that the slug message gets there.
+
+Re-exported `biol7200-2026` from `mira.sqlite.bak` to confirm end to end: 31 exercises (was 33), no
+colliding ZIP entries, zero validation errors, and a preview against the blank test DB that now
+enables the button (153 creates, 0 conflicts). No data patch was needed — the drafts are valid rows
+and simply stop being exported.
+
 ## ✅ preferred_name is clamped on every write, not just at provisioning (2026-08-11)
 
 `preferred_name` is interpolated near the top of the mentor system prompt

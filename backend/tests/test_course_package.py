@@ -222,6 +222,42 @@ async def test_partial_module_import_and_conflict_preview(
     assert {"kind": "exercise", "slug": "tuple-drill", "reason": "module_not_selected"} in partial["skips"]
 
 
+async def test_export_omits_test_drafts_that_share_a_real_exercise_slug(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    """A test draft is a scratch copy of an exercise, slug included — exporting it
+    puts two records with one slug in the manifest, which the validator rejects, so
+    the whole course becomes un-importable because a manager test-drove an exercise."""
+    run = await _seed_course(course_repo, exercise_repo)
+    real = (await exercise_repo.list_by_course_run(run.id))[0]
+    await exercise_repo.create(
+        exercise_uid="ex-tuple-drill-draft",
+        slug=real.slug,
+        course_run_id=run.id,
+        module_id=real.module_id,
+        kind="pair_coding",
+        title="Tuple Drill",
+        status="draft",
+        is_test_draft=True,
+        test_draft_source_id=real.id,
+    )
+
+    package = await CoursePackageExporter(
+        course_repo=course_repo,
+        exercise_repo=exercise_repo,
+    ).build_package(run.slug)
+
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+    assert [e["slug"] for e in manifest["exercises"]] == ["tuple-drill"]
+
+    importer = CoursePackageImporter(course_repo=course_repo, exercise_repo=exercise_repo)
+    preview = await importer.preview(package, ImportOptions(target_slug="fresh-run"))
+    assert preview["errors"] == []
+    assert preview["valid"] is True
+
+
 async def test_bad_package_returns_useful_validation_errors(
     course_repo: CourseRepository,
     exercise_repo: ExerciseRepository,

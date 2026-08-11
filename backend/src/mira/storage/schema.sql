@@ -161,6 +161,10 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- rows are excluded from the manager exercise list and all student-facing lists.
     is_test_draft INTEGER NOT NULL DEFAULT 0,
     test_draft_source_id INTEGER
+    -- NOTE: (course_run_id, slug) is unique for real (non-draft, non-user-scoped)
+    -- exercises. That index is created in sqlite.py's post-connect setup, not
+    -- here, because this file runs on every connect and a database that already
+    -- holds duplicates must still open. See _create_exercise_slug_index.
 );
 
 -- Data files attached to an exercise. Bytes live on disk at

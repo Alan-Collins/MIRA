@@ -1031,6 +1031,23 @@ describe('ExerciseConfigView — error handling', () => {
     expect(screen.getAllByText(/title already exists/i)).toHaveLength(2);
   });
 
+  // The slug field is hand-editable, so a unique title does not imply a unique
+  // slug — and a duplicate one only announces itself much later, when the course
+  // package fails to import. The rejection has to name the field to fix.
+  it('shows the duplicate-slug rejection so the manager knows which field to change', async () => {
+    const user = userEvent.setup();
+    stubSaveFailure(
+      { detail: 'Exercise slug already exists in this course run. Rename to a unique slug.' },
+      409,
+    );
+    await saveNewExercise(user, 'Find Homologs');
+
+    await waitFor(() =>
+      expect(screen.getAllByText(/slug already exists in this course run/i)[0]).toBeInTheDocument()
+    );
+    expect(screen.getByLabelText(/^slug$/i)).toBeInTheDocument();
+  });
+
   it('renders FastAPI’s field-validation detail, which arrives as a list', async () => {
     const user = userEvent.setup();
     stubSaveFailure({

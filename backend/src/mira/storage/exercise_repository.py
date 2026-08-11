@@ -362,6 +362,35 @@ class ExerciseRepository:
             row = await cur.fetchone()
         return row is not None
 
+    async def slug_exists_for_run(
+        self,
+        *,
+        course_run_id: int | None,
+        slug: str | None,
+        exclude_id: int | None = None,
+    ) -> bool:
+        """Whether another real exercise in this run already owns the slug.
+
+        Scoped exactly like the ``ux_exercises_course_run_slug`` index: test drafts
+        reuse their source's slug by design, and a user-scoped exercise is not part
+        of the run's package.
+        """
+        normalized = (slug or "").strip()
+        if not normalized or course_run_id is None:
+            return False
+        sql = (
+            "SELECT 1 FROM exercises"
+            " WHERE course_run_id = ? AND slug = ?"
+            " AND target_user_id IS NULL AND COALESCE(is_test_draft, 0) = 0"
+        )
+        params: tuple = (course_run_id, normalized)
+        if exclude_id is not None:
+            sql += " AND id != ?"
+            params += (exclude_id,)
+        async with self._conn.execute(sql + " LIMIT 1", params) as cur:
+            row = await cur.fetchone()
+        return row is not None
+
     async def list_by_kind(self, kind: str) -> list[Exercise]:
         async with self._conn.execute(
             f"SELECT {_SELECT_COLS} FROM exercises"
@@ -387,9 +416,18 @@ class ExerciseRepository:
         return [_row_to_exercise(r) for r in rows]
 
     async def list_by_course_run(self, course_run_id: int) -> list[Exercise]:
+        """The run's real exercises — test drafts excluded, as everywhere else.
+
+        A test draft is a scratch copy of the exercise being edited and carries its
+        slug, so anything that treats this list as "the run's content" sees the same
+        slug twice. Course export did, which put two records with one slug in the
+        manifest and made the package fail its own validation.
+        """
         async with self._conn.execute(
             f"SELECT {_SELECT_COLS} FROM exercises"
-            " WHERE course_run_id = ? AND target_user_id IS NULL ORDER BY module_id, slug, id",
+            " WHERE course_run_id = ? AND target_user_id IS NULL"
+            " AND COALESCE(is_test_draft, 0) = 0"
+            " ORDER BY module_id, slug, id",
             (course_run_id,),
         ) as cur:
             rows = await cur.fetchall()

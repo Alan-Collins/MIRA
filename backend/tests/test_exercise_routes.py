@@ -317,6 +317,137 @@ def test_create_exercise_rejects_duplicate_title_within_kind(client: TestClient)
     assert other_kind.status_code == 201
 
 
+def test_create_exercise_rejects_duplicate_slug_within_course_run(client: TestClient):
+    """Slug is the identity a course package exports under, so two exercises sharing
+    one in a run make the whole run un-importable. The slug field is hand-editable,
+    so a unique title does not imply a unique slug."""
+    token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
+    run_id = refs["course"]["id"]
+    first = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Tuple Drill",
+            "slug": "tuple-drill",
+            "course_run_id": run_id,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert first.status_code == 201
+
+    duplicate = client.post(
+        "/exercises",
+        json={
+            "kind": "broken_code",
+            "title": "A Different Title",
+            "slug": "tuple-drill",
+            "course_run_id": run_id,
+            "starter_code": "print(1)",
+            "hidden_tests": "assert True",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == (
+        "Exercise slug already exists in this course run. Rename to a unique slug."
+    )
+
+
+def test_create_exercise_allows_same_slug_in_a_different_course_run(client: TestClient):
+    token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
+    other = client.post(
+        "/courses",
+        json={"slug": "intro-python-fall-2027", "title": "Intro Python Fall"},
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+
+    for run_id in (refs["course"]["id"], other["id"]):
+        resp = client.post(
+            "/exercises",
+            json={
+                "kind": "pair_coding",
+                "title": f"Tuple Drill {run_id}",
+                "slug": "tuple-drill",
+                "course_run_id": run_id,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 201, resp.text
+
+
+def test_test_draft_may_reuse_its_source_exercise_slug(client: TestClient):
+    """A test draft is a scratch copy of the exercise being edited — it carries the
+    same slug on purpose, so slug uniqueness must not block test-driving."""
+    token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
+    source = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Tuple Drill",
+            "slug": "tuple-drill",
+            "course_run_id": refs["course"]["id"],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+
+    draft = client.post(
+        "/exercises/test-draft",
+        json={
+            "kind": "pair_coding",
+            "title": "Tuple Drill",
+            "slug": "tuple-drill",
+            "course_run_id": refs["course"]["id"],
+            "source_exercise_id": source["id"],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert draft.status_code == 200, draft.text
+
+
+def test_update_exercise_rejects_duplicate_slug_within_course_run(client: TestClient):
+    token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
+    run_id = refs["course"]["id"]
+    first = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "First",
+            "slug": "first-drill",
+            "course_run_id": run_id,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+    second = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Second",
+            "slug": "second-drill",
+            "course_run_id": run_id,
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()
+
+    unchanged = client.put(
+        f"/exercises/{first['id']}",
+        json={"slug": "first-drill"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert unchanged.status_code == 200
+
+    duplicate = client.put(
+        f"/exercises/{second['id']}",
+        json={"slug": "first-drill"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert duplicate.status_code == 409
+    assert "slug" in duplicate.json()["detail"].lower()
+
+
 def test_create_exercise_unauthenticated(client: TestClient):
     resp = client.post("/exercises", json={"kind": "ta_office_hours", "title": "T"})
     assert resp.status_code == 401

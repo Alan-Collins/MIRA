@@ -253,6 +253,13 @@ def _validate_ai_assisted_dev(
 # ``_render_ai_assisted_dev_system``), so it could only mislead its author.
 _AIDEV_PINNED_LANGUAGE = "bash"
 
+# Slug is an exercise's identity in a course package, and the form lets a manager
+# edit it by hand — so a unique title does not imply a unique slug. Two exercises
+# sharing one in a run make that run's package fail its own import validation.
+_DUPLICATE_SLUG_DETAIL = (
+    "Exercise slug already exists in this course run. Rename to a unique slug."
+)
+
 
 def _pin_ai_assisted_dev_body(body) -> None:
     """Apply the pins to an incoming create/test-draft body, in place."""
@@ -1251,6 +1258,8 @@ async def create_exercise(
     repo = _exercise_repo(request)
     if await repo.title_exists_for_kind(kind=body.kind, title=body.title):
         raise HTTPException(status_code=409, detail="Exercise title already exists for this kind")
+    if await repo.slug_exists_for_run(course_run_id=body.course_run_id, slug=body.slug):
+        raise HTTPException(status_code=409, detail=_DUPLICATE_SLUG_DETAIL)
     if body.kind == "broken_code":
         if not (body.starter_code or "").strip():
             raise HTTPException(
@@ -1436,6 +1445,13 @@ async def update_exercise(
         kind=next_kind, title=next_title, exclude_id=exercise_id
     ):
         raise HTTPException(status_code=409, detail="Exercise title already exists for this kind")
+    if ("slug" in fields or "course_run_id" in fields) and not existing.is_test_draft:
+        if await repo.slug_exists_for_run(
+            course_run_id=fields.get("course_run_id", existing.course_run_id),
+            slug=fields.get("slug", existing.slug),
+            exclude_id=exercise_id,
+        ):
+            raise HTTPException(status_code=409, detail=_DUPLICATE_SLUG_DETAIL)
     if existing.kind == "ta_office_hours":
         if "topics" in fields and fields["topics"] is not None:
             raise HTTPException(status_code=422, detail="Use ta_topics for TA office hours")
