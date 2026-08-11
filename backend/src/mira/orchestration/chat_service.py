@@ -757,7 +757,7 @@ class ChatService:
             # cap resets. The client keeps the text and offers a Retry button.
             if user_message is not None:
                 await self._repo.delete_message(user_message.id)
-            await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+            await self._broadcast(conv_id, RateLimitedMessage(reason="spend_limit"))
         except LLMProviderError as exc:
             # The error is raised by the LLM call before any reply is persisted,
             # so — exactly like the daily-cap path — roll back the just-persisted
@@ -2309,7 +2309,7 @@ class ChatService:
                 conv_id=conv_id, kind="predict_run", history=history, user_id=user_id
             )
         except SpendLimitExceededError:
-            await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+            await self._broadcast(conv_id, RateLimitedMessage(reason="spend_limit"))
         except LLMProviderError:
             logger.exception("predict_run %s LLM call failed for %s", what, conv_id)
             await self._broadcast(
@@ -2438,7 +2438,7 @@ class ChatService:
                 conv_id=conv_id, kind=kind, history=history, user_id=user_id
             )
         except SpendLimitExceededError:
-            await self._broadcast(conv_id, RateLimitedMessage(reason="daily_cap"))
+            await self._broadcast(conv_id, RateLimitedMessage(reason="spend_limit"))
         except LLMProviderError:
             logger.exception("auto first-turn LLM call failed for %s", conv_id)
             await self._broadcast(

@@ -26,6 +26,7 @@ import { useLeaveOnBack } from '../hooks/useLeaveOnBack';
 import { freshConvId } from '../lib/convId';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { SPEND_LIMIT_MESSAGE, TOO_FAST_MESSAGE } from '../lib/limitMessages';
 import { TopBar } from '../components/TopBar';
 import { HelpButton } from '../components/HelpButton';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
@@ -238,13 +239,13 @@ export function AiAssistedDevView({ routeState }: Props) {
         noteRunFinished();
         noteTurnFinished();
         appendSystem(
-          msg.reason === 'daily_cap'
-            ? "You've reached your daily usage limit. Access resets at midnight UTC."
+          msg.reason === 'spend_limit'
+            ? SPEND_LIMIT_MESSAGE
             : msg.reason === 'too_fast_run'
             ? 'Please wait a moment before running again.'
-            : 'Please wait a moment before sending another message.'
+            : TOO_FAST_MESSAGE
         );
-        if (msg.reason === 'daily_cap') setCanRetry(true);
+        if (msg.reason === 'spend_limit') setCanRetry(true);
         break;
     }
   }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, noteRunFinished, noteTurnFinished]);

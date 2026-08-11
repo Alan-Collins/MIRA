@@ -274,7 +274,7 @@ describe('OfficeHoursView — daily-limit retry', () => {
     expect(screen.getByText('why is i undefined')).toBeInTheDocument();
 
     // Server rejects: over daily cap. Retry bar appears.
-    injectMessage({ type: 'rate_limited', reason: 'daily_cap', retry_after_seconds: null } as ServerMessage);
+    injectMessage({ type: 'rate_limited', reason: 'spend_limit', retry_after_seconds: null } as ServerMessage);
     const retry = await screen.findByRole('button', { name: /retry last message/i });
 
     mockSend.mockClear();
@@ -291,7 +291,7 @@ describe('OfficeHoursView — daily-limit retry', () => {
     const user = userEvent.setup();
     await renderOfficeHoursView();
     await user.type(screen.getByRole('textbox'), 'hello{Enter}');
-    injectMessage({ type: 'rate_limited', reason: 'daily_cap', retry_after_seconds: null } as ServerMessage);
+    injectMessage({ type: 'rate_limited', reason: 'spend_limit', retry_after_seconds: null } as ServerMessage);
     expect(await screen.findByRole('button', { name: /retry last message/i })).toBeInTheDocument();
 
     injectMessage(makeServerChatMessage({ conv_id: 'office_hours-test-id', content: 'Here is a hint.' }));

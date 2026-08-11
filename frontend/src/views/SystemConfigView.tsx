@@ -32,6 +32,32 @@ function formatKey(key: string): string {
 
 const OPTOUT_KEY = 'student_objective_optout_enabled';
 
+// The rate card, laid out as a table: one column per rate, one row per billing
+// mode. Field ids double as the config-key suffix (`llm_price_<key>`).
+const PRICE_COLUMNS = [
+  { key: 'input', label: 'Input' },
+  { key: 'cache_write', label: 'Cache write' },
+  { key: 'cache_read', label: 'Cache read' },
+  { key: 'output', label: 'Output' },
+] as const;
+
+const PRICE_ROWS = [
+  { mode: 'standard', label: 'Standard', prefix: '' },
+  { mode: 'batch', label: 'Batch', prefix: 'batch_' },
+] as const;
+
+const SPEND_LIMIT_KEY = 'student_spend_limit_usd';
+const SPEND_PERIOD_KEY = 'student_spend_limit_period';
+const USAGE_TIMEZONE_KEY = 'usage_timezone';
+
+function priceKey(prefix: string, column: string): string {
+  return `llm_price_${prefix}${column}`;
+}
+
+const PRICE_KEYS = PRICE_ROWS.flatMap((row) =>
+  PRICE_COLUMNS.map((col) => priceKey(row.prefix, col.key))
+);
+
 const FIELD_TOOLTIPS: Record<string, string> = {
   mentor_personality: 'Controls the tone and style of the AI mentor. Warm is collegial and encouraging; Formal is precise and professional; Socratic is challenging and question-led; Mentor is rigorous and personally invested.',
 };
@@ -52,7 +78,26 @@ const HIDDEN_KEYS = new Set([
   'llm_provider',
   'llm_model_tier',
   'llm_reasoning_effort',
+  // Managed by the dedicated Token Pricing & Spend Limit section below.
+  ...PRICE_KEYS,
+  SPEND_LIMIT_KEY,
+  SPEND_PERIOD_KEY,
+  USAGE_TIMEZONE_KEY,
+  // Superseded by the dollar spend limit. Rows may survive on an existing
+  // deployment; nothing reads them, so don't offer them for editing.
+  'daily_input_token_cap',
+  'daily_output_token_cap',
+  'cap_cache_read_weight',
+  'cap_cache_creation_weight',
 ]);
+
+/** The pricing section's own slice of the config map. */
+function pickPricingKeys(config: ConfigMap): ConfigMap {
+  const keys = [...PRICE_KEYS, SPEND_LIMIT_KEY, SPEND_PERIOD_KEY, USAGE_TIMEZONE_KEY];
+  const picked: ConfigMap = {};
+  for (const key of keys) picked[key] = config[key] ?? '';
+  return picked;
+}
 
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
@@ -81,6 +126,13 @@ export function SystemConfigView() {
   const [tierSaving, setTierSaving] = useState(false);
   const [tierError, setTierError] = useState<string | null>(null);
   const [tierOk, setTierOk] = useState(false);
+  // Prices, spend limit and usage timezone share one draft and one Save: they
+  // are read together (a limit means nothing without the rates it is priced
+  // from), so saving one without the others invites a half-applied rate card.
+  const [pricingDraft, setPricingDraft] = useState<ConfigMap>({});
+  const [pricingSaving, setPricingSaving] = useState(false);
+  const [pricingError, setPricingError] = useState<string | null>(null);
+  const [pricingOk, setPricingOk] = useState(false);
 
   useEffect(() => {
     Promise.all([
@@ -91,6 +143,7 @@ export function SystemConfigView() {
       .then(([cfgResp, usersResp, providersResp]) => {
         setConfig(cfgResp.config ?? {});
         setDraft(cfgResp.config ?? {});
+        setPricingDraft(pickPricingKeys(cfgResp.config ?? {}));
         setBannerDraft(cfgResp.config?.student_banner_text ?? '');
         setUsers(usersResp);
         const list: ProviderInfo[] = providersResp?.providers ?? [];
@@ -109,6 +162,10 @@ export function SystemConfigView() {
 
   function setDraftValue(key: string, value: string) {
     setDraft((d) => ({ ...d, [key]: value }));
+  }
+
+  function setPricingValue(key: string, value: string) {
+    setPricingDraft((d) => ({ ...d, [key]: value }));
   }
 
   async function handleSave() {
@@ -181,6 +238,37 @@ export function SystemConfigView() {
     }
     setTierOk(true);
     setTierSaving(false);
+  }
+
+  async function handlePricingSave() {
+    setPricingSaving(true);
+    setPricingError(null);
+    setPricingOk(false);
+    const resp = await authedFetch('/manager/config', {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ updates: pricingDraft }),
+    });
+    if (!resp.ok) {
+      // The server rejects a rate it cannot parse rather than falling back to a
+      // default, so its message is the only thing that says which field is bad.
+      let detail = `Save failed (${resp.status})`;
+      try {
+        const data = await resp.json();
+        if (data?.detail) detail = data.detail;
+      } catch {
+        /* keep the status-only message */
+      }
+      setPricingError(detail);
+      setPricingSaving(false);
+      return;
+    }
+    const data = await resp.json();
+    setConfig(data.config ?? {});
+    setDraft(data.config ?? {});
+    setPricingDraft(pickPricingKeys(data.config ?? {}));
+    setPricingOk(true);
+    setPricingSaving(false);
   }
 
   async function handleBannerSave() {
@@ -299,6 +387,106 @@ export function SystemConfigView() {
               MIRA's persona quality and costs tokens and latency. The backend
               still reports levels and per-provider support, so restoring the
               control here plus flipping that flag brings it back. */}
+        </section>
+
+        <section className="config-section">
+          <h2>
+            Token Pricing &amp; Spend Limit
+            <HelpIcon text="What MIRA charges a student's usage at, and how much they may spend before it stops answering them. Rates are USD per 1,000,000 tokens and apply to every model, so a price change (or a provider discount) takes effect on the next call with no restart. Batch rates apply to deferred background work only — nothing a student waits on runs through batch." />
+          </h2>
+          <p className="text-muted">
+            USD per 1,000,000 tokens. These rates price every spend estimate and every
+            student's limit, so keep them in step with your provider's price list.
+          </p>
+          <table className="price-table">
+            <thead>
+              <tr>
+                <th scope="col">
+                  <span className="visually-hidden">Billing mode</span>
+                </th>
+                {PRICE_COLUMNS.map((col) => (
+                  <th key={col.key} scope="col">{col.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {PRICE_ROWS.map((row) => (
+                <tr key={row.mode}>
+                  <th scope="row">{row.label}</th>
+                  {PRICE_COLUMNS.map((col) => {
+                    const key = priceKey(row.prefix, col.key);
+                    return (
+                      <td key={col.key}>
+                        <input
+                          id={`cfg-${key}`}
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          aria-label={`${row.label} ${col.label.toLowerCase()} price, USD per million tokens`}
+                          value={pricingDraft[key] ?? ''}
+                          onChange={(e) => setPricingValue(key, e.target.value)}
+                        />
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          <div className="config-field">
+            <label htmlFor={`cfg-${SPEND_LIMIT_KEY}`}>
+              Student limit (USD)
+              <HelpIcon text="A student who has spent this much in the current period is refused further messages until it resets. 0 means unlimited." />
+            </label>
+            <div className="config-field__pair">
+              <input
+                id={`cfg-${SPEND_LIMIT_KEY}`}
+                type="number"
+                min={0}
+                step="0.01"
+                aria-label="Student spend limit in US dollars"
+                value={pricingDraft[SPEND_LIMIT_KEY] ?? ''}
+                onChange={(e) => setPricingValue(SPEND_LIMIT_KEY, e.target.value)}
+              />
+              <select
+                id={`cfg-${SPEND_PERIOD_KEY}`}
+                aria-label="Limit period"
+                value={pricingDraft[SPEND_PERIOD_KEY] || 'day'}
+                onChange={(e) => setPricingValue(SPEND_PERIOD_KEY, e.target.value)}
+              >
+                <option value="day">per day</option>
+                <option value="week">per week</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="config-field">
+            <label htmlFor={`cfg-${USAGE_TIMEZONE_KEY}`}>
+              Usage timezone
+              <HelpIcon text="Decides when a student's day and week roll over (a week starts Monday 00:00). Leave blank to follow the published course run's own timezone." />
+            </label>
+            <input
+              id={`cfg-${USAGE_TIMEZONE_KEY}`}
+              type="text"
+              aria-label="Usage timezone"
+              placeholder="Course run's timezone"
+              value={pricingDraft[USAGE_TIMEZONE_KEY] ?? ''}
+              onChange={(e) => setPricingValue(USAGE_TIMEZONE_KEY, e.target.value)}
+            />
+          </div>
+
+          <div className="config-actions">
+            {pricingError && <p className="alert alert--error">{pricingError}</p>}
+            {pricingOk && <p className="alert alert--success">Saved.</p>}
+            <button
+              className="btn-primary"
+              onClick={handlePricingSave}
+              disabled={pricingSaving}
+            >
+              {pricingSaving ? 'Saving…' : 'Save pricing & limit'}
+            </button>
+          </div>
         </section>
 
         <section className="config-section">

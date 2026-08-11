@@ -205,7 +205,7 @@ export interface RateLimitedMessage {
    * sandbox containers rather than LLM turns — the notice renders in the chat
    * panel, so it must not read as though a message went to the persona.
    */
-  reason: 'too_fast' | 'too_fast_run' | 'daily_cap';
+  reason: 'too_fast' | 'too_fast_run' | 'spend_limit';
   retry_after_seconds: number | null;
 }
 

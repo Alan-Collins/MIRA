@@ -432,3 +432,137 @@ describe('SystemConfigView — mentor personality selector', () => {
     expect(screen.getByText(/Dr\. Solis/)).toBeInTheDocument();
   });
 });
+
+const PRICING_CONFIG = {
+  config: {
+    ...CONFIG_RESPONSE.config,
+    llm_price_input: '3.00',
+    llm_price_cache_write: '3.75',
+    llm_price_cache_read: '0.30',
+    llm_price_output: '15.00',
+    llm_price_batch_input: '1.50',
+    llm_price_batch_cache_write: '1.875',
+    llm_price_batch_cache_read: '0.15',
+    llm_price_batch_output: '7.50',
+    student_spend_limit_usd: '1.50',
+    student_spend_limit_period: 'day',
+    usage_timezone: '',
+  },
+};
+
+function pricingFetch(patchResponse?: () => Promise<Response>) {
+  return (url: string, opts?: RequestInit) => {
+    if (url === '/manager/config' && opts?.method === 'PATCH') {
+      return patchResponse ? patchResponse() : makeResponse(PRICING_CONFIG);
+    }
+    if (url === '/manager/config') return makeResponse(PRICING_CONFIG);
+    if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+    if (url === '/manager/llm/providers') return makeResponse(PROVIDERS_RESPONSE);
+    return makeResponse({});
+  };
+}
+
+function lastPricingPatch() {
+  const calls = mockFetch.mock.calls.filter(
+    ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
+  );
+  return JSON.parse(calls[calls.length - 1][1].body as string).updates;
+}
+
+describe('SystemConfigView — token pricing', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('renders standard and batch rows for all four rates', async () => {
+    mockFetch.mockImplementation(pricingFetch());
+    await renderView();
+
+    expect(await screen.findByRole('spinbutton', { name: /standard input/i })).toHaveValue(3);
+    expect(screen.getByRole('spinbutton', { name: /standard cache write/i })).toHaveValue(3.75);
+    expect(screen.getByRole('spinbutton', { name: /standard cache read/i })).toHaveValue(0.3);
+    expect(screen.getByRole('spinbutton', { name: /standard output/i })).toHaveValue(15);
+    expect(screen.getByRole('spinbutton', { name: /batch input/i })).toHaveValue(1.5);
+    expect(screen.getByRole('spinbutton', { name: /batch cache write/i })).toHaveValue(1.875);
+    expect(screen.getByRole('spinbutton', { name: /batch cache read/i })).toHaveValue(0.15);
+    expect(screen.getByRole('spinbutton', { name: /batch output/i })).toHaveValue(7.5);
+  });
+
+  it('saves an edited rate through PATCH /manager/config', async () => {
+    mockFetch.mockImplementation(pricingFetch());
+    await renderView();
+
+    const input = await screen.findByRole('spinbutton', { name: /standard input/i });
+    await userEvent.clear(input);
+    await userEvent.type(input, '2.4');
+    await userEvent.click(screen.getByRole('button', { name: /save pricing/i }));
+
+    expect(lastPricingPatch().llm_price_input).toBe('2.4');
+  });
+
+  it('surfaces the server message when a rate is rejected', async () => {
+    mockFetch.mockImplementation(
+      pricingFetch(() =>
+        makeResponse({ detail: 'llm_price_input must be a number.' }, false, 400)
+      )
+    );
+    await renderView();
+
+    await screen.findByRole('spinbutton', { name: /standard input/i });
+    await userEvent.click(screen.getByRole('button', { name: /save pricing/i }));
+
+    expect(await screen.findByText(/must be a number/i)).toBeInTheDocument();
+  });
+
+  it('does not render the price keys as generic settings fields', async () => {
+    mockFetch.mockImplementation(pricingFetch());
+    await renderView();
+    await waitForMentorPersonalityField();
+
+    expect(screen.queryByText(/llm_price_input/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/student_spend_limit_usd/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/usage_timezone/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('SystemConfigView — student spend limit', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('renders the limit amount and its period selector', async () => {
+    mockFetch.mockImplementation(pricingFetch());
+    await renderView();
+
+    expect(await screen.findByRole('spinbutton', { name: /student spend limit/i })).toHaveValue(1.5);
+    expect(screen.getByRole('combobox', { name: /limit period/i })).toHaveValue('day');
+  });
+
+  it('saves the limit and period together with the prices', async () => {
+    mockFetch.mockImplementation(pricingFetch());
+    await renderView();
+
+    const amount = await screen.findByRole('spinbutton', { name: /student spend limit/i });
+    await userEvent.clear(amount);
+    await userEvent.type(amount, '10');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: /limit period/i }), 'week');
+    await userEvent.click(screen.getByRole('button', { name: /save pricing/i }));
+
+    const updates = lastPricingPatch();
+    expect(updates.student_spend_limit_usd).toBe('10');
+    expect(updates.student_spend_limit_period).toBe('week');
+  });
+
+  it('sends the usage timezone', async () => {
+    mockFetch.mockImplementation(pricingFetch());
+    await renderView();
+
+    const tz = await screen.findByRole('textbox', { name: /usage timezone/i });
+    await userEvent.type(tz, 'Europe/Dublin');
+    await userEvent.click(screen.getByRole('button', { name: /save pricing/i }));
+
+    expect(lastPricingPatch().usage_timezone).toBe('Europe/Dublin');
+  });
+});

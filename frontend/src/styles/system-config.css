@@ -120,3 +120,67 @@
   gap: 12px;
   margin-top: 16px;
 }
+
+/* Rate card: one column per rate, one row per billing mode, so the standard and
+   batch figures for the same rate sit under each other and can be compared. */
+.price-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 8px;
+}
+
+.price-table th {
+  font-family: var(--font-code);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-align: left;
+  padding: 6px 8px 6px 0;
+}
+
+.price-table td {
+  padding: 4px 8px 4px 0;
+}
+
+.price-table input[type="number"] {
+  width: 100%;
+  min-width: 72px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-code);
+  font-size: 13px;
+  padding: 6px 8px;
+}
+
+.price-table input[type="number"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+/* An amount and the unit it is measured in (limit + period) read as one control. */
+.config-field__pair {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.config-field input[type="text"] {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  padding: 6px 10px;
+}
+
+.config-field input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}

@@ -8,6 +8,16 @@ interface StudentStats {
   objectives: { mastered: number; total: number };
 }
 
+interface UsageLimit {
+  limit_usd: number;
+  spend_usd: number;
+  /** Whole-number percentage, rounded half up server-side. Can exceed 100. */
+  percent_used: number;
+  period: 'day' | 'week' | string;
+  period_start: string;
+  timezone: string;
+}
+
 function pct(completed: number, total: number): number {
   return total > 0 ? Math.round((completed / total) * 100) : 0;
 }
@@ -19,6 +29,7 @@ function pct(completed: number, total: number): number {
  */
 export function UserHomeView() {
   const [stats, setStats] = useState<StudentStats | null>(null);
+  const [usage, setUsage] = useState<UsageLimit | null>(null);
 
   useEffect(() => {
     authedFetch('/me/stats')
@@ -27,10 +38,21 @@ export function UserHomeView() {
       .catch(() => {
         // Leave stats null; panels show placeholders.
       });
+    authedFetch('/me/usage')
+      .then((r) => r.json())
+      .then((data: UsageLimit) => setUsage(data))
+      .catch(() => {
+        // Leave usage null; the widget simply doesn't appear.
+      });
   }, []);
 
   const ex = stats?.exercises;
   const obj = stats?.objectives;
+  // No limit set (0 = unlimited) means there is no bar to fill, so the panel
+  // stays away rather than showing an empty meter no usage can ever move.
+  const limited = usage != null && usage.limit_usd > 0;
+  const usagePercent = usage?.percent_used ?? 0;
+  const periodLabel = usage?.period === 'week' ? 'Weekly' : 'Daily';
 
   return (
     <div className="user-home-view">
@@ -81,6 +103,31 @@ export function UserHomeView() {
             </div>
             <div className="panel__hint">Review My Skills →</div>
           </div>
+
+          {limited && (
+            <div className="panel">
+              <div className="panel__label">{periodLabel} usage limit used</div>
+              <div className="panel__metric">{`${usagePercent}%`}</div>
+              <div
+                className="meter"
+                role="progressbar"
+                aria-label={`${periodLabel} usage limit used`}
+                aria-valuenow={usagePercent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                {/* The number can pass 100% — a turn that starts under the limit
+                    can finish over it — but the bar cannot overflow its track. */}
+                <div
+                  className="meter__fill"
+                  style={{ width: `${Math.min(usagePercent, 100)}%` }}
+                />
+              </div>
+              <div className="panel__hint">
+                Resets at the start of each {usage?.period === 'week' ? 'week' : 'day'}
+              </div>
+            </div>
+          )}
 
           <div className="panel">
             <div className="panel__label">Quick actions</div>

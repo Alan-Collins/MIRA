@@ -8,6 +8,7 @@ import { freshConvId } from '../lib/convId';
 import { snapshotIndexForMessage } from '../lib/codeSnapshots';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
+import { SPEND_LIMIT_MESSAGE, TOO_FAST_MESSAGE } from '../lib/limitMessages';
 import { TopBar } from '../components/TopBar';
 import { HelpButton } from '../components/HelpButton';
 import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
@@ -191,13 +192,11 @@ export function OfficeHoursView({ routeState }: Props) {
         break;
       case 'rate_limited':
         appendSystem(
-          msg.reason === 'daily_cap'
-            ? "You've reached your daily usage limit. Access resets at midnight UTC."
-            : 'Please wait a moment before sending another message.'
+          msg.reason === 'spend_limit' ? SPEND_LIMIT_MESSAGE : TOO_FAST_MESSAGE
         );
-        // The daily cap may reset later; offer a Retry that resends the same
-        // message (it re-shows this notice if still capped, or sends once reset).
-        if (msg.reason === 'daily_cap') setCanRetry(true);
+        // The limit resets with the period; offer a Retry that resends the same
+        // message (it re-shows this notice if still over, or sends once reset).
+        if (msg.reason === 'spend_limit') setCanRetry(true);
         break;
     }
   }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, setCanRetry, stampSnapshotTs]);

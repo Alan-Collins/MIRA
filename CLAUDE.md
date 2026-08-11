@@ -88,6 +88,25 @@ imported library or a data file loaded at runtime only shows up there. Both use
 `CodeRunner.run(..., collect_metrics=True)`; anything past 90% of a limit
 (`execution/resource_report.py`) is flagged with the setting to raise.
 
+### Token pricing and student spend limits
+
+Managers set the deployment's **rate card** and one **student spend limit** in System
+Configuration → "Token Pricing & Spend Limit": eight USD-per-million-token figures (input, cache
+write, cache read, output — standard and batch) and a dollar limit enforced per **day** or per
+**week** (Monday 00:00). Those rates price every spend estimate and every limit, so a provider's
+price change is a form edit rather than a deployment change.
+
+This replaced a pair of daily token caps. Two token budgets can only ever be reached one at a
+time — an output-heavy exercise (`ai_assisted_dev`, say) exhausts the output budget with the input
+budget barely touched — so students were stopped well below the dollar figure the caps were
+derived from, which was the only figure anyone cared about.
+
+Students see where they stand on their home page: a "<Daily|Weekly> usage limit used" bar and
+percentage, served by `GET /me/usage` from the same computation that refuses a turn.
+
+Periods roll over at local midnight in the **usage timezone** (defaulting to the published course
+run's own zone), which is why `llm_usage` rows are filed under a local, not UTC, date.
+
 ### Using a different LLM provider
 
 MIRA ships with three built-in providers: **Anthropic** (default, `ANTHROPIC_API_KEY`), **OpenAI**

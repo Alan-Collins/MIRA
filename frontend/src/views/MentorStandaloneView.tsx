@@ -14,6 +14,7 @@ import type { ConversationMeta } from '../components/mentor/ConversationSidebar'
 import { ReviewQueueModal } from '../components/mentor/ReviewQueueModal';
 import { fetchPendingShares, startReview, type PendingShare } from '../lib/reviewQueue';
 import { launchExerciseFromLink } from '../lib/exerciseLinks';
+import { SPEND_LIMIT_MESSAGE, TOO_FAST_MESSAGE } from '../lib/limitMessages';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
 
@@ -41,7 +42,7 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   const [awaitingSummary, setAwaitingSummary] = useState(0);
   const [pendingShares, setPendingShares] = useState<PendingShare[]>([]);
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false);
-  // Last text sent, so a retryable failure (daily cap / connection issue) can
+  // Last text sent, so a retryable failure (spend limit / connection issue) can
   // resend it verbatim without re-appending the already-shown bubble.
   const lastSentRef = useRef<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
@@ -127,13 +128,11 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
         break;
       case 'rate_limited':
         history.appendSystem(
-          msg.reason === 'daily_cap'
-            ? "You've reached your daily usage limit. Access resets at midnight UTC."
-            : 'Please wait a moment before sending another message.'
+          msg.reason === 'spend_limit' ? SPEND_LIMIT_MESSAGE : TOO_FAST_MESSAGE
         );
-        // The daily cap may reset later; offer a Retry that resends the same
+        // The limit resets with the period; offer a Retry that resends the same
         // message (too_fast self-resolves, so no Retry there).
-        if (msg.reason === 'daily_cap') setCanRetry(true);
+        if (msg.reason === 'spend_limit') setCanRetry(true);
         break;
       case 'exercise_created': {
         history.appendSystem(

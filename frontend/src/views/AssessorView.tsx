@@ -3,6 +3,7 @@ import type { Language, ServerMessage, TerminalLine as TerminalLineData } from '
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { navigate } from '../lib/navigate';
+import { SPEND_LIMIT_MESSAGE, TOO_FAST_MESSAGE } from '../lib/limitMessages';
 import { TopBar } from '../components/TopBar';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
@@ -115,13 +116,13 @@ export function AssessorView({ convId = null, objectiveLabel = null, language = 
       case 'rate_limited':
         noteRunFinished();
         history.appendSystem(
-          msg.reason === 'daily_cap'
-            ? "You've reached your daily usage limit. Access resets at midnight UTC."
+          msg.reason === 'spend_limit'
+            ? SPEND_LIMIT_MESSAGE
             : msg.reason === 'too_fast_run'
             ? 'Please wait a moment before running again.'
-            : 'Please wait a moment before sending another message.'
+            : TOO_FAST_MESSAGE
         );
-        if (msg.reason === 'daily_cap') setCanRetry(true);
+        if (msg.reason === 'spend_limit') setCanRetry(true);
         break;
       default:
         break;

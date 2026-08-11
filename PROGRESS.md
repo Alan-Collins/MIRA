@@ -1,5 +1,60 @@
 # Progress
 
+## ✅ Student usage is limited in dollars, at prices a manager can change (2026-08-11)
+
+Replaces the two daily token caps with one dollar spend limit, priced from a rate card the manager
+edits in the app.
+
+**Why the old caps couldn't work.** `daily_input_token_cap` and `daily_output_token_cap` were
+derived from a dollar figure, but a student can only ever exhaust one of them at a time: an
+output-heavy exercise burns the output budget with the input budget barely touched, so they were
+cut off well below the amount anyone actually cared about. And the per-MTok rates behind the
+arithmetic were a table in `llm/pricing.py` matched by model-name substring — when gpt-5.6-terra
+was discounted 20%, every limit in the deployment quietly drifted from real cost with no in-app
+way to correct it.
+
+**Pricing** is now eight manager-set figures (input / cache write / cache read / output, standard
+and batch), USD per 1M tokens, in System Configuration → "Token Pricing & Spend Limit", laid out as
+a table with a row per billing mode. One set governs *every* model — a per-model table is exactly
+the thing that goes stale — and it drives the spend limit, the manager spend breakdown, the trend
+chart and the per-user summary alike. "Effective input tokens" in the manager reporting is now
+*derived* from the price ratios rather than the separate `cap_cache_*_weight` keys, which could
+drift from what the tokens cost; those keys and the two cap keys are inert and hidden.
+
+**The limit** (`student_spend_limit_usd`, `student_spend_limit_period`, 0 = unlimited) is enforced
+per day or per week, a week starting Monday 00:00. `usage/spend_limit.py` `compute_period_spend` is
+the single answer to "how much has this student spent this period" — `LLMService` and the student's
+new `GET /me/usage` both call it, so the bar cannot disagree with the block. Students see a
+"<Daily|Weekly> usage limit used" panel on Home: percentage rounded half up, uncapped (a turn that
+starts under the limit can finish over it), with the bar itself clamped to 100%.
+
+**Timezone.** Alan asked what it would cost to roll over at the student's midnight rather than
+UTC. The answer was: cheap, if `llm_usage.date` becomes a *local* date instead of a UTC one — a row
+is the finest grain that table has, so a non-UTC midnight cuts through one and no query can split
+it. So the date is now decided at record time in the usage timezone (`usage_timezone`, defaulting
+to the published course run's own zone, then UTC). Rows written before this carry UTC dates, so a
+single period spanning the change is off by a few hours at one boundary; it self-heals.
+
+**Batch tokens are billed at all now** — the session-summary pipeline's were invisible. `llm_usage`
+gained a `batch` column, and it had to join the primary key (a batched call and a live one sharing
+user/date/model/label would otherwise merge into one row and be priced at a single rate), so this
+is the first migration here that rebuilds a table rather than adding a column. Results land hours
+later in a different process, so `submit_batch` records who to bill in
+`llm_batch_jobs.item_meta_json` and the poller bills *after* the write-back succeeds — earlier, and
+a retried job would charge the same tokens twice; a failure there is logged, not retried, because
+the results are already applied.
+
+`DailyCapExceededError` → `SpendLimitExceededError` and the WS `rate_limited` reason
+`daily_cap` → `spend_limit`; the six live-session views now share one notice
+(`lib/limitMessages.ts`) that points at Home instead of promising a reset "at midnight UTC" that a
+weekly limit never had.
+
+Verified against a scratch deployment as well as the suites (2947 backend, 1807 frontend): the
+manager form saves and rejects bad rates/periods/timezones with the server's own message, a $10
+weekly limit with 2.5M live + 1M batched input reads $6.50 (batch at half rate) identically in the
+student widget and the manager breakdown. The `llm_usage` rebuild also ran cleanly on the real
+`mira.sqlite` — 27 rows preserved, all marked live.
+
 ## ✅ Deleting a criterion is confirmed before it happens (2026-08-10)
 
 Closes the criteria-editing series. The three entries below made criterion deletion *correct*;
