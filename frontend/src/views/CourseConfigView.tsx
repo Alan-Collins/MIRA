@@ -3524,7 +3524,7 @@ export function CourseConfigView() {
                             onChange={setEditingCriteria}
                           />
                           <div className="record-row__edit-actions">
-                            <button className="btn-primary" type="button" onClick={saveObjective}>Save objective</button>
+                            <button className="btn-primary" type="button" onClick={() => void saveObjective()}>Save objective</button>
                             <button
                               className="btn-secondary"
                               type="button"
