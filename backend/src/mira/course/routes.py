@@ -588,7 +588,17 @@ async def delete_course_run(
 ) -> None:
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
+    # Collect these *before* the delete — afterwards there is no row left to name
+    # the directories, and the bytes on disk become unreferenced permanently.
+    exercise_ids = await repo.exercise_ids_for_run(run.id)
     await repo.delete_run(run.id)
+    # Only once the delete has committed: file removal is not transactional, so
+    # doing it first would destroy a student's data files for a delete that then
+    # rolled back.
+    file_store = getattr(request.app.state, "exercise_file_store", None)
+    if file_store is not None:
+        for exercise_id in exercise_ids:
+            file_store.remove_exercise_dir(exercise_id)
 
 
 @router.get("/{run_slug}/delete-impact")

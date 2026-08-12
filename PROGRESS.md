@@ -1,5 +1,69 @@
 # Progress
 
+## ✅ Course packages carry predict-run and AI-dev authoring data; course runs are deletable in-app (2026-08-12)
+
+Two gaps found while testing the import/export loop.
+
+**Kind-specific exercise data was never exported.** The exporter's exercise record is a hand-written
+field list, and it omitted every column whose kind arrived after it: `prediction_items_json`,
+`invocation_contract`, `decision_points_json`, `hidden_checks_json`, `submission_limit`,
+`reference_solution`. A `predict_run` imported with no snippets (nothing to run) and an
+`ai_assisted_dev` with no checks (`all_checks_passed` needs a non-zero total, so it could never be
+completed) — both looking like real exercises in every list.
+
+They travel **inline in `course.json`**, matching how the DB stores them, so the round trip is exact
+and there is no new path scheme to dangle; only `reference_solution` becomes a file, like
+`starter_code` and `hidden_tests`. Item/point/check **uids are preserved verbatim** — transcript
+breadcrumbs and the check-reveal mechanism address them by uid, so a re-minted one breaks grading in
+an imported course only once a student is mid-session. No `FORMAT_VERSION` bump: absent keys mean
+empty, the treatment `platform`/`tool_checks` already get.
+
+The validator now enforces each kind's authoring floor, mirroring `exercise/routes.py`. This means a
+package exported *before* this change **fails to import** rather than quietly producing those empty
+shells — the fix is to re-export from the source deployment, and silent import is how the gap went
+unnoticed. `submission_limit` falls back to the schema default when the key is absent, because 0 is
+a meaningful authored value there (unlimited) and an `or`-coercion would grant it.
+
+**`DELETE /courses/{slug}` existed but nothing called it, and it failed on any run worth deleting.**
+No frontend caller — not in `CourseConfigView`, not in `CoursePackagesView`. And three tables FK to
+what the delete removes with no `ON DELETE` clause, each of which turned the call into
+`FOREIGN KEY constraint failed` once students had used the run: `hidden_test_runs` → `exercises`,
+`student_learning_notes` → `course_runs`, `student_objective_optouts` → `course_objectives`.
+Sessions and messages were left orphaned (`sessions.exercise_id` has no FK at all) and the on-disk
+data files were never removed. Net effect: deleting the database was the only way to reset, which is
+what surfaced this during import testing.
+
+`retention.py`'s conversation purge already had the settling order right, so it was extracted as
+`purge_conversations(conn, conv_ids)` and is now shared — the *selection* differs between the two
+callers (age vs membership), the order does not, and getting it wrong shows up as an FK failure
+rather than a stale row.
+
+**Designed for the multi-run roadmap.** Every step is scoped to the one run, and three classes of
+row are deliberately left alone: `course_templates` (the sharing point between runs — two runs of one
+course is the normal case), `runner_images` (deployment-wide, expensive to rebuild, reusable by any
+run), and `llm_usage` / `calibration_labels` (billing and offline analysis, not run-scoped). The
+conversation sweep is **reachability-based** — the run's exercises' sessions plus their
+`parent_conv_id` descendants — never a blanket sweep, since mentor-standalone and playground
+sessions carry no exercise and belong to no run. Learning notes with a NULL `course_run_id` are
+deployment-level and survive with only their pointers into the run cleared. Exercise collection uses
+a new unfiltered `exercise_ids_for_run`, not `list_by_course_run`, which excludes test drafts and
+user-scoped copies — rows the delete removes and whose dependants would otherwise be orphaned.
+
+Data-file directories are removed in the route, **after** the transaction commits: file removal is
+not transactional, so doing it first would destroy student data for a delete that then rolled back.
+
+The UI is a `Delete course run` button beside Publish, showing the `delete-impact` counts and
+requiring the run's slug typed before Confirm goes live (new optional `confirmPhrase` on the shared
+`ConfirmDeleteModal`, off for every existing caller). A whole term of student work is the blast
+radius, and once several runs are live the row on screen may not be the one the manager has in mind.
+
+Not addressed: **import is still create-only.** Re-importing a modified package conflicts on the run
+slug (`target_run_slug_exists`) and aborts before touching anything; a different target slug creates
+a wholly independent duplicate rather than merging. Delete-and-reimport is now the supported loop. A
+real update mode needs a policy for student sessions and evidence attached to an exercise whose
+definition changed. Also unchanged: runner images are reused by slug and never updated on import, so
+an edited Dockerfile upstream is silently ignored if the slug already exists locally.
+
 ## ✅ Fix: a failed course import was completely silent (2026-08-11)
 
 Reported from a remote deployment: **Preview import** did nothing at all — no message in the page,

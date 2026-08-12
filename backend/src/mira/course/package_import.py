@@ -64,6 +64,19 @@ def _read_text(zf: zipfile.ZipFile, path: str | None, errors: list[dict[str, str
     return None
 
 
+DEFAULT_SUBMISSION_LIMIT = 3
+
+
+def _submission_limit(value: Any) -> int:
+    """The exercises.submission_limit schema default when the key is absent."""
+    if value is None:
+        return DEFAULT_SUBMISSION_LIMIT
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return DEFAULT_SUBMISSION_LIMIT
+
+
 def _required_str(payload: dict[str, Any], key: str, path: str, errors: list[dict[str, str]]) -> str:
     value = payload.get(key)
     if not isinstance(value, str) or not value.strip():
@@ -179,9 +192,11 @@ class CoursePackageValidator:
                 _read_text(zf, exercise.get("starter_code_path"), errors)
                 _read_text(zf, exercise.get("hidden_tests_path"), errors)
                 _read_text(zf, exercise.get("before_script_path"), errors)
+                _read_text(zf, exercise.get("reference_solution_path"), errors)
                 for data_file in exercise.get("data_files") or []:
                     if isinstance(data_file, dict):
                         _read_bytes(zf, data_file.get("path"), errors)
+                self._validate_exercise_kind(exercise, f"exercises[{index}]", errors)
         for obj_index, objective in enumerate(manifest.get("objectives") or []):
             if not isinstance(objective, dict):
                 continue
@@ -219,6 +234,56 @@ class CoursePackageValidator:
                             f"objectives[{obj_index}].summaries[{s_index}].spans[{sp_index}].source_material_slug",
                             f"source_material_slug {span_slug!r} is not present in this package",
                         ))
+
+    def _validate_exercise_kind(
+        self,
+        exercise: dict[str, Any],
+        path: str,
+        errors: list[dict[str, str]],
+    ) -> None:
+        """The authoring floor for kinds whose substance lives in their own columns.
+
+        Mirrors what ``exercise/routes.py`` enforces when a manager saves the form.
+        These are refusals rather than warnings because the resulting row is not a
+        degraded exercise but an unusable one — a predict_run with no snippets has
+        nothing to run, and an ai_assisted_dev with no checks can never complete
+        (``all_checks_passed`` requires a non-zero total).
+
+        This also means a package exported *before* these keys existed now fails to
+        import instead of quietly producing those empty shells. That is the point:
+        the fix is to re-export from the source deployment, and silently importing
+        a broken exercise is how the gap went unnoticed in the first place.
+        """
+        kind = exercise.get("kind")
+        if kind == "predict_run":
+            items = [
+                item for item in (exercise.get("prediction_items") or [])
+                if isinstance(item, dict) and (item.get("code") or "").strip()
+            ]
+            if not items:
+                errors.append(_err(
+                    f"{path}.prediction_items",
+                    "Predict-then-run exercises require at least one prediction item "
+                    "with code. Re-export this course from a deployment that includes "
+                    "prediction items in its packages.",
+                ))
+        elif kind == "ai_assisted_dev":
+            if not (exercise.get("invocation_contract") or "").strip():
+                errors.append(_err(
+                    f"{path}.invocation_contract",
+                    "AI-assisted development exercises require an invocation contract — "
+                    "it is the only part of the task the persona is ever told.",
+                ))
+            checks = [
+                check for check in (exercise.get("hidden_checks") or [])
+                if isinstance(check, dict) and (check.get("code") or "").strip()
+            ]
+            if not checks:
+                errors.append(_err(
+                    f"{path}.hidden_checks",
+                    "AI-assisted development exercises require at least one completion "
+                    "check; with none the exercise can never be completed.",
+                ))
 
 
 class CoursePackageImporter:
@@ -624,6 +689,28 @@ class CoursePackageImporter:
                 before_script=_read_text(zf, exercise.get("before_script_path"), []),
                 run_mem_limit_mb=exercise.get("run_mem_limit_mb"),
                 run_timeout_s=exercise.get("run_timeout_s"),
+                # Kind-specific authoring data. Absent in packages written before
+                # these keys existed, which is the same as "this kind has none" —
+                # the same treatment `platform`/`tool_checks` get above. The
+                # validator is what refuses an empty predict_run or ai_assisted_dev,
+                # so a missing key cannot quietly become a broken exercise.
+                prediction_items_json=json.dumps(
+                    exercise.get("prediction_items") or [], separators=(",", ":")
+                ),
+                invocation_contract=exercise.get("invocation_contract"),
+                decision_points_json=json.dumps(
+                    exercise.get("decision_points") or [], separators=(",", ":")
+                ),
+                hidden_checks_json=json.dumps(
+                    exercise.get("hidden_checks") or [], separators=(",", ":")
+                ),
+                # 0 is a *meaningful* authored value here (unlimited submissions),
+                # so an absent key must fall back to the schema default rather than
+                # being coerced through `or` into granting unlimited attempts.
+                submission_limit=_submission_limit(exercise.get("submission_limit")),
+                reference_solution=_read_text(
+                    zf, exercise.get("reference_solution_path"), []
+                ),
             )
             if self._file_store is not None:
                 for data_file in exercise.get("data_files") or []:

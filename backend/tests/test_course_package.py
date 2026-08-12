@@ -774,3 +774,207 @@ async def test_round_trip_restores_spans_digests_and_practice_excluded(
         assert digest.status == "approved"
     finally:
         await fresh.close()
+
+
+# ---------------------------------------------------------------------------
+# Kind-specific authoring data (predict_run / ai_assisted_dev)
+#
+# These columns are the whole substance of their kinds: a predict_run with no
+# snippets has nothing to run, and an ai_assisted_dev with no checks can never
+# be completed (`all_checks_passed` needs a non-zero total). They were absent
+# from the manifest, so both kinds imported as empty shells.
+# ---------------------------------------------------------------------------
+
+PREDICTION_ITEMS = [
+    {
+        "item_uid": "item-aa11",
+        "language": "python",
+        "code": "xs = [1, 2, 3]\nprint(xs[1:])",
+        "question": "What does this print?",
+    },
+    {
+        "item_uid": "item-bb22",
+        "language": "bash",
+        "code": "wc -l < data/in.txt",
+        "question": "How many lines?",
+        "before_script": "mkdir -p data\nprintf 'a\\nb\\n' > data/in.txt\n",
+    },
+]
+
+DECISION_POINTS = [
+    {"point_uid": "dp-01", "text": "What happens on an empty input file?"},
+    {"point_uid": "dp-02", "text": "Is the count inclusive of the header row?"},
+]
+
+HIDDEN_CHECKS = [
+    {"check_uid": "chk-01", "label": "Counts a two-line file", "code": "test \"$(mytool f)\" = 2"},
+    {"check_uid": "chk-02", "label": "Handles an empty file", "code": "test \"$(mytool e)\" = 0"},
+]
+
+
+async def _seed_kind_specific_course(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository
+):
+    run = await course_repo.create_run(
+        run_uid="run-kinds", template_id=None, slug="kinds-run", title="Kinds Run"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod-kinds", course_run_id=run.id, slug="kinds-week", title="Kinds Week"
+    )
+    await exercise_repo.create(
+        exercise_uid="ex-predict",
+        slug="predict-slicing",
+        course_run_id=run.id,
+        module_id=module.id,
+        kind="predict_run",
+        title="Predict Slicing",
+        prediction_items_json=json.dumps(PREDICTION_ITEMS, separators=(",", ":")),
+        reference_solution="print('reference')",
+    )
+    await exercise_repo.create(
+        exercise_uid="ex-aidev",
+        slug="build-counter",
+        course_run_id=run.id,
+        module_id=module.id,
+        kind="ai_assisted_dev",
+        title="Build A Counter",
+        starter_code_language="bash",
+        invocation_contract="mytool <file>  # prints the line count",
+        decision_points_json=json.dumps(DECISION_POINTS, separators=(",", ":")),
+        hidden_checks_json=json.dumps(HIDDEN_CHECKS, separators=(",", ":")),
+        submission_limit=7,
+        reference_solution="#!/usr/bin/env bash\nwc -l < \"$1\"\n",
+    )
+    return run
+
+
+async def test_export_includes_predict_run_and_ai_dev_authoring_data(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run = await _seed_kind_specific_course(course_repo, exercise_repo)
+
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug)
+
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+        by_slug = {e["slug"]: e for e in manifest["exercises"]}
+        predict = by_slug["predict-slicing"]
+        aidev = by_slug["build-counter"]
+
+        assert predict["prediction_items"] == PREDICTION_ITEMS
+        assert aidev["invocation_contract"] == "mytool <file>  # prints the line count"
+        assert aidev["decision_points"] == DECISION_POINTS
+        assert aidev["hidden_checks"] == HIDDEN_CHECKS
+        assert aidev["submission_limit"] == 7
+        assert zf.read(aidev["reference_solution_path"]).decode() == (
+            "#!/usr/bin/env bash\nwc -l < \"$1\"\n"
+        )
+
+
+async def test_round_trip_preserves_predict_run_and_ai_dev_authoring_data(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    tmp_path: Path,
+) -> None:
+    """Every uid survives verbatim. Transcript breadcrumbs and the check-reveal
+    mechanism reference items and checks by uid, so re-minting them would break an
+    imported course's grading only once a student was mid-session."""
+    run = await _seed_kind_specific_course(course_repo, exercise_repo)
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug)
+
+    fresh = SqliteRepository(tmp_path / "fresh.sqlite")
+    await fresh.connect()
+    try:
+        fresh_course = CourseRepository(fresh._conn)
+        fresh_exercise = ExerciseRepository(fresh._conn)
+        result = await CoursePackageImporter(
+            course_repo=fresh_course, exercise_repo=fresh_exercise
+        ).execute(package, ImportOptions(target_slug="kinds-imported"))
+        assert result["errors"] == []
+
+        imported_run = await fresh_course.get_run_by_slug("kinds-imported")
+        by_slug = {e.slug: e for e in await fresh_exercise.list_by_course_run(imported_run.id)}
+
+        predict = by_slug["predict-slicing"]
+        assert json.loads(predict.prediction_items_json) == PREDICTION_ITEMS
+        assert predict.reference_solution == "print('reference')"
+
+        aidev = by_slug["build-counter"]
+        assert aidev.invocation_contract == "mytool <file>  # prints the line count"
+        assert json.loads(aidev.decision_points_json) == DECISION_POINTS
+        assert json.loads(aidev.hidden_checks_json) == HIDDEN_CHECKS
+        assert aidev.submission_limit == 7
+        assert aidev.reference_solution == "#!/usr/bin/env bash\nwc -l < \"$1\"\n"
+    finally:
+        await fresh.close()
+
+
+async def test_import_rejects_predict_run_with_no_snippets(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    """An empty predict_run is not a degraded exercise, it is an unusable one — and
+    it is exactly what every package written before the fields were exported holds."""
+    run = await course_repo.create_run(
+        run_uid="run-empty-pr", template_id=None, slug="empty-pr", title="Empty PR"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod-empty-pr", course_run_id=run.id, slug="wk", title="Wk"
+    )
+    await exercise_repo.create(
+        exercise_uid="ex-empty-pr",
+        slug="empty-predict",
+        course_run_id=run.id,
+        module_id=module.id,
+        kind="predict_run",
+        title="Empty Predict",
+    )
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug)
+
+    result = await CoursePackageImporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).preview(package, ImportOptions(target_slug="somewhere-else"))
+
+    assert result["valid"] is False
+    assert any(
+        "at least one prediction item" in e["message"] for e in result["errors"]
+    )
+
+
+async def test_import_rejects_ai_dev_without_contract_or_checks(
+    course_repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    run = await course_repo.create_run(
+        run_uid="run-empty-ad", template_id=None, slug="empty-ad", title="Empty AD"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod-empty-ad", course_run_id=run.id, slug="wk", title="Wk"
+    )
+    await exercise_repo.create(
+        exercise_uid="ex-empty-ad",
+        slug="empty-aidev",
+        course_run_id=run.id,
+        module_id=module.id,
+        kind="ai_assisted_dev",
+        title="Empty AiDev",
+    )
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug)
+
+    result = await CoursePackageImporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).preview(package, ImportOptions(target_slug="somewhere-else"))
+
+    assert result["valid"] is False
+    messages = " ".join(e["message"] for e in result["errors"])
+    assert "invocation contract" in messages
+    assert "completion check" in messages

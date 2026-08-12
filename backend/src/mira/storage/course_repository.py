@@ -12,6 +12,7 @@ import aiosqlite
 
 from mira.course.verbs import DEFAULT_VERB, infer_verb, normalize_verb
 from mira.course.visibility import assignment_solution_visible, is_window_visible
+from mira.storage.retention import purge_conversations
 
 if TYPE_CHECKING:
     from mira.storage.exercise_repository import Exercise, ExerciseRepository
@@ -643,9 +644,110 @@ class CourseRepository:
             "exercises": row[4],
         }
 
+    async def exercise_ids_for_run(self, run_id: int) -> list[int]:
+        """*Every* exercise row of a run, drafts and user-scoped copies included.
+
+        Deliberately not ``ExerciseRepository.list_by_course_run``, which filters
+        both of those out as "not the run's content". They are still rows, the
+        delete still removes them, and their dependants (hidden-test runs, data
+        files on disk) still have to be settled — filtering here would leave
+        exactly the orphans this method exists to prevent.
+        """
+        async with self._conn.execute(
+            "SELECT id FROM exercises WHERE course_run_id = ?", (run_id,)
+        ) as cur:
+            return [row[0] for row in await cur.fetchall()]
+
+    async def _conv_ids_for_run(self, run_id: int) -> list[str]:
+        """Conversations belonging to a run: its exercises' sessions, plus their
+        descendants (a mentor popup carries no exercise_id of its own, and is only
+        reachable through ``parent_conv_id``).
+
+        Reachability, never a blanket sweep — mentor-standalone chats and code
+        playground sessions have no exercise at all and belong to no run, so under
+        several concurrent runs a broader rule would delete another admin's data,
+        or data that is nobody's to delete.
+        """
+        async with self._conn.execute(
+            "SELECT conv_id FROM sessions WHERE exercise_id IN"
+            " (SELECT id FROM exercises WHERE course_run_id = ?)",
+            (run_id,),
+        ) as cur:
+            conv_ids = {row[0] for row in await cur.fetchall()}
+        frontier = set(conv_ids)
+        while frontier:
+            ph = ",".join("?" * len(frontier))
+            async with self._conn.execute(
+                f"SELECT conv_id FROM sessions WHERE parent_conv_id IN ({ph})",
+                list(frontier),
+            ) as cur:
+                children = {row[0] for row in await cur.fetchall()}
+            frontier = children - conv_ids
+            conv_ids |= frontier
+        return list(conv_ids)
+
     async def delete_run(self, run_id: int) -> None:
+        """Delete a run and everything scoped to it, in FK-safe order.
+
+        Scoped to *this run* at every step, because MIRA is heading for several
+        concurrent runs under separate admins. Three classes of row are therefore
+        left alone on purpose:
+
+        - **course_templates** — the sharing point between runs; two runs of one
+          course are the normal case, so deleting the template with a run would
+          take the other run's parent with it.
+        - **runner_images** — deployment-wide, expensive to rebuild, and reusable
+          by any run. A run delete is not a reason to discard a built image.
+        - **llm_usage** — billing/operational, not run-scoped, and spend limits are
+          computed deployment-wide. ``calibration_labels`` is likewise excluded, by
+          its own schema's rule that it outlives student data.
+
+        Student learning notes with a NULL ``course_run_id`` are deployment-level
+        (a "knows Rust" anchor from a mentor chat) and stay; only their dangling
+        pointers into this run are cleared.
+        """
+        conv_ids = await self._conv_ids_for_run(run_id)
+
+        # Conversations first: hidden_test_runs FKs to exercises with no ON DELETE
+        # clause, so the exercise delete below fails while any run survives.
+        await purge_conversations(self._conn, conv_ids)
+        # Sessions can also reference an exercise without a conversation the purge
+        # reached (a test run whose session was already archived away), so sweep
+        # the remainder by exercise as ExerciseRepository.delete does.
+        await self._conn.execute(
+            "DELETE FROM hidden_test_runs WHERE exercise_id IN"
+            " (SELECT id FROM exercises WHERE course_run_id = ?)",
+            (run_id,),
+        )
+        # Notes scoped to this run go; deployment-level ones survive with their
+        # links into the run cleared (module_id/objective_id have no ON DELETE
+        # clause, so a dangling pointer would block the deletes below).
+        await self._conn.execute(
+            "DELETE FROM student_learning_notes WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "UPDATE student_learning_notes SET module_id = NULL"
+            " WHERE module_id IN (SELECT id FROM course_modules WHERE course_run_id = ?)",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "UPDATE student_learning_notes SET objective_id = NULL"
+            " WHERE objective_id IN (SELECT id FROM course_objectives WHERE course_run_id = ?)",
+            (run_id,),
+        )
+        # A per-student opt-out is meaningless once its objective is gone.
+        await self._conn.execute(
+            "DELETE FROM student_objective_optouts WHERE objective_id IN"
+            " (SELECT id FROM course_objectives WHERE course_run_id = ?)",
+            (run_id,),
+        )
         await self._conn.execute(
             "DELETE FROM student_objective_states WHERE course_run_id = ?",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM student_criterion_states WHERE course_run_id = ?",
             (run_id,),
         )
         await self._conn.execute(

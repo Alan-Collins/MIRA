@@ -1385,6 +1385,33 @@ def test_delete_course_run_returns_204(client: TestClient) -> None:
     assert detail.status_code == 404
 
 
+def test_delete_course_run_removes_exercise_data_files_from_disk(client: TestClient) -> None:
+    """Data-file bytes live on disk, not in SQLite, so nothing in the SQL cascade
+    can reach them. Left behind they are unreferenced forever — the exercise id
+    that named their directory is gone."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    module = _create_module(client, headers, course, slug="week-01", title="Week 1")
+    _insert_exercise(client, course_run_id=course["id"], module_id=module["id"], slug="ex-files")
+
+    store = client.app.state.exercise_file_store
+    con = sqlite3.connect(client._mira_db_path)  # type: ignore[attr-defined]
+    try:
+        exercise_id = con.execute(
+            "SELECT id FROM exercises WHERE slug = 'ex-files'"
+        ).fetchone()[0]
+    finally:
+        con.close()
+    data_dir = store.dir_for(exercise_id)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "input.csv").write_text("a,b\n1,2\n")
+
+    resp = client.delete(f"/courses/{course['slug']}", headers=headers)
+
+    assert resp.status_code == 204
+    assert not data_dir.exists()
+
+
 def test_delete_course_run_404_for_unknown_slug(client: TestClient) -> None:
     headers = _manager_headers(client)
 

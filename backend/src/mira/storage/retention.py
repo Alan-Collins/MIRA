@@ -53,7 +53,31 @@ async def purge_expired_conversation_data(
     if not old_convs:
         return 0
 
-    ph = ",".join("?" * len(old_convs))
+    await purge_conversations(conn, old_convs)
+
+    await conn.commit()
+    logger.info("retention purge removed %d session(s) older than %d days", len(old_convs), days)
+    return len(old_convs)
+
+
+async def purge_conversations(
+    conn: aiosqlite.Connection,
+    conv_ids: list[str],
+) -> None:
+    """Delete the named conversations and everything hanging off them.
+
+    Shared by the retention sweep (purge by age) and course-run deletion (purge by
+    membership). The *selection* differs; the settling order does not, and getting
+    that order wrong surfaces as ``FOREIGN KEY constraint failed`` rather than as a
+    stale row — so there is deliberately one copy of it.
+
+    Does **not** commit: the caller owns the transaction, so a partial purge can't
+    leave dangling FKs behind.
+    """
+    if not conv_ids:
+        return
+
+    ph = ",".join("?" * len(conv_ids))
 
     # Per-session rows that FK to sessions(conv_id) — delete before the session.
     for table in (
@@ -61,18 +85,18 @@ async def purge_expired_conversation_data(
         "session_summaries",
     ):
         await conn.execute(
-            f"DELETE FROM {table} WHERE conv_id IN ({ph})", old_convs
+            f"DELETE FROM {table} WHERE conv_id IN ({ph})", conv_ids
         )
 
     # Issue reports survive (operational), but drop their dangling conv link.
     await conn.execute(
         f"UPDATE issue_reports SET conv_id = NULL WHERE conv_id IN ({ph})",
-        old_convs,
+        conv_ids,
     )
 
     # Conversation-level data with a free-text conv_id (no session FK).
     await conn.execute(
-        f"DELETE FROM hidden_test_runs WHERE conv_id IN ({ph})", old_convs
+        f"DELETE FROM hidden_test_runs WHERE conv_id IN ({ph})", conv_ids
     )
 
     # Conversation-tied audit logs (course-setup logs have conv_id NULL and are
@@ -83,10 +107,10 @@ async def purge_expired_conversation_data(
             WHERE audit_log_id IN (
                 SELECT id FROM pipeline_audit_logs WHERE conv_id IN ({ph})
             )""",
-        old_convs,
+        conv_ids,
     )
     await conn.execute(
-        f"DELETE FROM pipeline_audit_logs WHERE conv_id IN ({ph})", old_convs
+        f"DELETE FROM pipeline_audit_logs WHERE conv_id IN ({ph})", conv_ids
     )
 
     # Self-FK: a surviving child session may point at a purged parent. Null it
@@ -94,13 +118,9 @@ async def purge_expired_conversation_data(
     await conn.execute(
         f"""UPDATE sessions SET parent_conv_id = NULL
             WHERE parent_conv_id IN ({ph}) AND conv_id NOT IN ({ph})""",
-        old_convs + old_convs,
+        conv_ids + conv_ids,
     )
 
     await conn.execute(
-        f"DELETE FROM sessions WHERE conv_id IN ({ph})", old_convs
+        f"DELETE FROM sessions WHERE conv_id IN ({ph})", conv_ids
     )
-
-    await conn.commit()
-    logger.info("retention purge removed %d session(s) older than %d days", len(old_convs), days)
-    return len(old_convs)

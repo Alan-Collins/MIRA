@@ -2957,3 +2957,66 @@ describe('CourseConfigView — section runner image', () => {
     expect(await screen.findByLabelText(/image for section Unit 1/i)).toBeInTheDocument();
   });
 });
+
+describe('CourseConfigView — deleting a course run', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+  });
+
+  it('shows the run-wide impact and requires the slug typed before deleting', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    // delete-impact
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ modules: 2, materials: 1, assignments: 1, objectives: 1, exercises: 4 }),
+    );
+    // DELETE, then the reload of the (now empty) course list
+    mockFetch.mockReturnValueOnce(makeResponse({}, true, 204));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('CS1 Spring'));
+
+    await userEvent.click(screen.getByRole('button', { name: /delete course run/i }));
+
+    await waitFor(() => screen.getByRole('dialog', { name: /delete course run/i }));
+    expect(screen.getByText('4 exercises')).toBeInTheDocument();
+
+    // Deleting a run destroys a whole term of student work, so the confirm
+    // button stays inert until the manager has typed the run's own slug.
+    const confirm = screen.getByRole('button', { name: /confirm delete/i });
+    expect(confirm).toBeDisabled();
+
+    await userEvent.type(screen.getByLabelText(/type .* to confirm/i), 'cs1-spring');
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+
+    await waitFor(() => {
+      expectFetch('/courses/cs1-spring', { method: 'DELETE' });
+    });
+  });
+
+  it('does not delete when the typed slug does not match', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ modules: 2, exercises: 4 }));
+
+    await renderView();
+    await waitFor(() => screen.getByText('CS1 Spring'));
+    await userEvent.click(screen.getByRole('button', { name: /delete course run/i }));
+    await waitFor(() => screen.getByRole('dialog', { name: /delete course run/i }));
+
+    await userEvent.type(screen.getByLabelText(/type .* to confirm/i), 'cs1-sprin');
+    expect(screen.getByRole('button', { name: /confirm delete/i })).toBeDisabled();
+
+    expect(
+      mockFetch.mock.calls.some(
+        ([u, opts]) => String(u) === '/courses/cs1-spring' && (opts as RequestInit)?.method === 'DELETE',
+      ),
+    ).toBe(false);
+  });
+});

@@ -305,7 +305,10 @@ type DeleteTarget =
   | { kind: 'module'; id: number; label: string }
   | { kind: 'material'; id: number; label: string }
   | { kind: 'assignment'; id: number; label: string }
-  | { kind: 'objective'; id: number; label: string };
+  | { kind: 'objective'; id: number; label: string }
+  // The run itself. It has no id in the URL — every other course route is keyed by
+  // slug — so `slug` carries the identity and `id` is unused.
+  | { kind: 'course run'; slug: string; label: string };
 
 type DebugItem<T> = {
   record: T;
@@ -2118,6 +2121,14 @@ export function CourseConfigView() {
 
   async function requestDelete(target: DeleteTarget) {
     setPendingDelete(target);
+    if (target.kind === 'course run') {
+      setPendingDeleteCounts(null);
+      const resp = await authedFetch(`/courses/${target.slug}/delete-impact`, {
+        headers: authHeaders(),
+      });
+      setPendingDeleteCounts(resp.ok ? await resp.json() : {});
+      return;
+    }
     if (target.kind === 'module' && selectedSlug) {
       setPendingDeleteCounts(null);
       const resp = await authedFetch(`/courses/${selectedSlug}/modules/${target.id}/delete-impact`, {
@@ -2132,6 +2143,24 @@ export function CourseConfigView() {
   async function confirmDelete() {
     if (!pendingDelete || !selectedSlug) return;
     const target = pendingDelete;
+    if (target.kind === 'course run') {
+      const resp = await authedFetch(`/courses/${target.slug}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!resp.ok) {
+        setError(`Delete failed (${resp.status})`);
+        return;
+      }
+      setPendingDelete(null);
+      setPendingDeleteCounts(null);
+      // The selection is gone, not merely stale: clear it before reloading, or the
+      // list refresh races a detail fetch for a run that no longer exists.
+      setSelectedSlug(null);
+      setDetail(null);
+      await loadCourses();
+      return;
+    }
     let url: string;
     if (target.kind === 'module') {
       url = `/courses/${selectedSlug}/modules/${target.id}`;
@@ -2916,6 +2945,20 @@ export function CourseConfigView() {
                 onClick={() => setShowDebugPanel((v) => !v)}
               >
                 {showDebugPanel ? 'Hide debug' : 'More…'}
+              </button>
+              <button
+                type="button"
+                className="btn-danger btn-sm"
+                aria-label={`Delete course run ${detail.run.title}`}
+                onClick={() =>
+                  requestDelete({
+                    kind: 'course run',
+                    slug: detail.run.slug,
+                    label: detail.run.title,
+                  })
+                }
+              >
+                Delete course run
               </button>
             </div>
             {coverage && (coverage.criteria_gap_count ?? 0) > 0 && (
@@ -4362,6 +4405,12 @@ export function CourseConfigView() {
           title={`Delete ${pendingDelete.kind}`}
           itemLabel={<strong>{pendingDelete.label}</strong>}
           childCounts={pendingDeleteCounts}
+          // A run takes every session, message and piece of learning evidence in it
+          // with it, so this one delete asks the manager to name what they are
+          // destroying. The other kinds keep the plain confirm.
+          confirmPhrase={
+            pendingDelete.kind === 'course run' ? pendingDelete.slug : undefined
+          }
           onBack={() => {
             setPendingDelete(null);
             setPendingDeleteCounts(null);

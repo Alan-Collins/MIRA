@@ -806,3 +806,188 @@ async def test_delete_objective_seed(repo: CourseRepository) -> None:
     await repo.delete_objective_seed(seed.id)
     assert await repo.list_objective_seeds(module_id=module.id) == []
     assert await repo.get_objective_seed(seed.id) is None
+
+
+# ---------------------------------------------------------------------------
+# Deleting a run that has actually been used
+#
+# The tests above delete a pristine run. Every table that made `delete_run` fail
+# in practice only acquires rows once students have worked in the run, which is
+# precisely the run a manager wants to delete at the end of a term.
+# ---------------------------------------------------------------------------
+
+async def _seed_used_run(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+    *,
+    suffix: str,
+):
+    """A run carrying the full footprint of a term's student activity."""
+    conn = sqlite_repo._conn
+    now = _now_iso()
+    run = await repo.create_run(
+        run_uid=f"run{suffix}", template_id=None, slug=f"run{suffix}", title="Run",
+    )
+    module = await repo.create_module(
+        module_uid=f"mod{suffix}", course_run_id=run.id, slug=f"mod{suffix}", title="Mod",
+    )
+    objective = await repo.create_objective(
+        objective_uid=f"obj{suffix}", course_run_id=run.id, module_id=module.id,
+        slug=f"obj{suffix}", label="Obj",
+    )
+    criterion = await repo.create_criterion(objective.id, position=0, label="Crit")
+    exercise = await exercise_repo.create(
+        exercise_uid=f"ex{suffix}", slug=f"ex{suffix}", course_run_id=run.id,
+        module_id=module.id, kind="broken_code", title="Ex",
+    )
+    # A manager's test draft of that exercise: excluded from list_by_course_run,
+    # but still a row the bulk exercise delete removes, so its dependents must be
+    # settled too.
+    draft = await exercise_repo.create(
+        exercise_uid=f"exdraft{suffix}", slug=f"ex{suffix}", course_run_id=run.id,
+        module_id=module.id, kind="broken_code", title="Ex draft",
+        is_test_draft=True, test_draft_source_id=exercise.id,
+    )
+    conv = f"broken-code{suffix}"
+    mentor_conv = f"mentor{suffix}"
+    await conn.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, created_at, exercise_id)"
+        " VALUES (?, ?, ?, ?, ?)", (conv, "broken_code", 1, now, exercise.id),
+    )
+    # A mentor popup spawned from that session. It carries no exercise_id of its
+    # own, so it is only reachable through parent_conv_id — and its self-FK is
+    # what makes the parent undeletable if it is missed.
+    await conn.execute(
+        "INSERT INTO sessions (conv_id, kind, parent_conv_id, user_id, created_at)"
+        " VALUES (?, ?, ?, ?, ?)", (mentor_conv, "mentor", conv, 1, now),
+    )
+    for target in (conv, mentor_conv):
+        await conn.execute(
+            "INSERT INTO messages (conv_id, role, content, ts) VALUES (?, ?, ?, ?)",
+            (target, "user", "hello", now),
+        )
+        await conn.execute(
+            "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id,"
+            " summary_text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (target, 1, "Ada", target, "summary", now),
+        )
+    await conn.execute(
+        "INSERT INTO hidden_test_runs (run_uid, conv_id, exercise_id, user_id,"
+        " code_snapshot, test_code, exit_code, status, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (f"htr{suffix}", conv, exercise.id, 1, "code", "test", 0, "passed", now),
+    )
+    await conn.execute(
+        "INSERT INTO student_criterion_states (user_id, course_run_id, objective_id,"
+        " criterion_id, current_status, trend, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (1, run.id, objective.id, criterion.id, "partial", "flat", now),
+    )
+    await conn.execute(
+        "INSERT INTO student_learning_notes (note_uid, user_id, course_run_id, module_id,"
+        " objective_id, criterion_id, kind, body, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (f"note{suffix}", 1, run.id, module.id, objective.id, criterion.id,
+         "misconception", "body", now, now),
+    )
+    await conn.execute(
+        "INSERT INTO student_objective_optouts (user_id, objective_id, created_at)"
+        " VALUES (?, ?, ?)", (1, objective.id, now),
+    )
+    # No exercise_id: a report that names one cascades away with it, so this is
+    # the case that has to survive its conversation with the link dropped.
+    await conn.execute(
+        "INSERT INTO issue_reports (user_id, conv_id, title, created_at)"
+        " VALUES (?, ?, ?, ?)", (1, conv, "something broke", now),
+    )
+    await conn.commit()
+    return run, exercise, draft, objective, conv, mentor_conv
+
+
+async def test_delete_run_succeeds_for_a_run_students_have_used(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    """hidden_test_runs, student_learning_notes and student_objective_optouts each
+    FK to something the delete removes with no ON DELETE clause, so any one of them
+    turned the whole delete into `FOREIGN KEY constraint failed`."""
+    run, exercise, draft, objective, conv, mentor_conv = await _seed_used_run(
+        sqlite_repo, repo, exercise_repo, suffix="-used"
+    )
+
+    await repo.delete_run(run.id)
+
+    assert await repo.get_run(run.id) is None
+    assert await exercise_repo.get(exercise.id) is None
+    assert await exercise_repo.get(draft.id) is None
+    for table, where, params in [
+        ("hidden_test_runs", "exercise_id = ?", (exercise.id,)),
+        ("student_learning_notes", "course_run_id = ?", (run.id,)),
+        ("student_objective_optouts", "objective_id = ?", (objective.id,)),
+        ("student_criterion_states", "course_run_id = ?", (run.id,)),
+        ("sessions", "conv_id IN (?, ?)", (conv, mentor_conv)),
+        ("messages", "conv_id IN (?, ?)", (conv, mentor_conv)),
+        ("session_summaries", "conv_id IN (?, ?)", (conv, mentor_conv)),
+    ]:
+        assert await _count(sqlite_repo, table, where, params) == 0, table
+    # Issue reports are operational and survive their conversation, link dropped.
+    assert await _count(sqlite_repo, "issue_reports", "conv_id IS NULL") == 1
+
+
+async def test_delete_run_leaves_other_runs_and_deployment_data_intact(
+    sqlite_repo: SqliteRepository,
+    repo: CourseRepository,
+    exercise_repo: ExerciseRepository,
+) -> None:
+    """The multi-run invariant: deleting one run touches nothing outside it.
+
+    MIRA is heading for several concurrent runs under separate admins, so a delete
+    that reaches deployment-level rows (a shared template, a built runner image,
+    usage/billing) or another run's student data would be destructive well beyond
+    what the manager asked for.
+    """
+    conn = sqlite_repo._conn
+    now = _now_iso()
+    template = await repo.create_template(
+        template_uid="shared-tmpl", slug="shared", title="Shared template",
+    )
+    doomed, *_ = await _seed_used_run(sqlite_repo, repo, exercise_repo, suffix="-doomed")
+    keeper, keeper_ex, _draft, keeper_obj, keeper_conv, _m = await _seed_used_run(
+        sqlite_repo, repo, exercise_repo, suffix="-keeper"
+    )
+    await repo.update_run(doomed.id, template_id=template.id)
+    await repo.update_run(keeper.id, template_id=template.id)
+    # Deployment-level rows belonging to no run at all.
+    await conn.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, created_at) VALUES (?, ?, ?, ?)",
+        ("mentor-standalone-1", "mentor_standalone", 1, now),
+    )
+    await conn.execute(
+        "INSERT INTO student_learning_notes (note_uid, user_id, kind, body,"
+        " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ("note-global", 1, "anchor", "Knows Rust", now, now),
+    )
+    await conn.execute(
+        "INSERT INTO llm_usage (user_id, date, model, label, input_tokens)"
+        " VALUES (?, ?, ?, ?, ?)", (1, "2026-08-12", "m", "student", 100),
+    )
+    await conn.commit()
+    images_before = await _count(sqlite_repo, "runner_images")
+
+    await repo.delete_run(doomed.id)
+
+    # The other run is untouched, down to its student data.
+    assert await repo.get_run(keeper.id) is not None
+    assert await exercise_repo.get(keeper_ex.id) is not None
+    assert await _count(sqlite_repo, "sessions", "conv_id = ?", (keeper_conv,)) == 1
+    assert await _count(sqlite_repo, "hidden_test_runs", "exercise_id = ?", (keeper_ex.id,)) == 1
+    assert await _count(sqlite_repo, "student_learning_notes", "course_run_id = ?", (keeper.id,)) == 1
+    assert await _count(sqlite_repo, "student_objective_optouts", "objective_id = ?", (keeper_obj.id,)) == 1
+    # Deployment-level rows survive: the template is the sharing point between
+    # runs, images are expensive to rebuild and reusable, usage is billing.
+    assert await repo.get_template(template.id) is not None
+    assert await _count(sqlite_repo, "sessions", "conv_id = ?", ("mentor-standalone-1",)) == 1
+    assert await _count(sqlite_repo, "student_learning_notes", "note_uid = ?", ("note-global",)) == 1
+    assert await _count(sqlite_repo, "llm_usage") == 1
+    assert await _count(sqlite_repo, "runner_images") == images_before

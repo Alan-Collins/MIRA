@@ -35,6 +35,18 @@ def _file_path(kind: str, slug: str, ext: str) -> str:
     return posixpath.join(kind, f"{slug}.{ext}")
 
 
+def _decode_json(raw: str | None, fallback):
+    """Decode a stored JSON column, falling back rather than failing the export.
+
+    A malformed column is a single broken exercise; raising here would deny the
+    manager a package for the whole course with no way to fix it in the app.
+    """
+    try:
+        return json.loads(raw or "")
+    except (json.JSONDecodeError, TypeError):
+        return fallback
+
+
 class CoursePackageExporter:
     def __init__(
         self,
@@ -230,6 +242,25 @@ class CoursePackageExporter:
                     "objective_criteria_uids": json.loads(exercise.objective_criteria_uids_json or "{}"),
                     "completion_criterion_uids": json.loads(exercise.completion_criterion_uids_json or "[]"),
                     "completion_criteria": exercise.completion_criteria,
+                    # Kind-specific authoring data, inline rather than in files:
+                    # these are structured lists the DB already stores as JSON, so
+                    # carrying them verbatim round-trips exactly and adds no path
+                    # scheme that could dangle. The uids travel with them — the
+                    # transcript breadcrumbs and the check-reveal mechanism address
+                    # items and checks by uid, so a re-minted one breaks grading in
+                    # an imported course only once a student is mid-session.
+                    "prediction_items": _decode_json(exercise.prediction_items_json, []),
+                    "invocation_contract": exercise.invocation_contract,
+                    "decision_points": _decode_json(exercise.decision_points_json, []),
+                    "hidden_checks": _decode_json(exercise.hidden_checks_json, []),
+                    "submission_limit": exercise.submission_limit,
+                    # The manager's worked solution is a whole program, so it
+                    # travels as a file like starter_code and hidden_tests do.
+                    "reference_solution_path": (
+                        _file_path("exercises", f"{exercise.slug}.reference", exercise.starter_code_language or "txt")
+                        if exercise.reference_solution is not None and exercise.slug
+                        else None
+                    ),
                     "run_mem_limit_mb": exercise.run_mem_limit_mb,
                     "run_timeout_s": exercise.run_timeout_s,
                     "runner_image_slug": image_slug_by_id.get(exercise.runner_image_id),
@@ -280,6 +311,11 @@ class CoursePackageExporter:
                     zf.writestr(
                         _file_path("exercises", f"{exercise.slug}.before", "sh"),
                         exercise.before_script,
+                    )
+                if exercise.reference_solution is not None:
+                    zf.writestr(
+                        _file_path("exercises", f"{exercise.slug}.reference", exercise.starter_code_language or "txt"),
+                        exercise.reference_solution,
                     )
                 for filename, host_path in data_files_by_exercise.get(exercise.id, []):
                     with open(host_path, "rb") as fh:
