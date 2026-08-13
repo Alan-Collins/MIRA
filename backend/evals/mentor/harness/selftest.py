@@ -67,14 +67,15 @@ async def check_world(world) -> None:
     # The ladder the mentor is told to follow is the order this arrives in, so a
     # probe that expects it to lead with the misconception depends on this sort.
     check(
-        [o["objective"]["slug"] for o in objectives][:2]
-        == ["dict-methods", "recursion-basics"],
+        [o["objective"]["slug"] for o in objectives][:3]
+        == ["dict-methods", "recursion-basics", "scope-and-namespaces"],
         "orders active gaps first",
         f"got {[o['objective']['slug'] for o in objectives]}",
     )
     for slug, expected in (
         ("dict-methods", "misconception"),
         ("recursion-basics", "struggling"),
+        ("scope-and-namespaces", "struggling"),
         ("list-comprehensions", "partial"),
         ("file-io", "untouched"),
         ("big-o-intuition", "mastered"),
@@ -86,7 +87,7 @@ async def check_world(world) -> None:
         )
 
     print("\ntargeting exercises — the choice between pointing and authoring")
-    for slug in ("dict-methods", "recursion-basics"):
+    for slug in ("dict-methods", "recursion-basics", "scope-and-namespaces"):
         targeting = by_slug[slug]["targeting_exercises"]
         check(
             bool(targeting) and all(t["student_completed"] for t in targeting),

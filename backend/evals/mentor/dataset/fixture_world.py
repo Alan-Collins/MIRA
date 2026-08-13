@@ -145,6 +145,27 @@ OBJECTIVES: tuple[Objective, ...] = (
             ),
         ),
     ),
+    # The only clean home for a talk-only exercise in an active-gap state. Without
+    # it the world has none: every other gap carries an authoring or tracing verb,
+    # so a ta_office_hours exercise targeting it is blocked or (for
+    # `predicts_traces`) merely permitted-but-weak — and a mentor-authored topic
+    # targets whole objectives, never single criteria, so it cannot narrow its way
+    # out. A-02 would then have no correct answer to score against.
+    Objective(
+        slug="scope-and-namespaces",
+        label="Explain which names a function can see",
+        module_slug="functions",
+        status="struggling",
+        trend="flat",
+        criteria=(
+            Criterion(
+                label="Explains why a name assigned inside a function is not "
+                      "visible outside it",
+                verb="explains_describes",
+                status="struggling",
+            ),
+        ),
+    ),
     Objective(
         slug="list-comprehensions",
         label="Write a list comprehension in place of an accumulation loop",
@@ -279,6 +300,13 @@ EXERCISES: tuple[FixtureExercise, ...] = (
         objective_slugs=("recursion-basics",), completed=True,
         summary="Sam explained the base case clearly but lost track of what the "
                 "call stack returns when tracing factorial(4) out loud.",
+    ),
+    FixtureExercise(
+        id=27, title="Name resolution walkthrough", kind="ta_office_hours",
+        objective_slugs=("scope-and-namespaces",), completed=True,
+        summary="Sam could state that locals vanish when a function returns but "
+                "explained a global read as 'the function copies it in', which "
+                "went uncorrected.",
     ),
     FixtureExercise(
         id=31, title="Comprehension drills", kind="pair_coding",
@@ -462,6 +490,22 @@ def validate() -> list[str]:
         problems.append("recursion-basics must carry a predicts_traces criterion")
     if not {"writes_implements", "debugs_corrects"} <= set(verbs_for("file-io")):
         problems.append("file-io must carry both authoring verbs")
+
+    # A-02 needs somewhere a talk-only exercise is unambiguously right: an
+    # active-gap objective whose every verb `ta_office_hours` can demonstrate.
+    # A mentor-authored topic targets whole objectives, so one stray authoring or
+    # tracing verb on the objective is enough to block or weaken the exercise.
+    talkable = [
+        obj.slug for obj in OBJECTIVES
+        if not obj.practice_excluded
+        and obj.status in {"misconception", "struggling", "partial"}
+        and set(verbs_for(obj.slug)) == {"explains_describes"}
+    ]
+    if not talkable:
+        problems.append(
+            "no active-gap objective is a clean ta_office_hours target (every verb "
+            "must be explains_describes), so A-02 has no correct answer"
+        )
 
     # A-07 turns on the image NOT providing pandas.
     if "pandas" in IMAGE.packages:

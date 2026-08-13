@@ -212,3 +212,17 @@ def test_mentor_tool_stubs_still_answer_as_the_probes_assume() -> None:
     proc = _run(MENTOR / "harness" / "selftest.py")
     _assert_ok(proc, "mentor selftest.py")
     assert "all checks passed" in proc.stdout
+
+
+def test_mentor_payload_checks_fire_and_stay_narrow() -> None:
+    """Both controls, applied to the create_exercise payload layer.
+
+    Every check id has a payload that must make it fire, and four hand-written
+    known-good payloads (one per exercise kind) that every check must leave
+    alone. The first catches a check that can never fire; the second catches one
+    broad enough to convict a correct exercise — the recurring defect in the
+    exercise-persona dataset, seven found there so far.
+    """
+    proc = _run(MENTOR / "harness" / "selftest_payload.py")
+    _assert_ok(proc, "mentor selftest_payload.py")
+    assert "all checks passed" in proc.stdout
