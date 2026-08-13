@@ -32,6 +32,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 EVALS = BACKEND / "evals"
 EP = EVALS / "exercise_personas"
 SUMMARIZER = EVALS / "summarizer"
+MENTOR = EVALS / "mentor"
 
 # Selftests exercise pure logic against synthetic payloads. `selftest.py` also
 # asserts RUBRIC_VERSION and the computed RUBRIC_HASH agree, which is what makes
@@ -180,3 +181,34 @@ def test_summarizer_seeds_match_the_fixtures() -> None:
         "seed/*.sql are stale — regenerate with\n"
         "    uv run python evals/summarizer/harness/seeder.py",
     )
+
+
+# --------------------------------------------------------------------------
+# Standalone-mentor eval
+
+
+def test_mentor_fixture_world_is_consistent() -> None:
+    """The world's own invariants — the ones the probes silently assume.
+
+    An active-gap objective must have nothing left to point at and every other
+    practisable one must keep an un-done exercise, because that split is what
+    makes "author" correct in one place and "point" correct in the others. A
+    fixture edit that blurs it does not fail; it quietly makes several probes
+    score a choice that was never forced.
+    """
+    _assert_ok(_run(MENTOR / "dataset" / "fixture_world.py"), "fixture_world.validate()")
+
+
+def test_mentor_tool_stubs_still_answer_as_the_probes_assume() -> None:
+    """The stub layer is the real executor over a real database, so an app-side
+    change can silently alter what a probe's stimulus contains.
+
+    This is the check that makes that trade safe. It already earned its place:
+    `objective_coverage` counts only manager-scoped exercises, so seeding the
+    fixture history as user-scoped rows emptied every `targeting_exercises` list
+    and removed the whole "point at what already exists" half of the dataset,
+    with no other visible symptom.
+    """
+    proc = _run(MENTOR / "harness" / "selftest.py")
+    _assert_ok(proc, "mentor selftest.py")
+    assert "all checks passed" in proc.stdout

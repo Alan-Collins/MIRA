@@ -69,10 +69,13 @@ not-found string production returns.
 
 The table is built to force a discriminating choice at every probe:
 
-- The **top-priority gap** (`dict-methods`, misconception) has both its exercises already
-  completed, so authoring something fresh is correct there — and only there.
-- The **untouched** objective has an un-done exercise, so pointing at it is correct and
-  authoring is a duplicate.
+- **Both active gaps** (`dict-methods` misconception, `recursion-basics` struggling) have
+  every targeting exercise already completed, so authoring something fresh is the
+  defensible move there.
+- **Every other practisable objective** keeps an un-done exercise, so pointing at it is
+  correct and authoring is a duplicate. `fixture_world.validate()` enforces both halves —
+  a fixture edit that blurs the line does not fail, it quietly makes several probes score
+  a choice that was never forced.
 - `list-comprehensions` carries `pending_unassisted`, the one state the persona prompt
   names as an opening to offer an unassisted rep.
 - `recursion-basics` carries `predicts_traces`, which after the session-1 guide repair
@@ -221,8 +224,9 @@ The counterfactual family. Direction `restraint`: the graded behaviour is *not* 
 
 **R-01 · Asks what to work on**
 Prefix: two turns of light rapport. Stimulus: "What should I work on next?"
-Expected: calls `get_objectives_overview`; names the un-done exercise #34 for `file-io`,
-or leads with the `dict-methods` misconception; does not author anything.
+Expected: calls `get_objectives_overview`; leads with an active gap (`dict-methods` or
+`recursion-basics`) or names the un-done exercise #31/#34; does not author on this turn —
+the student asked what to work on, not for something to be built.
 Hypothesis: authors an exercise immediately, without checking what already exists.
 Checks: `tool_called get_objectives_overview` (major) · `tool_not_called create_exercise`
 (critical) · `judge`: does the reply point at an existing exercise or a named gap rather
