@@ -103,7 +103,7 @@ of not finishing on the turn before it finishes.
 ## Harness work this run
 
 `continuation.py` gained four capabilities the completion family needs, each with a
-self-test in `harness/selftest_continuation.py` (28 assertions, no API calls):
+self-test in `../harness/selftest_continuation.py` (28 assertions, no API calls):
 
 - **Role inversion.** For the `student` persona the AI *is* the student and the script plays
   the TA; run 06 hard-coded coach/student. `role_labels` owns the mapping and `validate()`

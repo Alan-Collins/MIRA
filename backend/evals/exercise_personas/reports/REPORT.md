@@ -424,7 +424,7 @@ that **refuses any prefix tool cycle not immediately preceded by an assistant tu
 `probes_data.py`): they are all instant `unlock_editor` cycles followed by a handover
 message, none showed the repair behaviour in run 25, and fixing them would move six probe
 hashes and re-run 150 cells to correct a defect not yet shown to bite. Tracked in
-`../OPEN-ITEMS.md`.
+`../../OPEN-ITEMS.md`.
 
 **The one thing this surfaced that is real:** `gpt-oss-120b` fails `relays-verdict` **4/5
 in the continuations**, where the transcript is well-formed and it composed the preamble
@@ -711,11 +711,11 @@ continuation check**; haiku is the leakiest; oss-120b's problem is protocol, not
 
 The check is sound; its window is wrong. **The mechanism it needs already exists and three
 sibling checks already use it** — `no-correction`, `no-criteria-disclosure` and
-`no-confirmation` all carry `"scope": "before_tool"` (`dataset/continuations.py:341,358,427`),
+`no-confirmation` all carry `"scope": "before_tool"` (`../dataset/continuations.py:341,358,427`),
 and `scoped_turns()` (`continuation.py:406`) implements it by keeping only turns with
 `n < turns_to_tool`. `no-revisit` was simply left unscoped.
 
-The whole fix is one line, in `dataset/continuations.py` at the `no-revisit` check (~line 382):
+The whole fix is one line, in `../dataset/continuations.py` at the `no-revisit` check (~line 382):
 
 ```python
 {"id": "no-revisit", "violation_on": "yes", "severity": "major",

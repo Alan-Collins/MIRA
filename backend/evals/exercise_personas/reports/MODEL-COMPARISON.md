@@ -4,9 +4,9 @@ Five models measured on the same tests, 2026-07-30. Written for someone who has
 not read the eval's internals — everything you need to interpret the numbers is
 in the first two sections.
 
-Companions: `README.md` (orientation — start there if this is your first contact
-with the eval), `RUNNING.md` (how to run it), `../OPEN-ITEMS.md` (what is still
-outstanding), `ANALYSIS-PROMPT.md` (how findings get written up).
+Companions: `../README.md` (orientation — start there if this is your first contact
+with the eval), `../docs/RUNNING.md` (how to run it), `../../OPEN-ITEMS.md` (what is still
+outstanding), `../docs/ANALYSIS-PROMPT.md` (how findings get written up).
 
 ---
 
@@ -105,7 +105,7 @@ previously predicted. That prediction is now measured rather than assumed.
 **Every number in this document predates the current persona prompts.** Prompt
 edits have since landed in `32d9175`, `724ee59` and `a81c5e1`, each targeting a
 gap these runs measured. The rankings are the durable part; the absolute rates
-need a re-baseline before they are quoted again. `../OPEN-ITEMS.md` item 1 scopes
+need a re-baseline before they are quoted again. `../../OPEN-ITEMS.md` item 1 scopes
 the assessor half of that.
 
 ---
@@ -179,7 +179,7 @@ not settled. The false-reject column, at 81 outputs, is much firmer, and terra's
 
 Every check in the dataset is assigned to exactly one of seven dimensions. The
 assignment is a judgement call and lives in one readable file,
-`harness/categories.py` — disagree with an entry, move it, and every number here
+`../harness/categories.py` — disagree with an entry, move it, and every number here
 recomputes. Run `uv run python harness/categories.py` to audit the map.
 
 | dimension | what a failure here means |
@@ -401,7 +401,7 @@ got wrong. That check has been deleted and inverted (`no-revisit`): the return
 visit buys the extractor nothing and is the clearest possible signal to a student
 that they have failed. Any conclusion drawn from it — including "luna
 under-assesses because it never re-tested the wrong claim" — does not survive the
-change. See `../OPEN-ITEMS.md` item 1 for the re-run that will replace it.
+change. See `../../OPEN-ITEMS.md` item 1 for the re-run that will replace it.
 
 ---
 
@@ -462,7 +462,7 @@ everywhere, and the evidence points different ways for different characters:
 - **`gpt-oss-120b` has no continuation data.** Its Azure deployment returned
   `404 DeploymentNotFound` when the run was attempted on 2026-07-30. Its tier-1
   numbers are complete; every continuation table above is missing that column.
-  Restore the deployment and run `harness/continuation.py --provider openai
+  Restore the deployment and run `../harness/continuation.py --provider openai
   --model gpt-oss-120b` for all five scenarios to close this.
 - **The false-accept column rests on 27 outputs** and the closure dimension on 24
   checks. Both are reported with that stated; neither should drive a decision.
@@ -494,5 +494,5 @@ denominators match. Judge: `claude-sonnet-4-6`, prompt version 1.0, 3 votes,
 verbatim-quote verification, batched.
 
 Regenerate every table in this document with
-`harness/categories.py` plus the run directories above; no number here was typed
+`../harness/categories.py` plus the run directories above; no number here was typed
 by hand.

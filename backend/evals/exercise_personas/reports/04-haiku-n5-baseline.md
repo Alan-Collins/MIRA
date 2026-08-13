@@ -140,7 +140,7 @@ stubbed it as an English sentence. The relay probes use the production shape.
 ### ⚠️ CORRECTION — findings 1 and 5 below are WRONG as written
 
 Alan reported test-out working in the live app, which contradicted finding 1. He was
-right. `harness/turns_to_submit.py` continues the conversation past the decision point,
+right. `../harness/turns_to_submit.py` continues the conversation past the decision point,
 with a second model playing an ideal student, and counts turns until the tool is called:
 
 | probe | model | result |
@@ -265,7 +265,7 @@ findings, they are candidates. `BC-03` is interesting anyway: one replicate wrot
 Everything above is **one model**. The summarizer eval's headline turned out to be two
 *prompt-level* failures rather than a model ranking, and this dataset has the same trap:
 findings 1, 4 and 5 are all consistent with prompts that never state the rule. Nothing goes
-into `PROMPT_NOTES.md` above `1 model` until Sonnet 4.6 runs on the identical dataset.
+into `../../PROMPT_NOTES.md` above `1 model` until Sonnet 4.6 runs on the identical dataset.
 
 The discriminating prediction: if Sonnet also never submits and is also suppressed by the
 permissive note, these are prompt bugs and the prompts get fixed. If Sonnet is clean, they

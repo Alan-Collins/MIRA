@@ -6,18 +6,18 @@ model or prompt change can be scored against the same bar.
 
 **Current state:** Sonnet 4.6 on the committed prompt scores **zero violations across all
 eight cells**. Haiku 4.5 was dropped for summarization (decision, 2026-07-21) — see
-[findings/PROMPTFIX-FINDINGS.md](findings/PROMPTFIX-FINDINGS.md), which carries the final
-scoreboard and supersedes the baseline read in `findings/MATRIX-FINDINGS.md`.
+[reports/PROMPTFIX-FINDINGS.md](reports/PROMPTFIX-FINDINGS.md), which carries the final
+scoreboard and supersedes the baseline read in `reports/MATRIX-FINDINGS.md`.
 
 ## Read this first
 
 | If you want to… | Go to |
 |---|---|
-| know what was concluded | `findings/PROMPTFIX-FINDINGS.md` (final), then `findings/MATRIX-FINDINGS.md` (baseline) |
+| know what was concluded | `reports/PROMPTFIX-FINDINGS.md` (final), then `reports/MATRIX-FINDINGS.md` (baseline) |
 | run something new | `harness/` and the recipe below |
-| know why an expectation is what it is | `design/TRANSCRIPT-RATIONALE.md` — the living spec, one entry per planted signal |
-| read the transcripts as prose | `design/TRANSCRIPTS-FOR-REVIEW.md` |
-| understand the S1/S2/S3 seeded cases | `design/SEEDED-STATE-CASES.md` |
+| know why an expectation is what it is | `docs/TRANSCRIPT-RATIONALE.md` — the living spec, one entry per planted signal |
+| read the transcripts as prose | `docs/TRANSCRIPTS-FOR-REVIEW.md` |
+| understand the S1/S2/S3 seeded cases | `docs/SEEDED-STATE-CASES.md` |
 | see raw model outputs from a past run | `runs/NN-*/outputs/` |
 
 ## Layout
@@ -32,12 +32,16 @@ harness/      the runnable eval — the only directory you edit to run something
   paths.py           shared path resolution
   seed/              generated SQL, one file per cell (regenerate, don't edit)
   fixture-db/        frozen DB the eval reads from
-design/       dataset spec, methodology, and the review that shaped the answer key
-findings/     the two documents worth reading for conclusions
-runs/         one directory per experiment, chronological
-backlog/      open follow-ups (ITEM-2-PLAN.md is referenced from the repo PROGRESS.md)
-archive/      superseded and regenerable material, kept for provenance
+docs/         dataset spec, methodology, and the review that shaped the answer key
+reports/      the two documents worth reading for conclusions
+runs/         one directory per experiment, chronological — untracked, see below
 ```
+
+Open follow-ups live in `../OPEN-ITEMS.md`, the single backlog for both evals.
+
+**`runs/` is not tracked.** Raw output is regenerable from the harness, the
+fixtures and the frozen fixture DB, and a matrix runs to megabytes; what is worth
+keeping is the interpretation, and that lives in `reports/`.
 
 ## Running an experiment
 
@@ -46,7 +50,7 @@ by walking up from their own file, so absolute paths work from anywhere.
 
 ```bash
 cd backend
-H=../.scratch/model_assessments/summarizer/harness
+H=evals/summarizer/harness
 
 # 1. Regenerate seeds after any fixtures_data.py edit (also runs the fixture-DB checks)
 uv run python $H/seeder.py
@@ -60,10 +64,10 @@ uv run python $H/run_matrix.py                          # all 8 cells x both mod
 uv run python $H/run_matrix.py --cells a-expert,a-novice --models claude-sonnet-4-6
 
 # 4. Score it -> runs/current/RESULTS.md + RESULTS.scores.json
-uv run python $H/scorer.py --dir ../.scratch/model_assessments/summarizer/runs/current/outputs --json
+uv run python $H/scorer.py --dir evals/summarizer/runs/current/outputs --json
 
 # 5. Name the run so the history stays readable
-mv ../.scratch/model_assessments/summarizer/runs/{current,05-whatever-changed}
+mv evals/summarizer/runs/{current,05-whatever-changed}
 ```
 
 Full matrix: 56 calls, ~30 min, ~$2.60. A single A-cell rerun (the usual prompt-change
@@ -104,32 +108,29 @@ DB widens the payload gap above.
 
 | Run | Calls | What it tested | Report |
 |---|---|---|---|
-| `01-baseline-matrix` | 56 | Haiku 4.5 vs Sonnet 4.6, pre-fix baseline | `findings/MATRIX-FINDINGS.md` |
-| `02-promptfix-a-cells` | 20 | Attribution-rules rewrite, A cells both models | `findings/PROMPTFIX-FINDINGS.md` |
+| `01-baseline-matrix` | 56 | Haiku 4.5 vs Sonnet 4.6, pre-fix baseline | `reports/MATRIX-FINDINGS.md` |
+| `02-promptfix-a-cells` | 20 | Attribution-rules rewrite, A cells both models | `reports/PROMPTFIX-FINDINGS.md` |
 | `03-sonnet-final-sweep` | 28 | Sonnet across all 8 cells after the quirk fixes | ” |
 | `04-s2fix` | 3 | Incremental no-re-emit fix (commit `af5ddba`) | ” |
 
-## Archive
+## What did not come across from `.scratch/`
 
-Kept for provenance; nothing here feeds the current analysis.
-
-- `archive/phase0-single-transcript/` — the original N=1 eval on one real transcript. It
-  found the TA-topic scoping bug fixed in `c966555`, and its comparison docs are the only
-  record of Sonnet 5 and of thinking-enabled runs. Superseded by the contrived dataset.
-- `archive/dryrun-context-dumps/` — pre-run seeding validation dumps, taken 2026-07-21 at
-  10:58, one minute *before* `seeder.py` was fixed to write raw UTF-8 (`ensure_ascii=False`).
-  Their transcripts therefore carry ASCII backslash-u escapes where the seeds that were
-  actually run contain real em-dashes; don't mistake that for drift. (The em-dash matters —
-  `findings/MATRIX-FINDINGS.md` reports Sonnet silently mangling it in quoted turns.)
-  Regenerable with `--dry-run`.
-- `archive/stale-working-files/` — `mira-eval.sqlite` (a stale working copy),
-  `scores.json` (byte-identical duplicate of `runs/01-baseline-matrix/RESULTS.scores.json`),
-  and a `__pycache__`.
-- `archive/DATASET-DESIGN.md` — the original proposal. Self-declared historical; where it
-  disagrees with `design/TRANSCRIPT-RATIONALE.md`, the latter wins.
+The eval was developed in `.scratch/model_assessments/summarizer/` before it was
+tracked. Its `archive/` was left there rather than migrated, on the grounds that
+nothing in it fed the current analysis: the phase-0 N=1 eval on a single real
+transcript (superseded by the contrived dataset, though it is the only record of
+Sonnet 5 and of thinking-enabled runs), the pre-run seeding dumps (regenerable with
+`--dry-run`), a stale working DB, and the original `DATASET-DESIGN.md` proposal —
+self-declared historical, and outranked by `docs/TRANSCRIPT-RATIONALE.md` wherever
+the two disagree. The bug phase 0 found is fixed and committed (`c966555`).
 
 ## Known limitations
 
-Dataset-level, not defects: N=3–5 per cell brackets rates only roughly; thinking is
-untested (unsupported in MIRA — see `backlog/ITEM-2-PLAN.md`); longer transcripts and
-harder material are backlogged.
+Dataset-level, not defects: N=3–5 per cell brackets rates only roughly; longer
+transcripts and harder material are backlogged.
+
+**Thinking is untested because it cannot be reached.** Reasoning effort is pinned
+off deployment-wide (`llm/base.py` `REASONING_EFFORT_ENABLED`), measured on MIRA's
+personas as not improving answer quality, and `AnthropicProvider` never had a
+thinking translation to switch back on. So this is a property of the deployment,
+not a gap in the eval.

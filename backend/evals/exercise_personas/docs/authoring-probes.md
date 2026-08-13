@@ -14,8 +14,8 @@ conversation and message ids. Their first two-model run is `../runs/23-staged-n3
 The N=5 Haiku baseline is in `../runs/04-haiku-n5-baseline/`.
 
 For how to *run* any of this — model and provider selection, when the judge pass is worth
-paying for, and cost-ordering — see **`../RUNNING.md`**. For handing a finished run to an
-analysis session, see **`../ANALYSIS-PROMPT.md`**. For the planned trim, what the freeze
+paying for, and cost-ordering — see **`RUNNING.md`**. For handing a finished run to an
+analysis session, see **`ANALYSIS-PROMPT.md`**. For the planned trim, what the freeze
 should cover, and the inviting-vs-requiring check, see **`../../OPEN-ITEMS.md`**.
 
 **Before the freeze**, note that `DATASET_VERSION` labels the stimuli and the per-probe
@@ -25,15 +25,15 @@ checks (both are in `probe_hash`) but *not* `scorer_checks.py`'s evaluation logi
 gaps and what to do about them.
 
 Fixed-prefix single-live-turn probes across five personas (`student` 15, `broken_code`
-30, `pair_driver` 18, `assessor` 13, `predict_run` 17), per `../planning/PLAN.md` and the
-design record in `../planning/DESIGN.md`. The pair **navigator is out of
+30, `pair_driver` 18, `assessor` 13, `predict_run` 17), per `PLAN.md` and the
+design record in `DESIGN.md`. The pair **navigator is out of
 scope** by decision, not by deferral.
 
-- `probes_data.py` — **single source of truth**: fixture exercises, authored prefixes,
+- `../dataset/probes_data.py` — **single source of truth**: fixture exercises, authored prefixes,
   per-probe checks, the frozen concision baselines, and `validate()`.
   `python3 probes_data.py` validates and prints a summary.
-- `gen_review_doc.py` — renders the data module to prose; rerun after any edit.
-- `PROBES-FOR-REVIEW.md` — generated review copy (wire-format prefixes, checks,
+- `../dataset/gen_review_doc.py` — renders the data module to prose; rerun after any edit.
+- `../dataset/PROBES-FOR-REVIEW.md` — generated review copy (wire-format prefixes, checks,
   controls, hashes). Don't edit by hand.
 
 ## Cross-provider subjects

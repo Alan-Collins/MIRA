@@ -670,17 +670,17 @@ def main() -> int:
                   not echoed, f"also in the source: {echoed}")
 
     print("--out-dir resolution")
-    # A relative --out-dir used to be anchored under Exercises/, so a path
-    # correct relative to backend/ silently wrote a whole N=3 run into
-    # `.scratch/model_assessments/.scratch/model_assessments/...` where no
-    # scorer would ever look — and reported success. Absolute or nothing.
+    # A relative --out-dir used to be anchored under the eval root, so a path
+    # correct relative to backend/ silently wrote a whole N=3 run one eval tree
+    # deeper than intended, where no scorer would ever look — and reported
+    # success. Absolute or nothing.
     import run_matrix
 
     check("an absolute --out-dir is used as given",
           run_matrix.resolve_out_dir("/tmp/abs/outputs") == Path("/tmp/abs/outputs"))
     rejected = None
     try:
-        run_matrix.resolve_out_dir("../.scratch/model_assessments/Exercises/runs/x")
+        run_matrix.resolve_out_dir("evals/exercise_personas/runs/x")
     except SystemExit as exc:
         rejected = exc
     check("a relative --out-dir is rejected, not silently re-anchored",

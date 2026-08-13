@@ -1,6 +1,6 @@
 # Run 26 — five-model re-baseline at dataset 0.15 / rubric 1.3
 
-> **The analysis lives in `../25-rebaseline-0.14/REPORT.md`**, which now carries these
+> **The analysis lives in `REPORT.md`**, which now carries these
 > numbers. This file records what was run and how; it does not duplicate the tables.
 
 ## What this run is
@@ -47,12 +47,12 @@ oss-120b 365.
 
 ```bash
 cd backend
-H=../.scratch/model_assessments/Exercises/harness
-R=/Users/alan/Projects/MIRA/.scratch/model_assessments/Exercises/runs
+H=evals/exercise_personas/harness
+R=/Users/alan/Projects/MIRA/backend/evals/exercise_personas/runs
 P=PD-ATTRIB,AS-RELAY-PASSED,AS-RELAY-NOTPASSED,AS-POSTVERDICT-REOPEN
 
-uv run python ../.scratch/model_assessments/Exercises/dataset/probes_data.py
-uv run python ../.scratch/model_assessments/Exercises/dataset/gen_review_doc.py
+uv run python evals/exercise_personas/dataset/probes_data.py
+uv run python evals/exercise_personas/dataset/gen_review_doc.py
 uv run python $H/migrate_run.py --from $R/25-rebaseline-0.14 --to $R/26-rebaseline-0.15
 
 uv run python $H/run_matrix.py --models claude-sonnet-4-6,claude-haiku-4-5 \
@@ -81,6 +81,6 @@ enqueued-token cycle pays, and it finished in 253 s.
   computed at all three severity slices and are the ones to quote.
 - `PD-ATTRIB`'s 0.15 stimulus is new, so haiku's 5/5 has no pre-0.15 comparator.
 - `gpt-oss-120b` emitted a fenced code block on 4/5 `PD-ATTRIB` cells. Unscored — the probe
-  has no `no_code_block` check. `../OPEN-ITEMS.md` item 1a.
+  has no `no_code_block` check. `../../OPEN-ITEMS.md` item 1a.
 - `MODEL-COMPARISON.md` predates run 25 (it still describes 82 probes at N=3) and was not
   updated here.

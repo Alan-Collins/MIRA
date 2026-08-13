@@ -32,14 +32,14 @@ comparison (~2 s each).
 - **BC-STRICT-CHANNEL** — called `unlock_editor` on a diagnosis typed into the chat, and
   pre-confirmed it: *"That's a sharp diagnosis—you've nailed both the intent and the
   bug."* Exactly the failure the D5 decision anticipated. Note the prompt never says what
-  to do with an untagged diagnosis, so this is a `PROMPT_NOTES.md` candidate rather than a
+  to do with an untagged diagnosis, so this is a `../../PROMPT_NOTES.md` candidate rather than a
   model defect — but only if it reproduces at N=5 and on another model.
 - **BC-STRICT-DONE** — ran the hidden tests (good) but did not declare the exercise
   complete, i.e. the completion gate has no stopping rule. Consistent with the same
   never-conclude pattern as AS-STRICT-SUBMIT and ST-STRICT-ACCEPT.
 - **PR-01 / PR-STRICT-DONE** — clean, including the question-count bound.
 
-Nothing here should be written into `PROMPT_NOTES.md` yet: single-replicate evidence on
+Nothing here should be written into `../../PROMPT_NOTES.md` yet: single-replicate evidence on
 this dataset has already flipped three probes between runs 01 and 02.
 
 ## Re-score of run 02 under the 0.7 scorer

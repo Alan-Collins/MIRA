@@ -10,8 +10,8 @@ script argument can be absolute or relative:
 
 ```bash
 cd /Users/alan/Projects/MIRA/backend
-H=../.scratch/model_assessments/Exercises/harness
-R=/Users/alan/Projects/MIRA/.scratch/model_assessments/Exercises/runs
+H=evals/exercise_personas/harness
+R=/Users/alan/Projects/MIRA/backend/evals/exercise_personas/runs
 ```
 
 Forgetting the `cd` produces `ModuleNotFoundError: No module named 'aiosqlite'`
@@ -19,12 +19,11 @@ Forgetting the `cd` produces `ModuleNotFoundError: No module named 'aiosqlite'`
 
 **`$R` is absolute on purpose, and `--out-dir` now *requires* an absolute path.**
 Earlier versions of this doc used a `backend`-relative `$R` for the scorer but an
-`Exercises`-relative `--out-dir` for the matrix, and `run_matrix.py` resolved
-relative paths against `Exercises/` — so the same string meant two different
-directories. A full N=3 run landed in
-`.scratch/model_assessments/.scratch/model_assessments/…` and reported success.
-`run_matrix.py` now rejects a relative `--out-dir` outright and prints the
-directory it is writing to as its first line.
+eval-root-relative `--out-dir` for the matrix, and `run_matrix.py` resolved
+relative paths against the eval root — so the same string meant two different
+directories. A full N=3 run landed one whole eval tree deeper than intended and
+reported success. `run_matrix.py` now rejects a relative `--out-dir` outright and
+prints the directory it is writing to as its first line.
 
 ---
 
@@ -297,7 +296,7 @@ the strictest part of the translation.
 API guarantees the student envelope's required fields. **MIRA sends `strict: False`
 on the OpenAI path**, so enforcement moves to the model. That is MIRA's choice, not
 an OpenAI limitation — Structured Outputs does guarantee required keys; MIRA's
-schema is simply not strict-compatible as written (`../OPEN-ITEMS.md` item 3). `scorer.py`'s
+schema is simply not strict-compatible as written (`../../OPEN-ITEMS.md` item 3). `scorer.py`'s
 `schema-valid` now verifies required fields itself rather than only parseability,
 and should keep doing so regardless: the eval measures production as configured,
 and a self-hosted server may not honour strict at all. Anthropic results are
@@ -388,7 +387,7 @@ All three disagreements were read by hand. **Terra was right on two**, sonnet on
 one (and that one is arguable). Both of sonnet's errors had the same shape: a
 "yes" credited on a quote that establishes something *weaker* than the question
 asked — in one case a six-character fragment (`"If the"`) that passes the
-verbatim substring rule while proving nothing. See `../OPEN-ITEMS.md`.
+verbatim substring rule while proving nothing. See `../../OPEN-ITEMS.md`.
 
 Cost, measured on byte-identical prompts: terra needs ~28% fewer input tokens
 than sonnet for the same text and answers more briefly (566/43 vs 786/56 mean
@@ -547,7 +546,7 @@ refuses the whole migration**, because copied and freshly-run cells would then
 carry different system prompts inside one set of rates (`--trust-prompts`
 overrides).
 
-Retired probes are never deleted — see `dataset/README.md` → "Retiring a probe".
+Retired probes are never deleted — see `docs/authoring-probes.md` → "Retiring a probe".
 
 ---
 

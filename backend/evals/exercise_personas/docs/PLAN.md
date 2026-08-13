@@ -8,7 +8,7 @@
 
 **Status: design accepted with decisions, 2026-07-29 (see §9). The Tier-1 probe
 dataset now exists in `../dataset/` (`probes_data.py`, reviewable as
-`PROBES-FOR-REVIEW.md`); the harness is not yet built and nothing has run.**
+`../dataset/PROBES-FOR-REVIEW.md`); the harness is not yet built and nothing has run.**
 
 Goal: a reproducible, quantitative eval of how well different AI models drive MIRA's
 *interactive exercise personas* (`student`, `broken_code`, `pair_coder` driver/nav,

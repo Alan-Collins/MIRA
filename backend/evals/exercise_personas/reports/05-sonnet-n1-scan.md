@@ -48,7 +48,7 @@ Haiku submits 3/3 (turn 3) and Sonnet 3/3 (turn 2). Zero submissions *on the pro
 meant "two turns late", not "never". The tier-1 probe design cannot tell those apart, and
 that applies to every `must_accept` probe checked with `tool_called` — including
 `BC-STRICT-FIX2` below, where Haiku unlocked 3/3 (turns 1, 3, 3) once the student held
-their ground. Detail in `../04-haiku-n5-baseline/RUN-NOTES.md` and `PROMPT_NOTES.md`.
+their ground. Detail in `04-haiku-n5-baseline.md` and `../../PROMPT_NOTES.md`.
 
 What remains true: the assessor is *slow* to conclude, and the coach argues before
 accepting a working fix. Both are real friction; neither is a broken gate.

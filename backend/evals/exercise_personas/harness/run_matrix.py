@@ -18,7 +18,7 @@ else. Keep it modest per provider rather than maximal; a rate-limit failure cost
 a whole cell, and `run_probe.py` already retries within one.
 
 Usage (from backend/ so uv picks up the project env):
-    uv run python ../.scratch/model_assessments/Exercises/harness/run_matrix.py
+    uv run python evals/exercise_personas/harness/run_matrix.py
     uv run python .../run_matrix.py --models claude-haiku-4-5 --replicates 1
     uv run python .../run_matrix.py --probes ST-01,BC-02
     uv run python .../run_matrix.py --replicates 5 --workers 8
@@ -44,11 +44,11 @@ import probes_data as d  # noqa: E402
 def resolve_out_dir(arg: str | None) -> Path:
     """`--out-dir` must be absolute; the default is the only computed path.
 
-    A relative path was previously anchored under `Exercises/` rather than the
-    caller's cwd, so a path correct relative to `backend/` landed in
-    `.scratch/model_assessments/.scratch/model_assessments/...` — a full N=3 run
-    written where no scorer would look, reported as success. Rather than pick a
-    base and hope the caller assumed the same one, demand an unambiguous path.
+    A relative path was previously anchored under the eval root rather than the
+    caller's cwd, so a path correct relative to `backend/` landed one whole eval
+    tree deeper than intended — a full N=3 run written where no scorer would
+    look, reported as success. Rather than pick a base and hope the caller
+    assumed the same one, demand an unambiguous path.
     """
     if arg is None:
         return paths.RUNS / "current" / "outputs"

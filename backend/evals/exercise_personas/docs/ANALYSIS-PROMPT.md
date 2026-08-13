@@ -45,8 +45,8 @@ So: script for the numbers, session for the verdicts. Feed the session `DIGEST.m
 
 ```bash
 cd /Users/alan/Projects/MIRA/backend
-H=../.scratch/model_assessments/Exercises/harness
-R=/Users/alan/Projects/MIRA/.scratch/model_assessments/Exercises/runs
+H=evals/exercise_personas/harness
+R=/Users/alan/Projects/MIRA/backend/evals/exercise_personas/runs
 
 uv run python $H/scorer.py --dir $R/<run>/outputs
 uv run python $H/digest.py --dir $R/<run>/outputs [--compare $R/<baseline>/outputs]
@@ -65,13 +65,13 @@ Copy, fill the five bracketed slots, paste.
 
 I have a finished eval run to interpret. Please read, in this order:
 
-1. `.scratch/model_assessments/Exercises/runs/[RUN DIR]/DIGEST.md` — the triage
+1. `backend/evals/exercise_personas/runs/[RUN DIR]/DIGEST.md` — the triage
    view. Every number in it is already computed; **copy them, never recompute
    them.**
-2. `.scratch/model_assessments/Exercises/dataset/README.md` — the dataset's rules
-   and its known limitations.
-3. `.scratch/model_assessments/PROMPT_NOTES.md` — the standing findings register,
-   with each entry's current status.
+2. `backend/evals/exercise_personas/docs/authoring-probes.md` — the dataset's
+   rules and its known limitations.
+3. `backend/evals/PROMPT_NOTES.md` — the standing findings register, with each
+   entry's current status.
 
 Run context:
 - **Subject:** [MODEL] via [PROVIDER], N=[REPLICATES][, reasoning effort X]

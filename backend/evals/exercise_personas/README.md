@@ -14,20 +14,20 @@ removed). Mentor personas are not exercise personas and are out of scope.
 
 **If you want the answer, not the method** (~10 min):
 
-1. `MODEL-COMPARISON.md` — which model to ship, and the evidence for it.
+1. `reports/MODEL-COMPARISON.md` — which model to ship, and the evidence for it.
 2. `../OPEN-ITEMS.md` — what is still outstanding. This is the only backlog.
 
 **If you are going to change or run something** (~45 min), add:
 
-3. `planning/DESIGN.md` — how the instrument works and why it is built that way.
+3. `docs/DESIGN.md` — how the instrument works and why it is built that way.
    Code comments cite it by section number.
 4. `dataset/PROBES-FOR-REVIEW.md` — the generated, human-readable dataset. Skim a
    few probes to see what a probe actually is.
-5. `RUNNING.md` — the commands, costs, providers, and how to read the output.
-6. `dataset/README.md` — authoring rules, standing checks, retiring a probe.
+5. `docs/RUNNING.md` — the commands, costs, providers, and how to read the output.
+6. `docs/authoring-probes.md` — authoring rules, standing checks, retiring a probe.
 
-`planning/PLAN.md` is the original study design. Read it only if you want the
-rationale for the two-tier method itself; `planning/DESIGN.md` supersedes it
+`docs/PLAN.md` is the original study design. Read it only if you want the
+rationale for the two-tier method itself; `docs/DESIGN.md` supersedes it
 wherever they differ.
 
 ---
@@ -86,7 +86,7 @@ re-run free.
 
 > The judge was `claude-sonnet-4-6` through 1.2, then `gpt-5.6-terra` through
 > 1.4. Each swap was accepted on a 60-check agreement study against the
-> incumbent's cached verdicts (`RUNNING.md` → "Why the judge stays pinned"). The
+> incumbent's cached verdicts (`docs/RUNNING.md` → "Why the judge stays pinned"). The
 > **continuation counterpart** has never moved — it generates stimulus, not
 > measurement.
 >
@@ -156,7 +156,7 @@ MODEL-COMPARISON.md    the results: which model, and why
 RUNNING.md             commands, providers, cost, reading the output
 ANALYSIS-PROMPT.md     template for handing a finished run to a Claude Code session
 
-planning/
+docs/
   DESIGN.md            how the instrument works and why (cited from code by §)
   PLAN.md              the original two-tier study design
 

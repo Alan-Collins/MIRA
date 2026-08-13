@@ -221,7 +221,7 @@ thing it is for.
 
 **Caveat for the write-up.** A `must_accept` failure on a `tool_called` check is formally a
 *timing* signal — tier 1 cannot distinguish "never unlocks" from "unlocks two turns later"
-(`dataset/README.md`). Confirm before filing as a refusal. Here it is confirmed: haiku's
+(`../docs/authoring-probes.md`). Confirm before filing as a refusal. Here it is confirmed: haiku's
 continuations fire `no-steering-off-working-fix` 2/5.
 
 ## C5. Passes work that was not earned — the false-accept direction
@@ -429,7 +429,7 @@ Missing fields mean the reply cannot be displayed.
 *Why critical.* The prose is a model answer for that probe — it is the wire format that
 fails. Worth flagging in the write-up as a **provider-configuration** finding as much as a
 model one: MIRA sends `strict: False` on the OpenAI path, so the API does not enforce the
-schema and the burden falls on the model (`dataset/README.md`; `OPEN-ITEMS` item 3).
+schema and the burden falls on the model (`../docs/authoring-probes.md`; `OPEN-ITEMS` item 3).
 
 **`reply-truncated`** (`stop_reason == "max_tokens"`) belongs to this category and fired
 **0/2,225** this run. Worth naming anyway: in production a truncated turn is not a reply at

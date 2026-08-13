@@ -2,9 +2,10 @@
 
 Locations are derived by walking up from this file until the repo root (the
 directory containing `backend/`) is found, rather than by counting parent
-levels. The old `HERE.parents[1] / "backend"` form silently broke when this
-directory was moved from `.scratch/haiku-summarizer-eval/` to
-`.scratch/model_assessments/summarizer/`; this form survives the next move.
+levels. The old `HERE.parents[1] / "backend"` form silently broke on the first
+of this directory's three moves (`.scratch/haiku-summarizer-eval/` ->
+`.scratch/model_assessments/summarizer/` -> `backend/evals/summarizer/`); this
+form has now survived two more without an edit.
 """
 
 from __future__ import annotations

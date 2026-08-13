@@ -130,14 +130,14 @@ saving — it costs 19% more than a naive estimate at terra's output length:
 
 | | one model, N=3 (1,278 calls) |
 |---|---|
-| terra live (`RUNNING.md`'s measured figure) | $4.87 |
+| terra live (`../docs/RUNNING.md`'s measured figure) | $4.87 |
 | terra batched | ~$2.44 |
 | **luna batched, measured tokens** | **$0.14** |
 
 **~17x cheaper than terra batched, ~35x than terra live.** A five-model N=5
 matrix drops from a documented ~$22 to **$1.29**.
 
-*Caveat:* the $4.87 baseline is `RUNNING.md`'s figure on a 670-token mean, not
+*Caveat:* the $4.87 baseline is `../docs/RUNNING.md`'s figure on a 670-token mean, not
 this sample's 595, so the ratio is approximate. Luna's $0.14 is computed from
 tokens measured here.
 
@@ -164,8 +164,8 @@ can be resolved cheaply with extra votes or by eye. The model gaps this eval
 reports are much wider than the judge's 2-check noise band.
 
 Changed: `judge.py` `JUDGE_MODEL`; `rubric_version.py` to 1.5 with `RUBRIC_HASH`
-re-pinned to `7074f693dbdb`; `selftest_batch.py`'s pin assertion; `README.md`,
-`RUNNING.md`, `MODEL-COMPARISON.md`. `continuation.py` imports `JUDGE_MODEL`, so
+re-pinned to `7074f693dbdb`; `selftest_batch.py`'s pin assertion; `../README.md`,
+`../docs/RUNNING.md`, `MODEL-COMPARISON.md`. `continuation.py` imports `JUDGE_MODEL`, so
 its transcript judge followed automatically. The **counterpart** did not move —
 it is stimulus, not measurement. Both guards fired before the update, which is
 the evidence they work: `selftest_batch` on the pin, `selftest` on the rubric
@@ -196,8 +196,8 @@ re-asks a run under luna if a like-for-like re-baseline is wanted.
 
 ```bash
 cd /Users/alan/Projects/MIRA/backend
-H=/Users/alan/Projects/MIRA/.scratch/model_assessments/Exercises/harness
-R=/Users/alan/Projects/MIRA/.scratch/model_assessments/Exercises/runs
+H=/Users/alan/Projects/MIRA/backend/evals/exercise_personas/harness
+R=/Users/alan/Projects/MIRA/backend/evals/exercise_personas/runs
 
 # agreement, and the terra self-agreement control (same seed = same 60 checks)
 uv run python $H/judge_agreement.py --runs 26-rebaseline-0.15 30-predict-run-final \
