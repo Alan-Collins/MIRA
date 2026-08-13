@@ -1,6 +1,6 @@
 # Evals — Claude Code guidance
 
-Orientation for working in `backend/evals/`. Read `README.md` first for what the two
+Orientation for working in `backend/evals/`. Read `README.md` first for what the three
 evals are. See the root `CLAUDE.md` for commit conventions and the TDD workflow.
 
 ## Never start a run without being told to
@@ -19,6 +19,7 @@ a change landed, or because a run seems like the natural next step after an edit
 | `exercise_personas/harness/judge_selfpreference.py` | a judge pass over 30 matched pairs |
 | `summarizer/harness/run_extraction.py` | 1 extraction call (**free with `--dry-run`**) |
 | `summarizer/harness/run_matrix.py` | 56 calls for the full matrix |
+| `mentor/harness/run_probe.py` | 1 subject turn **plus its tool cycles** — typically 3-6 calls, not 1 (**free with `--dry-run`**) |
 
 If a task seems to need one, **say so and stop**. Propose the run, state what it will
 cost and what question it answers, and wait. The user triggers it.
@@ -33,10 +34,15 @@ every `--dry-run`. Scoring is mechanical and idempotent — re-run it as much as
 cd backend && uv run pytest tests/test_evals.py     # ~3s, no API calls, no keys needed
 ```
 
-Twelve checks: the seven selftests, probe-dataset validation, the category audit, the
-summarizer's fixture-DB and seed checks, and a check that `PROBES-FOR-REVIEW.md` matches
-`probes_data.py`. This is also part of the ordinary backend suite, so `uv run pytest`
-covers it.
+Eighteen checks: the ten selftests, both probe-dataset validations, the category audit,
+the summarizer's fixture-DB and seed checks, the mentor's fixture-world and render checks,
+and a check that `PROBES-FOR-REVIEW.md` matches `probes_data.py`. This is also part of the
+ordinary backend suite, so `uv run pytest` covers it.
+
+The mentor eval raises the stakes on this file. Its tool stubs are the **real**
+`MentorStandaloneToolExecutor` over a real seeded database, so an app-side change alters
+what its probes actually ask — `mentor/harness/selftest.py` is what makes that loud
+instead of silent, and it has already caught one such change during construction.
 
 **Add to it, not around it.** Any new free, deterministic check on the instrument
 belongs there. Nothing that calls a model ever does.

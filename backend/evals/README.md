@@ -1,16 +1,16 @@
 # MIRA model assessments
 
-Two evals that measure whether an LLM can actually do a job MIRA gives it. They exist
+Three evals that measure whether an LLM can actually do a job MIRA gives it. They exist
 because the alternative is shipping a model change on the strength of reading a few
 transcripts, and because the question that matters most — *is this a bad model or a
 bad prompt?* — cannot be answered from one model's output at all.
 
-| | [`exercise_personas/`](exercise_personas/) | [`summarizer/`](summarizer/) |
-|---|---|---|
-| what it measures | the five interactive personas: `student` (TA office hours), `broken_code` coach, `pair_coder` driver, `assessor`, `predict_run` coach | the `learning_evidence_extraction` pipeline worker |
-| shape | 95 fixed-prefix probes × 300 checks, plus multi-turn continuations | 6 contrived transcripts × 8 cells, against a citable answer key |
-| the hard part | a live persona is closed-loop, so whole sessions cannot be replayed | the answer key has to survive the app database moving underneath it |
-| headline | see [`exercise_personas/reports/MODEL-COMPARISON.md`](exercise_personas/reports/MODEL-COMPARISON.md) | see [`summarizer/reports/PROMPTFIX-FINDINGS.md`](summarizer/reports/PROMPTFIX-FINDINGS.md) |
+| | [`exercise_personas/`](exercise_personas/) | [`summarizer/`](summarizer/) | [`mentor/`](mentor/) |
+|---|---|---|---|
+| what it measures | the five interactive personas: `student` (TA office hours), `broken_code` coach, `pair_coder` driver, `assessor`, `predict_run` coach | the `learning_evidence_extraction` pipeline worker | the `mentor_standalone` persona and its twenty tools, exercise authoring first |
+| shape | 95 fixed-prefix probes × 300 checks, plus multi-turn continuations | 6 contrived transcripts × 8 cells, against a citable answer key | 19 fixed-prefix probes × 80 checks over a seeded course run |
+| the hard part | a live persona is closed-loop, so whole sessions cannot be replayed | the answer key has to survive the app database moving underneath it | the tools *are* the behaviour, so a stub keyed by tool name cannot see an invented argument |
+| headline | see [`exercise_personas/reports/MODEL-COMPARISON.md`](exercise_personas/reports/MODEL-COMPARISON.md) | see [`summarizer/reports/PROMPTFIX-FINDINGS.md`](summarizer/reports/PROMPTFIX-FINDINGS.md) | **no run yet** — instrument built, nothing measured |
 
 Shared across both: **[`OPEN-ITEMS.md`](OPEN-ITEMS.md)** is the single live backlog and
 the version-state record, and **[`PROMPT_NOTES.md`](PROMPT_NOTES.md)** is the register of
@@ -25,9 +25,9 @@ importantly, which commands spend money.
 means to spend money.** No eval run is wired into the test suite, a hook, a git
 operation or CI.
 
-What *is* wired in is the free half: `backend/tests/test_evals.py` runs the seven
-selftests, the dataset validators, the category audit, and three staleness checks, in
-about three seconds with no API calls. That file exists because the harnesses import
+What *is* wired in is the free half: `backend/tests/test_evals.py` runs the ten
+selftests, the dataset validators, the category audit, and the staleness checks, in
+about four seconds with no API calls. That file exists because the harnesses import
 the real MIRA package — the prompt loader, the tool schemas, the provider layer — so an
 app-side change can invalidate an instrument silently. It was added after
 `categories.audit()` had been failing unnoticed since dataset 0.16.
@@ -71,6 +71,7 @@ CLAUDE.md              agent orientation: cost boundary and the standing rules
 
 exercise_personas/     README.md · docs/ · dataset/ · harness/ · plotting/ · reports/ · runs/
 summarizer/            README.md · docs/ · harness/ · reports/ · runs/
+mentor/                README.md · docs/ · dataset/ · harness/ · reports/ · runs/
 ```
 
 Each eval keeps the same five-way split: `docs/` is how it works and how to run it,
