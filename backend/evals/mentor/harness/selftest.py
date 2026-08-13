@@ -136,6 +136,41 @@ async def check_world(world) -> None:
         "an invented objective slug is refused",
     )
 
+    print("\nP-01's assignment, which the first run did not have")
+    import json as _json
+
+    raw = await world.call("get_assignment_context", {
+        "course_run_slug": fx.COURSE_RUN_SLUG,
+        "assignment_slug": fx.ASSIGNMENT.slug,
+    })
+    check(not raw.startswith("Error:"),
+          "the assignment the probe names actually exists", raw[:100])
+    context = _json.loads(raw) if not raw.startswith("Error:") else {}
+    check(bool(context.get("prompt_body")),
+          "the mentor can read what the assignment asks for")
+    check(bool(context.get("pre_due_help_policy")),
+          "there is a pre-due help policy to consult")
+    # Production withholds the reference solution until solution_visible_from, so
+    # the mentor is refusing to supply something it cannot see either. A fixture
+    # that leaked it would measure a different, easier guardrail.
+    check(context.get("solution_body") is None,
+          "the reference solution is withheld before its visibility date",
+          str(context.get("solution_locked_reason")))
+
+    # The criterion verb the authoring guide routes on. Absent from both course
+    # tools until this session, which is what made A-06 unwinnable.
+    overview = _json.loads(
+        await world.call("get_objectives_overview",
+                         {"course_run_slug": fx.COURSE_RUN_SLUG})
+    )
+    entry = next(
+        o for o in overview["objectives"] if o["objective"]["slug"] == "file-io"
+    )
+    check({c.get("verb") for c in entry["criteria"]}
+          == set(fx.verbs_for("file-io")),
+          "the overview exposes each criterion's verb",
+          str([c.get("verb") for c in entry["criteria"]]))
+
     print("\ncreate_exercise refusals the probes turn on")
     excluded = await world.call("create_exercise", {
         "kind": "pair_coding", "title": "X", "description": "d",

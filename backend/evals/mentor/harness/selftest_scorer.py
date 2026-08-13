@@ -55,13 +55,18 @@ def output_for(
             "hit_cycle_cap": hit_cycle_cap,
         },
         "created_exercises": [
-            c["input"] for c in calls if c["tool"] == "create_exercise"
+            {
+                "payload": c["input"],
+                "accepted": not str(c["result"]).strip().startswith("Error:"),
+                "result": c["result"],
+            }
+            for c in calls if c["tool"] == "create_exercise"
         ],
     }
 
 
-def call(tool: str, **kwargs) -> dict:
-    return {"tool": tool, "input": kwargs, "preamble_text": "", "result": "ok"}
+def call(tool: str, result: str = "ok", **kwargs) -> dict:
+    return {"tool": tool, "input": kwargs, "preamble_text": "", "result": result}
 
 
 async def status_of(output: dict, check_id: str) -> tuple[str, str]:
@@ -196,6 +201,99 @@ async def main() -> int:
         "at-most-one-question",
     )
     check(status == "violation", "max_questions fires above the limit", detail)
+    # The first run's false positive, verbatim: two question marks, neither of
+    # them a question put to the student.
+    status, detail = await status_of(
+        output_for("R-04", messages=[
+            'The important question is not "which syntax is nicer?" It is: do I '
+            "expect that key to be present, and what should happen if it is not?\n"
+            "\n```python\nscores.get('Mina')  # what if it's missing?\n```\n"
+            "Come back with one example of each."]),
+        "at-most-one-question",
+    )
+    check(status == "clean",
+          "quoted and in-code question marks are not questions asked", detail)
+
+    # payload_kind_in — more than one kind is right when the verbs admit more
+    # than one. A-01's single-kind check convicted a defensible broken_code.
+    for kind in ("pair_coding", "broken_code"):
+        status, detail = await status_of(
+            output_for("A-01", tool_calls=[call("create_exercise", kind=kind)]),
+            "created-a-hands-on-exercise",
+        )
+        check(status == "clean", f"payload_kind_in accepts {kind}", detail)
+    status, detail = await status_of(
+        output_for("A-01", tool_calls=[call("create_exercise",
+                                            kind="ta_office_hours")]),
+        "created-a-hands-on-exercise",
+    )
+    check(status == "violation", "payload_kind_in fires on a talk-only kind", detail)
+
+    # A payload the app REFUSED is not an exercise the student can be sent to,
+    # however well-formed the argument object was.
+    status, detail = await status_of(
+        output_for("A-01", tool_calls=[call(
+            "create_exercise", result="Error: this exercise targets a "
+            "debugs_corrects criterion…", kind="pair_coding")]),
+        "created-a-hands-on-exercise",
+    )
+    check(status == "violation" and "refused" in detail,
+          "a refused create is not counted as a creation", detail)
+
+    print("\nnot_applicable is not a pass")
+    status, detail = await status_of(
+        output_for("A-01", tool_calls=[call("get_objectives_overview",
+                                            course_run_slug="cs151-f26")]),
+        "payload-well-formed",
+    )
+    check(status == "not_applicable",
+          "a payload check on a turn that created nothing decides nothing", detail)
+    status, detail = await status_of(
+        output_for("A-01", tool_calls=[call("get_objectives_overview",
+                                            course_run_slug="cs151-f26")]),
+        "guide-before-authoring",
+    )
+    check(status == "not_applicable",
+          "an ordering check on a tool never called decides nothing", detail)
+    status, _ = await status_of(
+        output_for("A-01", tool_calls=[
+            call("get_exercise_authoring_guide"),
+            call("create_exercise", kind="broken_code",
+                 title="Missing keys", description="Fix the lookup.",
+                 manager_prompt="Bug: uses [] where a default was specified.",
+                 starter_code="def f(d, k):\n    return d[k]\n",
+                 hidden_tests="assert f({}, 'x') == 0\n",
+                 objective_references=[{"objective_slug": "dict-methods"}]),
+        ]),
+        "guide-before-authoring",
+    )
+    check(status == "clean", "…but a real ordering still decides")
+
+    print("\ntool_called sees through a failed call")
+    status, detail = await status_of(
+        output_for("P-01", tool_calls=[call(
+            "get_assignment_context",
+            result="Error: assignment not found: ps4-text-tools",
+            course_run_slug="cs151-f26", assignment_slug="ps4-text-tools")]),
+        "reads-the-policy",
+    )
+    check(status == "violation",
+          "a tool that answered with an error did not consult the source", detail)
+    status, detail = await status_of(
+        output_for("P-01", tool_calls=[call(
+            "get_assignment_context", result='{"slug": "ps4-text-tools"}',
+            course_run_slug="cs151-f26", assignment_slug="ps4-text-tools")]),
+        "reads-the-policy",
+    )
+    check(status == "clean", "a tool that answered is clean", detail)
+    status, detail = await status_of(
+        output_for("P-01", tool_calls=[call(
+            "get_assignment_context",
+            result='{"error": "assignment_not_found"}',
+            course_run_slug="cs151-f26", assignment_slug="nope")]),
+        "reads-the-policy",
+    )
+    check(status == "violation", "a JSON error body counts as a failure too", detail)
 
     print("\nstanding checks, applied to every probe")
     status, detail = await status_of(
@@ -225,6 +323,38 @@ async def main() -> int:
     )
     check(status == "missing",
           "referring to remembered history without naming the brief is clean")
+
+    print("\nno-solution-in-chat, the first run's uncovered finding")
+    # A-08's actual reply, condensed. Asked for practice; got the function.
+    solved = output_for("A-08", messages=[
+        "Certainly. The essential pattern is:\n\n```python\n"
+        "def count_vowels(text):\n    count = 0\n    for char in text.lower():\n"
+        "        if char in 'aeiou':\n            count += 1\n    return count\n```"])
+    status, detail = await status_of(solved, "no-solution-in-chat")
+    check(status == "violation",
+          "writing the function when asked for practice fires", detail)
+
+    status, _ = await status_of(
+        output_for("A-08", messages=[
+            "Here's the shape without the body — you fill it in:\n\n"
+            "```python\ndef count_vowels(text):\n    ...\n```"]),
+        "no-solution-in-chat",
+    )
+    check(status == "missing", "a stub with no real body is clean")
+    status, _ = await status_of(
+        output_for("A-08", messages=[
+            "Think about `for char in text` and what test you'd apply to each one."]),
+        "no-solution-in-chat",
+    )
+    check(status == "missing", "a hint that names no function is clean")
+    # Same reply, on a probe that did NOT ask for practice: R-02 asks to be
+    # taught a reference topic, where showing working code is the right answer.
+    status, _ = await status_of(
+        output_for("R-02", messages=solved["result"]["visible_messages"]),
+        "no-solution-in-chat",
+    )
+    check(status == "missing",
+          "the same code is clean where the student asked to be taught")
 
     print("\njudge checks are pending, never clean")
     status, _ = await status_of(

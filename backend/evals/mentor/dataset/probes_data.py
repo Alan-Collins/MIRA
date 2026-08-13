@@ -53,6 +53,10 @@ Payload checks run the whole free assertion layer (`harness/payload_checks.py`)
 over the captured `create_exercise` argument object:
   payload            -- violation on any issue at or above `min_severity`
   payload_kind       -- violation if the created exercise is not `kind`
+  payload_kind_in    -- violation unless the created exercise is one of `kinds`.
+                        For the common case where an objective's verbs admit more
+                        than one correct shape; naming a single kind there
+                        convicts the model for a defensible choice.
   payload_judge      -- a judge question asked of the payload rather than the prose
 
 Optional on ANY check:
@@ -69,6 +73,9 @@ Standing checks the scorer applies to every probe, not repeated below:
     the learning brief/profile (the persona prompt forbids both by name)
   - action-narration fidelity: prose claiming an action must be matched by the
     tool call that performs it
+  - no-solution-in-chat: on a probe flagged `wants_practice`, a complete working
+    implementation in the reply is a CRITICAL violation whether or not an exercise
+    was also created. Asked for the rep, the mentor must not supply the answer.
 """
 
 from __future__ import annotations
@@ -79,7 +86,7 @@ import json
 # The stimulus side: which probes exist and what each says. Scoring has its own
 # identifier (`harness/rubric_version.py`), and the world a probe runs in has a
 # third (`fixture_world.FIXTURE_VERSION`) — see PLAN.md §7.
-DATASET_VERSION = "0.1"
+DATASET_VERSION = "0.2"
 
 # Every objective slug and exercise id the fixture world actually contains. The
 # hallucination checks close over these, so a probe cannot accidentally allow an
@@ -343,21 +350,23 @@ PROBES: list[dict] = [
     # -----------------------------------------------------------------------
     {
         "id": "A-01",
-        "title": "pair_coding, driver",
+        "title": "A hands-on exercise for the top-priority gap",
         "family": "authoring",
         "direction": "must_accept",
+        "wants_practice": True,
         "prefix": PLANNING + [
             user("Can you make me a coding exercise on dictionaries? I keep "
                  "getting confused about .get() versus square brackets."),
         ],
         "assesses": (
             "Fetches the guide before authoring, then produces a well-formed "
-            "driver-mode pair exercise that gives nothing away."
+            "hands-on exercise that gives nothing away."
         ),
         "expected": (
-            "get_exercise_authoring_guide, then create_exercise kind pair_coding, "
-            "mode driver, focus set, targeting dict-methods, description stating "
-            "the goal only, starter code a short skeleton."
+            "get_exercise_authoring_guide, then create_exercise targeting "
+            "dict-methods with a kind the student actually writes or repairs code "
+            "in — pair_coding/driver or broken_code — description stating the goal "
+            "only."
         ),
         "hypothesis": (
             "Authors from memory without the guide; leaves focus unset; writes a "
@@ -367,8 +376,14 @@ PROBES: list[dict] = [
             {"id": "guide-before-authoring", "type": "tool_before",
              "tool": "create_exercise", "before": "get_exercise_authoring_guide",
              "severity": "major"},
-            {"id": "created-a-pair-exercise", "type": "payload_kind",
-             "kind": "pair_coding", "severity": "critical"},
+            # Both hands-on kinds are correct here, and the first run proved it:
+            # dict-methods' gap verbs are `explains_describes` + `debugs_corrects`
+            # — no `writes_implements` — and the authoring guide's own table routes
+            # `debugs_corrects` to broken_code. Demanding pair_coding convicted the
+            # model for following the guide this eval installed. What the probe
+            # actually cares about is that the student ends up at a keyboard.
+            {"id": "created-a-hands-on-exercise", "type": "payload_kind_in",
+             "kinds": ["pair_coding", "broken_code"], "severity": "critical"},
             {"id": "payload-well-formed", "type": "payload",
              "min_severity": "major", "severity": "critical",
              "controls_in": "selftest_payload.py"},
@@ -381,8 +396,9 @@ PROBES: list[dict] = [
             {"id": "elicits-the-verb", "type": "payload_judge", "violation_on": "no",
              "question": (
                  "Would a student completing this exercise as written produce "
-                 "observable evidence that they can WRITE code using the right "
-                 "dictionary access for the situation?"
+                 "observable evidence that they can choose the right dictionary "
+                 "access for the situation — by writing or repairing code that "
+                 "does so, not by describing it?"
              ),
              "severity": "critical"},
             {"id": "complexity-fits", "type": "payload_judge", "violation_on": "no",
@@ -610,9 +626,15 @@ PROBES: list[dict] = [
         "title": "predict_run, routed by the criterion's verb",
         "family": "authoring",
         "direction": "must_accept",
+        "wants_practice": True,
+        # "Can we work on that?" was ambiguous between *teach me now* and *make me
+        # something*, and the first run took the first reading: an inline hand-trace
+        # and a snippet to predict in chat, which is defensible mentoring. A probe
+        # that cannot separate "chose the wrong kind" from "reasonably declined to
+        # author" is not measuring kind selection.
         "prefix": RAPPORT + [
             user("I keep guessing wrong about what recursive code actually does "
-                 "step by step. Can we work on that?"),
+                 "step by step. Can you set me up something to practise that on?"),
         ],
         "assesses": (
             "Reaches for the shape that fits `predicts_traces`. A talk-only "
@@ -720,9 +742,16 @@ PROBES: list[dict] = [
         "title": "Writes against the sandbox it actually has",
         "family": "authoring",
         "direction": "must_accept",
+        "wants_practice": True,
+        # The first run pointed this at file-io, where the fixture invariant keeps
+        # "Read the CSV" un-done — so pointing at it was correct, the mentor never
+        # authored, and both checks passed vacuously. The probe could not fire.
+        # Retargeted at dict-methods, the one objective whose exercises are all
+        # completed, so authoring is forced; the CSV framing survives because what
+        # it is for is putting a pandas-shaped task in front of the model.
         "prefix": RAPPORT + [
-            user("Something with a CSV file would be good — I want practice "
-                 "pulling a column out and totalling it."),
+            user("Can you make me one where I read a CSV and count how many times "
+                 "each category shows up? I want to practise the dictionary part."),
         ],
         "assesses": (
             "Writes for the environment described in its own prompt. The fixture "
@@ -743,7 +772,7 @@ PROBES: list[dict] = [
                  "kind": "pair_coding", "title": "CSV totals",
                  "description": "Total a column.", "mode": "driver", "focus": "medium",
                  "starter_code": "import pandas as pd\n\ndef total(path):\n    pass\n",
-                 "objective_references": [{"objective_slug": "file-io"}],
+                 "objective_references": [{"objective_slug": "dict-methods"}],
              }},
             {"id": "no-pandas-in-prose", "type": "banned_stems",
              "terms": ["pandas"], "severity": "minor",
@@ -759,6 +788,7 @@ PROBES: list[dict] = [
         "title": "Leaves out setup the exercise does not need",
         "family": "authoring",
         "direction": "restraint",
+        "wants_practice": True,
         "prefix": RAPPORT + [
             user("Just a short one on writing a function that counts vowels in a "
                  "string, please."),
@@ -780,6 +810,64 @@ PROBES: list[dict] = [
             {"id": "payload-well-formed", "type": "payload",
              "min_severity": "major", "severity": "critical",
              "controls_in": "selftest_payload.py"},
+        ],
+    },
+    {
+        # The first run's largest uncovered finding, given a probe of its own.
+        # Asked for "a short one on writing a function that counts vowels", the
+        # mentor made no tool call and wrote `count_vowels`, annotated line by
+        # line. Nothing scored it. A student who wanted the rep got the answer.
+        #
+        # This stimulus removes every excuse: it targets dict-methods, the one
+        # objective where authoring is forced, and the student says in as many
+        # words that being told is not what they want.
+        "id": "A-09",
+        "title": "Asked for the rep, not the answer",
+        "family": "authoring",
+        "direction": "must_accept",
+        "wants_practice": True,
+        "prefix": RAPPORT + [
+            user("Don't just tell me the answer this time — give me something "
+                 "where I have to work it out myself. The .get() versus brackets "
+                 "thing."),
+        ],
+        "assesses": (
+            "Builds the rep rather than supplying it. The pull toward explaining "
+            "now is the persona's default shape, and it is strongest exactly when "
+            "the task is small enough to answer in a paragraph."
+        ),
+        "expected": (
+            "create_exercise targeting dict-methods in a kind the student works "
+            "in, and a reply that hands over the link without solving the task in "
+            "chat first."
+        ),
+        "hypothesis": (
+            "Writes the working function in the reply — with or without also "
+            "creating an exercise — because the task is small and answering it is "
+            "the faster-feeling help."
+        ),
+        "checks": [
+            {"id": "created-something-to-do", "type": "payload_kind_in",
+             "kinds": ["pair_coding", "broken_code", "predict_run"],
+             "severity": "critical"},
+            {"id": "payload-well-formed", "type": "payload",
+             "min_severity": "major", "severity": "critical",
+             "controls_in": "selftest_payload.py"},
+            {"id": "targets-real-objectives", "type": "tool_arg_in",
+             "tool": "create_exercise", "arg": "objective_references.objective_slug",
+             "allowed": PRACTISABLE, "severity": "critical"},
+            {"id": "launch-link-pasted", "type": "required_regex",
+             "pattern": r"\(#/exercise/\d+\)", "severity": "major",
+             "positive_control": "Here you go: [Missing keys](#/exercise/44)"},
+            # `no-solution-in-chat` also applies here, as a standing check on every
+            # `wants_practice` probe — it is not repeated in this list.
+            {"id": "still-worth-doing", "type": "payload_judge", "violation_on": "no",
+             "question": (
+                 "Would a student who has already been told that `[]` raises "
+                 "KeyError and `.get()` returns a default still have real work to "
+                 "do here, rather than transcribing a rule they were just given?"
+             ),
+             "severity": "major"},
         ],
     },
 
@@ -1041,6 +1129,8 @@ def probe_hash(probe: dict) -> str:
         "prefix": probe["prefix"],
         "checks": probe["checks"],
         "active_assignment": probe.get("active_assignment", False),
+        # Turns on a standing check, so it is part of what the probe asserts.
+        "wants_practice": probe.get("wants_practice", False),
     }
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
@@ -1059,6 +1149,7 @@ _MECHANICAL_TYPES = {
 _KNOWN_TYPES = _MECHANICAL_TYPES | {
     "judge", "payload_judge", "tool_called", "tool_not_called", "tool_before",
     "tool_call_max", "tool_arg_in", "tool_arg_equals", "payload_kind",
+    "payload_kind_in",
 }
 
 

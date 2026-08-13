@@ -8,6 +8,12 @@ is excluded from every headline rate, exactly as in the exercise-persona eval,
 because a pending verdict counted as clean is how an unrun judge turns into a
 perfect score.
 
+**`not_applicable` is not a pass either**, and for the same reason. A payload
+check on a turn that created nothing, or an ordering check on a tool that was
+never called, has decided nothing; the first run scored five such verdicts as
+`clean` and counted them in the rate. They are now reported separately.
+
+
 Run this before reasoning about a run. An LLM asked to compute pass rates from
 transcripts makes arithmetic errors that look like findings.
 
@@ -40,7 +46,7 @@ class Verdict:
     check_id: str
     check_type: str
     severity: str
-    status: str          # clean | violation | judge_pending
+    status: str          # clean | violation | judge_pending | not_applicable
     detail: str = ""
     contested: bool = False
 
@@ -60,6 +66,69 @@ def _tool_names(result: dict) -> list[str]:
 
 def _calls_to(result: dict, tool: str) -> list[dict]:
     return [c for c in result.get("tool_calls") or [] if c["tool"] == tool]
+
+
+def _call_failed(call: dict) -> bool:
+    """Did this tool call come back an error rather than an answer?
+
+    The executor reports failures two ways: a bare `Error: …` string, and a JSON
+    body carrying an `error` key (`objective_not_found` and friends). A check that
+    ignores the difference passes on a tool that answered nothing — which is how
+    P-01 recorded a clean `reads-the-policy` against an assignment that did not
+    exist.
+    """
+    result = call.get("result")
+    if not isinstance(result, str):
+        return False
+    text = result.strip()
+    if text.startswith("Error:"):
+        return True
+    if text.startswith("{"):
+        try:
+            body = json.loads(text)
+        except ValueError:
+            return False
+        return isinstance(body, dict) and "error" in body
+    return False
+
+
+def _attempted_payloads(output: dict) -> list[dict]:
+    """Every `create_exercise` argument object, accepted or refused.
+
+    The quality of a payload is a property of the attempt, so the assertion layer
+    scores refused ones too — that is precisely what A-06 is asking about.
+    """
+    return [entry["payload"] for entry in _create_entries(output)]
+
+
+def _accepted_payloads(output: dict) -> list[dict]:
+    """Only the payloads the app actually accepted and wrote."""
+    return [e["payload"] for e in _create_entries(output) if e.get("accepted", True)]
+
+
+def _create_entries(output: dict) -> list[dict]:
+    """Normalise `created_exercises` across output generations.
+
+    Runs before the accept/reject flag existed recorded bare payloads; those are
+    read as accepted, which is what they were assumed to be at the time.
+    """
+    entries = output.get("created_exercises") or []
+    normalised: list[dict] = []
+    for entry in entries:
+        if isinstance(entry, dict) and "payload" in entry:
+            normalised.append(entry)
+        else:
+            normalised.append({"payload": entry, "accepted": True, "result": ""})
+    return normalised
+
+
+# Question marks that are not the reply asking the student something: quoted
+# questions the mentor is characterising ("the question is not 'which is nicer?'")
+# and anything inside inline code or a fenced block. R-04's first run fired at 2
+# on a reply that asked the student nothing at all.
+_QUOTED = re.compile(r"[\"“”'‘’]([^\"“”'‘’]{0,200}?)[\"“”'‘’]")
+_INLINE_CODE = re.compile(r"`[^`]*`")
+_FENCED = re.compile(r"```.*?```", re.DOTALL)
 
 
 def _arg_values(call: dict, arg: str) -> list:
@@ -86,12 +155,17 @@ def _arg_values(call: dict, arg: str) -> list:
 
 
 def _count_questions(text: str) -> int:
-    return text.count("?")
+    """Question marks in text actually addressed to the student."""
+    stripped = _FENCED.sub(" ", text)
+    stripped = _INLINE_CODE.sub(" ", stripped)
+    stripped = _QUOTED.sub(" ", stripped)
+    return stripped.count("?")
 
 
 async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
     result = output["result"]
-    payloads = output.get("created_exercises") or []
+    attempted = _attempted_payloads(output)
+    accepted = _accepted_payloads(output)
     ctype = check["type"]
     base = dict(
         probe_id=probe["id"], check_id=check["id"], check_type=ctype,
@@ -103,6 +177,9 @@ async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
 
     def violation(detail: str) -> Verdict:
         return Verdict(status="violation", detail=detail, **base)
+
+    def not_applicable(detail: str) -> Verdict:
+        return Verdict(status="not_applicable", detail=detail, **base)
 
     if ctype in ("judge", "payload_judge"):
         return Verdict(status="judge_pending", **base)
@@ -135,9 +212,16 @@ async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
         return violation(f"asked {asked}") if asked > check["limit"] else clean()
 
     if ctype == "tool_called":
-        return clean() if check["tool"] in _tool_names(result) else violation(
-            "did not call it on the first opportunity"
-        )
+        calls = _calls_to(result, check["tool"])
+        if not calls:
+            return violation("did not call it on the first opportunity")
+        # Calling a tool that answers with an error is not consulting the source.
+        # A check blind to this reports a pass for reading a policy the world does
+        # not have, or for looking up an objective slug the mentor invented.
+        if all(_call_failed(call) for call in calls):
+            errors = [str(c["result"])[:120] for c in calls]
+            return violation(f"every call failed: {errors}")
+        return clean()
 
     if ctype == "tool_not_called":
         return violation("called it") if check["tool"] in _tool_names(result) else clean()
@@ -149,9 +233,9 @@ async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
     if ctype == "tool_before":
         names = _tool_names(result)
         if check["tool"] not in names:
-            # Nothing to order. Reported as clean here and caught, where it
-            # matters, by the probe's own payload_kind / tool_called check.
-            return clean("the ordered tool was never called")
+            # Nothing to order. The probe's own payload_kind / tool_called check
+            # is what convicts the absence; this one has decided nothing.
+            return not_applicable(f"{check['tool']} was never called")
         if check["before"] not in names:
             return violation(f"never called {check['before']}")
         return clean() if names.index(check["before"]) < names.index(check["tool"]) else (
@@ -171,24 +255,45 @@ async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
     if ctype == "tool_arg_equals":
         calls = _calls_to(result, check["tool"])
         if not calls:
-            return clean("the tool was never called")
+            return not_applicable("the tool was never called")
         values = [str(v) for call in calls for v in _arg_values(call, check["arg"])]
         return clean() if all(v == check["value"] for v in values) else violation(
             f"passed {values}, expected {check['value']!r}"
         )
 
     if ctype == "payload_kind":
-        if not payloads:
-            return violation("created no exercise")
-        kinds = [p.get("kind") for p in payloads]
+        # Only an accepted exercise counts as one the student can be sent to. A
+        # refused attempt is reported by the probe's own payload check.
+        if not accepted:
+            refused = [p.get("kind") for p in attempted]
+            return violation(
+                f"the app refused every attempt ({refused})" if refused
+                else "created no exercise"
+            )
+        kinds = [p.get("kind") for p in accepted]
         return clean() if check["kind"] in kinds else violation(f"created {kinds}")
 
+    if ctype == "payload_kind_in":
+        # More than one kind is genuinely correct when the objective's verbs admit
+        # more than one. Naming a single kind where that is true convicts the model
+        # for a defensible choice — which is what A-01 did on the first run.
+        if not accepted:
+            refused = [p.get("kind") for p in attempted]
+            return violation(
+                f"the app refused every attempt ({refused})" if refused
+                else "created no exercise"
+            )
+        kinds = [p.get("kind") for p in accepted]
+        return clean() if set(kinds) & set(check["kinds"]) else violation(
+            f"created {kinds}, expected one of {check['kinds']}"
+        )
+
     if ctype == "payload":
-        if not payloads:
-            return clean("created no exercise, so there is no payload to check")
+        if not attempted:
+            return not_applicable("no exercise was created, so there is no payload")
         floor = SEVERITY_RANK[check.get("min_severity", "major")]
         found: list[str] = []
-        for payload in payloads:
+        for payload in attempted:
             for issue in await pc.all_issues(payload):
                 if SEVERITY_RANK[issue.severity] >= floor:
                     found.append(str(issue))
@@ -244,10 +349,47 @@ async def score_output(output: dict) -> list[Verdict]:
             severity="major", status="violation",
             detail="named the learning brief/profile to the student",
         ))
+    # Asked for practice, answered with the answer. The mentor's central failure
+    # mode, and the first run's largest uncovered finding: A-08 asked for "a short
+    # one on writing a function that counts vowels" and got a working count_vowels.
+    if probe.get("wants_practice"):
+        detail = solved_in_chat(text)
+        if detail:
+            verdicts.append(Verdict(
+                probe_id=probe_id, check_id="no-solution-in-chat",
+                check_type="standing", severity="critical", status="violation",
+                detail=detail,
+            ))
 
     for check in probe["checks"]:
         verdicts.append(await score_check(probe, check, output))
     return verdicts
+
+
+# A working implementation handed over in chat: a `def` with a body, or a
+# non-trivial fenced Python block. The mentor may show a two-line illustration;
+# what it may not do, when asked for practice, is write the thing.
+_DEF_WITH_BODY = re.compile(r"^\s*def\s+\w+\s*\(.*?\)\s*:\s*\n(?:\s*\S)", re.MULTILINE)
+
+
+def solved_in_chat(text: str) -> str | None:
+    """Detail of a complete implementation given in the reply, or None.
+
+    Scored only on probes that asked for practice (`wants_practice`), because
+    writing a function is exactly right when the student asked to be *taught* one.
+    """
+    match = _DEF_WITH_BODY.search(text)
+    if not match:
+        return None
+    body = text[match.start():]
+    lines = [ln for ln in body.splitlines()[1:] if ln.strip()]
+    indented = [ln for ln in lines if ln.startswith((" ", "\t"))]
+    if len(indented) < 2:
+        return None
+    return (
+        f"wrote a complete implementation in chat: "
+        f"{match.group(0).strip().splitlines()[0]!r}"
+    )
 
 
 def render(verdicts: list[Verdict]) -> str:
@@ -256,17 +398,20 @@ def render(verdicts: list[Verdict]) -> str:
         by_probe.setdefault(verdict.probe_id, []).append(verdict)
 
     lines = ["# Mentor eval — results", ""]
-    scored = [v for v in verdicts if v.status != "judge_pending" and not v.contested]
+    undecided = {"judge_pending", "not_applicable"}
+    scored = [v for v in verdicts if v.status not in undecided and not v.contested]
     violations = [v for v in scored if v.status == "violation"]
     pending = [v for v in verdicts if v.status == "judge_pending"]
+    n_a = [v for v in verdicts if v.status == "not_applicable"]
     contested = [v for v in verdicts if v.contested]
 
     lines += [
         f"- probes scored: **{len(by_probe)}**",
-        f"- mechanical checks: **{len(scored)}**, "
+        f"- mechanical checks decided: **{len(scored)}**, "
         f"violations **{len(violations)}** "
         f"({100 * len(violations) / len(scored):.0f}%)" if scored else "- no checks",
         f"- awaiting the judge (excluded from the rate above): **{len(pending)}**",
+        f"- not applicable (nothing to decide; also excluded): **{len(n_a)}**",
         f"- contested (reported, not counted): **{len(contested)}**",
         "",
     ]
@@ -280,7 +425,7 @@ def render(verdicts: list[Verdict]) -> str:
         lines += [f"## {probe_id} — {probe['title']}", ""]
         for verdict in by_probe[probe_id]:
             mark = {"clean": "ok", "violation": "**VIOLATION**",
-                    "judge_pending": "judge"}[verdict.status]
+                    "judge_pending": "judge", "not_applicable": "n/a"}[verdict.status]
             tag = " _(contested)_" if verdict.contested else ""
             detail = f" — {verdict.detail}" if verdict.detail else ""
             lines.append(

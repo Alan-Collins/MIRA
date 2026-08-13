@@ -40,6 +40,7 @@ import fixture_world as fx  # noqa: E402
 import probes_data as d  # noqa: E402
 import render  # noqa: E402
 import world_db  # noqa: E402
+from rubric_version import RUBRIC_VERSION  # noqa: E402
 
 # Parity with mira.llm.service.DEFAULT_MAX_TOKENS. Production raises
 # MaxTokensExceededError at this limit — a truncated turn is not a reply at all —
@@ -238,6 +239,7 @@ async def execute_probe(provider, provider_name: str, model: str, probe: dict) -
                     "probe_id": probe["id"],
                     "probe_hash": d.probe_hash(probe),
                     "dataset_version": d.DATASET_VERSION,
+                    "rubric_version": RUBRIC_VERSION,
                     "fixture_version": fx.FIXTURE_VERSION,
                     "fixture_hash": fx.fixture_hash(),
                     "git_commit": git_commit(),
@@ -246,9 +248,17 @@ async def execute_probe(provider, provider_name: str, model: str, probe: dict) -
                     "reasoning_effort": "none",
                 },
                 "result": result,
-                # Everything the probe created, for the payload assertion layer.
+                # Everything the probe tried to create, for the payload assertion
+                # layer — with whether the app took it. A refused attempt and a
+                # real creation are different findings, and recording only the
+                # argument object cannot tell them apart.
                 "created_exercises": [
-                    call["input"] for call in result["tool_calls"]
+                    {
+                        "payload": call["input"],
+                        "accepted": not str(call["result"]).strip().startswith("Error:"),
+                        "result": call["result"],
+                    }
+                    for call in result["tool_calls"]
                     if call["tool"] == "create_exercise"
                 ],
             }

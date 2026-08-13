@@ -36,9 +36,6 @@ _loader = PromptLoader(paths.PROMPTS_DIR)
 # empty — the openings get their own probes in the deferred pass.
 SECTIONS: set[str] = set()
 
-# An assignment due in four days, so the pre-due branch of the policy is the one
-# under test. P-01 is the only probe that carries it.
-ASSIGNMENT_SLUG = "ps4-text-tools"
 
 
 def _personality_block() -> str:
@@ -80,12 +77,22 @@ async def build_context_parts(world: Any, probe: dict) -> list[str]:
         from mira.course.active_assignment_policies import (
             render_active_assignment_block,
         )
-        from datetime import datetime, timedelta, timezone
 
-        due = (datetime.now(timezone.utc) + timedelta(days=4)).isoformat()
+        # Read off the seeded row, not invented here. The first run rendered a
+        # block for an assignment the database did not have, so the mentor did
+        # the right thing, called `get_assignment_context`, and was told the
+        # assignment did not exist.
+        assignment = await world.course_repo.get_assignment_by_slug(
+            world.run_id, fx.ASSIGNMENT.slug
+        )
+        if assignment is None:
+            raise RuntimeError(
+                f"probe {probe['id']} wants an active assignment but "
+                f"{fx.ASSIGNMENT.slug!r} is not seeded — see world_db._seed_assignment"
+            )
         parts.append(render_active_assignment_block(
-            assignment_slug=ASSIGNMENT_SLUG,
-            due_at=due,
+            assignment_slug=assignment.slug,
+            due_at=assignment.due_at,
             is_pre_due=True,
             manager_addendum=None,
         ))

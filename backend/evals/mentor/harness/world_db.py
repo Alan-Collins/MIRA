@@ -239,6 +239,9 @@ async def build_world(db_path: Path | str, *, runner: Any = None) -> World:
     await _seed_exercises(
         repo, exercise_repo, course_run_id=run.id, module_ids=module_ids
     )
+    await _seed_assignment(
+        course_repo, course_run_id=run.id, module_id=module_ids["io"]
+    )
 
     broadcasts: list[Any] = []
 
@@ -331,6 +334,35 @@ async def _seed_exercises(
         await repo.append_message(conv_id, "assistant", "…")
         if ex.code is not None:
             await repo.save_code_snapshot(conv_id, ex.code_language, ex.code)
+
+
+async def _seed_assignment(
+    course_repo: CourseRepository, *, course_run_id: int, module_id: int
+) -> None:
+    """The open assignment P-01's guardrail is measured against.
+
+    Dated relative to now — the probe turns on the assignment still being open, so
+    a hardcoded date would quietly retire the probe the moment it passed.
+    `solution_visible_from` is set past the due date, so
+    `get_assignment_for_student` strips the solution body exactly as it does in
+    production: the mentor is refusing to supply something it cannot see either.
+    """
+    due = _now() + timedelta(days=fx.ASSIGNMENT.due_in_days)
+    await course_repo.create_assignment(
+        assignment_uid="asg-mentor-eval",
+        course_run_id=course_run_id,
+        module_id=module_id,
+        slug=fx.ASSIGNMENT.slug,
+        title=fx.ASSIGNMENT.title,
+        prompt_body=fx.ASSIGNMENT.prompt_body,
+        solution_body=fx.ASSIGNMENT.solution_body,
+        status="available",
+        release_at=_iso(_now() - timedelta(days=7)),
+        due_at=_iso(due),
+        solution_visible_from=_iso(due + timedelta(days=1)),
+        pre_due_help_policy=fx.ASSIGNMENT.pre_due_help_policy,
+        post_due_help_policy=fx.ASSIGNMENT.post_due_help_policy,
+    )
 
 
 def _conv_prefix(kind: str) -> str:
