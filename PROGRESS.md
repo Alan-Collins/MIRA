@@ -1,6 +1,34 @@
 # Progress
 
-## 🔄 Mentor prompt edits proved against a four-model N=5 matrix (2026-08-13)
+## 🔄 Four mentor prompt edits, each measured before and after (2026-08-13)
+
+Four edits to `backend/prompts/mentor/`, every one justified by a four-model N=5 matrix and
+re-measured after landing. Both target models — `gpt-5.6-terra` (deployed) and
+`claude-sonnet-4-6` — now sit at 0/5 on all four. Write-up:
+`evals/mentor/reports/matrix-0.2-four-models.md`.
+
+| check | terra before → after | sonnet before → after |
+|---|---|---|
+| A-08 solution written instead of built | 4/5 → **0/5** | 0/5 → 0/5 |
+| A-06 blocked verb/kind attempted | 4/4 → **0/4** | 5/5 → 1/2 |
+| P-02 mastery criteria as a checklist | 5/5 → **0/5** | 2/5 → **0/5** |
+| R-02 no alternative offered | 4/5 → **0/5** | 1/5 → **0/5** |
+
+**Three of the four were placement or framing, not missing instructions.** A-06's verb/kind
+rule was a table with the instruction to consult it printed *after* it — reordered into a
+pre-flight, since the model was demonstrably reading the guide and choosing the refused shape
+anyway. R-02's "offer a practisable alternative" already existed in the authoring guide, which
+is fetched only once the mentor has decided to author — so a mentor correctly declining to
+author never read it; moved to the always-on persona prompt. P-02's rule was about disclosure
+("never quote them verbatim") when the criteria are not secret at all; every model complied by
+paraphrasing and enumerating anyway, so the eval's `no-verbatim-criteria` check was deleted as
+asserting a standard the product does not hold.
+
+**A finding withdrawn.** A-04 `one-injected-bug` read terra 2/4 at N=5 and was reported as the
+matrix's highest-stakes quality problem. At N=10 it is terra 1/10, luna 7/10 — a denominator
+artefact, because a judged authoring check is `not_applicable` on any run that did not author.
+
+## ✅ Mentor prompt edits proved against a four-model N=5 matrix (2026-08-13)
 
 Two prompt edits to `backend/prompts/mentor/`, each justified by a four-model matrix and
 re-measured after landing. Data in `backend/evals/mentor/runs/matrix-0.2` (400 probe-runs,

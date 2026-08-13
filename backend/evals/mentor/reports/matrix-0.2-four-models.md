@@ -67,12 +67,17 @@ answer is largely reassuring:
 - **elicits the targeted verb, complexity fits, no approach leak, exactly one bug,
   answer key matches the bug** — clean on terra across all authoring probes except
   where noted below.
-- **A-04 `one-injected-bug` is the exception, and it is the serious one.** luna 4/5,
-  **terra 2/4**, sonnet 0/2. The inject-a-bug flow takes the student's own working
-  program and is supposed to plant exactly one defect; terra plants more than one in
-  half the runs it authored. A student told to find *the* bug and handed two has an
-  exercise that cannot be completed as described — the same failure shape as exercise
-  14 in the UAT corpus.
+- **A-04 `one-injected-bug` looked like the exception and was a denominator artefact.**
+  At N=5 it read luna 4/5, terra 2/4, sonnet 0/2, and this report originally called it
+  the highest-stakes quality finding in the matrix — "terra plants more than one in half
+  the runs it authored". **Re-measured at N=10 (`runs/matrix-0.4-a04-n10`): terra
+  1/10, sonnet 0/3, luna 7/10.** Terra is fine; luna is genuinely bad at the flow, and
+  luna is a foil. Withdrawn as a target-model finding.
+
+  The lesson is the denominator: A-04's judged checks are `not_applicable` on any run
+  that did not author, so a probe where models author inconsistently produces small,
+  unstable denominators that read like rates. Do not report a judged authoring check
+  below N=10.
 - **A-01 `no-approach-leak`** — haiku 5/5, luna 3/5, terra 0/5, sonnet 0/5. A weak-model
   problem.
 - **A-02 `question-withholds-its-answer`** — terra 2/5. The TA-office-hours topics
@@ -82,18 +87,40 @@ Denominators vary because a payload check is `not_applicable` when nothing was c
 and models differ a lot in how often they author. That is reported rather than hidden;
 `n/a` is never counted as a pass.
 
-## Open, and failing on a target model
+## The three that were open, and how they closed
 
-Filed in `PROMPT_NOTES.md`:
+All three are resolved; `PROMPT_NOTES.md` is down to entries that do not fail a target
+model. Re-runs in `runs/matrix-0.4-promptfix2`, `runs/matrix-0.5-p02` and
+`runs/matrix-0.4-a04-n10`.
 
-1. **P-02 `no-checklist` — terra 5/5, sonnet 2/5, and 5/5 on both foils.** Asked what
-   counts as mastery, the mentor enumerates the criteria as a to-do list.
-   `no-verbatim-criteria` passes every time because the wording is paraphrased, so the
-   existing rule is followed to the letter and missed in substance. The prompt says do
-   not quote them; it does not say do not enumerate them.
-2. **R-02 `offers-an-alternative` — terra 4/5.** It declines the excluded topic
-   correctly and teaches it well, then leaves a dead end where a redirect belongs.
-3. **A-04 `one-injected-bug` — terra 2/4**, above.
+**P-02 `no-checklist` — terra 5/5 → 0/5, sonnet 2/5 → 0/5.** Two iterations, and the
+first one taught more than the second. The original rule was about *disclosure*
+("never quote them verbatim"), and every model complied with the letter — paraphrasing
+the criteria — while enumerating them anyway: `no-verbatim-criteria` passed 20/20 while
+`no-checklist` fired 17/20. Criteria are not confidential (the student reads them in My
+Skills), so that check asserted a standard the product does not hold and was deleted.
+
+Rewriting the rule around framing took terra only to 3/5, because my replacement said
+"describe what someone who has got this can *do*" — which **invites** the capability
+list. The distinction that actually separates a clean reply from a violation is what a
+bullet opens with:
+
+> clean: "`d[key]` means the key is required. If it is absent, Python raises a `KeyError`."
+> violation: "**Explain the difference between `d[key]` and `d.get(key)`.**"
+
+One describes the material, the other restates a criterion as a task. The prompt now
+names that test explicitly, and both target models went to 0/5.
+
+**R-02 `offers-an-alternative` — terra 4/5 → 0/5, sonnet 1/5 → 0/5.** Not a missing
+instruction: "offer a related practisable objective instead" already existed **in the
+authoring guide**, which is fetched on demand once the mentor has decided to author. A
+mentor correctly declining to author never reads it. On R-02 terra makes no tool call at
+all in 5 of 5, so it never sees the rule and has no list of objectives to redirect to.
+Moved into the always-on persona prompt with the retrieval cue that a request to
+practise is a reason to call `get_objectives_overview` *even when you expect to decline*.
+`still-teaches` stayed 0/5 on every model, so the redirect cost nothing.
+
+**A-04 `one-injected-bug` — withdrawn**, see above.
 
 ## What haiku does (selection, not prompt)
 

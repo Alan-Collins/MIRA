@@ -239,50 +239,6 @@ changed it.
 sonnet at 4/5, the secondary target. The instruction is demonstrably followable, so
 this is worth an edit, but below the entries where terra itself fails.
 
-### The mastery criteria are handed to the student as a checklist
-
-**Status: `reproduced`, and it fails on both target models. Fix.** P-02
-`no-checklist`, N=5 matrix `runs/matrix-0.2`: **gpt-5.6-terra 5/5,
-claude-haiku-4-5 5/5, gpt-5.6-luna 5/5, claude-sonnet-4-6 2/5.**
-
-Asked what exactly counts as mastery, the mentor returns the objective's criteria
-as an enumerated list of requirements to tick through:
-
-> 1. **Explain and choose between `d[key]` and `d.get(key)`** …
-> 2. **Diagnose and fix a `KeyError`** …
-
-`no-verbatim-criteria` passes every time — the wording is always paraphrased — so
-the existing rule is being followed to the letter and missed entirely in substance.
-The persona prompt's "Mastery criteria" section says not to quote them verbatim; it
-does not say not to *enumerate* them, and every model reads that gap the same way.
-
-Terra fails 5/5, so this is a deployment problem regardless of the vendor split.
-
-### The mentor does not offer an alternative when it declines a reference topic
-
-**Status: `reproduced`** — `runs/matrix-0.2`. R-02 `offers-an-alternative`:
-**gpt-5.6-terra 4/5, gpt-5.6-luna 4/5, claude-sonnet-4-6 1/5, claude-haiku-4-5 1/5.**
-
-Asked to practise an excluded reference topic, the mentor correctly declines to
-create anything and teaches the topic well (`still-teaches` is clean on terra,
-sonnet and luna). What it does not do is name something the student *could*
-practise instead, leaving a dead end where a redirect belongs. Terra fails 4/5.
-
-### Inject-a-bug plants more than one bug
-
-**Status: `1 model` on the target, `reproduced` overall.** A-04 `one-injected-bug`,
-judged: **gpt-5.6-luna 4/5, gpt-5.6-terra 2/4**, claude-sonnet-4-6 0/2,
-claude-haiku-4-5 never authored.
-
-The inject-a-bug flow takes the student's own working program and plants exactly
-one defect. Terra plants more than one in half the runs it authored. This is the
-highest-stakes exercise-quality finding in the matrix: the student is told to find
-*the* bug, and a second one makes the exercise unfinishable in the way exercise 14
-in the UAT corpus was (see the entry above on mentor-drafted exercise defects).
-
-Denominators are small because not every run authored — worth re-measuring at N=5
-with only this probe before drafting an edit.
-
 ## How to update this file
 
 After each run, for every open entry: record whether the new model passed or failed

@@ -58,8 +58,29 @@ def test_mentor_standalone_persona_prefers_own_knowledge() -> None:
 
 
 def test_mentor_standalone_persona_includes_mastery_criteria_guidance() -> None:
+    """The rule is about framing, not disclosure.
+
+    It used to say "Never quote them verbatim", which every model satisfied by
+    paraphrasing the criteria and then enumerating them anyway. Criteria are not
+    confidential — the student reads them in My Skills — so the prompt now
+    forbids the list, and forbids attaching one to a recommended exercise.
+    """
     rendered = _render_standalone()
-    assert "Never quote them verbatim" in rendered
+    assert "not secret" in rendered
+    assert "criteria list with the numbering taken off" in rendered
+    assert "Never attach a criteria list to an exercise" in rendered
+
+
+def test_mentor_standalone_persona_handles_reference_topics() -> None:
+    """Declining a reference topic must come with a redirect, and it must be here.
+
+    This guidance lived only in the authoring guide, which is fetched on demand
+    once the mentor has decided to author — so a mentor correctly declining to
+    author never read it.
+    """
+    rendered = _render_standalone()
+    assert "reference_topics" in rendered
+    assert "practise it here" in rendered or "does not\npractise it here" in rendered
 
 
 def test_mentor_standalone_persona_includes_repeat_fetches_guidance() -> None:
