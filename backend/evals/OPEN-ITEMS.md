@@ -385,6 +385,12 @@ Two things to get right:
   flag on `run_matrix.py` is unaffected: it is part of a **subject's** identity on
   providers that support it, which is a different question from what production
   sends. Decided 2026-08-13, superseding the old summarizer item 5.
+  - **If the pin is ever lifted, the translation does not need re-deriving.**
+    `summarizer/harness/run_extraction.py` carries a working one —
+    `THINKING_LEVELS` and `build_thinking_kwargs`, covering both the legacy
+    `budget_tokens` form and the adaptive form the 4.6+ models take, plus the
+    streaming / `max_tokens` interaction. It bypasses `LLMService` precisely so it
+    *can* set thinking, and it is ground truth for the per-model mapping.
 
 - **Prompt files under `backend/prompts/` are never edited from this workflow
   without sign-off.**

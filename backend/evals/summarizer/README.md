@@ -18,7 +18,7 @@ scoreboard and supersedes the baseline read in `reports/MATRIX-FINDINGS.md`.
 | know why an expectation is what it is | `docs/TRANSCRIPT-RATIONALE.md` — the living spec, one entry per planted signal |
 | read the transcripts as prose | `docs/TRANSCRIPTS-FOR-REVIEW.md` |
 | understand the S1/S2/S3 seeded cases | `docs/SEEDED-STATE-CASES.md` |
-| see raw model outputs from a past run | `runs/NN-*/outputs/` |
+| see raw model outputs from a past run | `runs/NN-*/outputs/` — **local only, not tracked** |
 
 ## Layout
 
@@ -26,7 +26,9 @@ scoreboard and supersedes the baseline read in `reports/MATRIX-FINDINGS.md`.
 harness/      the runnable eval — the only directory you edit to run something new
   fixtures_data.py   single source of truth: transcripts + answer keys
   seeder.py          fixtures_data -> seed/*.sql (also validates the fixture DB)
-  run_extraction.py  one extraction call, model + thinking swappable
+  run_extraction.py  one extraction call, model + thinking swappable. Calls the SDK
+                     directly, bypassing LLMService, so it can set thinking at all —
+                     which also makes it the reference for that translation
   run_matrix.py      cells x models x replicates, sequential and resume-safe
   scorer.py          outputs -> RESULTS.md (+ .scores.json)
   paths.py           shared path resolution
@@ -129,8 +131,10 @@ the two disagree. The bug phase 0 found is fixed and committed (`c966555`).
 Dataset-level, not defects: N=3–5 per cell brackets rates only roughly; longer
 transcripts and harder material are backlogged.
 
-**Thinking is untested because it cannot be reached.** Reasoning effort is pinned
-off deployment-wide (`llm/base.py` `REASONING_EFFORT_ENABLED`), measured on MIRA's
-personas as not improving answer quality, and `AnthropicProvider` never had a
-thinking translation to switch back on. So this is a property of the deployment,
-not a gap in the eval.
+**Thinking is untested because production cannot reach it.** Reasoning effort is
+pinned off deployment-wide (`llm/base.py` `REASONING_EFFORT_ENABLED`), measured on
+MIRA's personas as not improving answer quality, and `AnthropicProvider` has no
+thinking translation to switch back on. So this is a property of the deployment, not
+a gap in the eval — and `harness/run_extraction.py --thinking {off,low,medium,high}`
+can still measure it here, since it calls the SDK directly. See `../OPEN-ITEMS.md` →
+"Standing decisions".
