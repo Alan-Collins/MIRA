@@ -45,8 +45,26 @@ reasoning effort) is deleted — reasoning is pinned off deployment-wide by meas
 `backend/CLAUDE.md` documents it as such, so the "documented knob that silently does nothing"
 premise is void. It becomes a standing decision instead.
 
-Documentation (`backend/evals/README.md`, `CLAUDE.md`, and the reorganised human-audience docs)
-is deliberately still to come, so it describes the final state.
+**Documentation.** `backend/evals/README.md` is the front door — the two evals side by side,
+what they are good for and what they are not, and the guarantee that nothing here runs on its
+own. `backend/evals/CLAUDE.md` is the agent orientation, leading with a per-script table of
+what one invocation costs and an instruction to *propose a run and stop*, then the standing
+rules that were each paid for with a withdrawn finding. Both the root and backend `CLAUDE.md`
+now point at it, so an agent meets the cost boundary before it reaches the scripts. Per-eval
+READMEs were reworked to the new layout.
+
+Also reconciled the freeze contradiction the migration surfaced: `OPEN-ITEMS.md` said a frozen
+`DATASET_VERSION` needs no run against it, while the authoring doc said freeze once a baseline
+exists. They describe different things — what the identifier means, versus when it is prudent
+to declare one — and now say so, with the corollary that the four queued probe repairs should
+land before a freeze rather than after it.
+
+**One correction to the entry above.** Closing the reasoning-effort item was justified partly
+on its reference implementation having been deleted; that was wrong. `THINKING_LEVELS` /
+`build_thinking_kwargs` are in `summarizer/harness/run_extraction.py` and are now tracked. The
+earlier search missed it because `grep` on this machine is `ugrep`, which honours ignore files
+and so skipped `.scratch/` silently. The decision stands on its own — reasoning is pinned off
+deployment-wide by measurement — and `OPEN-ITEMS.md` now records where the translation lives.
 
 ## ✅ Design docs for every remaining session kind, gathered into `docs/session-kinds/` (2026-08-13)
 
