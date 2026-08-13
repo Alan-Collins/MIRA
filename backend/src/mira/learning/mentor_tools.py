@@ -126,17 +126,29 @@ class ObjectiveEntry:
     def module_id(self) -> int | None:
         return self.objective.module_id
 
-    def criteria_payload(self) -> list[dict[str, Any]]:
-        """Per-criterion ``label`` + ``student_state`` (rubric descriptions withheld)."""
-        return [
-            {
+    def criteria_payload(self, *, include_verb: bool = False) -> list[dict[str, Any]]:
+        """Per-criterion ``label`` + ``student_state`` (rubric descriptions withheld).
+
+        ``include_verb`` adds the criterion's verb class. The mentor needs it —
+        the authoring guide routes exercise kind by verb and
+        ``evaluate_verb_kind_fit`` blocks creation on it, so without the field
+        the mentor can only guess the classification from the label and learns it
+        guessed wrong when the create tool refuses. The student's My Skills view
+        passes ``False``: the verb is an internal taxonomy, not something a
+        learner reads.
+        """
+        payload: list[dict[str, Any]] = []
+        for cs in self.criteria:
+            entry = {
                 "label": cs.criterion.label,
                 "position": cs.criterion.position,
                 "student_state": cs.student_state,
                 "pending_unassisted": cs.pending_unassisted,
             }
-            for cs in self.criteria
-        ]
+            if include_verb:
+                entry["verb"] = cs.criterion.verb
+            payload.append(entry)
+        return payload
 
     def render(self) -> dict[str, Any]:
         return {
@@ -321,7 +333,7 @@ async def get_objectives_overview(
         if entry.opted_out:
             continue
         payload = entry.render()
-        payload["criteria"] = entry.criteria_payload()
+        payload["criteria"] = entry.criteria_payload(include_verb=True)
         rendered.append(payload)
     rendered.sort(
         key=lambda e: (
@@ -520,6 +532,9 @@ async def get_objective_summary(
             {
                 "position": c.position,
                 "label": c.label,
+                # The exercise-kind routing rule turns on this, so a mentor that
+                # drilled in here rather than reading the overview must not lose it.
+                "verb": c.verb,
             }
             for c in criteria
         ],

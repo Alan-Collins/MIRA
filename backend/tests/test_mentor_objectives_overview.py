@@ -340,3 +340,79 @@ async def test_objectives_overview_unknown_run_returns_error(
         user_id=USER, course_run_slug="nope", at=NOW,
     )
     assert result["error"] == "course_run_not_found"
+
+
+async def test_objectives_overview_exposes_each_criterion_verb(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    """The verb the exercise-kind routing rule turns on must be visible.
+
+    `mentor_exercise_authoring_guide.md` tells the mentor to check the criterion
+    verbs here before choosing a kind, and `evaluate_verb_kind_fit` blocks
+    creation on exactly those verbs. Without the field the instruction is
+    unactionable: the mentor can only guess a classification from the label, and
+    finds out it guessed wrong when the create tool refuses it.
+    """
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-verb", template_id=None, slug="verb-run", title="Verb Run"
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-verb", course_run_id=run.id, module_id=None,
+        slug="files", label="Read a text file",
+    )
+    await course_repo.create_criterion(
+        obj.id, position=0, label="Opens a file with a context manager",
+        verb="writes_implements",
+    )
+    await course_repo.create_criterion(
+        obj.id, position=1, label="Fixes code that leaves a handle open",
+        verb="debugs_corrects",
+    )
+
+    result = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="verb-run", at=NOW,
+    )
+
+    entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "files")
+    assert {c["label"]: c["verb"] for c in entry["criteria"]} == {
+        "Opens a file with a context manager": "writes_implements",
+        "Fixes code that leaves a handle open": "debugs_corrects",
+    }
+
+
+async def test_objective_summary_exposes_each_criterion_verb(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    """The other tool that lists criteria carries the verb too.
+
+    A mentor that drilled into one objective rather than reading the overview
+    must not lose the field the routing rule needs.
+    """
+    from mira.learning.mentor_tools import get_objective_summary
+
+    course_repo = CourseRepository(sqlite_repo._conn)
+    run = await course_repo.create_run(
+        run_uid="run-verb2", template_id=None, slug="verb-run2", title="Verb Run 2"
+    )
+    obj = await course_repo.create_objective(
+        objective_uid="obj-verb2", course_run_id=run.id, module_id=None,
+        slug="recursion", label="Trace a recursive call",
+    )
+    await course_repo.create_criterion(
+        obj.id, position=0, label="Predicts the output of a recursive call",
+        verb="predicts_traces",
+    )
+
+    result = await get_objective_summary(
+        course_repo=course_repo, course_run_slug="verb-run2",
+        objective_slug="recursion",
+    )
+
+    assert [c["verb"] for c in result["criteria"]] == ["predicts_traces"]
