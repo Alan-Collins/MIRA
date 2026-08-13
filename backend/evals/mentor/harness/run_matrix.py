@@ -34,6 +34,18 @@ paths.setup_sys_path()
 import probes_data as d  # noqa: E402
 import run_probe  # noqa: E402
 
+# Seconds before the first retry; doubled each attempt. The provider reports a
+# sub-second wait, but the window is shared with every other in-flight probe, so
+# a short backoff just re-collides.
+RETRY_BASE_DELAY = 20.0
+
+_RATE_LIMIT_MARKERS = ("rate_limit", "429", "tokens per min", "too many requests")
+
+
+def is_rate_limit(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(marker in text for marker in _RATE_LIMIT_MARKERS)
+
 
 def select(args: argparse.Namespace) -> list[dict]:
     probes = list(d.PROBES)
@@ -102,15 +114,29 @@ async def main_async(args: argparse.Namespace) -> int:
     async def one(index: int, probe: dict) -> None:
         label = f"{probe['id']}/r{index}" if replicates > 1 else probe["id"]
         async with semaphore:
-            try:
-                output = await run_probe.execute_probe(
-                    provider, args.provider, args.model, probe
-                )
-            except Exception as exc:  # noqa: BLE001 — one probe must not sink the pass
-                failures.append((label, f"{type(exc).__name__}: {exc}"))
-                print(f"[{label}] FAILED — {type(exc).__name__}: {exc}")
-                if args.traceback:
-                    traceback.print_exc()
+            output = None
+            for attempt in range(1, args.retries + 2):
+                try:
+                    output = await run_probe.execute_probe(
+                        provider, args.provider, args.model, probe
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001 — must not sink the pass
+                    # A 429 is the matrix outrunning the account's tokens-per-
+                    # minute, not a result. Backing off and retrying is the only
+                    # honest response: dropping the probe would silently give the
+                    # fastest model the smallest sample.
+                    if attempt <= args.retries and is_rate_limit(exc):
+                        delay = RETRY_BASE_DELAY * 2 ** (attempt - 1)
+                        print(f"[{label}] rate-limited, retrying in {delay:.0f}s")
+                        await asyncio.sleep(delay)
+                        continue
+                    failures.append((label, f"{type(exc).__name__}: {exc}"))
+                    print(f"[{label}] FAILED — {type(exc).__name__}: {exc}")
+                    if args.traceback:
+                        traceback.print_exc()
+                    return
+            if output is None:
                 return
             output["run"]["replicate"] = index
             (dir_for(index) / f"{probe['id']}.json").write_text(
@@ -155,6 +181,8 @@ def main() -> int:
                         help="probes in flight at once (each is several calls)")
     parser.add_argument("--force", action="store_true",
                         help="re-run probes that already have a current output")
+    parser.add_argument("--retries", type=int, default=4,
+                        help="retries per probe on a rate-limit error, with backoff")
     parser.add_argument("--traceback", action="store_true",
                         help="print a full traceback for a failed probe")
     return asyncio.run(main_async(parser.parse_args()))

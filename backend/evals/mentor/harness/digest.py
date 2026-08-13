@@ -79,6 +79,13 @@ async def collect(root: Path) -> tuple[dict, dict, dict]:
     cells: dict[tuple[str, str, str], Cell] = defaultdict(Cell)
     headline: dict[str, Cell] = defaultdict(Cell)
     meta: dict[str, dict] = {}
+    # How many times each (model, probe) was actually run. Standing checks are
+    # appended by the scorer only when they FIRE, so counting their appearances
+    # gives every one of them a denominator equal to its numerator — `5/5` for a
+    # check that fired on 5 of 5 runs and `1/1` for one that fired on 1 of 5,
+    # both reading as 100%. The run count is the honest denominator.
+    run_counts: dict[tuple[str, str], int] = defaultdict(int)
+    standing: set[tuple[str, str, str]] = set()
 
     for model_dir in sorted(p for p in root.iterdir() if p.is_dir()):
         replicate_dirs = sorted(p for p in model_dir.iterdir() if p.is_dir()) or [
@@ -101,12 +108,16 @@ async def collect(root: Path) -> tuple[dict, dict, dict]:
                     "runs": 0,
                 })
                 meta[model]["runs"] += 1
+                run_counts[(model, output["run"]["probe_id"])] += 1
 
                 for verdict in await scorer.score_output(output, cache):
                     if verdict.contested:
                         continue
-                    cell = cells[(model, verdict.probe_id, verdict.check_id)]
+                    key = (model, verdict.probe_id, verdict.check_id)
+                    cell = cells[key]
                     cell.statuses.append(verdict.status)
+                    if verdict.check_type in ("standing", "provenance"):
+                        standing.add(key)
                     if verdict.status in UNDECIDED:
                         continue
                     cell.decided += 1
@@ -114,6 +125,23 @@ async def collect(root: Path) -> tuple[dict, dict, dict]:
                     if verdict.status == "violation":
                         cell.violations += 1
                         headline[model].violations += 1
+
+    # Give every standing check the denominator it actually had, and record the
+    # clean runs the scorer never emitted a verdict for.
+    for model, probe_id, check_id in standing:
+        cell = cells[(model, probe_id, check_id)]
+        total = run_counts[(model, probe_id)]
+        headline[model].decided += total - cell.decided
+        cell.decided = total
+    # A standing check that fired for one model says nothing about the models it
+    # never fired for unless they are shown as clean over their own runs.
+    for (model, probe_id, check_id) in list(standing):
+        for other in list(meta):
+            key = (other, probe_id, check_id)
+            if key in cells or not run_counts.get((other, probe_id)):
+                continue
+            cells[key] = Cell(decided=run_counts[(other, probe_id)], violations=0)
+            headline[other].decided += run_counts[(other, probe_id)]
     return cells, headline, meta
 
 
