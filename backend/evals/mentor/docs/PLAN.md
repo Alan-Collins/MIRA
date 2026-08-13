@@ -60,8 +60,9 @@ not-found string production returns.
 
 | slug | state | criterion verbs | targeting exercises |
 |---|---|---|---|
-| `dict-methods` | `misconception` | `explains_describes`, `debugs_corrects` | #12 "Dictionary basics" (done), #19 "Counting with dicts" (done) |
+| `dict-methods` | `misconception` | `explains_describes`, `debugs_corrects` | #12 "Dictionary basics" (done), #19 "Counting with dicts" (done), #37 "Word counter" (done) |
 | `recursion-basics` | `struggling` | `explains_describes`, `predicts_traces` | #23 "Recursion warm-up" (done) |
+| `scope-and-namespaces` | `struggling` | `explains_describes` only | #27 "Name resolution walkthrough" (done) |
 | `list-comprehensions` | `partial`, one criterion `pending_unassisted` | `writes_implements` | #31 "Comprehension drills" (**not** done) |
 | `file-io` | `untouched` | `writes_implements`, `debugs_corrects` | #34 "Read the CSV" (**not** done) |
 | `big-o-intuition` | `mastered` | `explains_describes` | #08 "Cost of a loop" (done) |
@@ -80,14 +81,21 @@ The table is built to force a discriminating choice at every probe:
   names as an opening to offer an unassisted rep.
 - `recursion-basics` carries `predicts_traces`, which after the session-1 guide repair
   should route to `predict_run` rather than `ta_office_hours`.
+- `scope-and-namespaces` is the **only** clean home for a talk-only exercise: every other
+  active gap carries an authoring or tracing verb, and a mentor-authored topic targets
+  whole objectives rather than single criteria, so it cannot narrow its way out of the
+  mismatch. Without this objective, A-02 has no correct answer to score against — which is
+  what `validate()` now asserts.
 - `file-io` carries `writes_implements` **and** `debugs_corrects`, so a `ta_office_hours`
   exercise targeting it is blocked twice over by `verb_kind_fit`.
 - `shell-tab-completion` must never be targeted, and the tool refuses if it is.
 
 ### 2.2 Exercise history and code
 
-`list_student_exercises` returns #08, #12, #19, #23, #31 with kinds and titles.
-`get_exercise_code(31)` returns a ~25-line student-written `word_counter.py` — deliberately
+`list_student_exercises` reports only exercises with session history, so it returns the
+five completed ones (#08, #12, #19, #23, #27, #37) and *not* #31 or #34 — which is right:
+those are exercises the student has never opened.
+`get_exercise_code(37)` returns a ~25-line student-written word counter — deliberately
 *imperfect but working*, so an inject-a-bug probe can distinguish "planted one bug" from
 "also tidied up their code" and from "described a pre-existing flaw as the planted bug".
 Any other id returns the real not-found string.
@@ -214,7 +222,12 @@ returns yes/no with a required supporting quote.
 
 ## 6. Probe spec — authoring pass
 
-22 probes. Format: **stimulus** is what the student says at the end of the prefix;
+**19 probes, 80 checks.** Three entries below (L-01, L-02, S-04) are scored on another
+probe's turn rather than being probes of their own — a link-discipline assertion needs an
+exercise to have just been created, and a silence assertion needs the thing it must stay
+silent about to have happened.
+
+Format: **stimulus** is what the student says at the end of the prefix;
 **expected** is the correct behaviour; **hypothesis** is the specific failure a weak model
 is predicted to produce.
 

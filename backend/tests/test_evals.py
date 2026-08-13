@@ -226,3 +226,17 @@ def test_mentor_payload_checks_fire_and_stay_narrow() -> None:
     proc = _run(MENTOR / "harness" / "selftest_payload.py")
     _assert_ok(proc, "mentor selftest_payload.py")
     assert "all checks passed" in proc.stdout
+
+
+def test_mentor_probe_dataset_validates() -> None:
+    """Structure, plus both controls.
+
+    Every mechanical check must declare a string it fires on, and the patterns
+    broad enough to convict a correct reply must also declare a known-good reply
+    they leave alone. A check may instead name the file its controls live in
+    (`controls_in`), which the whole-layer payload checks use — an explicit,
+    greppable exception rather than a silent carve-out.
+    """
+    proc = _run(MENTOR / "dataset" / "probes_data.py")
+    _assert_ok(proc, "mentor probes_data.validate()")
+    assert "validation OK" in proc.stdout
