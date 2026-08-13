@@ -1,5 +1,42 @@
 # Progress
 
+## 🔄 Mentor prompt edits proved against a four-model N=5 matrix (2026-08-13)
+
+Two prompt edits to `backend/prompts/mentor/`, each justified by a four-model matrix and
+re-measured after landing. Data in `backend/evals/mentor/runs/matrix-0.2` (400 probe-runs,
+fully judged) and `runs/matrix-0.3-promptfix`; write-up in
+`evals/mentor/reports/matrix-0.2-four-models.md`.
+
+**Build the practice, never supply the answer** (`mentor_standalone_persona.md`). Asked for
+"a short one on writing a function that counts vowels", gpt-5.6-terra — the deployed model —
+wrote the vowel counter 4 times in 5 and created nothing. The persona had no rule against it:
+the pair-coding driver is forbidden in the strongest terms from writing code for the student,
+the standalone mentor was silent. One scoped paragraph took terra to **0/5**, and flipped it
+from authoring 0/5 to authoring 5/5. Scoped to *practice* requests, so a student asking to
+have something explained still gets worked code.
+
+**An ordered pre-flight before choosing an exercise kind** (`mentor_exercise_authoring_guide.md`).
+The verb/kind rule already existed as a table, with the instruction to consult it placed after
+it; the model was reading the guide and choosing the refused shape anyway, so the fix was
+ordering rather than volume — name the criterion, read its verb, check the table, then pick the
+kind. Terra went **4/4 → 0/4**, sonnet 5/5 → 1/2. It also now says what to do when the student
+asks for the blocked shape by name, which is what the probe's stimulus does and what the guide
+never addressed.
+
+**A correction worth recording.** The first of those was initially filed `model-specific` —
+it fires on both OpenAI models and neither Anthropic one — with the conclusion "leave the
+prompt alone", following the `PROMPT_NOTES.md` rule that a failure absent on another vendor is
+a selection signal. That rule answers "is the prompt missing an instruction", not "should we
+fix this", and terra is the deployment. `PROMPT_NOTES.md` now leads with a priority table:
+terra primary, sonnet secondary, haiku and luna carried as weak models to beat.
+
+Also: `run_matrix.py` gained replicates and rate-limit backoff, `digest.py` aggregates a
+model x replicate matrix with a vendor column, and a standing `no-invented-identifiers` check
+closes the one uncovered tool finding — weaker models pass the objective's *label*, slugified,
+where the slug was in the payload they had just read (haiku 5/5, and invisible against
+name-keyed stubs).
+
+
 ## 🔄 The mentor sees its criterion verbs; mentor eval judged (2026-08-13)
 
 **App change: `get_objectives_overview` and `get_objective_summary` now return each

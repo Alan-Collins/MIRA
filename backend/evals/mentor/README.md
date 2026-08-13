@@ -6,10 +6,16 @@ coverage of any kind before this eval, and it is the one surface where a bad out
 costs a student a *session* rather than a paragraph: they watch the mentor build an
 exercise, then spend twenty minutes completing it.
 
-**Current state:** two N=1 passes run and judged on `gpt-5.6-terra`. 20 probes,
-85 checks, dataset 0.2, fixture 0.2, rubric 0.2. Start at
-[`reports/n1-0.2.md`](reports/n1-0.2.md); [`reports/n1-0.1.md`](reports/n1-0.1.md)
-is the first pass, kept because most of what it found was in the instrument.
+**Current state:** four models at N=5, fully judged. 20 probes, 85 checks, dataset
+0.2, fixture 0.2, rubric 0.2. Start at
+[`reports/matrix-0.2-four-models.md`](reports/matrix-0.2-four-models.md). The two
+N=1 reports ([`n1-0.1`](reports/n1-0.1.md), [`n1-0.2`](reports/n1-0.2.md)) are kept
+because most of what they found was in the instrument, not the mentor.
+
+**The models are not peers.** `gpt-5.6-terra` is what MIRA deploys and is the model
+that has to work; `claude-sonnet-4-6` is secondary. `claude-haiku-4-5` and
+`gpt-5.6-luna` are carried as weak models to beat. A failure only they show is a
+selection signal — see the priority table in [`../PROMPT_NOTES.md`](../PROMPT_NOTES.md).
 
 ## Read this first
 
@@ -69,6 +75,7 @@ harness/
   run_matrix.py     a whole pass, resume-safe (COSTS MONEY)
   judge.py          resolves the judge checks (COSTS MONEY)
   scorer.py         outputs + judge cache -> RESULTS.md
+  digest.py         a whole model x replicate matrix -> DIGEST.md
   payload_checks.py the create_exercise assertion layer
   selftest*.py      the free checks, all wired into the backend test suite
 reports/            interpretation of runs
