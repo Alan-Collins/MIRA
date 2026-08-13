@@ -1,5 +1,53 @@
 # Progress
 
+## ✅ Model-assessment evals moved into the work tree and wired into the test suite (2026-08-13)
+
+The exercise-persona and summarizer evals had been developed in the gitignored
+`.scratch/model_assessments/` since July. They now produce signal worth guarding, so the
+instrument is tracked code at **`backend/evals/`** and its free half runs with `pytest`.
+
+**Migration.** 87 files, ~1.9 MB of text plus the 5.2 MB frozen summarizer fixture DB (the one
+tracked SQLite file, via a negation against the repo-wide `*.sqlite` rule). `Exercises/` →
+`exercise_personas/`; `planning/` and `dataset/README.md` → `docs/`; `findings/` → `reports/`.
+Raw run output stays untracked — each `runs/` directory ignores its own contents — and the 14
+hand-written run notes moved out to `reports/<run>.md`, so the tracked/untracked line is a
+directory boundary rather than a per-file rule. Left behind in `.scratch` deliberately:
+`summarizer/archive/`, generated heatmaps, and `ITEM-2-PLAN.md`.
+
+Both harnesses already located the repo by walking up for `backend/`, so **no code change was
+needed to make them run from the new location** — the seven selftests and dataset validation
+passed unmodified. Only path *literals* in docstrings, error messages and doc command blocks
+were rewritten.
+
+**Regression wiring.** New `backend/tests/test_evals.py` runs 12 offline checks in 2.9 s, each
+in a subprocess (both harnesses expose top-level `paths`, `scorer` and `run_matrix`, so a shared
+interpreter would score one eval with the other's engine). Seven selftests, probe-dataset
+validation, the category audit, and three surfaces that had no coverage at all: the summarizer's
+fixture-DB soundness, its generated seeds, and the probe review document. Every check was
+confirmed to go red when its subject is broken, not merely green when it is not. The paid half —
+subject calls, judge, continuations — stays out of `testpaths`.
+
+**Three drifts this immediately caught**, all invisible before because nothing ran the checks:
+
+- `categories.audit()` had been failing since dataset 0.16 — nine predict-run checks were
+  unmapped, so `breakdown.py`'s model × dimension table was computed over 187 of 196 checks and
+  still printed a full-looking table. Mapped: six leakage, three elicitation.
+- `PROBES-FOR-REVIEW.md` was still generated at dataset 0.17, missing both check corrections
+  0.18 made — while `OPEN-ITEMS.md` recorded it as regenerated. Added `gen_review_doc.py
+  --stdout` so the committed copy can be diffed without being overwritten.
+- `test_verb_evidence_standards_fragment.py` had been failing since the previous commit
+  (`9298668`) grouped `docs/` by audience without updating its three hardcoded paths.
+
+**Backlog audit.** All eleven open items checked against current code: nine still genuinely open
+and unchanged. The version table said `RUBRIC_VERSION` 1.4 against an actual 1.5, which left item
+2b proposing its fix as a version number already taken (renumbered 1.6). Item 5 (Anthropic
+reasoning effort) is deleted — reasoning is pinned off deployment-wide by measurement and
+`backend/CLAUDE.md` documents it as such, so the "documented knob that silently does nothing"
+premise is void. It becomes a standing decision instead.
+
+Documentation (`backend/evals/README.md`, `CLAUDE.md`, and the reorganised human-audience docs)
+is deliberately still to come, so it describes the final state.
+
 ## ✅ Design docs for every remaining session kind, gathered into `docs/session-kinds/` (2026-08-13)
 
 Documentation only — no code changed. The AI-assisted-development write-up promised a per-kind
