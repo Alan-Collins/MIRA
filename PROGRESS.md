@@ -1,5 +1,47 @@
 # Progress
 
+## ✅ Design docs for every remaining session kind, gathered into `docs/session-kinds/` (2026-08-13)
+
+Documentation only — no code changed. The AI-assisted-development write-up promised a per-kind
+series; this is the rest of it, in the same shape (what it is → what it is for → how a session
+runs → what the summarizer extracts → authoring checklist) for the four remaining exercise
+kinds, plus three bespoke-shaped documents for the session kinds that are not exercises.
+
+New `docs/session-kinds/`, with `exercise-kind-ai-assisted-development.md` moved in as
+`ai-assisted-development.md`:
+
+- `ta-office-hours.md` — the swapped roles; the multi-topic/multi-session structure; and the
+  decoupling that matters most when authoring: `expected_answers` gate completion and are never
+  scored, `objective_references` are the mastery scope. Also the blocking verb fit
+  (`writes`/`debugs` refused at creation) and the per-topic `addressed`/`not_known`/`unresolved`
+  completion roll-up.
+- `pair-coding.md` — why the focus dial *inverts* between driver and navigator, the
+  snapshot-on-send channel (`[CODE CHANGE]`/`[TERMINAL OUTPUT]`, Run tells the partner nothing),
+  and the navigator's simultaneous-render problem that `planned_code` exists to solve.
+- `broken-code.md` — the lock as the exercise; the form as a gate rather than a channel;
+  `unlock_editor` as the sole unlock path (and why it is not gated on hidden tests); and the
+  coach's rule against locating the bug by elimination.
+- `predict-and-run.md` — the ordering as a server-owned structural guarantee, the four quiet
+  ways to reveal an answer by narrowing, and per-snippet `before_script` as the one thing the
+  coach knows that the student cannot read.
+- `mentor-chat.md` — the brief as *memory* rather than a briefing document, the retrieval policy
+  as a restraint, and the `flag_learning_signal` gate that keeps unflagged mentor chats out of
+  the pipeline entirely.
+- `mentor-popup.md` — the help policy's desirable-difficulty split, and assistance recorded
+  rather than prevented: `assistance_context: mentor_popup` capping at `partial` plus the
+  conservatism it imposes on the *parent* session's extraction.
+- `test-out.md` — why the assessor is flat (a repetition is not a demonstration; a mid-session
+  verdict makes students restart and discard their own evidence), the rubric assembled from what
+  currently blocks mastery, and the high-confidence-only gate enforced twice.
+
+`README.md` indexes the series and documents the machinery they share once instead of eight
+times: the completion precedence chain and the per-kind warm-up floors.
+
+Two claims were corrected against the code while writing: the buggy-starter hidden-test check
+exists only on the mentor's `create_exercise` path, not the manager form (the checklist now says
+to run the form's diagnostics), and the popup mentor does **not** receive the selected mentor
+personality, contrary to the student-facing help page.
+
 ## ✅ AI-assisted-development sessions produce learning evidence at all, built on a probe record (2026-08-12)
 
 Audit of evidence extraction across every exercise kind. `predict_run` was fully wired —

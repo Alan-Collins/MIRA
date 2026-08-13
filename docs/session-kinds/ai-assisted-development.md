@@ -1,7 +1,7 @@
 # The AI-assisted development exercise
 
 **Audience:** course managers authoring this kind, and anyone maintaining its code paths.
-This is the first of a per-kind series; it covers what the exercise is for, how the
+Part of the [per-kind series](README.md); it covers what the exercise is for, how the
 session works, and exactly what the summarizer pipeline takes out of it.
 
 ---
