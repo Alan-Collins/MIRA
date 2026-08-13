@@ -252,7 +252,8 @@ async def test_threshold_counts_total_conversation_not_delta(
 
 
 # ---------------------------------------------------------------------------
-# Convergent exercises (broken_code, predict_run) fire on a single real attempt
+# Convergent exercises (broken_code, predict_run, ai_assisted_dev) fire on a
+# single real attempt
 # ---------------------------------------------------------------------------
 
 
@@ -278,6 +279,42 @@ async def test_predict_run_fires_at_one_turn(repo: SqliteRepository) -> None:
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
     await service.maybe_run_pipeline("predict-run-a", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
+
+
+async def test_ai_assisted_dev_is_summarised(repo: SqliteRepository) -> None:
+    """``ai_assisted_dev`` must reach the pipeline at all.
+
+    The kind shipped with its whole extraction half built — scenario framing,
+    deterministic completion, an unlinked completion event — but was never added
+    to the dispatch allow-list, so no aidev session ever produced evidence.
+    """
+    await repo.ensure_session("aidev-a", kind="ai_assisted_dev", user_id=1)
+    await _seed_user_turns(repo, "aidev-a", count=4)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("aidev-a", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
+    assert summarizer.calls[0]["persona_name"] == "ai_assisted_dev"
+
+
+async def test_ai_assisted_dev_fires_at_one_turn(repo: SqliteRepository) -> None:
+    """Floor = 1, like the other convergent kinds.
+
+    Chat volume is the wrong measure here: the evidence is the probe runs, and a
+    student who specifies the tool in one instruction and then probes it fifteen
+    times has produced a full session's worth of signal the turn count cannot
+    see.
+    """
+    await repo.ensure_session("aidev-b", kind="ai_assisted_dev", user_id=1)
+    await _seed_user_turns(repo, "aidev-b", count=1)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("aidev-b", 1, summarizer)
 
     assert len(summarizer.calls) == 1
 
@@ -645,6 +682,27 @@ async def test_parent_drives_child_popups_before_itself_real_repo(
     # Both watermarks advanced, so neither will be re-summarised by the sweep.
     assert await repo.get_last_summarized_message_id("mentor-pop") > 0
     assert await repo.get_last_summarized_message_id("office_hours-p") > 0
+
+
+async def test_ai_assisted_dev_drives_its_child_popups_first(
+    repo: SqliteRepository,
+) -> None:
+    """``AiAssistedDevView`` carries the mentor modal like the other exercise
+    views, so its popups must be summarised before the parent reads their
+    evidence — the same ordering every other exercise kind gets."""
+    await repo.ensure_session("aidev-p", kind="ai_assisted_dev", user_id=1)
+    await _seed_user_turns(repo, "aidev-p", 3)
+    await repo.ensure_session(
+        "mentor-pop", kind="mentor", parent_conv_id="aidev-p", user_id=1
+    )
+    await repo.append_message("mentor-pop", "user", "What does exit 2 mean?")
+    await repo.append_message("mentor-pop", "assistant", "A command signalled an error.")
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("aidev-p", 1, summarizer)
+
+    assert [c["conv_id"] for c in summarizer.calls] == ["mentor-pop", "aidev-p"]
 
 
 async def _pipeline_status(repo: SqliteRepository, conv_id: str) -> str | None:

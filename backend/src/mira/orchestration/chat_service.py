@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 from pydantic import BaseModel
 
 from ..auth.models import UserRef
-from ..ai_assisted_dev import checks_marker
+from ..ai_assisted_dev import checks_counts, checks_marker
 from ..code_change import extract_code_change, split_code_change
 from ..execution.aidev_checks import (
     build_check_script,
@@ -209,15 +209,27 @@ def _history_entry(m: Message) -> dict:
 def _to_llm_history(messages: list[Message]) -> list[dict]:
     """Build the LLM message list from stored rows, dropping display-only rows.
 
-    ``EDITOR_UNLOCKED_MARKER`` breadcrumbs and ``popup_marker`` rows are visible
-    UI/state artefacts that must never enter the model's context — excluding them
-    here (unconditionally, at every composition) preserves the byte-identical
-    replay the prompt cache depends on.
+    ``EDITOR_UNLOCKED_MARKER`` breadcrumbs, ``popup_marker`` rows and the
+    ``[CHECKS p/t]`` breadcrumb are UI/pipeline artefacts that must never enter
+    the model's context — excluding them here (unconditionally, at every
+    composition) preserves the byte-identical replay the prompt cache depends on.
+
+    The filter is by *marker*, never by ``hidden``. ``hidden`` means "not shown
+    to the student", and four of its five writers must keep being replayed: both
+    halves of a tool round-trip (which also hold the cached prefix together), the
+    auto-greeting seed the persona is answering, and the mentor share marker.
+
+    The checks breadcrumb is the exception. It is written for the summariser, and
+    handing it to the ``ai_assisted_dev`` persona would tell it a hidden suite
+    exists, how many checks it holds and how many still fail — a graded
+    distance-to-spec signal for the one persona built to never learn the spec.
     """
     return [
         _history_entry(m)
         for m in messages
-        if m.content != EDITOR_UNLOCKED_MARKER and m.role != POPUP_MARKER_ROLE
+        if m.content != EDITOR_UNLOCKED_MARKER
+        and m.role != POPUP_MARKER_ROLE
+        and checks_counts(m.content) is None
     ]
 
 
@@ -874,7 +886,10 @@ class ChatService:
         self._pipeline_done[conv_id] = asyncio.Event()
         try:
             kind = kind_for_conv_id(conv_id)
-            if kind not in ("student", "pair_coder", "mentor_standalone", "mentor", "broken_code", "predict_run", "testout"):
+            if kind not in (
+                "student", "pair_coder", "mentor_standalone", "mentor",
+                "broken_code", "predict_run", "ai_assisted_dev", "testout",
+            ):
                 logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
                 return
             # Manager "test exercise" runs never feed summarization/analytics:
@@ -956,7 +971,12 @@ class ChatService:
             # solve is high-value evidence, not noise. Open-ended office-hours
             # dialogue keeps a higher floor because a couple of exchanges may hold
             # no objective-level signal.
-            if kind in ("mentor", "broken_code", "predict_run"):
+            # ai_assisted_dev sits with the convergent kinds for a different
+            # reason: chat volume is the wrong measure of it. The evidence is the
+            # probe runs, so a student who specifies the tool in one instruction
+            # and then probes it fifteen times has produced a full session's
+            # signal that the turn count cannot see.
+            if kind in ("mentor", "broken_code", "predict_run", "ai_assisted_dev"):
                 min_turns = 1
             elif kind in ("mentor_standalone", "testout", "pair_coder"):
                 min_turns = 2
@@ -1005,7 +1025,9 @@ class ChatService:
             # and immediately ends the exercise could have the parent summarised
             # before the connection-aware sweep reaches the popup (which waits out
             # a 30s disconnect grace) — losing the popup context entirely.
-            if kind in ("student", "pair_coder", "broken_code", "predict_run"):
+            if kind in (
+                "student", "pair_coder", "broken_code", "predict_run", "ai_assisted_dev"
+            ):
                 await self._summarize_child_popups(conv_id, summarizer)
 
             persona_name = self._personas.resolve(conv_id).name

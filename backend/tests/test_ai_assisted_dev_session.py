@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from mira.ai_assisted_dev import all_checks_passed, checks_counts
+from mira.ai_assisted_dev import all_checks_passed, checks_counts, checks_marker
 from mira.execution.aidev_checks import (
     build_check_script,
     decode_checks,
@@ -23,9 +23,10 @@ from mira.execution.aidev_checks import (
     parse_check_output,
 )
 from mira.execution.types import RunResult
-from mira.orchestration.chat_service import ChatService
+from mira.orchestration.chat_service import ChatService, _to_llm_history
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
+from mira.storage.base import Message
 from mira.storage.exercise_repository import Exercise
 from mira.ws.connection_manager import ConnectionManager
 
@@ -694,3 +695,52 @@ async def test_history_replay_shows_only_the_response_message():
     assert [m["content"] for m in assistant] == ["Done."]
     assert "SECRET_IMPLEMENTATION" not in json.dumps(rejoined.sent)
     assert "decision_log" not in json.dumps(rejoined.sent)
+
+
+# ---------------------------------------------------------------------------
+# the checks breadcrumb never reaches the persona
+# ---------------------------------------------------------------------------
+
+
+def test_checks_breadcrumb_is_kept_out_of_the_persona_history():
+    """`[CHECKS p/t]` is written for the summariser, not for the persona.
+
+    `hidden=True` means "not shown to the student"; it has never meant "not sent
+    to the model" — `_to_llm_history` replays hidden rows deliberately, because
+    tool round-trips and the auto-greeting seed live in them. So the breadcrumb
+    was reaching the persona, telling it a hidden suite exists, how many checks
+    it holds, and how many currently fail. This kind's whole premise is that the
+    persona never learns the specification; a graded distance-to-spec signal is
+    the closest thing to handing it over.
+    """
+    history = _to_llm_history([
+        Message(role="user", content="Build a word counter.", ts="t1"),
+        Message(role="assistant", content='{"response_message": "Done."}', ts="t2"),
+        Message(role="user", content=checks_marker(1, 3), ts="t3", hidden=True),
+    ])
+
+    assert [m["content"] for m in history] == [
+        "Build a word counter.",
+        '{"response_message": "Done."}',
+    ]
+
+
+def test_other_hidden_rows_still_reach_the_persona():
+    """The filter is the marker, not the flag.
+
+    Four other writers set `hidden=True` and every one of them must keep being
+    replayed: tool round-trips (which also hold the cached prefix together), the
+    auto-greeting seed the persona is literally answering, and the mentor share
+    marker. Filtering on `hidden` would break all of them.
+    """
+    history = _to_llm_history([
+        Message(role="user", content="[greeting seed]", ts="t1", hidden=True),
+        Message(role="assistant", content="", ts="t2", hidden=True,
+                content_json=json.dumps([{"type": "tool_use", "name": "run_hidden_tests"}])),
+        Message(role="user", content="", ts="t3", hidden=True,
+                content_json=json.dumps([{"type": "tool_result", "content": "ok"}])),
+    ])
+
+    assert len(history) == 3
+    assert history[0]["content"] == "[greeting seed]"
+    assert history[1]["content"] == [{"type": "tool_use", "name": "run_hidden_tests"}]
