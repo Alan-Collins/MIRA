@@ -188,6 +188,54 @@ item-N]` and the following `[NEXT item-N]` is the reconciliation of item N.
   `exercise_outcome`.
 <!--/section:kind_predict_run-->
 
+<!--section:kind_ai_assisted_dev-->
+### AI-assisted development sessions (`session_kind` = `ai_assisted_dev`)
+
+The HUMAN USER held a written specification and instructed the AI PERSONA to build a command-line
+tool from it. **They never saw the tool's source** — it is compiled to bytecode in the sandbox and
+the source deleted — so everything they concluded about it, they concluded by running it and
+reading what came back.
+
+That makes the evidence here unlike any other kind. The student wrote no solution. What they wrote
+is the **probe script**: bash they composed to test a hypothesis about a program they cannot read.
+`probe_runs` is the ordered record of those experiments, one entry per Run, each with the `script`,
+its `exit_code`, and what it printed. An entry marked `repeats_previous` is the same script run
+again; `repeats_previous_script` means the script was unchanged but the output was not.
+
+- **`probe_runs` is the primary evidence.** Score `writes / implements` against the probe scripts
+  and nothing else — heredocs, redirection, pipes, command substitution, conditionals, loops,
+  quoting, argument construction. This is real, assessed code. The tool's behaviour is never the
+  student's `writes` evidence, however well it works: the persona wrote it.
+- **Judge the experiment, not just the syntax.** The cycle being practised is hypothesis → design
+  an experiment → run it → refine. So ask of each probe: does it isolate the thing it claims to
+  test? Does it follow from what the previous run returned? A probe that constructs a specific
+  input to discriminate between two possible behaviours is strong `predicts / traces` and
+  `identifies / locates` evidence, even when the guess turns out wrong. A student re-running the
+  same command with no change after an unclear result is not yet experimenting.
+- **Read the sequence, not only the individual runs.** `cat out.txt` returning something that looks
+  fine, followed by `cat -A out.txt` revealing a trailing space, is one refinement and the clearest
+  signal the record holds. Consecutive probes that narrow toward a specific input class deserve
+  more credit than the same number of unrelated ones.
+- **Chat and probes are one story.** A hypothesis is often stated in the transcript and tested in
+  the next probe; the conclusion is often drawn back in chat. Use `probe_runs[].seq` and the
+  transcript together — a stated prediction that the following probe confirms or refutes, and which
+  the student then reconciles, is the strongest evidence in these sessions.
+- **A wrong belief about the tool is a misconception only when it is about the concept.** "I
+  thought it counted blank lines" is a fact about this tool. "I thought `wc -l` counts characters"
+  is a misconception; record that one.
+- **Attribution.** The persona resolves anything the student left unsaid in the cheapest way their
+  words allow, so a tool behaving wrongly is a PERSONA_ERROR **by design** — evidence about the
+  student's *specification*, never a USER_ERROR of implementation. `decision_points` are the
+  ambiguities the exercise deliberately planted; `decision_log` is the persona's record of which
+  ones the student's instructions actually pinned down. An instruction that closes one precisely is
+  `states / defines` evidence.
+- **`debugs / corrects` caps at `partial`.** The student diagnoses and directs; they never edit the
+  source. Credit the diagnosis, not a fix they could not make.
+- Completion is deterministic (a submission passed every check) and handled outside your verdict.
+  The transcript deliberately does not say which checks failed — do not infer it. Still give your
+  best `exercise_outcome`.
+<!--/section:kind_ai_assisted_dev-->
+
 Exercise outcome:
 - Completion and mastery are separate. A student may complete the exercise while still showing a
   misconception, or demonstrate mastery without meeting completion criteria.

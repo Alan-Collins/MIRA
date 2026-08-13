@@ -1700,3 +1700,160 @@ async def test_summarizer_constructor_model_pins_exact_model(
 
     await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
     assert llm.calls[0]["kwargs"]["model"] == "pinned-model"
+
+
+# ---------------------------------------------------------------------------
+# ai_assisted_dev: what the extractor is given to read the experiments with
+# ---------------------------------------------------------------------------
+#
+# The evidence in this kind is the probe sequence — a hypothesis turned into
+# bash, and the output that answered it. Reading it needs the invocation
+# contract (was the probe even well-formed?) and the decision points the brief
+# leaves open (which concept was the student circling?). It does not need the
+# tool's source, which the student never saw and which only says how a bug is
+# implemented.
+
+
+def _aidev_turn(message: str, *, code: str | None = None, log: list | None = None) -> str:
+    """The persona's stored turn: raw JSON, exactly as the LLM wrote it."""
+    payload: dict = {"response_message": message}
+    if code is not None:
+        payload["code"] = {"language": "python", "content": code}
+    if log is not None:
+        payload["decision_log"] = log
+    return json.dumps(payload)
+
+
+async def _seed_probe_runs(conn, exercise_id: int) -> None:
+    evidence = EvidenceRepository(conn)
+    for script, stdout in [
+        ("seqstat in.fa", "3 sequences"),
+        ("printf 'a\\n\\nb\\n' > b.fa; seqstat b.fa", "3 sequences"),
+    ]:
+        await evidence.create_probe_run(
+            conv_id="conv-1", exercise_id=exercise_id, user_id="alice",
+            script=script, args="", exit_code=0, stdout=stdout, stderr="",
+        )
+
+
+def _input_json(llm) -> dict:
+    """The context block the rendered prompt carries."""
+    system = llm.calls[-1]["system"]
+    start = system.index("{", system.index("```json") if "```json" in system else 0)
+    depth, end = 0, start
+    for i, ch in enumerate(system[start:], start):
+        depth += (ch == "{") - (ch == "}")
+        if depth == 0:
+            end = i + 1
+            break
+    return json.loads(system[start:end])
+
+
+async def test_probe_runs_reach_the_extractor_in_order(make_summarizer, conn) -> None:
+    """Without these the extractor sees a chat transcript with the experiments
+    cut out — which is the whole exercise."""
+    exercise_id = await _seed_aidev_exercise(conn)
+    await _seed_probe_runs(conn, exercise_id)
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "ai_assisted_dev", _aidev_messages("[CHECKS 1/1] ok"),
+    )
+
+    probes = _input_json(llm)["probe_runs"]
+    assert [p["seq"] for p in probes] == [1, 2]
+    assert probes[0]["script"] == "seqstat in.fa"
+    assert probes[1]["stdout"] == "3 sequences"
+
+
+async def test_a_repeated_probe_reads_as_a_repeat(make_summarizer, conn) -> None:
+    """The pointer is not expanded for the prompt: "ran the same probe again"
+    is itself a fact about how the student worked, and expanding it would also
+    pay for the duplicate twice."""
+    exercise_id = await _seed_aidev_exercise(conn)
+    evidence = EvidenceRepository(conn)
+    for _ in range(2):
+        await evidence.create_probe_run(
+            conv_id="conv-1", exercise_id=exercise_id, user_id="alice",
+            script="seqstat in.fa", args="", exit_code=0, stdout="3", stderr="",
+        )
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "ai_assisted_dev", _aidev_messages("[CHECKS 1/1] ok"),
+    )
+
+    probes = _input_json(llm)["probe_runs"]
+    assert probes[1]["repeats_previous"] is True
+    assert "script" not in probes[1]
+
+
+async def test_contract_and_decision_points_reach_the_extractor(
+    make_summarizer, conn
+) -> None:
+    """The contract says whether a probe was well-formed; the decision points
+    say which concept the exercise deliberately left open for the student to
+    discover by experiment."""
+    await _seed_aidev_exercise(conn)
+    await conn.execute(
+        "UPDATE exercises SET decision_points_json = ?",
+        (json.dumps([{"point_uid": "dp_blank", "text": "What counts as a blank line?"}]),),
+    )
+    await conn.commit()
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline(
+        "conv-1", "alice", "ai_assisted_dev", _aidev_messages("[CHECKS 1/1] ok"),
+    )
+
+    exercise = _input_json(llm)["exercise"]
+    assert exercise["invocation_contract"] == "seqstat <file>"
+    assert exercise["decision_points"][0]["text"] == "What counts as a blank line?"
+
+
+async def test_the_personas_decision_log_reaches_the_extractor(
+    make_summarizer, conn
+) -> None:
+    """Which cheap resolution the persona actually chose is a runtime fact the
+    point text cannot carry, and it is what a student's instruction had to pin
+    down."""
+    await _seed_aidev_exercise(conn)
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    messages = [
+        Message(role="user", content="Count sequences in the file.", ts="t1"),
+        Message(role="assistant", ts="t2", content=_aidev_turn(
+            "Built it.",
+            code="SECRET_IMPLEMENTATION",
+            log=[{"point_uid": "dp_blank", "pinned_by_student": False,
+                  "choice": "blank lines counted as sequences"}],
+        )),
+    ]
+    await summarizer.run_pipeline("conv-1", "alice", "ai_assisted_dev", messages)
+
+    log = _input_json(llm)["decision_log"]
+    assert log[0]["point_uid"] == "dp_blank"
+    assert log[0]["pinned_by_student"] is False
+
+
+async def test_the_tool_source_is_kept_out_of_the_transcript(
+    make_summarizer, conn
+) -> None:
+    """The persona's turn is stored as raw JSON because the LLM must see its own
+    reply verbatim, so the tool's source was reaching the extractor by accident.
+    The student never saw it, it is never USER evidence, and it is the largest
+    block in the transcript."""
+    await _seed_aidev_exercise(conn)
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    messages = [
+        Message(role="user", content="Count sequences.", ts="t1"),
+        Message(role="assistant", ts="t2", content=_aidev_turn(
+            "Built it.", code="SECRET_IMPLEMENTATION", log=[],
+        )),
+    ]
+    await summarizer.run_pipeline("conv-1", "alice", "ai_assisted_dev", messages)
+
+    transcript = _input_json(llm)["transcript"]
+    assert "SECRET_IMPLEMENTATION" not in transcript
+    assert "Built it." in transcript, "the persona's actual words must survive"

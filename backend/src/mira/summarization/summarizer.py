@@ -183,6 +183,7 @@ EVIDENCE_SECTION_KEYS = frozenset(
     {
         "kind_mentor_standalone",
         "kind_predict_run",
+        "kind_ai_assisted_dev",
         "ta_completion",
         "popup_evidence",
         "prior_events",
@@ -200,6 +201,8 @@ def _evidence_sections(input_json: dict) -> set[str]:
         sections.add("kind_mentor_standalone")
     if input_json.get("session_kind") == "predict_run":
         sections.add("kind_predict_run")
+    if input_json.get("session_kind") == "ai_assisted_dev":
+        sections.add("kind_ai_assisted_dev")
     if input_json.get("ta_topics"):
         sections.add("ta_completion")
     if input_json.get("mentor_popup_evidence"):
@@ -1398,6 +1401,14 @@ class Summarizer:
             if self._evidence_repo is not None
             else []
         )
+        # The student's experiment record. Only ai_assisted_dev writes these, and
+        # in that kind they are the primary evidence — the bash the student wrote
+        # to find out how a tool they cannot read behaves.
+        probe_runs = (
+            await self._evidence_repo.list_probe_runs(conv_id=conv_id)
+            if self._evidence_repo is not None and session_kind == "ai_assisted_dev"
+            else []
+        )
         testout_objective = (
             await self._resolve_testout_objective(conv_id)
             if session_kind == "testout"
@@ -1526,8 +1537,13 @@ class Summarizer:
             "session_kind": session_kind,
             "persona_name": persona_name,
             "scenario_context": scenario_description,
-            "transcript": self._format_transcript(messages),
+            "transcript": self._format_transcript(messages, session_kind=session_kind),
             "exercise": self._exercise_context(exercise, ta_topics=ta_topics),
+            "probe_runs": [self._probe_run_context(run) for run in probe_runs],
+            "decision_log": (
+                self._decision_log(messages)
+                if session_kind == "ai_assisted_dev" else []
+            ),
             "ta_topics": ta_topics,
             "primary_objectives": [_obj_ctx(o) for o in primary.values()],
             "secondary_objectives": [_obj_ctx(o) for o in secondary.values()],
@@ -1830,6 +1846,16 @@ class Summarizer:
             # so the grader can match each `[PREDICTION item-N]`/`[RUN OUTPUT item-N]`
             # pair in the transcript to the snippet (and the criterion) it exercises.
             "prediction_items": Summarizer._decode_json_array(exercise.prediction_items_json),
+            # ai_assisted_dev only. The contract is how the tool is invoked, so it
+            # is the standard a probe's well-formedness is judged against ("passed
+            # --count where the contract says -c" is a bash observation, and an
+            # unmakeable one without it). The decision points are what the brief
+            # deliberately leaves open — the concepts the student has to discover
+            # by experiment, and so the map from a probe to the criterion it
+            # exercises. Neither is the hidden checks, which stay out: completion
+            # is already deterministic and a check is a yes/no, not reasoning.
+            "invocation_contract": exercise.invocation_contract,
+            "decision_points": Summarizer._decode_json_array(exercise.decision_points_json),
         }
 
     @staticmethod
@@ -2139,10 +2165,80 @@ class Summarizer:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _format_transcript(messages: list[Message]) -> str:
+    def _format_transcript(messages: list[Message], *, session_kind: str = "") -> str:
         def _label(role: str) -> str:
             return "HUMAN USER" if role == "user" else "AI PERSONA"
 
+        strip_code = session_kind == "ai_assisted_dev"
         return "\n\n".join(
-            f"{_label(msg.role)}: {msg.content}" for msg in messages if not msg.hidden
+            f"{_label(msg.role)}: "
+            f"{Summarizer._strip_tool_source(msg) if strip_code else msg.content}"
+            for msg in messages
+            if not msg.hidden
         )
+
+    @staticmethod
+    def _strip_tool_source(msg: Message) -> str:
+        """An ``ai_assisted_dev`` persona turn with its ``code`` field removed.
+
+        The turn is *stored* as raw JSON because the persona has to see its own
+        reply verbatim on the next turn, so the tool's full source was reaching
+        the extractor as a side effect. The student never read it, it is never
+        USER evidence, and it is by far the largest block in the transcript. What
+        the persona said stays, and so does its ``decision_log`` — which cheap
+        resolution it picked is exactly what a student's instruction had to pin.
+
+        Anything that is not a persona JSON turn passes through untouched.
+        """
+        if msg.role != "assistant":
+            return msg.content
+        try:
+            payload = json.loads(msg.content)
+        except (json.JSONDecodeError, TypeError):
+            return msg.content
+        if not isinstance(payload, dict) or "code" not in payload:
+            return msg.content
+        return json.dumps({k: v for k, v in payload.items() if k != "code"})
+
+    @staticmethod
+    def _probe_run_context(run) -> dict:
+        """One experiment, as the extractor reads it.
+
+        A repeat keeps its pointer rather than being expanded: "ran the same
+        probe again" is itself a fact about how the student worked, and expanding
+        it would pay for the duplicate a second time.
+        """
+        if run.script is None and run.stdout is None and run.stderr is None:
+            return {"seq": run.seq, "repeats_previous": True, "exit_code": run.exit_code}
+        context: dict = {"seq": run.seq, "exit_code": run.exit_code}
+        if run.script is None:
+            context["repeats_previous_script"] = True
+        else:
+            context["script"] = _truncate_blob(run.script)
+        if run.args:
+            context["args"] = run.args
+        if run.stdout is not None:
+            context["stdout"] = _truncate_blob(run.stdout)
+        if run.stderr is not None:
+            context["stderr"] = _truncate_blob(run.stderr)
+        return context
+
+    @staticmethod
+    def _decision_log(messages: list[Message]) -> list[dict]:
+        """The persona's latest record of which decision points are settled.
+
+        Held in memory during the live session, so the only durable copy is the
+        one inside each stored persona turn. The last turn that carried a log
+        wins: it is a running state, not an event stream.
+        """
+        for msg in reversed(messages):
+            if msg.role != "assistant":
+                continue
+            try:
+                payload = json.loads(msg.content)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            log = payload.get("decision_log") if isinstance(payload, dict) else None
+            if isinstance(log, list) and log:
+                return [entry for entry in log if isinstance(entry, dict)]
+        return []

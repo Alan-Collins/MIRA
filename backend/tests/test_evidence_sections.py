@@ -43,6 +43,15 @@ def test_mentor_standalone_enables_mentor_section_only() -> None:
     }
 
 
+def test_ai_assisted_dev_enables_its_own_section() -> None:
+    """The probe sequence needs its own reading instructions: which artefact is
+    the student's, which is the persona's, and how a hypothesis-experiment pair
+    maps to a criterion."""
+    assert _evidence_sections({"session_kind": "ai_assisted_dev"}) == {
+        "kind_ai_assisted_dev"
+    }
+
+
 def test_ta_topics_enable_ta_completion() -> None:
     assert _evidence_sections(
         {"session_kind": "office_hours", "ta_topics": [{"topic": "x"}]}
