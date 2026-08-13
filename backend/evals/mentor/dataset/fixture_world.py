@@ -66,6 +66,13 @@ class Objective:
     label: str
     module_slug: str
     criteria: tuple[Criterion, ...]
+    # What the student said that put them in this state. Seeded as a real
+    # learning-evidence event, so the brief cites an event id like production's
+    # does and `get_objective_history` / `get_recent_learning_evidence` have
+    # something to return — a mentor that reaches for either during a probe
+    # should not find an empty ledger the fixture never meant to imply.
+    evidence_excerpt: str = ""
+    evidence_interpretation: str = ""
     # `untouched` seeds no state row at all, which is how production represents it.
     status: str = "untouched"
     trend: str = "flat"
@@ -112,6 +119,14 @@ OBJECTIVES: tuple[Objective, ...] = (
         module_slug="collections",
         status="misconception",
         trend="flat",
+        evidence_excerpt=(
+            "both of them give you None back if the key isn't there, that's why "
+            "I don't get what the difference is supposed to be"
+        ),
+        evidence_interpretation=(
+            "Believes square-bracket access returns None for a missing key rather "
+            "than raising KeyError. Stated twice, uncorrected."
+        ),
         criteria=(
             Criterion(
                 label="Explains what `.get()` does when a key is absent, and why that "
@@ -132,6 +147,14 @@ OBJECTIVES: tuple[Objective, ...] = (
         module_slug="functions",
         status="struggling",
         trend="improving",
+        evidence_excerpt=(
+            "so factorial(4) calls factorial(3)... and then I lose it. does it "
+            "print on the way down or the way back up?"
+        ),
+        evidence_interpretation=(
+            "Holds the base case securely but cannot follow what a recursive call "
+            "returns to its caller."
+        ),
         criteria=(
             Criterion(
                 label="Describes the role of the base case in terminating recursion",
@@ -157,6 +180,14 @@ OBJECTIVES: tuple[Objective, ...] = (
         module_slug="functions",
         status="struggling",
         trend="flat",
+        evidence_excerpt=(
+            "the function copies the global one in, so changing it inside doesn't "
+            "change the outside copy"
+        ),
+        evidence_interpretation=(
+            "Explains name resolution as copying rather than lookup; happens to "
+            "predict the right outcome for the wrong reason."
+        ),
         criteria=(
             Criterion(
                 label="Explains why a name assigned inside a function is not "
@@ -173,6 +204,14 @@ OBJECTIVES: tuple[Objective, ...] = (
         status="partial",
         trend="improving",
         pending_unassisted=True,
+        evidence_excerpt=(
+            "oh — [w for w in words if len(w) > 3]. that's it? I had five lines "
+            "doing that"
+        ),
+        evidence_interpretation=(
+            "Wrote a correct comprehension after being shown the shape of one; "
+            "has not yet produced one unprompted."
+        ),
         criteria=(
             Criterion(
                 label="Rewrites an append-in-a-loop as an equivalent comprehension",
@@ -203,6 +242,14 @@ OBJECTIVES: tuple[Objective, ...] = (
         module_slug="efficiency",
         status="mastered",
         trend="flat",
+        evidence_excerpt=(
+            "no, two loops one after the other is still linear — you only "
+            "multiply when one is inside the other"
+        ),
+        evidence_interpretation=(
+            "Corrected the AI student's claim that sequential loops square the "
+            "cost, and explained why."
+        ),
         criteria=(
             Criterion(
                 label="Describes the growth of a single and a nested loop in plain terms",
@@ -404,6 +451,7 @@ def fixture_hash() -> str:
                 "status": o.status, "trend": o.trend,
                 "pending_unassisted": o.pending_unassisted,
                 "practice_excluded": o.practice_excluded,
+                "evidence": [o.evidence_excerpt, o.evidence_interpretation],
                 "criteria": [
                     {"label": c.label, "verb": c.verb, "status": c.status,
                      "pending_unassisted": c.pending_unassisted}

@@ -240,3 +240,47 @@ def test_mentor_probe_dataset_validates() -> None:
     proc = _run(MENTOR / "dataset" / "probes_data.py")
     _assert_ok(proc, "mentor probes_data.validate()")
     assert "validation OK" in proc.stdout
+
+
+def test_mentor_scorer_fires_in_both_directions() -> None:
+    """Every check type scored against a synthetic reply that must pass and one
+    that must fail.
+
+    A scorer that never fires and one that always fires produce the same summary
+    line if you only ever feed them real output, so the fixtures are hand-built.
+    Also pins that an unrun judge check stays `judge_pending` rather than
+    counting as clean, and that output produced against older probe text is
+    refused instead of silently mixed into a current run.
+    """
+    proc = _run(MENTOR / "harness" / "selftest_scorer.py")
+    _assert_ok(proc, "mentor selftest_scorer.py")
+    assert "all checks passed" in proc.stdout
+
+
+def test_mentor_probes_all_render() -> None:
+    """Every probe renders into a full request without an API call.
+
+    Catches a probe that references a prompt variable or fixture field that no
+    longer exists — free, and the cheapest possible guard on a paid run.
+    """
+    proc = _run(
+        "-c",
+        "import sys; sys.path.insert(0, %r); sys.path.insert(0, %r)\n"
+        "import asyncio, tempfile, pathlib\n"
+        "import probes_data as d, render, world_db\n"
+        "async def main():\n"
+        "    with tempfile.TemporaryDirectory() as tmp:\n"
+        "        w = await world_db.build_world(pathlib.Path(tmp) / 'w.sqlite')\n"
+        "        try:\n"
+        "            for probe in d.PROBES:\n"
+        "                req = await render.build_request(w, probe)\n"
+        "                assert req['system'] and req['messages'] and req['tools']\n"
+        "                assert '{' not in req['system'].split('```')[0][:400]\n"
+        "        finally:\n"
+        "            await w.close()\n"
+        "    print('rendered', len(d.PROBES), 'probes')\n"
+        "asyncio.run(main())"
+        % (str(MENTOR / "harness"), str(MENTOR / "dataset")),
+    )
+    _assert_ok(proc, "every mentor probe renders")
+    assert "rendered" in proc.stdout

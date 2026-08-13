@@ -10,10 +10,13 @@ was really built. See `../dataset/fixture_world.py` for why.
 
 Two deliberate departures from production wiring:
 
-- **Objective states are upserted, not derived from contrived evidence events.**
-  Production derives them; going through derivation would add a second thing
-  under test (the deriver) to an eval that is measuring the mentor, and make an
-  exact target state a matter of tuning event sequences.
+- **Objective states are written directly, not derived.** Each state cites a real
+  evidence event (so the brief and the history tools have something true to
+  report), but the state itself is upserted rather than run through
+  `derive_for_student`. Deriving would put a second thing under test — the
+  deriver — into an eval that is measuring the mentor, and turn "this student
+  holds a misconception about `.get()`" into a matter of tuning event sequences
+  until the deriver agrees.
 - **The LLM is a tripwire.** Nothing in the executor's read paths should reach a
   model; if one ever does, this fails loudly rather than spending money inside
   what is supposed to be the free half.
@@ -185,17 +188,38 @@ async def build_world(db_path: Path | str, *, runner: Any = None) -> World:
 
     # Mastery states. `untouched` is the absence of a row, which is how production
     # represents "no evidence yet" — seeding one would misreport it.
+    #
+    # Each state cites a real evidence event. Without one the brief reads "latest
+    # evidence event None" (visible noise in every probe's stimulus) and
+    # `get_objective_history` / `get_recent_learning_evidence` answer with an empty
+    # ledger — a mentor that reaches for either mid-probe would be told this
+    # student has no history, which the rest of the world flatly contradicts.
     user_id = str(fx.STUDENT_USER_ID)
     for obj in fx.OBJECTIVES:
         if obj.status == "untouched" or obj.practice_excluded:
             continue
+        event = await evidence_repo.append_event(
+            event_uid=f"ev-{obj.slug}",
+            user_id=user_id,
+            course_run_id=run.id,
+            objective_id=objective_ids[obj.slug],
+            criterion_id=criterion_ids[obj.slug][0],
+            exercise_id=None,
+            conv_id=None,
+            session_id=None,
+            status=obj.status,
+            evidence_kind="student_statement",
+            evidence_excerpt=obj.evidence_excerpt,
+            interpretation=obj.evidence_interpretation,
+            confidence="high",
+        )
         await evidence_repo.upsert_objective_state(
             user_id=user_id,
             course_run_id=run.id,
             objective_id=objective_ids[obj.slug],
             current_status=obj.status,
             trend=obj.trend,
-            latest_evidence_event_id=None,
+            latest_evidence_event_id=event.id,
             pending_unassisted=obj.pending_unassisted,
         )
         for crit, criterion_id in zip(obj.criteria, criterion_ids[obj.slug]):
@@ -208,7 +232,7 @@ async def build_world(db_path: Path | str, *, runner: Any = None) -> World:
                 criterion_id=criterion_id,
                 current_status=crit.status,
                 trend=obj.trend,
-                latest_evidence_event_id=None,
+                latest_evidence_event_id=event.id,
                 pending_unassisted=crit.pending_unassisted,
             )
 
