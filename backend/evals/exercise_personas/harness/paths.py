@@ -9,10 +9,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent          # .../Exercises/harness
-EXERCISES = HERE.parent                          # .../Exercises
-DATASET = EXERCISES / "dataset"
-RUNS = EXERCISES / "runs"
+HERE = Path(__file__).resolve().parent          # .../exercise_personas/harness
+EVAL_ROOT = HERE.parent                         # .../exercise_personas
+DATASET = EVAL_ROOT / "dataset"
+RUNS = EVAL_ROOT / "runs"
 
 _p = HERE
 while _p != _p.parent:
