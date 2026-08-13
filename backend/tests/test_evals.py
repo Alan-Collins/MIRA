@@ -21,6 +21,7 @@ full-looking table.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -44,6 +45,33 @@ SELFTESTS = [
     "selftest_migrate.py",
     "selftest_provider.py",
 ]
+
+
+def _anthropic_key_available() -> bool:
+    """Whether `run_probe.load_env()` will find a key to load.
+
+    `selftest_provider.py` makes no API call — its `generate` is a recording
+    stub — but it does assert that `load_env()` surfaces `ANTHROPIC_API_KEY`
+    into `os.environ`, because an unloaded `.env` is one of the silent failures
+    it exists to catch before a paid matrix run. With no key anywhere there is
+    nothing to surface, and the assertion fails for an environmental reason
+    rather than a code one. Skip it there; leave the script itself alone, since
+    hand-running it before a real run is exactly when that check should bite.
+    """
+    # A var that is present but empty is the awkward case: `load_env()` treats
+    # it as already set and refuses to clobber it, so the key in `.env` never
+    # lands and the check cannot pass. Present-and-empty means unavailable.
+    shell_value = os.environ.get("ANTHROPIC_API_KEY")
+    if shell_value is not None:
+        return bool(shell_value.strip())
+    env_file = BACKEND / ".env"
+    if not env_file.is_file():
+        return False
+    for line in env_file.read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "ANTHROPIC_API_KEY" and value.strip().strip("'\""):
+            return True
+    return False
 
 
 def _run(*args: str | Path, cwd: Path = BACKEND) -> subprocess.CompletedProcess:
@@ -70,6 +98,12 @@ def _assert_ok(proc: subprocess.CompletedProcess, what: str) -> None:
 
 @pytest.mark.parametrize("script", SELFTESTS)
 def test_exercise_persona_selftest(script: str) -> None:
+    if script == "selftest_provider.py" and not _anthropic_key_available():
+        pytest.skip(
+            "no ANTHROPIC_API_KEY in the environment or backend/.env — "
+            "selftest_provider.py asserts load_env() surfaces one. It makes no "
+            "API call either way; run it by hand before a paid matrix."
+        )
     _assert_ok(_run(EP / "harness" / script), script)
 
 
