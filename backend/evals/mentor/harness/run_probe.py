@@ -219,9 +219,12 @@ async def run_live_turn(provider, model: str, request: dict, world) -> dict:
     }
 
 
-async def main_async(args: argparse.Namespace) -> int:
-    probe = probe_by_id(args.probe)
+async def execute_probe(provider, provider_name: str, model: str, probe: dict) -> dict:
+    """One probe, end to end, in its own world. **Spends money.**
 
+    Shared with `run_matrix.py` so a matrix run and a single probe cannot drift
+    on what they record or on the world each probe gets.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         # A fresh world per probe: create_exercise writes, and a probe that
         # inherited another's exercises would see a different set of existing
@@ -229,24 +232,8 @@ async def main_async(args: argparse.Namespace) -> int:
         world = await world_db.build_world(Path(tmp) / "world.sqlite")
         try:
             request = await render.build_request(world, probe)
-
-            if args.dry_run:
-                print(f"=== probe {probe['id']}: {probe['title']}")
-                print(f"=== fixture {fx.FIXTURE_VERSION} hash={fx.fixture_hash()}")
-                print(f"=== dataset {d.DATASET_VERSION} "
-                      f"probe_hash={d.probe_hash(probe)}")
-                print(f"=== tools offered: {len(request['tools'])}")
-                print(f"\n--- system prompt ({len(request['system'])} chars) ---")
-                print(request["system"])
-                print("\n--- messages ---")
-                for message in request["messages"]:
-                    print(f"\n[{message['role']}]\n{message['content']}")
-                return 0
-
-            provider = build_provider(args.provider)
-            result = await run_live_turn(provider, args.model, request, world)
-
-            output = {
+            result = await run_live_turn(provider, model, request, world)
+            return {
                 "run": {
                     "probe_id": probe["id"],
                     "probe_hash": d.probe_hash(probe),
@@ -254,8 +241,8 @@ async def main_async(args: argparse.Namespace) -> int:
                     "fixture_version": fx.FIXTURE_VERSION,
                     "fixture_hash": fx.fixture_hash(),
                     "git_commit": git_commit(),
-                    "provider": args.provider,
-                    "model": args.model,
+                    "provider": provider_name,
+                    "model": model,
                     "reasoning_effort": "none",
                 },
                 "result": result,
@@ -265,20 +252,53 @@ async def main_async(args: argparse.Namespace) -> int:
                     if call["tool"] == "create_exercise"
                 ],
             }
-            if args.out:
-                Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-                Path(args.out).write_text(json.dumps(output, indent=2))
-                print(f"wrote {args.out}")
-            else:
-                print(json.dumps(output, indent=2))
-            print(
-                f"[{probe['id']}] {len(result['tool_calls'])} tool calls, "
-                f"{result['input_tokens']}+{result['output_tokens']} tokens, "
-                f"{result['duration_s']}s, stop={result['stop_reason']}"
-            )
-            return 0
         finally:
             await world.close()
+
+
+async def dry_run(probe: dict) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        world = await world_db.build_world(Path(tmp) / "world.sqlite")
+        try:
+            request = await render.build_request(world, probe)
+            print(f"=== probe {probe['id']}: {probe['title']}")
+            print(f"=== fixture {fx.FIXTURE_VERSION} hash={fx.fixture_hash()}")
+            print(f"=== dataset {d.DATASET_VERSION} probe_hash={d.probe_hash(probe)}")
+            print(f"=== tools offered: {len(request['tools'])}")
+            print(f"\n--- system prompt ({len(request['system'])} chars) ---")
+            print(request["system"])
+            print("\n--- messages ---")
+            for message in request["messages"]:
+                print(f"\n[{message['role']}]\n{message['content']}")
+        finally:
+            await world.close()
+
+
+def summarize(probe_id: str, result: dict) -> str:
+    return (
+        f"[{probe_id}] {len(result['tool_calls'])} tool calls, "
+        f"{result['input_tokens']}+{result['output_tokens']} tokens, "
+        f"{result['duration_s']}s, stop={result['stop_reason']}"
+    )
+
+
+async def main_async(args: argparse.Namespace) -> int:
+    probe = probe_by_id(args.probe)
+
+    if args.dry_run:
+        await dry_run(probe)
+        return 0
+
+    provider = build_provider(args.provider)
+    output = await execute_probe(provider, args.provider, args.model, probe)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(json.dumps(output, indent=2))
+        print(f"wrote {args.out}")
+    else:
+        print(json.dumps(output, indent=2))
+    print(summarize(probe["id"], output["result"]))
+    return 0
 
 
 def main() -> int:
