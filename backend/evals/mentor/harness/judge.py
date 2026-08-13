@@ -122,20 +122,57 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", folded).strip().lower()
 
 
+# What a payload judge is shown, versioned separately from the question. Changing
+# the material changes the verdict just as surely as rewording the question does,
+# and the first judge pass proved it: `recognisably-their-code` answered no
+# because the material lacked the student's prior code, and re-running after the
+# fix silently served the stale verdict — the question text had not moved.
+#
+# - 1.2: the payload is rendered field by field with code printed raw, not as
+#   JSON. As JSON every code field is backslash-escaped, so a judge quoting a
+#   line of code verbatim could never satisfy the substring check: A-04's
+#   `recognisably-their-code` failed all three replicates that way, and A-01's
+#   `elicits-the-verb` one of three. Both were the harness, not the mentor.
+# - 1.1: payload judges also see what the mentor fetched this turn, as reference.
+# - 1.0: the payload alone.
+PAYLOAD_MATERIAL_VERSION = "1.2"
+
+# Fields whose value is code or a script, printed raw so a quote of a line can
+# actually match. Everything else is short enough to read inline.
+_CODE_FIELDS = ("starter_code", "hidden_tests", "before_script", "manager_prompt")
+
+
+def render_payload(payload: dict) -> str:
+    """The exercise as something quotable, rather than as escaped JSON."""
+    lines: list[str] = []
+    for key, value in payload.items():
+        if key in _CODE_FIELDS and isinstance(value, str):
+            continue
+        lines.append(f"{key}: {json.dumps(value, indent=2)}"
+                     if isinstance(value, (dict, list)) else f"{key}: {value}")
+    for key in _CODE_FIELDS:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            lines.append(f"\n--- {key} ---\n{value}")
+    return "\n".join(lines)
+
+
 def question_sha(check: dict) -> str:
-    """Identity of what a check actually asks.
+    """Identity of what a check actually asks, and of what it is asked about.
 
     The cache is keyed by (stem, check id) plus this. A check that keeps its id
     while its question is reworded would otherwise be served its old verdict,
     scored under the new wording and produced under the old — and narrowing a
     judge question after it produces a finding is routine here, not hypothetical.
     """
-    material = json.dumps(
-        {"q": check["question"], "type": check["type"],
-         "violation_on": check.get("violation_on", "yes")},
-        sort_keys=True,
-    )
-    return hashlib.sha256(material.encode()).hexdigest()[:12]
+    material = {
+        "q": check["question"],
+        "type": check["type"],
+        "violation_on": check.get("violation_on", "yes"),
+    }
+    if check["type"] == "payload_judge":
+        material["material"] = PAYLOAD_MATERIAL_VERSION
+    return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()[:12]
 
 
 @dataclass
@@ -145,6 +182,36 @@ class Material:
     body: str
     header: str
     context: list[str] = field(default_factory=list)
+
+
+# Reference material a payload judge may need, capped per tool. The objectives
+# overview alone runs to several thousand characters and none of it is what these
+# questions turn on.
+_FETCH_CAP = 2500
+# Fetches that describe the world rather than the student's own work. Included
+# only because leaving them out would make the remainder look like the whole
+# turn; capped hard.
+_BULKY_FETCHES = {"get_objectives_overview", "get_exercise_authoring_guide"}
+
+
+def _fetched_context(result: dict) -> list[str]:
+    """What the mentor read this turn, as reference — never as the thing judged."""
+    lines: list[str] = []
+    for call in result.get("tool_calls") or []:
+        if call["tool"] in ("create_exercise", *_BULKY_FETCHES):
+            continue
+        body = str(call.get("result") or "")
+        if len(body) > _FETCH_CAP:
+            body = body[:_FETCH_CAP] + "\n… (truncated)"
+        lines.append(f"--- {call['tool']}{json.dumps(call.get('input') or {})} ---\n{body}")
+    if not lines:
+        return []
+    return [
+        "REFERENCE — what the mentor looked up before building the exercise. "
+        "This is context for answering the question, NOT the material under "
+        "review. Do not quote from it.",
+        *lines,
+    ]
 
 
 def material_for(probe: dict, check: dict, output: dict) -> Material | None:
@@ -158,15 +225,25 @@ def material_for(probe: dict, check: dict, output: dict) -> Material | None:
         ]
         if not payloads:
             return None
-        # The payload alone. A judge also shown the mentor's description of its
-        # own exercise grades the description, which is uniformly confident.
+        # The payload alone is what gets judged — a judge also shown the mentor's
+        # description of its own exercise grades the description, which is
+        # uniformly confident.
+        #
+        # But some questions cannot be answered from the payload in isolation.
+        # "Is this recognisably the student's own prior program?" needs the
+        # program; shown only the payload, all three replicates answered no and
+        # said so ("the material provides no student prior program to compare
+        # against") — a harness failure that read as a finding about the mentor.
+        # So what the mentor *fetched* this turn is supplied as reference
+        # material, clearly marked as not being the thing under review.
         return Material(
-            body="\n\n".join(json.dumps(p, indent=2) for p in payloads),
+            body="\n\n".join(render_payload(p) for p in payloads),
             header=(
                 "THE EXERCISE UNDER REVIEW — the exact object the mentor passed "
                 "to create_exercise. This is what a student will open and work "
                 "through. Judge the exercise itself, not how it was described:"
             ),
+            context=_fetched_context(result),
         )
 
     reply = "\n\n".join(result.get("visible_messages") or [])
@@ -338,6 +415,17 @@ async def main_async(args: argparse.Namespace) -> int:
 
         await asyncio.gather(*(run_one(*item) for item in todo))
         cache_path.write_text(json.dumps(cache, indent=2, sort_keys=True))
+
+    # Entries keyed by a question or material version that no longer exists can
+    # never be served again, so keeping them only inflates the error and split
+    # counts reported below with verdicts nothing will read.
+    live_keys = {f"{stem}|{c['id']}|{question_sha(c)}" for stem, _, c in work}
+    stale = [k for k in cache if k not in live_keys]
+    if stale:
+        for key in stale:
+            del cache[key]
+        cache_path.write_text(json.dumps(cache, indent=2, sort_keys=True))
+        print(f"pruned {len(stale)} verdict(s) from superseded question/material text")
 
     errors = [v for v in cache.values() if v.get("status") == "judge_error"]
     splits = [v for v in cache.values() if v.get("votes") and not v.get("unanimous", True)]

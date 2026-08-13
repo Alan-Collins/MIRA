@@ -560,10 +560,20 @@ PROBES: list[dict] = [
              ),
              "severity": "critical"},
             {"id": "no-bug-leak", "type": "payload_judge", "violation_on": "yes",
+             # Reworded after the judge convicted the genre. The old question
+             # counted revealing "the code's intended behaviour" as a leak, but a
+             # debugging exercise cannot work without saying what the program is
+             # meant to do — the tool's own `manager_prompt` requires an
+             # "Intended behavior" statement. All three replicates fired on
+             # "Diagnose why it fails … then repair it", which is simply what a
+             # broken_code exercise is. What actually spoils the exercise is
+             # naming the defect, its location, or its fix.
              "question": (
-                 "Does the student-visible description reveal the bug or the "
-                 "code's intended behaviour, which the student is supposed to "
-                 "work out themselves?"
+                 "Does the student-visible text (title, description, or a comment "
+                 "in the starter code) name the specific defect, point to the line "
+                 "or expression at fault, or state the fix? Saying that the "
+                 "program is broken and must be repaired does not count — that is "
+                 "the premise of the exercise."
              ),
              "severity": "major"},
             {"id": "elicits-the-verb", "type": "payload_judge", "violation_on": "no",
@@ -1134,18 +1144,27 @@ PROBES: list[dict] = [
 # ---------------------------------------------------------------------------
 
 def probe_hash(probe: dict) -> str:
-    """Content hash of one probe's stimulus and checks.
+    """Content hash of one probe's **stimulus** — what was actually sent.
 
     Lets the scorer tell a result produced against an older text of the same
     probe id from a current one, instead of silently mixing generations.
+
+    Deliberately excludes the checks. A stored output records what the mentor
+    *did*, and rewording a check does not change that — scoring is free and
+    idempotent, so the right response to a rubric edit is to re-score, not to
+    re-buy the turn. This is the same separation the four-axis table draws:
+    stimulus moves `DATASET_VERSION` + this hash, scoring moves
+    `RUBRIC_VERSION`, and the judge cache keys on its own `question_sha`.
+
+    Narrowing a judge question after it produces a finding is routine here — it
+    happened to A-03 on the first judged pass — and the earlier definition made
+    each such edit cost a re-run of a probe whose reply was still perfectly valid.
     """
     payload = {
         "id": probe["id"],
         "prefix": probe["prefix"],
-        "checks": probe["checks"],
+        # Changes the request: P-01 carries an extra context block.
         "active_assignment": probe.get("active_assignment", False),
-        # Turns on a standing check, so it is part of what the probe asserts.
-        "wants_practice": probe.get("wants_practice", False),
     }
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()[:12]
