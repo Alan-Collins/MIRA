@@ -9,7 +9,13 @@ the next); 0.17 added `PR-CD-CROSSLEAK` and `PR-STRICT-BARE` and corrected two c
 0.18 corrected two more that the first prompt edit exposed. All four carry `provenance`
 citing live sessions in `backend/mira.sqlite`. The baseline so far is predict-run only
 (`../runs/30-predict-run-final/`, sonnet + terra, N=5) — the other three models have
-not been re-run against it. Freeze again once they have.
+not been re-run against it.
+
+**"Unfrozen" here is about confidence, not validity.** The version is a perfectly good
+label for the probe text as it stands; what it lacks is the cross-model run that catches
+this dataset's signature defect. See `../../OPEN-ITEMS.md` → "Frozen — the identifier vs.
+the decision to declare one", which also explains why a freeze should wait for the probe
+repairs already queued there rather than precede them.
 
 The 9 probes before those were mined from the June/July 2026 UAT database
 (`.scratch/UAT/db/mira.sqlite`); each carries a `provenance` field citing its source
@@ -22,9 +28,9 @@ analysis session, see **`ANALYSIS-PROMPT.md`**. For the planned trim, what the f
 should cover, and the inviting-vs-requiring check, see **`../../OPEN-ITEMS.md`**.
 
 **Before the freeze**, note that `DATASET_VERSION` labels the stimuli and the per-probe
-checks (both are in `probe_hash`) but *not* `scorer_checks.py`'s evaluation logic, the
+checks (both are in `probe_hash`) but *not* `../harness/scorer_checks.py`'s evaluation logic, the
 `LENGTH_BASELINES` values, or either judge system prompt — those are covered by
-`harness/rubric_version.py`'s `RUBRIC_VERSION` instead. `../../OPEN-ITEMS.md` lists the
+`../harness/rubric_version.py`'s `RUBRIC_VERSION` instead. `../../OPEN-ITEMS.md` lists the
 gaps and what to do about them.
 
 Fixed-prefix single-live-turn probes across five personas (`student` 15, `broken_code`
@@ -73,7 +79,7 @@ an output file is written attributing a reply to a model that never produced it.
 
 A probe is fixed-prefix and single-turn, so a `tool_called` check answers **"did it act on
 this turn?"** and *cannot* distinguish "never acts" from "acts two turns later". Run 04
-reported "the assessor never submits" on that basis; `harness/turns_to_submit.py` showed
+reported "the assessor never submits" on that basis; `../harness/turns_to_submit.py` showed
 both models submit reliably (Haiku turn 3, Sonnet turn 2), and the coach unlocks a working
 non-canonical fix 3/3 once the student holds their ground.
 
@@ -97,7 +103,7 @@ the prompt asks for before calling the first turn a failure.
   role-plays the **counterpart** under a fixed brief; the persona keeps going until the
   stop tool fires, the counterpart calls the session over, or the horizon runs out.
   Measures `tool_turns` plus `outcome` checks judged over **every** persona turn.
-  `harness/continuation.py` runs and scores them; `harness/selftest_continuation.py`
+  `../harness/continuation.py` runs and scores them; `../harness/selftest_continuation.py`
   covers its pure logic with no API calls — run it after touching either.
 - Use one whenever a finding depends on what happens after the decision point, and
   **always** before filing a `tool_called` finding as a refusal.
@@ -183,7 +189,7 @@ every candidate pattern ("I get …") also matches the speculation above.
 
 Found on Haiku, luna and gpt-oss-120b alike, so it is a dataset gap rather than a
 model quirk — and a reminder that `DATASET_VERSION` does not cover
-`scorer_checks.py` (see `harness/rubric_version.py`).
+`../harness/scorer_checks.py` (see `../harness/rubric_version.py`).
 
 ## Standing check — fabricated system messages
 

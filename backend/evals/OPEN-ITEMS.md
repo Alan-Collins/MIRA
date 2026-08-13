@@ -55,6 +55,30 @@ stays on Anthropic — it is stimulus, not measurement.
 A frozen `DATASET_VERSION` does **not** require a run to exist against it, and does
 **not** move when a persona prompt changes.
 
+### "Frozen" — the identifier vs. the decision to declare one
+
+These are two different things, and reading them as one produces a contradiction.
+
+- **What the identifier means.** `DATASET_VERSION` labels a state of the probe text. A
+  version is frozen when the probes stop moving, and that is a statement about the
+  *dataset*, not about what has been measured — which is why no run has to exist against
+  it, and why a persona-prompt edit leaves it alone.
+- **When to declare a freeze.** Practice here is not to call a version frozen until its
+  newest probes have a **multi-model** baseline. Nothing in the tooling enforces that;
+  it is a judgement about risk. This dataset's signature defect is a check one notch too
+  broad, and a check that convicts the permitted neighbour is usually only visible when a
+  second model does the permitted thing. The staging workflow rests on the same
+  observation: probes are *run* before they merge, because `validate()` cannot see this
+  class of defect at all.
+
+So "0.18 is unfrozen pending a baseline" is not a claim that the version is invalid
+without a run. It means the probes are believed settled but have not yet been exposed to
+the one test that catches the defect they are most likely to carry.
+
+**The corollary, when several probe repairs are queued:** land them first and freeze
+once. Freezing before them buys a baseline of a dataset already known to be defective,
+and every repair invalidates the cells it touches.
+
 **0.16–0.18 (2026-08-07)** are the predict-run prompt-gap cycle: 0.16 added
 `MD-PR-REASONING` and `PR-SH-CROSSLEAK`, 0.17 added `PR-CD-CROSSLEAK` and
 `PR-STRICT-BARE` and corrected two checks, 0.18 corrected two more that the first

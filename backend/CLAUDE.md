@@ -39,6 +39,13 @@ Platform resolution, most specific first: the image's own **`platform` field** �
   migration; client-writable, hence the key pattern and value-length limits on the route
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
+Outside `src/mira/`, `backend/evals/` holds the two model assessments — the exercise
+personas and the summarizer. They import the real package (prompt loader, tool schemas,
+provider layer), so an app-side change can invalidate an instrument silently; their free,
+offline half therefore runs with the backend suite as `tests/test_evals.py`. **Every eval
+command that calls a model is hand-invoked and costs money — never start one unprompted.**
+See `backend/evals/CLAUDE.md`.
+
 ## Adding a new router
 
 Mount it in `server.py`. If the router needs a service reference (e.g., a DB repo), wire it

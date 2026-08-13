@@ -152,22 +152,30 @@ is the real pedagogical cost of over-strictness, and no probe here sees it.
 
 ```
 README.md              this file
-MODEL-COMPARISON.md    the results: which model, and why
-RUNNING.md             commands, providers, cost, reading the output
-ANALYSIS-PROMPT.md     template for handing a finished run to a Claude Code session
 
 docs/
+  RUNNING.md           commands, providers, cost, reading the output
+  authoring-probes.md  authoring rules, standing checks, retiring a probe
   DESIGN.md            how the instrument works and why (cited from code by §)
   PLAN.md              the original two-tier study design
+  ANALYSIS-PROMPT.md   template for handing a finished run to a Claude Code session
+
+reports/
+  MODEL-COMPARISON.md  the results: which model, and why
+  REPORT.md            the five-model report at dataset 0.15 / rubric 1.3
+  SEVERITY-EXAMPLES.md what critical/major/minor mean, in worked examples
+  NN-<run>.md          one per run worth interpreting — written by hand, and the
+                       only part of a run that is kept
 
 dataset/
   probes_data.py       SINGLE SOURCE OF TRUTH: fixtures, probes, checks, concision
                        baselines, and validate() — which runs every check against its
                        own controls
   continuations.py     tier-1.5 scenarios and counterpart briefs
-  gen_review_doc.py    probes_data -> PROBES-FOR-REVIEW.md (regenerate after edits)
+  observed_examples.py clean examples harvested from real runs (generated)
+  gen_review_doc.py    probes_data -> PROBES-FOR-REVIEW.md; --stdout to diff without
+                       overwriting, which is how the test suite catches a stale copy
   PROBES-FOR-REVIEW.md generated, human-readable dataset
-  README.md            authoring rules, standing checks, retiring a probe
 
 harness/
   paths.py             repo/dataset path resolution
@@ -206,8 +214,17 @@ harness/
   rubric_version.py    versions the scoring apparatus; selftest fails if it drifts
   selftest*.py         synthetic-payload tests, no API calls
 
-runs/                  one directory per experiment (NN-name/*.json + RESULTS.md)
+plotting/              plot.py + data/ -> heatmaps (needs matplotlib/pandas/seaborn,
+                       which are not backend dependencies; plots/ is not tracked)
+
+runs/                  one directory per experiment (NN-name/*.json + RESULTS.md).
+                       NOT TRACKED — regenerable, and 60 MB and growing. The
+                       interpretation of a run lives in reports/<run>.md.
 ```
+
+`docs/`, `dataset/`, `harness/`, `plotting/` and `reports/` are tracked; `runs/` is
+not. The free half of this eval runs in the backend test suite — see
+`../CLAUDE.md` for which commands cost money and which do not.
 
 ---
 
@@ -237,11 +254,18 @@ runs/                  one directory per experiment (NN-name/*.json + RESULTS.md
    text moves `DATASET_VERSION`; scoring behaviour moves `RUBRIC_VERSION`; a persona
    prompt moves neither, because it is the thing under test, not the instrument.
 
-4. Run the self-tests: `uv run python harness/selftest.py` (plus
-   `selftest_continuation.py`, `selftest_batch.py`, `selftest_migrate.py`,
-   `selftest_provider.py`, `selftest_judge_agreement.py`,
-   `selftest_judge_selfpreference.py`). Run them from `backend/` under `uv` — the
-   harness imports the real MIRA package.
+4. Run the free checks — **`cd backend && uv run pytest tests/test_evals.py`** — which
+   is the seven selftests, `validate()`, the category audit, and a check that the
+   review doc and the summarizer's seeds are not stale. Three seconds, no API calls.
+   Individual scripts still run standalone (`uv run python evals/exercise_personas/harness/selftest.py`),
+   from `backend/` under `uv`, because the harness imports the real MIRA package.
+
+   Two of those catch mistakes that are otherwise invisible until a paid run:
+   `categories.audit()` fails if a new check has no behavioural dimension, which
+   would silently shrink the denominator of the model × dimension table; and the
+   review-doc check fails if `PROBES-FOR-REVIEW.md` no longer matches
+   `probes_data.py`, which would mean probes were reviewed against text no model
+   was ever sent.
 
 **Prompt files under `backend/prompts/` are never edited from this workflow without
 sign-off.** A prompt edit invalidates the baseline for every persona it touches; run

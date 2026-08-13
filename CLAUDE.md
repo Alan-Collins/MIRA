@@ -1,9 +1,13 @@
 # CLAUDE.md
 
 This file provides guidance to Claude Code (claude.ai/code) when working with this repository.
-For subsystem-specific conventions, see `backend/CLAUDE.md`, `frontend/CLAUDE.md`, and
-`backend/prompts/CLAUDE.md`. When working across both sides of the stack in a single task, read
-both relevant files before starting.
+For subsystem-specific conventions, see `backend/CLAUDE.md`, `frontend/CLAUDE.md`,
+`backend/prompts/CLAUDE.md`, and `backend/evals/CLAUDE.md`. When working across both sides of
+the stack in a single task, read both relevant files before starting.
+
+**`backend/evals/` holds the model assessments, and every command there that calls a model
+spends money.** They are hand-invoked only: never start an eval run to check that something
+works. Read `backend/evals/CLAUDE.md` before touching anything under that directory.
 
 ## Working Protocol
 
