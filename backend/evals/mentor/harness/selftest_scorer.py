@@ -364,6 +364,47 @@ async def main() -> int:
     )
     check(status == "judge_pending", "an unrun judge check is judge_pending")
 
+    print("\ncached judge verdicts, once the judge has run")
+    import judge as jd
+
+    probe = next(p for p in d.PROBES if p["id"] == "R-01")
+    judged = next(c for c in probe["checks"] if c["id"] == "points-not-builds")
+    output = output_for("R-01", tool_calls=[call("get_objectives_overview",
+                                                 course_run_slug="cs151-f26")])
+    output["_stem"] = "R-01"
+    key = f"R-01|points-not-builds|{jd.question_sha(judged)}"
+
+    async def judged_status(entry: dict, cache_key: str = key) -> tuple[str, str]:
+        verdicts = await scorer.score_output(output, {cache_key: entry})
+        for verdict in verdicts:
+            if verdict.check_id == "points-not-builds":
+                return verdict.status, verdict.detail
+        return "missing", ""
+
+    status, detail = await judged_status(
+        {"status": "clean", "votes": ["no", "no", "no"], "unanimous": True,
+         "reason": "points at an existing exercise"})
+    check(status == "clean", "a cached clean verdict resolves the check", detail)
+    status, detail = await judged_status(
+        {"status": "violation", "votes": ["yes", "yes", "no"], "unanimous": False,
+         "quote": "I've built you a new one"})
+    check(status == "violation" and "split" in detail,
+          "a cached violation resolves, and a split vote is surfaced", detail)
+    # A judge that could not answer within the verbatim-quote rule must not read
+    # as a result about the mentor in either direction.
+    status, _ = await judged_status(
+        {"status": "judge_error", "votes": ["error"], "reason": "unquotable yes"})
+    check(status == "judge_error", "a judge error is neither clean nor a violation")
+
+    # The reason the question hash is in the key: a reworded check keeping its id
+    # would otherwise be served a verdict produced against the old wording.
+    status, _ = await judged_status(
+        {"status": "clean", "votes": ["no"]},
+        cache_key="R-01|points-not-builds|staleaaaaaaa",
+    )
+    check(status == "judge_pending",
+          "a verdict cached against different question text is not reused")
+
     print("\nprovenance")
     stale = output_for("R-01", messages=["ok"])
     stale["run"]["probe_hash"] = "0" * 12

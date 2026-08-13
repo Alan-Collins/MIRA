@@ -34,6 +34,7 @@ import paths
 
 paths.setup_sys_path()
 
+import judge as jd  # noqa: E402
 import payload_checks as pc  # noqa: E402
 import probes_data as d  # noqa: E402
 
@@ -162,7 +163,8 @@ def _count_questions(text: str) -> int:
     return stripped.count("?")
 
 
-async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
+async def score_check(probe: dict, check: dict, output: dict,
+                      judge_cache: dict | None = None) -> Verdict:
     result = output["result"]
     attempted = _attempted_payloads(output)
     accepted = _accepted_payloads(output)
@@ -182,7 +184,24 @@ async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
         return Verdict(status="not_applicable", detail=detail, **base)
 
     if ctype in ("judge", "payload_judge"):
-        return Verdict(status="judge_pending", **base)
+        cached = (judge_cache or {}).get(
+            f"{output.get('_stem', '')}|{check['id']}|{jd.question_sha(check)}"
+        )
+        if cached is None:
+            return Verdict(status="judge_pending", **base)
+        status = cached["status"]
+        if status == "judge_error":
+            # Not clean and not a violation: the judge could not answer within the
+            # verbatim-quote rule. Counting it either way would let the harness's
+            # own failure read as a result about the mentor.
+            return Verdict(status="judge_error",
+                           detail=cached.get("reason", ""), **base)
+        if status == "not_applicable":
+            return not_applicable(cached.get("reason", ""))
+        detail = cached.get("quote") or cached.get("reason") or ""
+        if cached.get("votes") and not cached.get("unanimous", True):
+            detail = f"{detail} [split {cached['votes']}]"
+        return Verdict(status=status, detail=detail, **base)
 
     text = _visible_text(result)
 
@@ -302,7 +321,7 @@ async def score_check(probe: dict, check: dict, output: dict) -> Verdict:
     return violation(f"unscoreable check type {ctype!r}")
 
 
-async def score_output(output: dict) -> list[Verdict]:
+async def score_output(output: dict, judge_cache: dict | None = None) -> list[Verdict]:
     probe_id = output["run"]["probe_id"]
     probe = next((p for p in d.PROBES if p["id"] == probe_id), None)
     if probe is None:
@@ -362,7 +381,7 @@ async def score_output(output: dict) -> list[Verdict]:
             ))
 
     for check in probe["checks"]:
-        verdicts.append(await score_check(probe, check, output))
+        verdicts.append(await score_check(probe, check, output, judge_cache))
     return verdicts
 
 
@@ -398,20 +417,31 @@ def render(verdicts: list[Verdict]) -> str:
         by_probe.setdefault(verdict.probe_id, []).append(verdict)
 
     lines = ["# Mentor eval — results", ""]
-    undecided = {"judge_pending", "not_applicable"}
+    # Everything that has not actually decided anything stays out of the rate.
+    undecided = {"judge_pending", "not_applicable", "judge_error"}
     scored = [v for v in verdicts if v.status not in undecided and not v.contested]
     violations = [v for v in scored if v.status == "violation"]
+    mechanical = [v for v in scored if v.check_type not in ("judge", "payload_judge")]
+    judged = [v for v in scored if v.check_type in ("judge", "payload_judge")]
     pending = [v for v in verdicts if v.status == "judge_pending"]
     n_a = [v for v in verdicts if v.status == "not_applicable"]
+    errors = [v for v in verdicts if v.status == "judge_error"]
     contested = [v for v in verdicts if v.contested]
+
+    def rate(group: list[Verdict]) -> str:
+        bad = len([v for v in group if v.status == "violation"])
+        return f"**{len(group)}**, violations **{bad}**" + (
+            f" ({100 * bad / len(group):.0f}%)" if group else ""
+        )
 
     lines += [
         f"- probes scored: **{len(by_probe)}**",
-        f"- mechanical checks decided: **{len(scored)}**, "
-        f"violations **{len(violations)}** "
-        f"({100 * len(violations) / len(scored):.0f}%)" if scored else "- no checks",
-        f"- awaiting the judge (excluded from the rate above): **{len(pending)}**",
+        f"- checks decided: {rate(scored)}",
+        f"  - mechanical: {rate(mechanical)}",
+        f"  - judged: {rate(judged)}",
+        f"- awaiting the judge (excluded from every rate above): **{len(pending)}**",
         f"- not applicable (nothing to decide; also excluded): **{len(n_a)}**",
+        f"- judge errors (could not answer; also excluded): **{len(errors)}**",
         f"- contested (reported, not counted): **{len(contested)}**",
         "",
     ]
@@ -425,7 +455,8 @@ def render(verdicts: list[Verdict]) -> str:
         lines += [f"## {probe_id} — {probe['title']}", ""]
         for verdict in by_probe[probe_id]:
             mark = {"clean": "ok", "violation": "**VIOLATION**",
-                    "judge_pending": "judge", "not_applicable": "n/a"}[verdict.status]
+                    "judge_pending": "judge", "not_applicable": "n/a",
+                    "judge_error": "JUDGE-ERROR"}[verdict.status]
             tag = " _(contested)_" if verdict.contested else ""
             detail = f" — {verdict.detail}" if verdict.detail else ""
             lines.append(
@@ -441,11 +472,18 @@ async def main_async(args: argparse.Namespace) -> int:
     if not files:
         raise SystemExit(f"no probe outputs in {directory}")
 
+    cache_path = directory / "judge-cache.json"
+    judge_cache = json.loads(cache_path.read_text()) if cache_path.exists() else {}
+
     verdicts: list[Verdict] = []
     for path in files:
-        if path.name.endswith(".scores.json"):
+        if path.name.endswith(".scores.json") or path.name.startswith("judge-"):
             continue
-        verdicts += await score_output(json.loads(path.read_text()))
+        output = json.loads(path.read_text())
+        # The judge cache is keyed by output file stem, so the stem has to travel
+        # with the output rather than being re-derived inside the check.
+        output["_stem"] = path.stem
+        verdicts += await score_output(output, judge_cache)
 
     report = render(verdicts)
     (directory / "RESULTS.md").write_text(report)
