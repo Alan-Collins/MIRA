@@ -37,6 +37,11 @@ New `docs/session-kinds/`, with `exercise-kind-ai-assisted-development.md` moved
 `README.md` indexes the series and documents the machinery they share once instead of eight
 times: the completion precedence chain and the per-kind warm-up floors.
 
+Also wrote the **student-facing** Predict & Run help page
+(`frontend/src/help/content/predict-run.md`), which was still the placeholder skeleton — the
+one exercise kind with no long-form help topic. Follows the skeleton's own outline and starts
+at its first `##`, so `kindPage()` composes it onto the Intro tab without restating it.
+
 Two claims were corrected against the code while writing: the buggy-starter hidden-test check
 exists only on the mentor's `create_exercise` path, not the manager form (the checklist now says
 to run the form's diagnostics), and the popup mentor does **not** receive the selected mentor
