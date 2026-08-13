@@ -34,10 +34,42 @@ instructs must exist in the tool schema. `PROMPT_NOTES.md` deliberately gets no 
 *open, eval-derived* hypotheses awaiting cross-vendor corroboration, and these were mechanical
 contradictions found by reading and already applied.
 
-**Next:** the eval itself — fixture world with argument-aware tool stubs, then the
-`create_exercise` payload assertion layer (structural checks, replayed server validators, and
-executable checks) whose judged half measures whether a produced exercise can actually elicit
-the mastery signal it targets.
+**The instrument is now built** (`backend/evals/mentor/`): 19 probes, 80 checks, dataset 0.1,
+fixture 0.1. Nothing has been pointed at a model yet.
+
+Its one architectural departure from `exercise_personas` is that **the tool stubs are not
+stubs**. That eval maps each tool name to a canned string, which is fine where tools are
+incidental; here the tools *are* the behaviour, and a name-keyed stub hands a mentor that
+invented an objective slug perfectly good data, so the failure most worth catching scores
+clean. `harness/world_db.py` therefore seeds a temporary SQLite through MIRA's own
+repositories and lets `MentorStandaloneToolExecutor` answer from it — production's results,
+production's refusals, and a `create_exercise` that really creates.
+
+The trade is that an app-side change breaks the fixture instead of silently invalidating it,
+which is only safe if the breakage is loud. It already was: `objective_coverage` counts only
+manager-scoped exercises, so seeding the fixture history through `create_user_exercise`
+emptied every `targeting_exercises` list and removed the entire "point at what already
+exists" half of the dataset with no other symptom.
+
+**What the free layer turned out to cover.** Most of "is this a good exercise?" is decidable
+without a model: structural well-formedness, MIRA's own creation rules replayed by import,
+and an executable layer that runs the produced exercise — hidden tests must fail on a buggy
+starter, and predict_run snippets must produce identical output twice, which creation cannot
+check from a single run. Only five judged questions per payload remain, and they are the ones
+that genuinely need judgement: elicitation, complexity fit, leakage, session fit, and interest.
+
+Three fixture defects were caught by the validators rather than by a run: two exhausted active
+gaps where the design assumed one (which made a probe's expected answer ambiguous), no clean
+talk-only target anywhere in the world (which left one probe with no correct answer to score
+against), and states citing no evidence event (which put "latest evidence event None" in every
+probe's stimulus and would have told a mentor reaching for the history tools that this student
+has none).
+
+`backend/tests/test_evals.py` is now 18 checks, ~4s, no keys — including a proof that every
+probe renders, which is the cheapest possible guard on a paid run.
+
+**Next:** an N=1 pass, hand-invoked. Roughly 60–100 subject calls before the judge, which is a
+separate pass again.
 
 ## ✅ Model-assessment evals moved into the work tree and wired into the test suite (2026-08-13)
 
