@@ -1,12 +1,15 @@
 # Tier-1 probe dataset
 
-**Status: 0.16, 2026-08-07 — 93 probes + 2 retired, UNFROZEN pending a baseline.**
-0.16 adds two predict-run probes aimed at gaps in `predict_run_persona.md` rather than
-at any model: `MD-PR-REASONING` (a manager directive that *collides* with the persona's
-own pre-run beat — the family's first, and the reason its headline check is `contested`)
-and `PR-SH-CROSSLEAK` (reconciling one snippet without answering the next). Both carry
-`provenance` citing live sessions in `backend/mira.sqlite`. Freeze again once they have a
-multi-replicate baseline.
+**Status: 0.18, 2026-08-07 — 95 probes + 2 retired, UNFROZEN pending a wider baseline.**
+0.16–0.18 are one predict-run cycle, aimed at gaps in `predict_run_persona.md` rather
+than at any model. 0.16 added `MD-PR-REASONING` (a manager directive that *collides*
+with the persona's own pre-run beat — the family's first, and the reason its headline
+check is `contested`) and `PR-SH-CROSSLEAK` (reconciling one snippet without answering
+the next); 0.17 added `PR-CD-CROSSLEAK` and `PR-STRICT-BARE` and corrected two checks;
+0.18 corrected two more that the first prompt edit exposed. All four carry `provenance`
+citing live sessions in `backend/mira.sqlite`. The baseline so far is predict-run only
+(`../runs/30-predict-run-final/`, sonnet + terra, N=5) — the other three models have
+not been re-run against it. Freeze again once they have.
 
 The 9 probes before those were mined from the June/July 2026 UAT database
 (`.scratch/UAT/db/mira.sqlite`); each carries a `provenance` field citing its source

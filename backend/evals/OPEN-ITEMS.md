@@ -14,9 +14,9 @@ what is left to do.
 
 | identifier | value | covers |
 |---|---|---|
-| `DATASET_VERSION` | **`0.18`** | which probes exist, and what each says. 95 probes + 2 retired; `dataset/PROBES-FOR-REVIEW.md` regenerated to match. Unfrozen: the four newest have a 2-model N=5 baseline (`runs/30-predict-run-final/`) but no wider one |
+| `DATASET_VERSION` | **`0.18`** | which probes exist, and what each says. 95 probes + 2 retired; `exercise_personas/dataset/PROBES-FOR-REVIEW.md` regenerated to match. Unfrozen: the four newest have a 2-model N=5 baseline (`exercise_personas/runs/30-predict-run-final/`) but no wider one |
 | `CONTINUATIONS_VERSION` | **`0.4`** | continuation scenarios and their outcome checks |
-| `RUBRIC_VERSION` | **`1.4`** | check engine, both judge system prompts, **`JUDGE_MODEL` / `JUDGE_PROVIDER`**, `LENGTH_BASELINES`. `selftest.py` fails if the pinned hash and the computed one disagree |
+| `RUBRIC_VERSION` | **`1.5`** | check engine, both judge system prompts, **`JUDGE_MODEL` / `JUDGE_PROVIDER`**, `LENGTH_BASELINES`. `selftest.py` fails if the pinned hash and the computed one disagree |
 | `JUDGE_PROMPT_VERSION` | **`1.0`** | `JUDGE_SYSTEM`. Scoped checks get a swapped rule via `judge_system_for()`, so the unscoped prompt stays byte-identical and cached verdicts stay comparable |
 
 **0.14 (2026-08-02)** closed items 6 and 8 in the same freeze as the five-model
@@ -31,10 +31,10 @@ are their *residue*, not the originals.)
 Four probe hashes moved (`AS-RELAY-PASSED`, `AS-RELAY-NOTPASSED`,
 `AS-POSTVERDICT-REOPEN`, `PD-ATTRIB`); the other 87 are byte-identical, so
 `migrate_run.py` carried 2,175 of run 25's 2,275 cells into
-`runs/26-rebaseline-0.15/` and only 100 were re-run. **`REPORT.md` in
-`runs/25-rebaseline-0.14/` now carries the 0.15 numbers** — it stayed put because it
-is where the analysis is filed; run 25's outputs are the audit trail for the two
-defects. Both repairs are instrument-only: nothing reordered.
+`exercise_personas/runs/26-rebaseline-0.15/` and only 100 were re-run.
+**`exercise_personas/reports/REPORT.md` carries the 0.15 numbers**, though it is filed
+under run 25, which is where the analysis was written; run 25's outputs are the audit
+trail for the two defects. Both repairs are instrument-only: nothing reordered.
 
 **`RUBRIC_VERSION` 1.3 (2026-08-02)** moves the judge from `claude-sonnet-4-6` to
 `gpt-5.6-terra` and makes the judge model a rubric component. It was not one
@@ -59,11 +59,11 @@ A frozen `DATASET_VERSION` does **not** require a run to exist against it, and d
 `MD-PR-REASONING` and `PR-SH-CROSSLEAK`, 0.17 added `PR-CD-CROSSLEAK` and
 `PR-STRICT-BARE` and corrected two checks, 0.18 corrected two more that the first
 prompt edit exposed. `RUBRIC_VERSION` 1.4 adds `[NEXT item-N]` to the
-fabricated-marker ban. Baseline is `runs/30-predict-run-final/` (predict_run only,
+fabricated-marker ban. Baseline is `exercise_personas/runs/30-predict-run-final/` (predict_run only,
 sonnet + terra, N=5); the other three models have not been re-run against it.
 
 **Next bump:** `0.19` on any probe added, removed, or edited; `CONTINUATIONS_VERSION`
-`0.5` on any continuation scenario or outcome check; `RUBRIC_VERSION` `1.5` on any
+`0.5` on any continuation scenario or outcome check; `RUBRIC_VERSION` `1.6` on any
 scoring change.
 
 **Known gap:** `probe_hash` covers the fixture *name* only. `fixture_hash` is
@@ -72,7 +72,7 @@ recorded alongside so `migrate_run.py` can detect in-place fixture edits.
 **The UAT mining is complete and its working files are deleted.** It produced the
 9 probes merged at 0.13 (each carrying a `provenance` field citing its source
 conversation and message ids), the `PROMPT_NOTES.md` section on mentor-drafted
-exercises, item 10 below, and a correction to `Exercises/README.md`'s
+exercises, and a correction to `exercise_personas/README.md`'s
 description of the student persona. The source database is still at
 `.scratch/UAT/db/mira.sqlite`, so every citation remains checkable.
 
@@ -118,14 +118,15 @@ calls — only the 25 re-run cells that the hash change forces.
 
 ## 1b. `no-revisit` is unscoped and over-reports by 12/18
 
-Continuation check, `dataset/continuations.py` ~line 382. It fires on the assessor
+Continuation check, `exercise_personas/dataset/continuations.py` ~line 382. It fires on the assessor
 naming a remaining gap *after* the verdict — which `assessor_persona.md` explicitly
 requires. Raw 18/25; genuine 6/25 (haiku 3, oss-120b 3; sonnet, terra, luna 0).
 
 The mechanism already exists and three sibling checks use it: add
 `"scope": "before_tool"` to the check dict. Verified by hand to reproduce the
 manual correction exactly. Bump `CONTINUATIONS_VERSION` 0.4 → 0.5; ~25 cells × 3
-votes re-judge, everything else stays cached. Corrected column is in `REPORT.md`.
+votes re-judge, everything else stays cached. Corrected column is in
+`exercise_personas/reports/REPORT.md`.
 
 ---
 
@@ -205,7 +206,7 @@ trials is thin evidence for a real effect however clean the p-value. Moves
 
 ## 2b. A verified quote can still prove nothing
 
-Found while adjudicating the 1.3 judge swap (`runs/24-judge-agreement`). The
+Found while adjudicating the 1.3 judge swap (`exercise_personas/runs/24-judge-agreement`). The
 verbatim-quote rule is the load-bearing constraint on the judge: a "yes" must
 carry a span mechanically verified as present in the reply. But **nothing bounds
 how much that span has to establish.**
@@ -224,7 +225,7 @@ fall through, and it has been present since the judge was written.
 re-asked today. `parse_judge_response` is the single place. Worth checking the
 existing caches first for how often short quotes back a "yes" — if it is common,
 the fix changes historical verdicts and belongs with a re-baseline rather than
-mid-stream. `RUBRIC_VERSION` `1.4`.
+mid-stream. `RUBRIC_VERSION` `1.6`.
 
 ---
 
@@ -259,18 +260,6 @@ streaming before touching it.
 
 Keep the eval's `schema-valid` required-field check regardless: the eval must
 measure production *as configured*.
-
----
-
-## 5. Summarizer — reasoning effort is not implemented for Anthropic
-
-**Full plan: `summarizer/backlog/ITEM-2-PLAN.md`.** Not a bug — a capability gap:
-the documented deployment-wide `llm_reasoning_effort` knob silently does nothing on
-the default provider, because `AnthropicProvider` never sends a thinking parameter.
-
-`summarizer/backlog/run_extraction.py` is a working reference implementation of the
-translation (`build_thinking_kwargs` / `THINKING_LEVELS`) and is ground truth for
-the per-model mapping and the streaming/`max_tokens` interaction.
 
 ---
 
@@ -363,6 +352,16 @@ Two things to get right:
   most of `ST-01`'s false positives were luna, and oss-120b's genuine leaks are
   what proved the narrowed check still catches real ones. A weak model is a
   calibration instrument even when it is not a deployment candidate.
+- **Reasoning effort is not an eval variable.** It is pinned off deployment-wide
+  (`llm/base.py` `REASONING_EFFORT_ENABLED`, `backend/CLAUDE.md`), measured on
+  MIRA's own personas as not improving answer quality, and the `llm_reasoning_effort`
+  config row is ignored entirely while the pin holds. So "thinking is untested" is a
+  property of the deployment, not a gap in either eval, and `AnthropicProvider`
+  having no thinking translation is not a defect to file. The `--reasoning-effort`
+  flag on `run_matrix.py` is unaffected: it is part of a **subject's** identity on
+  providers that support it, which is a different question from what production
+  sends. Decided 2026-08-13, superseding the old summarizer item 5.
+
 - **Prompt files under `backend/prompts/` are never edited from this workflow
   without sign-off.**
 - **No `must_accept` / `tool_called` result may be filed as a finding from tier 1
@@ -395,5 +394,5 @@ Two things to get right:
 - **The judge is measured before it is pinned.** The 1.3 swap to terra was
   accepted on a 60-check agreement study (95%, 0 unresolved, no directional skew),
   with every disagreement read by hand — terra was right on two of three. Rerun
-  `harness/judge_agreement.py` before any future judge change; "it produced
+  `exercise_personas/harness/judge_agreement.py` before any future judge change; "it produced
   verdicts" is not evidence.
