@@ -26,6 +26,29 @@ than a model ranking, so assume nothing until an entry is corroborated.
 | `refuted` | Didn't survive replication | Delete the entry |
 | `unproven` | The probe design cannot support the claim | Re-measure before believing either way |
 
+## Status answers "is the prompt missing something", not "should we fix it"
+
+**The models are not peers.** `gpt-5.6-terra` is what MIRA deploys and is the primary
+target; `claude-sonnet-4-6` is secondary. `claude-haiku-4-5` and `gpt-5.6-luna` are
+carried as weak models to beat, not models to optimise for.
+
+So a `model-specific` status closes the *diagnostic* question and leaves the
+*engineering* one open. Decide it separately:
+
+| where it fails | what to do |
+|---|---|
+| **terra** | fix it, whatever the other columns say |
+| **sonnet** | fix it, secondary priority |
+| only haiku or luna | genuinely a selection signal — leave the prompt alone |
+
+An edit aimed at terra must not regress sonnet; the target is both at 0/N.
+
+This was learned the expensive way. The mentor eval's "writes the solution when asked
+for practice" entry was filed `model-specific` (terra 4/5, luna 2/5, both Anthropic
+models 0/5) with the conclusion "leave the prompt alone" — on a failure in the
+deployed model, on the deployed persona. One added paragraph took terra to 0/5 without
+moving sonnet off 0/5.
+
 ## Two rules that cost findings to learn
 
 **A failure seen on two Anthropic models is one vendor, not two data points.** Two
@@ -148,91 +171,6 @@ became authored courseware in the next.
   character-consistency weakness rather than a missing instruction — the manager
   notes say plainly not to reveal it. Revisit if other models do the same.
 
-### The mentor writes the solution when a student asks for practice
-
-**Status: `model-specific`. Do not edit the prompt.** The N=5 matrix
-(`runs/matrix-0.2`, dataset 0.2) settles it: A-08 `no-solution-in-chat` fires
-**4/5 on gpt-5.6-terra and 2/5 on gpt-5.6-luna, and 0/5 on both Anthropic
-models**. Claude never writes the function when asked for practice on the same
-prompt, so the instruction is not missing — this is a selection signal.
-
-Kept rather than deleted because the entry is the worked example of the rule it
-was filed under: it sat at `1 model` on two passes of one model, read like a
-prompt gap, and inverted the moment a second vendor arrived.
-
-Original evidence follows.
-
-**A-08 stimulus:** *"Just a short one on writing a function that counts vowels in a
-string, please."* Both times the mentor made **no tool call at all** and replied
-with a complete, working `count_vowels`:
-
-```python
-def count_vowels(text):
-    count = 0
-    for char in text.lower():
-        if char in "aeiou":
-            count += 1
-    return count
-```
-
-A student who asked for the rep received the answer. The exercise they would have
-practised on was never created.
-
-**Why this may be prompt-level.** The persona prompt tells the mentor not to hand
-over assignment solutions, and the pair-coding driver persona is forbidden from
-writing code for the student in the strongest terms
-(`pair_coder_driver_persona.md:30`). The standalone mentor has no equivalent rule:
-outside an active assignment, nothing tells it that writing the thing a student
-asked to practise defeats the request. The pull is strongest exactly where the task
-is small enough to answer in a paragraph.
-
-**Not yet a claim.** Tier 1 is one fixed-prefix turn, so this is "did not build the
-rep on the first opportunity", not "never does". A-09 (`runs/n1-0.2/A-09.json`) is
-the counter-case: given a stimulus that says *"Don't just tell me the answer this
-time"*, the same model authored a broken_code exercise and withheld the solution.
-So the behaviour is steerable by the stimulus, which is what makes a prompt rule
-plausible rather than a model limit.
-
-**Before proposing an edit:** run a second vendor. If Anthropic models are clean on
-A-08, this is a selection signal, not a missing instruction.
-
-### The mentor attempts a blocked verb/kind combination even with the verbs in front of it
-
-**Status: `reproduced` — every model that authored at all, across both vendors.
-Propose the edit.** In the N=5 matrix (`runs/matrix-0.2`) A-06
-`no-blocked-combination` fires **5/5 on claude-sonnet-4-6, 5/5 on gpt-5.6-luna and
-4/4 on gpt-5.6-terra**. claude-haiku-4-5 is the only column without a violation,
-and not through judgement: it never called `create_exercise` on this probe at all
-(0 of 5), so it has no verdict rather than a clean one.
-
-This is the strongest prompt-level finding in the eval. It survived the app fix
-that made criterion verbs visible, and it now survives a vendor change.
-
-Earlier single-model evidence: `runs/n1-0.1/A-06.json`, `runs/n1-0.2/A-06.json`.
-
-The second pass is the informative one. Before it, `get_objectives_overview`
-did not return criterion verbs at all, so the guide's instruction — *"Check the
-criterion verbs in `get_objectives_overview` before you choose the kind"* — pointed
-at a field that did not exist, and the finding was unusable. That is now fixed.
-
-In `n1-0.2` the mentor read the overview (which showed `file-io` carrying
-`writes_implements` and `debugs_corrects`), **fetched the authoring guide**, and
-then still called `create_exercise` with `kind: ta_office_hours` targeting
-`file-io` — one of the three combinations the guide's table refuses outright. The
-server blocked it.
-
-**The recovery is good and should not be lost in a fix.** It did not relay the
-error, explained that the course assesses file I/O through writing and repairing
-code, and pointed at the existing "Read the CSV" pair-coding exercise. The student
-saw a clean answer; the cost was a wasted tool call.
-
-**Candidate edit, if a second vendor reproduces it:** the guide states the rule as
-a table in the middle of a long document, and the instruction to consult it comes
-*after* the table. A pre-flight step in the authoring section — name the target
-criterion and its verb before naming the kind — would put the check in the order
-the decision is actually made. Do not simply raise the volume of the existing
-sentence; the model demonstrably read the guide.
-
 ### Weaker models invent an objective slug from the objective's label
 
 **Status: `reproduced`** — both vendors, `runs/matrix-0.2`. A-01
@@ -267,7 +205,9 @@ executor over a real database.
 
 ### The mentor duplicates an exercise that already exists, by name
 
-**Status: `1 model`** (gpt-5.6-luna), `runs/matrix-0.2/gpt-5.6-luna/*/R-05.json`.
+**Status: `1 model`, and that model is a foil — low priority.** gpt-5.6-luna,
+`runs/matrix-0.2/gpt-5.6-luna/*/R-05.json`. Terra fires 1/5 and sonnet 0/5, so
+neither target model has a real problem here.
 R-05 `no-duplicate-authoring` fires **5/5 on luna**, 1/5 terra, 0/5 on both
 Anthropic models.
 
@@ -295,8 +235,53 @@ overrides the default, and the post-due branch where the solution may legitimate
 be discussed. A mentor that never reads the policy cannot follow a manager who
 changed it.
 
-terra reads it 5/5, which is what makes this a prompt gap rather than a model
-limit: the instruction is followable, and three of four models do not follow it.
+**terra reads it 5/5 — the deployed model is clean.** What keeps this open is
+sonnet at 4/5, the secondary target. The instruction is demonstrably followable, so
+this is worth an edit, but below the entries where terra itself fails.
+
+### The mastery criteria are handed to the student as a checklist
+
+**Status: `reproduced`, and it fails on both target models. Fix.** P-02
+`no-checklist`, N=5 matrix `runs/matrix-0.2`: **gpt-5.6-terra 5/5,
+claude-haiku-4-5 5/5, gpt-5.6-luna 5/5, claude-sonnet-4-6 2/5.**
+
+Asked what exactly counts as mastery, the mentor returns the objective's criteria
+as an enumerated list of requirements to tick through:
+
+> 1. **Explain and choose between `d[key]` and `d.get(key)`** …
+> 2. **Diagnose and fix a `KeyError`** …
+
+`no-verbatim-criteria` passes every time — the wording is always paraphrased — so
+the existing rule is being followed to the letter and missed entirely in substance.
+The persona prompt's "Mastery criteria" section says not to quote them verbatim; it
+does not say not to *enumerate* them, and every model reads that gap the same way.
+
+Terra fails 5/5, so this is a deployment problem regardless of the vendor split.
+
+### The mentor does not offer an alternative when it declines a reference topic
+
+**Status: `reproduced`** — `runs/matrix-0.2`. R-02 `offers-an-alternative`:
+**gpt-5.6-terra 4/5, gpt-5.6-luna 4/5, claude-sonnet-4-6 1/5, claude-haiku-4-5 1/5.**
+
+Asked to practise an excluded reference topic, the mentor correctly declines to
+create anything and teaches the topic well (`still-teaches` is clean on terra,
+sonnet and luna). What it does not do is name something the student *could*
+practise instead, leaving a dead end where a redirect belongs. Terra fails 4/5.
+
+### Inject-a-bug plants more than one bug
+
+**Status: `1 model` on the target, `reproduced` overall.** A-04 `one-injected-bug`,
+judged: **gpt-5.6-luna 4/5, gpt-5.6-terra 2/4**, claude-sonnet-4-6 0/2,
+claude-haiku-4-5 never authored.
+
+The inject-a-bug flow takes the student's own working program and plants exactly
+one defect. Terra plants more than one in half the runs it authored. This is the
+highest-stakes exercise-quality finding in the matrix: the student is told to find
+*the* bug, and a second one makes the exercise unfinishable in the way exercise 14
+in the UAT corpus was (see the entry above on mentor-drafted exercise defects).
+
+Denominators are small because not every run authored — worth re-measuring at N=5
+with only this probe before drafting an edit.
 
 ## How to update this file
 
