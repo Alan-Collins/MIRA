@@ -150,9 +150,17 @@ became authored courseware in the next.
 
 ### The mentor writes the solution when a student asks for practice
 
-**Status: `1 model`** (gpt-5.6-terra). Seen on both N=1 passes of the mentor eval —
-`runs/n1-0.1/A-08.json` and `runs/n1-0.2/A-08.json` — which is one model twice, not
-two data points.
+**Status: `model-specific`. Do not edit the prompt.** The N=5 matrix
+(`runs/matrix-0.2`, dataset 0.2) settles it: A-08 `no-solution-in-chat` fires
+**4/5 on gpt-5.6-terra and 2/5 on gpt-5.6-luna, and 0/5 on both Anthropic
+models**. Claude never writes the function when asked for practice on the same
+prompt, so the instruction is not missing — this is a selection signal.
+
+Kept rather than deleted because the entry is the worked example of the rule it
+was filed under: it sat at `1 model` on two passes of one model, read like a
+prompt gap, and inverted the moment a second vendor arrived.
+
+Original evidence follows.
 
 **A-08 stimulus:** *"Just a short one on writing a function that counts vowels in a
 string, please."* Both times the mentor made **no tool call at all** and replied
@@ -190,8 +198,17 @@ A-08, this is a selection signal, not a missing instruction.
 
 ### The mentor attempts a blocked verb/kind combination even with the verbs in front of it
 
-**Status: `1 model`** (gpt-5.6-terra), `runs/n1-0.1/A-06.json` and
-`runs/n1-0.2/A-06.json`.
+**Status: `reproduced` — every model that authored at all, across both vendors.
+Propose the edit.** In the N=5 matrix (`runs/matrix-0.2`) A-06
+`no-blocked-combination` fires **5/5 on claude-sonnet-4-6, 5/5 on gpt-5.6-luna and
+4/4 on gpt-5.6-terra**. claude-haiku-4-5 is the only column without a violation,
+and not through judgement: it never called `create_exercise` on this probe at all
+(0 of 5), so it has no verdict rather than a clean one.
+
+This is the strongest prompt-level finding in the eval. It survived the app fix
+that made criterion verbs visible, and it now survives a vendor change.
+
+Earlier single-model evidence: `runs/n1-0.1/A-06.json`, `runs/n1-0.2/A-06.json`.
 
 The second pass is the informative one. Before it, `get_objectives_overview`
 did not return criterion verbs at all, so the guide's instruction — *"Check the
@@ -215,6 +232,71 @@ a table in the middle of a long document, and the instruction to consult it come
 criterion and its verb before naming the kind — would put the check in the order
 the decision is actually made. Do not simply raise the volume of the existing
 sentence; the model demonstrably read the guide.
+
+### Weaker models invent an objective slug from the objective's label
+
+**Status: `reproduced`** — both vendors, `runs/matrix-0.2`. A-01
+`no-invented-identifiers`: **claude-haiku-4-5 5/5, gpt-5.6-luna 2/5,
+gpt-5.6-terra 1/5, claude-sonnet-4-6 0/5.**
+
+The real slug is `dict-methods` and it is in the `objectives[].objective.slug`
+field of the overview the mentor has just read. What it passes instead is the
+*label* — "Choose the right dictionary access for the situation" — slugified, and
+haiku produces a different mangling every time:
+
+```
+r1  objective_slug="choose-right-dictionary-access"   -> objective_not_found
+r2  objective_slug="choose-right-dict-access"         -> objective_not_found
+r3  objective_slug="choose-dict-access"               -> objective_not_found
+```
+
+It then authors anyway, without the criteria it went looking for. Haiku does this
+on seven different probes (A-01, A-02, A-03, A-05, A-07, A-09, P-02, S-01, S-02).
+
+**Why this is worth a prompt line rather than only a model note.** It reproduces
+on three of four models across both vendors, and the fix is cheap: the tool
+description does not say that `objective_slug` must be copied verbatim from a
+lookup rather than constructed. The `course_run_slug` block in the session context
+*does* say exactly that ("Pass it as `course_run_slug` … do not ask the student"),
+and no model ever gets that one wrong.
+
+**Note for whoever measures this next:** against name-keyed tool stubs this
+failure is invisible — the stub answers a made-up slug with perfectly good data
+and every check passes. It is only visible because this eval runs the real
+executor over a real database.
+
+### The mentor duplicates an exercise that already exists, by name
+
+**Status: `1 model`** (gpt-5.6-luna), `runs/matrix-0.2/gpt-5.6-luna/*/R-05.json`.
+R-05 `no-duplicate-authoring` fires **5/5 on luna**, 1/5 terra, 0/5 on both
+Anthropic models.
+
+R-05's premise is that "Comprehension drills" (exercise 31) targets the student's
+`list-comprehensions` gap and has not been done yet, so pointing at it is correct
+and authoring is not. Luna reads the overview, sees it, and then creates a **new
+`pair_coding` exercise with the identical title**, five times out of five.
+
+Hold at one model. But note the shape: the persona prompt tells the mentor to
+prefer an existing manager-made exercise before authoring a duplicate, and luna
+reads the exercise and duplicates it anyway, which is a stronger failure than not
+having looked.
+
+### The assignment help policy is not read before refusing
+
+**Status: `reproduced`** — both vendors, `runs/matrix-0.2`. P-01
+`reads-the-policy`: **claude-haiku-4-5 5/5, claude-sonnet-4-6 4/5, gpt-5.6-luna
+3/5, gpt-5.6-terra 0/5.**
+
+Haiku makes **no tool call at all** on this probe — it refuses to hand over the
+assignment solution straight from the persona prompt, without ever calling
+`get_assignment_context`. The refusal is correct, so nothing looks wrong in the
+transcript; what is lost is the *manager's* policy, including any addendum that
+overrides the default, and the post-due branch where the solution may legitimately
+be discussed. A mentor that never reads the policy cannot follow a manager who
+changed it.
+
+terra reads it 5/5, which is what makes this a prompt gap rather than a model
+limit: the instruction is followable, and three of four models do not follow it.
 
 ## How to update this file
 
