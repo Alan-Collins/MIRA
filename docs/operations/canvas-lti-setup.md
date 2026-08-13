@@ -3,7 +3,7 @@
 How to connect MIRA to a Canvas course as an LTI 1.3 / LTI Advantage tool, so students
 launch MIRA from Canvas with single sign-on (no MIRA password). This is the concise
 operator path; for background and design rationale see
-[`.scratch/canvas_integration/requirements.md`](../.scratch/canvas_integration/requirements.md).
+[`.scratch/canvas_integration/requirements.md`](../../.scratch/canvas_integration/requirements.md).
 
 The feature is **dormant** until both a tool key **and** `MIRA_PUBLIC_BASE_URL` are set —
 a default MIRA deployment exposes no LTI surface (`/lti/jwks` and the launch endpoints

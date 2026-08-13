@@ -156,7 +156,7 @@ The pipeline's **warm-up floor is two user turns**.
 - **A test-out is only as good as the criteria.** The rubric is assembled entirely from the
   objective's mastery criteria and the student's open misconceptions, so a vague criterion
   produces a vague assessment. The verb standards do the rest of the work; see
-  [authoring-learning-objectives.md](../authoring-learning-objectives.md).
+  [authoring-learning-objectives.md](../authoring/authoring-learning-objectives.md).
 - **Failing costs the student nothing but time.** A non-pass records `partial` / `struggling`
   evidence like any other session, and any *new* wrong belief goes in the ledger where a mentor
   can pick it up.

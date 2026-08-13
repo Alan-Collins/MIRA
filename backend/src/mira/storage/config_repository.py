@@ -65,7 +65,7 @@ CONFIG_DEFAULTS: dict[str, str] = {
     # messages, audit logs, hidden-test runs). Empty = retention disabled: no
     # data is ever auto-purged until a real value is set. Derived per-objective
     # state (mastery, evidence events, profiles) is kept regardless. See
-    # docs/data-retention.md.
+    # docs/operations/data-retention.md.
     "retention_days": "",
 }
 

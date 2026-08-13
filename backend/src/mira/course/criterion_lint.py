@@ -21,7 +21,7 @@ lexically, so a text heuristic both misses them and over-fires on shared error n
 That judgement belongs to the LLM reconciliation pass, not this deterministic net.
 
 The controlled verb vocabulary and the rationale for each rule are documented for
-managers in ``docs/authoring-learning-objectives.md`` and enforced at draft/score time
+managers in ``docs/authoring/authoring-learning-objectives.md`` and enforced at draft/score time
 by ``prompts/pipeline_workers/extract_course_objectives.md`` and ``extract_learning_evidence.md``.
 This module is the deterministic counterpart surfaced in the objective-candidate API so
 managers see the same nudges while reviewing.
@@ -111,7 +111,7 @@ def _is_compound(text: str) -> bool:
     return False
 
 
-# An objective should carry 2-5 mastery criteria (docs/authoring-learning-objectives.md);
+# An objective should carry 2-5 mastery criteria (docs/authoring/authoring-learning-objectives.md);
 # more than this is an over-gating / umbrella smell.
 MAX_CRITERIA = 5
 

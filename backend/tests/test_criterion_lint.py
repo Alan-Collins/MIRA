@@ -2,7 +2,7 @@
 
 The linter is heuristic and non-blocking: it flags criterion text likely to grade
 unreliably (internal-state verbs, compound criteria, verb-field/label mismatches,
-paraphrases of the objective, empty labels). See docs/authoring-learning-objectives.md.
+paraphrases of the objective, empty labels). See docs/authoring/authoring-learning-objectives.md.
 """
 
 from mira.course.criterion_lint import lint_criteria, lint_criterion, lint_objective

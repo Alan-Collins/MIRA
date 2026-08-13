@@ -131,7 +131,7 @@ def _warn_once_if_missing_proxy_headers(request) -> None:
             "MIRA_PUBLIC_BASE_URL is https but requests arrive as http with no "
             "forwarding headers — run uvicorn with --proxy-headers "
             "--forwarded-allow-ips=<proxy-ip> so client IPs (and per-IP rate limits) "
-            "are real. See docs/canvas-lti-setup.md."
+            "are real. See docs/operations/canvas-lti-setup.md."
         )
 
 

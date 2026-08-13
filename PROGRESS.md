@@ -37,6 +37,17 @@ New `docs/session-kinds/`, with `exercise-kind-ai-assisted-development.md` moved
 `README.md` indexes the series and documents the machinery they share once instead of eight
 times: the completion precedence chain and the per-kind warm-up floors.
 
+Then reorganised the rest of `docs/` around the same idea — audience, not chronology. Four
+groups, each with a `docs/README.md` entry saying who it is for:
+`authoring/` (objectives, exercises, materials, module review), `session-kinds/`,
+`learning-profile/` (the manager-facing account and the technical reference), and
+`operations/` (Canvas LTI runbook, data retention). `learning_profile_technical_details.md`
+was renamed to kebab-case to match every other file; nothing else was renamed, so paths stay
+greppable. Every relative link was rewritten and checked, along with the six source/test
+comments that name a doc path. (`operations/canvas-lti-setup.md` still points at a
+`.scratch/canvas_integration/requirements.md` that no longer exists — dead before this move,
+left alone.)
+
 Also wrote the **student-facing** Predict & Run help page
 (`frontend/src/help/content/predict-run.md`), which was still the placeholder skeleton — the
 one exercise kind with no long-form help topic. Follows the skeleton's own outline and starts

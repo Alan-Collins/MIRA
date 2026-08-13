@@ -6,7 +6,7 @@ you author (learning objectives, mastery criteria, exercises) turn into a per-st
 of what each learner has demonstrated, and how that record feeds everything the student and
 the mentor see.
 
-It is the companion to [authoring-learning-objectives.md](authoring-learning-objectives.md).
+It is the companion to [authoring-learning-objectives.md](../authoring/authoring-learning-objectives.md).
 That guide tells you **how to phrase** a good criterion; this one tells you **what MIRA does
 with it** once a student starts practising. Read that guide for the wording mechanics (the
 verb vocabulary, atomicity, the per-verb grading standards); they are referenced but not
@@ -101,7 +101,7 @@ Three rules of thumb follow, and they should govern how you author:
 3. **Wording is the standard.** The phrasing is all the grader has, so small wording changes
    change how a criterion is scored.
 
-The [authoring guide](authoring-learning-objectives.md) expands each of these into concrete
+The [authoring guide](../authoring/authoring-learning-objectives.md) expands each of these into concrete
 advice. The rest of *this* document explains the machinery that makes them true.
 
 ---
@@ -354,7 +354,7 @@ Everything in the profile traces back to a small number of authoring decisions:
 
 1. **Your criteria are the rubric.** Their wording is the entire grading standard. Make each one
    atomic, binary, self-contained, and led by a vocabulary verb (see the
-   [authoring guide](authoring-learning-objectives.md)).
+   [authoring guide](../authoring/authoring-learning-objectives.md)).
 2. **The criterion *set* is the objective.** `mastered` means *all* criteria. Keep the set
    necessary and sufficient (2–5 criteria), and make sure an exercise reaches every one.
 3. **Exercises generate evidence; they don't set the bar.** Target objectives, optionally narrow

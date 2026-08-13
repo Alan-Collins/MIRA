@@ -4,7 +4,7 @@ Deletes raw conversation data (sessions, messages, hidden-test runs,
 conversation-tied audit logs) for sessions older than ``retention_days``. The
 derived per-objective rollup — ``learning_evidence_events``,
 ``student_objective_states`` — and operational ``llm_usage`` are kept (decision
-recorded in PROGRESS.md / docs/data-retention.md).
+recorded in PROGRESS.md / docs/operations/data-retention.md).
 
 Disabled by default: ``retention_days`` empty/None/<=0 is a no-op so nothing is
 silently purged until an instructor chooses a window.

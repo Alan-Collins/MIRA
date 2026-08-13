@@ -7,8 +7,8 @@ what it is, what it exists for, and how it actually works end to end, including 
 the summarizer pipeline takes out of it.
 
 These are design documents, not how-to guides. For the practical authoring workflow see
-[authoring-exercises.md](../authoring-exercises.md); for the criteria everything here is scored
-against, [authoring-learning-objectives.md](../authoring-learning-objectives.md).
+[authoring-exercises.md](../authoring/authoring-exercises.md); for the criteria everything here is scored
+against, [authoring-learning-objectives.md](../authoring/authoring-learning-objectives.md).
 
 ## The exercise kinds
 
