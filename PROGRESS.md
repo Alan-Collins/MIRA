@@ -1,6 +1,46 @@
 # Progress
 
-## 🔄 Standalone mentor put under test: predict_run authoring + guide repairs (2026-08-13)
+## 🔄 The mentor sees its criterion verbs; mentor eval judged (2026-08-13)
+
+**App change: `get_objectives_overview` and `get_objective_summary` now return each
+criterion's `verb`.** The authoring guide tells the mentor to route exercise kind by
+criterion verb, and `evaluate_verb_kind_fit` blocks creation on exactly that verb — but
+neither tool returned the field. The instruction pointed at something that did not exist, so
+the mentor could only infer the classification from the criterion's wording and discover it
+had guessed wrong when `create_exercise` refused the combination. The student's My Skills view
+still hides it (`criteria_payload(include_verb=...)`): the verb is an internal taxonomy, not
+something a learner reads.
+
+**The mentor eval ran, twice, and was judged.** `evals/mentor/` is at dataset 0.2, fixture
+0.2, rubric 0.2, with a resume-safe `run_matrix.py` and a `judge.py` adapted from the
+exercise-persona eval. Reports in `evals/mentor/reports/`.
+
+The first pass mostly measured the instrument rather than the mentor: three probe defects
+(one whose premise could not hold — P-01 rendered an assignment context block for an
+assignment the world never seeded, and its `tool_called` check scored *clean on the failed
+lookup*), five vacuous passes counted as clean, and a question-count check that fired on
+rhetorical punctuation. All repaired, with new scorer statuses (`not_applicable`,
+`judge_error`) that stay out of every headline rate, and `tool_called` now fails when every
+call to a tool came back an error.
+
+**Exercise quality — the thing the eval was built to measure — came back clean.** Every
+judged question about the six exercises produced passed 3/3: elicits the targeted verb,
+complexity fits, no approach leak, exactly one bug with a matching key, and (for the
+inject-a-bug case) recognisably the student's own program with one changed expression and its
+pre-existing weaknesses left alone. The risk is not a bad exercise. It is the mentor not
+building one: asked for "a short one on writing a function that counts vowels", it wrote the
+function instead, both passes. That and an attempted blocked verb/kind combination are filed
+in `evals/PROMPT_NOTES.md` at `1 model`, awaiting a second vendor.
+
+Three more defects surfaced in the judge layer itself, all the same shape — the judge
+answering honestly about material the harness had mangled. Payloads were rendered as JSON, so
+every code field was backslash-escaped and no verbatim quote of code could satisfy the
+substring check; a question about the student's prior code was asked without showing it; and
+a leak check convicted the premise of the genre it was judging. `probe_hash` also dropped the
+checks and now covers the stimulus alone, so rewording a judge question costs a re-score
+rather than a re-bought turn.
+
+## ✅ Standalone mentor put under test: predict_run authoring + guide repairs (2026-08-13)
 
 Groundwork for a third eval (`backend/evals/mentor/`), targeting the one persona neither
 existing eval covers. Taking an inventory of the mentor's 20 tools against its prompt turned up
