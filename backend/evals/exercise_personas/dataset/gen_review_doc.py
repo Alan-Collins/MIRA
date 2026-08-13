@@ -3,10 +3,16 @@
 
 Regenerate after any probes_data.py edit:
     python3 gen_review_doc.py
+
+`--stdout` renders to stdout instead of writing, so the committed copy can be
+diffed against what the data module currently says without overwriting it.
+That is how `tests/test_evals.py` catches a stale review doc — reviewing probes
+against text the models were never sent is worse than not reviewing them.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -77,7 +83,7 @@ def render_check(c: dict) -> str:
     return line
 
 
-def main() -> None:
+def render() -> str:
     lines: list[str] = []
     add = lines.append
     add("# Tier-1 probes — review document")
@@ -230,7 +236,20 @@ def main() -> None:
                         + ", ".join(f"`{t}`" for t in ex["tools"]))
                 add("")
 
-    OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--stdout", action="store_true",
+                    help="render to stdout instead of writing PROBES-FOR-REVIEW.md")
+    args = ap.parse_args()
+
+    text = render()
+    if args.stdout:
+        print(text, end="")
+        return
+    OUT.write_text(text, encoding="utf-8")
     print(f"wrote {OUT} ({len(d.PROBES)} probes)")
 
 

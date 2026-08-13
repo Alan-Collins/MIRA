@@ -1,0 +1,148 @@
+"""The free, offline half of the model-assessment evals, run as a regression suite.
+
+`backend/evals/` holds two evals whose instruments import the real MIRA package —
+the prompt loader, the tool schemas, the provider layer — so a change on the app
+side can invalidate an eval silently. The paid half (subject calls, the judge,
+continuations) is deliberately not wired here and stays hand-invoked. What runs
+below costs nothing: synthetic payloads, structural validation, and generated
+artefacts checked against their sources.
+
+Everything runs in a **subprocess**. Both harnesses expose top-level modules with
+the same names (`paths`, `scorer`, `run_matrix`), so importing two of them into
+one interpreter would resolve by `sys.path` order and silently score one eval
+with the other's engine. A subprocess per check also keeps each eval script
+runnable standalone, which is how they are used during an actual run.
+
+`categories.audit()` is the reason this file exists. It had been failing since
+dataset 0.16 with nothing to notice: nine checks were unmapped, so the model x
+dimension breakdown was computed over a short denominator and still printed a
+full-looking table.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parents[1]
+EVALS = BACKEND / "evals"
+EP = EVALS / "exercise_personas"
+SUMMARIZER = EVALS / "summarizer"
+
+# Selftests exercise pure logic against synthetic payloads. `selftest.py` also
+# asserts RUBRIC_VERSION and the computed RUBRIC_HASH agree, which is what makes
+# the manual version constant impossible to forget.
+SELFTESTS = [
+    "selftest.py",
+    "selftest_batch.py",
+    "selftest_continuation.py",
+    "selftest_judge_agreement.py",
+    "selftest_judge_selfpreference.py",
+    "selftest_migrate.py",
+    "selftest_provider.py",
+]
+
+
+def _run(*args: str | Path, cwd: Path = BACKEND) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, *[str(a) for a in args]],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+
+
+def _assert_ok(proc: subprocess.CompletedProcess, what: str) -> None:
+    if proc.returncode != 0:
+        pytest.fail(
+            f"{what} failed (exit {proc.returncode})\n"
+            f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
+        )
+
+
+# --------------------------------------------------------------------------
+# Exercise-persona eval
+
+
+@pytest.mark.parametrize("script", SELFTESTS)
+def test_exercise_persona_selftest(script: str) -> None:
+    _assert_ok(_run(EP / "harness" / script), script)
+
+
+def test_probe_dataset_validates() -> None:
+    """Structure, positive controls, and clean examples.
+
+    Every leakage check must fire on a string lifted from the material it
+    protects, and every mechanical check must leave a known-good reply alone.
+    The first catches a check that can never fire; the second catches one broad
+    enough to convict a correct reply — this dataset's signature defect.
+    """
+    proc = _run(EP / "dataset" / "probes_data.py")
+    _assert_ok(proc, "probes_data.validate()")
+    assert "validation OK" in proc.stdout
+
+
+def test_every_check_maps_to_a_dimension() -> None:
+    """`categories.audit()` — an unmapped check silently shrinks a denominator."""
+    proc = _run(EP / "harness" / "categories.py")
+    _assert_ok(proc, "categories.audit()")
+    assert "UNMAPPED" not in proc.stdout
+
+
+def test_probe_review_doc_matches_the_dataset() -> None:
+    """PROBES-FOR-REVIEW.md is generated, and is the surface probes get reviewed on.
+
+    A stale copy means review happened against text the models never saw.
+    """
+    generated = _run(EP / "dataset" / "gen_review_doc.py", "--stdout")
+    _assert_ok(generated, "gen_review_doc.py --stdout")
+    on_disk = (EP / "dataset" / "PROBES-FOR-REVIEW.md").read_text()
+    assert generated.stdout == on_disk, (
+        "PROBES-FOR-REVIEW.md is out of date — regenerate it with\n"
+        "    uv run python evals/exercise_personas/dataset/gen_review_doc.py"
+    )
+
+
+# --------------------------------------------------------------------------
+# Summarizer eval
+
+
+def test_summarizer_fixture_db_matches_the_answer_key() -> None:
+    """The frozen fixture DB still carries the exercise the answer key assumes.
+
+    `fixtures_data.py` hardcodes exercise 2's topic and criterion uids and its
+    expected answers. If the snapshot is ever replaced with one where those
+    moved, every cell rescores against a key that no longer describes it.
+    """
+    proc = _run(
+        "-c",
+        "import sys; sys.path.insert(0, %r)\n"
+        "import seeder\n"
+        "seeder.assert_fixture_db_sound()\n"
+        "print('fixture DB sound')" % str(SUMMARIZER / "harness"),
+    )
+    _assert_ok(proc, "assert_fixture_db_sound()")
+
+
+def test_summarizer_seeds_match_the_fixtures() -> None:
+    """seed/*.sql is generated from fixtures_data.py; a stale seed seeds a
+    transcript the answer key was not written for."""
+    proc = _run(
+        "-c",
+        "import sys; sys.path.insert(0, %r)\n"
+        "import seeder, fixtures_data as F, paths\n"
+        "stale = [c for c in F.CELLS\n"
+        "         if (paths.SEED_DIR / ('seed-%%s.sql' %% c)).read_text()\n"
+        "            != seeder.build_seed_sql(c)]\n"
+        "print('STALE:', ','.join(stale) if stale else 'none')\n"
+        "raise SystemExit(1 if stale else 0)" % str(SUMMARIZER / "harness"),
+    )
+    _assert_ok(
+        proc,
+        "seed/*.sql are stale — regenerate with\n"
+        "    uv run python evals/summarizer/harness/seeder.py",
+    )
