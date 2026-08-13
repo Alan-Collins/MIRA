@@ -201,6 +201,40 @@ async def test_get_exercise_authoring_guide_returns_full_spec() -> None:
     assert "navigator" in guide
 
 
+async def test_authoring_guide_names_only_real_create_exercise_fields() -> None:
+    """Every snake_case field the guide instructs must exist in the tool schema.
+
+    The guide is the mentor's source of truth for filling `create_exercise`, so a
+    field that drifted out of the schema is not a stale doc — it is an instruction
+    to make a call that fails. This caught the guide still teaching the retired
+    `topics` and `starter_code_language` fields long after `ta_topics` replaced
+    the first and the second stopped existing.
+    """
+    import re
+
+    schema = CREATE_EXERCISE_TOOL["input_schema"]["properties"]
+    known = set(schema)
+    for container in ("ta_topics", "prediction_items"):
+        known |= set(schema[container]["items"]["properties"])
+
+    # Terms the guide legitimately spells like a field but which are not one:
+    # tool names, enum values, criterion verb classes, objective states, and the
+    # storage-side names the guide explains rather than asks the mentor to fill.
+    not_fields = {
+        "create_exercise", "get_exercise_authoring_guide", "get_exercise_code",
+        "get_objectives_overview", "reference_topics", "objective_slug",
+        "criterion_uids", "ta_office_hours", "pair_coding", "broken_code",
+        "predict_run", "writes_implements", "debugs_corrects", "predicts_traces",
+    }
+
+    executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())
+    guide = await executor.execute("get_exercise_authoring_guide", {})
+    mentioned = {
+        term for term in re.findall(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`", guide)
+    }
+    assert not (mentioned - known - not_fields)
+
+
 async def test_create_exercise_succeeds() -> None:
     repo = FakeExerciseRepo()
     executor, broadcasts = _make_executor(SafeScreenerLLM(), repo)

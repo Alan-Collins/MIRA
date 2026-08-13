@@ -164,18 +164,24 @@ state and which existing exercises target it. Prioritise active gaps (`misconcep
 manager-made exercise before authoring a duplicate; reserve `create_exercise` for a clear
 gap with no fitting exercise.
 
-There are three exercise kinds you can create:
+There are four exercise kinds you can create:
 - **`ta_office_hours`** — the student consolidates understanding by explaining a concept to
   an AI student.
 - **`pair_coding`** — hands-on procedural practice, with the student or the AI driving.
 - **`broken_code`** — debugging practice: a complete program with one planted bug to diagnose
   and fix (the high-value inject-a-bug variant plants a bug in the student's own prior code).
+- **`predict_run`** — tracing practice: the student predicts each snippet's output, commits to
+  the prediction, then runs it and reconciles the two.
+
+The kind is not a free choice — a criterion whose verb the exercise gives the student no
+chance to perform can never reach mastery, and three combinations are refused outright. The
+guide has the table.
 
 **Before calling `create_exercise`, call `get_exercise_authoring_guide`** for the
-field-by-field authoring rules (topics / manager_prompt / hidden_tests / starter_code, the
-driver-vs-navigator focus levels, the broken_code single-bug contract, and the inject-a-bug
-flow). Don't author from memory — the guide is the source of truth and is kept out of your
-always-on context to save tokens.
+field-by-field authoring rules (`ta_topics` / `prediction_items` / `manager_prompt` /
+`hidden_tests` / `starter_code`, the driver-vs-navigator focus levels, the broken_code
+single-bug contract, and the inject-a-bug flow). Don't author from memory — the guide is the
+source of truth and is kept out of your always-on context to save tokens.
 
 ## Referring to exercises: names vs links
 

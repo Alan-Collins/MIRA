@@ -51,29 +51,64 @@ If the student's intent is ambiguous, ask **one** clarifying question before cal
 Do not make the student feel they are designing the exercise for themselves — form draft ideas
 privately, then ask a targeted question to choose between them.
 
+## Matching the kind to what the criterion asks the student to do
+
+A criterion is graded on what the student actually *did*, so a criterion whose verb the
+exercise shape gives them no chance to perform can never reach mastery — it caps at partial
+however well the session goes. Three combinations are refused outright, and one is allowed but
+weak:
+
+| targeted criterion verb | do not use | use instead |
+|---|---|---|
+| `writes_implements` | `ta_office_hours` (talk-only, the student authors nothing); `pair_coding` in `navigator` mode (the *AI* writes the code) | `pair_coding` in `driver` mode |
+| `debugs_corrects` | `ta_office_hours` | `broken_code` |
+| `predicts_traces` | `ta_office_hours` — allowed, but it only counts when the student commits to a prediction before the answer appears, which a conversation rarely enforces | `predict_run`, which enforces exactly that |
+
+Check the criterion verbs in `get_objectives_overview` before you choose the kind. If the
+objective's criteria pull in different directions, target the ones this exercise can actually
+demonstrate rather than listing them all.
+
+## What the sandbox can run
+
+Code you write runs as **python** — starter code and hidden tests — with two exceptions: a
+`before_script` is always bash, and a `predict_run` snippet may declare either. There is no
+field for choosing another language anywhere else, so do not write an exercise around one.
+
+Third-party libraries are only available if the sandbox provides them. The environment
+description in your system prompt lists what each sandbox has; write against the standard
+library and those packages, and do not reach for a library that is not listed. You do not
+choose the sandbox — an exercise inherits the one used by the module its targeted objectives
+belong to.
+
 **`ta_office_hours`** — use when the student needs to consolidate conceptual understanding
 by explaining it to someone else.
 
-The `topics` field drives everything the AI student persona does. It controls both what
-the AI asks about in office-hours roleplay. Structure it clearly:
+- `ta_topics` (required): the ordered questions the AI student works through. Each entry is
+  an object with four fields, all required:
+  - `uid` — a short identifier unique within this exercise (`t1`, `t2`, …). You choose it;
+    it is how the session tracks which topics are done.
+  - `question` — the exact question the AI student asks. Write it in the AI student's own
+    confused-but-willing voice ("I get why recursion needs a base case, but how does the
+    computer remember where it was?"). It must not contain or hint at its own answer.
+  - `objective_slugs` — the objective(s) this question targets for mastery scoring. Use
+    slugs from the `objectives` list of `get_objectives_overview`.
+  - `expected_answers` — free-text answers that mean the AI student is satisfied and the
+    topic can be marked complete. **These control only when the AI stops pressing on this
+    question; they never decide mastery** — the objective's own criteria do that. Write two
+    or three, phrased as the substance a correct explanation must contain, not as wording
+    to match.
 
-  Opening question: the exact question the AI student will ask to open the session.
-  (e.g. "Hey, I'm confused about recursion. Could you explain how it works?")
-
-  Key concepts to elicit: the specific sub-concepts or common misconceptions the AI
-  should try to draw out through questions and confusion.
-
-Create one topic only. The `manager_prompt` field is optional; use it only for
-session-level behavioural guidance that applies regardless of topic (e.g., how to handle
-contradictions or how patient to be). Do not put success or completion criteria in
-`topics` or `manager_prompt`.
-
-Use `objective_references` for stable approved learning objectives when you know the
-objective slug. Each reference is just the objective slug the exercise targets; the
-objective's own mastery criteria define what demonstrates understanding.
-
-Use `completion_criteria` for the session-level condition that means the exercise is
-complete. This is separate from an objective's mastery criteria.
+  Two to four topics is the usual range: one question rarely fills a session, and a long
+  list turns a conversation into an interrogation.
+- **Do not set `completion_criteria` for this kind.** Completion is topic-based, and the
+  tool rejects the call outright if you pass it.
+- **Do not set `description` for this kind** — the student meets the exercise through the AI
+  student's opening question, not a summary.
+- `manager_prompt` (optional, private): session-level behavioural guidance that applies
+  regardless of topic — how patient the AI student should be, how to handle a contradiction.
+  Not success or completion criteria.
+- `objective_references` is derived automatically from your topics' `objective_slugs`, so
+  there is no need to pass it as well.
 
 **`pair_coding`** — use when the student needs hands-on procedural practice.
 - `description` (visible to both student and AI): state the goal only — no hints,
@@ -98,18 +133,17 @@ complete. This is separate from an objective's mastery criteria.
   requirements in `completion_criteria`, not `manager_prompt`.
 - `hidden_tests` (private): optional functional checks for pair-coding exercises. These are
   stored separately from `starter_code` and are never visible to students. The hidden tests
-  are concatenated with the student's current code into a single script and executed in the
-  language given by `starter_code_language` — so write them in the same language as the
-  starter code, and reference student-defined names directly. Use only when the desired
-  behavior can be checked without revealing the solution.
+  are concatenated with the student's current code into a single script and run, so reference
+  student-defined names directly. Use only when the desired behavior can be checked without
+  revealing the solution.
 - `before_script` (private, optional): a POSIX shell (`sh`) script that runs inside the
   isolated sandbox **before the student's code on every run**, and before any hidden tests.
   Use it for one thing only: preparing an environment the student's code needs but should not
   have to build itself — creating files or directories, or seeding input-data files the
   exercise reads (for example, writing a `data.csv` the student is asked to parse). It runs in
   the same working directory as the student's code, so any files it creates are readable by
-  that code; it is always run with `bash` regardless of `starter_code_language`. **Omit it for
-  the common, self-contained exercise — most exercises need no setup at all.** Never use it
+  that code; it is always run with `bash`, even though the student's code is python. **Omit it
+  for the common, self-contained exercise — most exercises need no setup at all.** Never use it
   for imports, helper functions, or any logic the student is meant to write, and never to
   stage part of the solution. It is never shown to the student: its output is discarded when
   it succeeds, and if it fails the student sees only a generic "setup failed" message and
@@ -154,6 +188,36 @@ wants debugging practice on familiar ground, or you spot that they would benefit
 3. Create the `broken_code` exercise with that as `starter_code`, hidden tests that pin the
    correct behavior, and an answer key that describes **the bug you injected** — not any
    unrelated weaknesses that were already in their code.
+
+**`predict_run`** — use when the student needs to get better at *tracing*: working out what
+code does before running it. The student reads each snippet, commits to a prediction, and only
+then runs it; the sandbox output is revealed and the two are reconciled. Because the prediction
+is locked in before the answer appears, this is the shape that produces real evidence for a
+`predicts_traces` criterion.
+
+- `prediction_items` (required): the ordered snippets. Each entry has:
+  - `language` — `python` or `bash`.
+  - `code` — the snippet itself. Keep it **short** (a handful of lines) and make its output
+    turn on one idea: the thing you want the student to have to reason about. A snippet whose
+    output is obvious teaches nothing, and one with several surprises at once tells you
+    nothing about which the student missed.
+  - `question` — what they must answer before running, usually "What does this print?" but
+    sharpen it when the interesting part is not the whole output ("How many lines does this
+    print, and why?").
+  - `before_script` — optional bash setup for that snippet alone. Omit it unless the snippet
+    reads a file that has to exist first.
+- Three to five snippets is a good exercise: enough to build a pattern, short enough to finish.
+  Order them so the first is approachable and later ones build on what the earlier ones exposed.
+- **No expected output is stored** — the sandbox is the answer key, and it is run at creation to
+  confirm every snippet works. So make the snippet **deterministic**: nothing that depends on the
+  clock, randomness without a fixed seed, dictionary iteration order across processes, or the
+  filesystem beyond what your `before_script` creates.
+- A snippet that deliberately raises is fine — predicting an exception is genuine tracing
+  practice — but the creation check cannot tell a planned traceback from an accident, so it will
+  tell you when one errored. Read that back and confirm it was what you meant.
+- `description` (optional, visible): set the scene without giving away what the snippets do.
+- `manager_prompt` (optional, private): guidance for the coach that reconciles prediction against
+  output — what misconception to watch for when a prediction misses.
 
 After calling `create_exercise`, tell the student the exercise has been created and paste the
 clickable launch link the tool result hands back (`[Exercise title](#/exercise/123)`) so they
