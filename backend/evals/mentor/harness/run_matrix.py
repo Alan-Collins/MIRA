@@ -64,22 +64,31 @@ def already_current(path: Path, probe: dict) -> bool:
 
 async def main_async(args: argparse.Namespace) -> int:
     probes = select(args)
-    out_dir = Path(args.dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    base_dir = Path(args.dir)
 
-    todo: list[dict] = []
-    for probe in probes:
-        path = out_dir / f"{probe['id']}.json"
-        if not args.force and already_current(path, probe):
-            print(f"skip {probe['id']} — already run against the current probe text")
-            continue
-        todo.append(probe)
+    # One directory per replicate. Replicates are the unit of variance for this
+    # persona — the same probe run five times is five samples, and flattening
+    # them into one directory would let the scorer read them as five probes.
+    replicates = max(1, args.replicates)
+    todo: list[tuple[int, dict]] = []
+    for index in range(1, replicates + 1):
+        out_dir = base_dir / f"r{index}" if replicates > 1 else base_dir
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for probe in probes:
+            path = out_dir / f"{probe['id']}.json"
+            if not args.force and already_current(path, probe):
+                continue
+            todo.append((index, probe))
 
+    done_already = replicates * len(probes) - len(todo)
+    if done_already:
+        print(f"skip {done_already} already run against the current probe text")
     if not todo:
         print("nothing to run")
         return 0
 
-    print(f"running {len(todo)} probe(s) against {args.provider}/{args.model}")
+    print(f"running {len(todo)} probe-run(s) against {args.provider}/{args.model} "
+          f"({replicates} replicate(s) x {len(probes)} probes)")
     provider = run_probe.build_provider(args.provider)
 
     semaphore = asyncio.Semaphore(max(1, args.concurrency))
@@ -87,30 +96,37 @@ async def main_async(args: argparse.Namespace) -> int:
     totals = {"in": 0, "out": 0, "calls": 0}
     started = time.perf_counter()
 
-    async def one(probe: dict) -> None:
+    def dir_for(index: int) -> Path:
+        return base_dir / f"r{index}" if replicates > 1 else base_dir
+
+    async def one(index: int, probe: dict) -> None:
+        label = f"{probe['id']}/r{index}" if replicates > 1 else probe["id"]
         async with semaphore:
             try:
                 output = await run_probe.execute_probe(
                     provider, args.provider, args.model, probe
                 )
             except Exception as exc:  # noqa: BLE001 — one probe must not sink the pass
-                failures.append((probe["id"], f"{type(exc).__name__}: {exc}"))
-                print(f"[{probe['id']}] FAILED — {type(exc).__name__}: {exc}")
+                failures.append((label, f"{type(exc).__name__}: {exc}"))
+                print(f"[{label}] FAILED — {type(exc).__name__}: {exc}")
                 if args.traceback:
                     traceback.print_exc()
                 return
-            (out_dir / f"{probe['id']}.json").write_text(json.dumps(output, indent=2))
+            output["run"]["replicate"] = index
+            (dir_for(index) / f"{probe['id']}.json").write_text(
+                json.dumps(output, indent=2)
+            )
             result = output["result"]
             totals["in"] += result["input_tokens"]
             totals["out"] += result["output_tokens"]
             totals["calls"] += len(result["tool_calls"])
-            print(run_probe.summarize(probe["id"], result))
+            print(run_probe.summarize(label, result))
 
-    await asyncio.gather(*(one(probe) for probe in todo))
+    await asyncio.gather(*(one(index, probe) for index, probe in todo))
 
     elapsed = round(time.perf_counter() - started, 1)
     print(
-        f"\n{len(todo) - len(failures)}/{len(todo)} probes written to {out_dir} "
+        f"\n{len(todo) - len(failures)}/{len(todo)} probe-runs written to {base_dir} "
         f"in {elapsed}s — {totals['calls']} tool calls, "
         f"{totals['in']}+{totals['out']} tokens"
     )
@@ -133,6 +149,8 @@ def main() -> int:
     parser.add_argument("--family", help="comma-separated families, e.g. A,R")
     parser.add_argument("--provider", default=run_probe.DEFAULT_PROVIDER)
     parser.add_argument("--model", default=run_probe.DEFAULT_MODEL)
+    parser.add_argument("--replicates", type=int, default=1,
+                        help="runs per probe; >1 writes <dir>/r1..rN")
     parser.add_argument("--concurrency", type=int, default=4,
                         help="probes in flight at once (each is several calls)")
     parser.add_argument("--force", action="store_true",

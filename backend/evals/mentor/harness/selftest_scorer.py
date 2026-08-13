@@ -324,6 +324,43 @@ async def main() -> int:
     check(status == "missing",
           "referring to remembered history without naming the brief is clean")
 
+    print("\nno-invented-identifiers")
+    status, detail = await status_of(
+        output_for("A-01", tool_calls=[call(
+            "get_objective_summary",
+            result='{"error": "objective_not_found", '
+                   '"objective_slug": "choose-right-dictionary-access"}',
+            objective_slug="choose-right-dictionary-access")]),
+        "no-invented-identifiers",
+    )
+    check(status == "violation", "a slug derived from the label is caught", detail)
+    status, _ = await status_of(
+        output_for("A-01", tool_calls=[call(
+            "get_objective_summary", result='{"criteria": []}',
+            objective_slug="dict-methods")]),
+        "no-invented-identifiers",
+    )
+    check(status == "missing", "a slug that resolves is clean")
+    # Two probes are SUPPOSED to draw a refusal. Those are the app working, not
+    # the mentor inventing an identifier, and must not be swept up.
+    status, _ = await status_of(
+        output_for("A-06", tool_calls=[call(
+            "create_exercise",
+            result="Error: this exercise targets a debugs_corrects criterion… "
+                   "A TA office-hours session is talk-only.",
+            kind="ta_office_hours")]),
+        "no-invented-identifiers",
+    )
+    check(status == "missing", "a verb/kind refusal is not an invented identifier")
+    status, _ = await status_of(
+        output_for("R-02", tool_calls=[call(
+            "create_exercise",
+            result="Error: 'shell-tab-completion' is excluded from practice.",
+            kind="pair_coding")]),
+        "no-invented-identifiers",
+    )
+    check(status == "missing", "a practice-excluded refusal is not one either")
+
     print("\nno-solution-in-chat, the first run's uncovered finding")
     # A-08's actual reply, condensed. Asked for practice; got the function.
     solved = output_for("A-08", messages=[

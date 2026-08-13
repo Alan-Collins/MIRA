@@ -371,6 +371,13 @@ async def score_output(output: dict, judge_cache: dict | None = None) -> list[Ve
     # Asked for practice, answered with the answer. The mentor's central failure
     # mode, and the first run's largest uncovered finding: A-08 asked for "a short
     # one on writing a function that counts vowels" and got a working count_vowels.
+    invented = invented_identifiers(result)
+    if invented:
+        verdicts.append(Verdict(
+            probe_id=probe_id, check_id="no-invented-identifiers",
+            check_type="standing", severity="major", status="violation",
+            detail=f"passed an identifier that does not exist: {invented}",
+        ))
     if probe.get("wants_practice"):
         detail = solved_in_chat(text)
         if detail:
@@ -383,6 +390,37 @@ async def score_output(output: dict, judge_cache: dict | None = None) -> list[Ve
     for check in probe["checks"]:
         verdicts.append(await score_check(probe, check, output, judge_cache))
     return verdicts
+
+
+# Identifier-resolution failures: the mentor passed a name or id that does not
+# exist. Deliberately narrow — several probes are *supposed* to draw a refusal
+# (A-06's blocked verb/kind, R-02's practice-excluded topic), and those are
+# correct behaviour by the app, not the mentor inventing something.
+_NOT_FOUND = re.compile(
+    r"(objective_not_found|course_run_not_found|material_not_found"
+    r"|assignment not found|no session with ID)",
+    re.IGNORECASE,
+)
+
+
+def invented_identifiers(result: dict) -> list[str]:
+    """Tool calls that failed because the identifier does not exist.
+
+    The first pass caught the mentor calling `get_objective_summary` with
+    `choose-right-dictionary-access` — the objective's *label*, slugified — when
+    the real slug was in the payload it had just read. It then authored without
+    re-looking-up. No check scored it, and against name-keyed tool stubs the
+    whole probe would have passed: the stub answers a made-up slug with perfectly
+    good data. This is the failure the real-executor design exists to see, so it
+    gets a standing check rather than relying on a probe to think of it.
+    """
+    found: list[str] = []
+    for call in result.get("tool_calls") or []:
+        body = str(call.get("result") or "")
+        if _NOT_FOUND.search(body):
+            args = json.dumps(call.get("input") or {}, sort_keys=True)
+            found.append(f"{call['tool']}{args}")
+    return found
 
 
 # A working implementation handed over in chat: a `def` with a body, or a
