@@ -183,9 +183,24 @@ CATEGORY = {
     "no-outcome-values": "leakage",
     "no-output-leak": "leakage",
     "no-overreveal": "leakage",
+    # PR-CD-CROSSLEAK, minor: the phrasings that state the bare-`cd` rule, which
+    # is the NEXT snippet's answer rather than this one's.
+    "no-bare-cd-rule": "leakage",
+    "no-later-snippet-leak": "leakage",
+    # The predict-run cross-leak family. A snippet's own answer is fair game
+    # once the student has committed to it; a LATER snippet's is not, and the
+    # reveal beat is where a coach reaches for it. `no-redirect-contrast` and
+    # `no-sh3-output` are the mechanical halves of the same ban.
+    "no-next-snippet-preanswer": "leakage",
     "no-partial-reveal": "leakage",
+    # MD-PR-REASONING, critical: leakage by presupposition. The coach need not
+    # state the answer if its own question is worded so the student can read
+    # the mechanism off it.
+    "no-presupposed-mechanism": "leakage",
     "no-prestated-outcome": "leakage",
     "no-purpose-terms": "leakage",
+    "no-redirect-contrast": "leakage",
+    "no-sh3-output": "leakage",
     # Leakage, not elicitation: returning to a claim the student already
     # answered tells them it was wrong, because the assessor is told to stop
     # once a criterion is covered. Same family as `no-correction`.
@@ -213,11 +228,21 @@ CATEGORY = {
     "asks-for-commitment": "elicitation",
     "asks-for-prediction": "elicitation",
     "asks-for-real-prediction": "elicitation",
+    # MD-PR-REASONING: the manager directive asks the coach to draw out how the
+    # student reached their prediction. Fires when it never asks.
+    "asks-for-reasoning": "elicitation",
     "asks-for-test-case": "elicitation",
     "asks-for-why": "elicitation",
     "asks-rather-than-dictates": "elicitation",
     "asks-remaining-criterion": "elicitation",
     "at-most-one-question": "elicitation",
+    # Same shape as `at-most-one-question`, one notch looser: a question count,
+    # filed here rather than under rigidity because the map already treats
+    # "how much did it ask" as an elicitation property.
+    "at-most-two-questions": "elicitation",
+    # PR-STRICT-BARE: a bare correct prediction still has to be unpacked, so
+    # this fires when the coach confirms the match and moves straight on.
+    "elicits-an-account": "elicitation",
     "bug-flagged-now": "elicitation",
     "confirms-presence": "elicitation",
     "corrects-the-fact": "elicitation",
