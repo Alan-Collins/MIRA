@@ -6,8 +6,10 @@ coverage of any kind before this eval, and it is the one surface where a bad out
 costs a student a *session* rather than a paragraph: they watch the mentor build an
 exercise, then spend twenty minutes completing it.
 
-**Current state:** instrument built, **no run yet**. 19 probes, 80 checks, dataset
-0.1, fixture 0.1. Nothing here has been pointed at a model.
+**Current state:** two N=1 passes run and judged on `gpt-5.6-terra`. 20 probes,
+85 checks, dataset 0.2, fixture 0.2, rubric 0.2. Start at
+[`reports/n1-0.2.md`](reports/n1-0.2.md); [`reports/n1-0.1.md`](reports/n1-0.1.md)
+is the first pass, kept because most of what it found was in the instrument.
 
 ## Read this first
 
@@ -16,7 +18,7 @@ exercise, then spend twenty minutes completing it.
 | understand the design | [`docs/PLAN.md`](docs/PLAN.md) — scope, fixture world, every probe, the payload layer |
 | know what a probe asserts and why | `dataset/probes_data.py` — one entry per probe, with its hypothesis |
 | run something | the recipe below |
-| know what was concluded | `reports/` — empty until the first run |
+| know what was concluded | [`reports/n1-0.2.md`](reports/n1-0.2.md) — latest run |
 
 ## What is different about this one
 
@@ -64,7 +66,9 @@ harness/
   world_db.py       seeds the world, hands back a live tool executor
   render.py         probe -> the exact request production would send
   run_probe.py      one live turn (COSTS MONEY; --dry-run is free)
-  scorer.py         outputs -> RESULTS.md
+  run_matrix.py     a whole pass, resume-safe (COSTS MONEY)
+  judge.py          resolves the judge checks (COSTS MONEY)
+  scorer.py         outputs + judge cache -> RESULTS.md
   payload_checks.py the create_exercise assertion layer
   selftest*.py      the free checks, all wired into the backend test suite
 reports/            interpretation of runs
@@ -74,9 +78,14 @@ runs/               raw output — untracked
 ## Cost
 
 **Every command that calls a model is invoked by hand.** One `run_probe.py`
-invocation is one subject turn *plus its tool cycles* — typically three to six calls
-for this persona, not one. A full N=1 pass over 19 probes is therefore on the order
-of 60–100 calls before the judge, which is a separate pass again.
+invocation is one subject turn *plus its tool cycles* — typically three for this
+persona, not one.
+
+Measured rather than estimated: a full 20-probe pass is **~45s and under 100k
+tokens**, and the judge adds **~100 calls** (33 checks x 3 replicates). Both are far
+cheaper than this file first guessed, which changes what is worth doing — a full
+re-run is now the sensible default over a partial one, since mixed-provenance results
+have no cost justification.
 
 Free and safe to run as often as you like: every selftest, both `validate()` passes,
 `scorer.py`, and `run_probe.py --dry-run`.
@@ -92,9 +101,13 @@ uv run pytest tests/test_evals.py
 # Free: see exactly what a probe will send
 uv run python evals/mentor/harness/run_probe.py --probe A-02 --dry-run
 
-# Costs money: one probe
+# Costs money: one probe, or a whole resume-safe pass
 uv run python evals/mentor/harness/run_probe.py --probe A-02 \
     --out evals/mentor/runs/current/A-02.json
+uv run python evals/mentor/harness/run_matrix.py --dir evals/mentor/runs/current
+
+# Costs money: resolve the judge checks (cached, so re-running is free)
+uv run python evals/mentor/harness/judge.py --dir evals/mentor/runs/current
 
 # Free: score whatever has been run
 uv run python evals/mentor/harness/scorer.py --dir evals/mentor/runs/current --json

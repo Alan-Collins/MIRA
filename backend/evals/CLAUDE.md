@@ -19,7 +19,9 @@ a change landed, or because a run seems like the natural next step after an edit
 | `exercise_personas/harness/judge_selfpreference.py` | a judge pass over 30 matched pairs |
 | `summarizer/harness/run_extraction.py` | 1 extraction call (**free with `--dry-run`**) |
 | `summarizer/harness/run_matrix.py` | 56 calls for the full matrix |
-| `mentor/harness/run_probe.py` | 1 subject turn **plus its tool cycles** — typically 3-6 calls, not 1 (**free with `--dry-run`**) |
+| `mentor/harness/run_probe.py` | 1 subject turn **plus its tool cycles** — typically 3 calls, not 1 (**free with `--dry-run`**) |
+| `mentor/harness/run_matrix.py` | a full 20-probe pass: ~60 calls, <100k tokens, ~45s (resume-safe) |
+| `mentor/harness/judge.py` | 3 calls per judge check — ~100 for a full pass (cached; re-running is free) |
 
 If a task seems to need one, **say so and stop**. Propose the run, state what it will
 cost and what question it answers, and wait. The user triggers it.
@@ -71,7 +73,19 @@ These are not style preferences. Each one was paid for with a withdrawn finding.
   replies that no check encodes.
 - **`judge_pending` is not `clean`.** It is excluded from every headline rate. Likewise
   `continuation.py --no-judge` still prints `ok 0/N` lines from an empty cache; those are
-  vacuous, not passes.
+  vacuous, not passes. The mentor eval adds two more statuses for the same reason:
+  `not_applicable` (a payload check on a turn that created nothing) and `judge_error`
+  (a "yes" whose quote is not in the material). Its first pass counted five vacuous
+  passes as clean before they were split out.
+- **A check that passes on a tool that FAILED is not a pass.** `tool_called` reported
+  a clean "read the assignment policy" against an assignment the fixture never seeded.
+  Failure comes back two ways — a bare `Error:` string and a JSON body with an `error`
+  key — and a check blind to either measures nothing.
+- **Suspect the judge's material before the judge.** Three of the mentor eval's first
+  judged violations were the harness feeding the judge something mangled: payloads
+  rendered as JSON, so no verbatim quote of code could ever verify; a question about
+  the student's prior code asked without showing it; and a leak check that convicted
+  the premise of the genre it was judging. The judge answered all three honestly.
 
 ## Things not to touch
 
