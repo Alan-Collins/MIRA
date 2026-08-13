@@ -26,6 +26,22 @@ from ...execution.hidden_tests import (
     hidden_test_status,
 )
 from ...execution.types import is_setup_failure, strip_setup_marker
+from ...exercise.prediction_items import (
+    SUPPORTED_SNIPPET_LANGUAGES,
+    serialize_prediction_items,
+)
+
+# Interpreter output that means "this never got as far as running". Python names
+# its parse errors (SyntaxError and the two indentation subclasses print their own
+# class name); bash says "syntax error near ..." / "unexpected EOF". Checked against
+# stderr only, and only alongside a non-zero exit, so a program that merely prints
+# the phrase is not convicted by it.
+_PARSE_FAILURE_MARKERS = ("syntaxerror", "indentationerror", "taberror", "syntax error")
+
+
+def _is_parse_failure(stderr: str) -> bool:
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in _PARSE_FAILURE_MARKERS)
 
 # Printed by the trivial student program the before_script smoke test runs; its
 # presence in stdout proves the setup script ran AND the student program still
@@ -92,11 +108,13 @@ CREATE_EXERCISE_TOOL: dict = {
         "properties": {
             "kind": {
                 "type": "string",
-                "enum": ["ta_office_hours", "pair_coding", "broken_code"],
+                "enum": ["ta_office_hours", "pair_coding", "broken_code", "predict_run"],
                 "description": (
                     "ta_office_hours for concept explanation practice; pair_coding for coding "
                     "exercises; broken_code for debugging practice on a program that contains one "
-                    "planted bug the student must diagnose and fix."
+                    "planted bug the student must diagnose and fix; predict_run for tracing "
+                    "practice, where the student commits to predicting each snippet's output "
+                    "before running it."
                 ),
             },
             "title": {
@@ -134,6 +152,49 @@ CREATE_EXERCISE_TOOL: dict = {
                         },
                     },
                     "required": ["uid", "question", "objective_slugs", "expected_answers"],
+                },
+            },
+            "prediction_items": {
+                "type": "array",
+                "description": (
+                    "Ordered snippets for a predict_run exercise (REQUIRED for that kind, "
+                    "unused by every other). The student predicts each snippet's output, then "
+                    "runs it: the sandbox is the answer key, so no expected output is stored. "
+                    "Every snippet is executed once at creation and one that cannot even be "
+                    "parsed is rejected. See get_exercise_authoring_guide."
+                ),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "language": {
+                            "type": "string",
+                            "enum": ["python", "bash"],
+                            "description": "The snippet's language. Defaults to python.",
+                        },
+                        "code": {
+                            "type": "string",
+                            "maxLength": 32000,
+                            "description": "The snippet the student predicts the output of.",
+                        },
+                        "question": {
+                            "type": "string",
+                            "maxLength": 2000,
+                            "description": (
+                                "What the student must commit to before running, e.g. "
+                                "'What does this print?'"
+                            ),
+                        },
+                        "before_script": {
+                            "type": "string",
+                            "maxLength": 32000,
+                            "description": (
+                                "Optional per-snippet bash setup, run before this snippet only. "
+                                "Never shown to the student. Omit unless the snippet reads a "
+                                "file that must exist."
+                            ),
+                        },
+                    },
+                    "required": ["language", "code", "question"],
                 },
             },
             "mode": {
@@ -807,6 +868,117 @@ class MentorStandaloneToolExecutor:
             )
         return None
 
+    def _validate_prediction_items(
+        self, raw: Any
+    ) -> tuple[list[dict] | None, str | None]:
+        """Check the mentor's predict_run snippets, returning ``(entries, error)``.
+
+        The manager route gets this from Pydantic; the tool has no such layer, so
+        the same floor is enforced here against raw dicts — at least one item,
+        each with runnable code in a language the sandbox actually has. Errors
+        name the 1-based item position, because that is how the mentor sees its
+        own list and the only way it can fix the right one.
+        """
+        if not isinstance(raw, list) or not raw:
+            return None, (
+                "Error: predict_run exercises require prediction_items — at least one "
+                "snippet for the student to predict the output of."
+            )
+        entries: list[dict] = []
+        for position, item in enumerate(raw, 1):
+            if not isinstance(item, dict):
+                return None, f"Error: prediction_items item {position} must be an object."
+            code = str(item.get("code") or "")
+            if not code.strip():
+                return None, f"Error: prediction_items item {position} has empty code."
+            language = str(item.get("language") or "python").strip() or "python"
+            if language not in SUPPORTED_SNIPPET_LANGUAGES:
+                return None, (
+                    f"Error: prediction_items item {position} uses language "
+                    f"'{language}'. The sandbox runs "
+                    f"{' and '.join(SUPPORTED_SNIPPET_LANGUAGES)} only."
+                )
+            for field, value, limit in (
+                ("code", code, _EXERCISE_FIELD_LIMITS["starter_code"]),
+                ("question", str(item.get("question") or ""), 2000),
+                ("before_script", str(item.get("before_script") or ""),
+                 _EXERCISE_FIELD_LIMITS["before_script"]),
+            ):
+                if len(value) > limit:
+                    return None, (
+                        f"Error: prediction_items item {position} {field} exceeds "
+                        f"maximum length of {limit} characters."
+                    )
+            entries.append({
+                "item_uid": item.get("item_uid"),
+                "language": language,
+                "code": code,
+                "question": item.get("question") or "",
+                "before_script": item.get("before_script") or None,
+            })
+        return entries, None
+
+    async def _prediction_snippet_report(
+        self, entries: list[dict], *, image: str | None = None
+    ) -> tuple[str | None, str]:
+        """Run every snippet once, returning ``(blocking error, advisory note)``.
+
+        A predict_run exercise stores no expected output — the sandbox *is* the
+        answer key — so a snippet that cannot run there leaves the student a dead
+        item and the grader nothing to reconcile against. Two verdicts are fatal:
+        a per-snippet setup script that fails, and code the interpreter cannot
+        parse (the student is predicting runtime output; a syntax error is never
+        the lesson).
+
+        A snippet that *raises* is deliberately allowed — predicting an exception
+        is legitimate practice — but it is reported back to the mentor, since the
+        one thing this check cannot know is whether the traceback was intended.
+        Skipped entirely when no runner is wired (unit tests without Docker).
+        """
+        if self._runner is None:
+            return None, ""
+        notes: list[str] = []
+        for position, entry in enumerate(entries, 1):
+            before = str(entry.get("before_script") or "")
+            kwargs: dict[str, Any] = {}
+            if before.strip():
+                kwargs["before_script"] = before
+            if image:
+                kwargs["image"] = image
+            try:
+                result = await self._runner.run(
+                    entry["code"], entry["language"], "", **kwargs
+                )
+            except Exception as exc:
+                # Inconclusive, exactly as for the other sandbox checks: a runner
+                # hiccup must not block an otherwise sound exercise.
+                logger.error("predict_run snippet check failed to run: %s", exc)
+                continue
+            if is_setup_failure(result):
+                detail = strip_setup_marker(result.stderr).strip().splitlines()
+                suffix = f" Setup error: {detail[0]}" if detail else ""
+                return (
+                    f"Error: the setup script for prediction_items item {position} failed, "
+                    f"so that snippet could never run for a student. Fix the setup script "
+                    f"and try again.{suffix}"
+                ), ""
+            stderr = strip_setup_marker(result.stderr).strip()
+            if result.exit_code != 0 and _is_parse_failure(stderr):
+                first = stderr.splitlines()[-1] if stderr.splitlines() else ""
+                return (
+                    f"Error: prediction_items item {position} could not be parsed as "
+                    f"{entry['language']}, so there is no runtime output to predict. "
+                    f"Fix the snippet and try again. {first}"
+                ), ""
+            if result.exit_code != 0 and stderr:
+                notes.append(f"item {position} ({stderr.splitlines()[-1]})")
+        if not notes:
+            return None, ""
+        return None, (
+            f" Note: {', '.join(notes)} exited with an error. Predicting an exception is "
+            "fine — if that was not the intention, revise the snippet."
+        )
+
     async def _before_script_error(
         self, *, before_script: str, image: str | None = None
     ) -> str | None:
@@ -1063,6 +1235,7 @@ class MentorStandaloneToolExecutor:
             )
             topics = None
             ta_topics_json = "[]"
+            prediction_entries: list[dict] = []
             objective_references = tool_input.get("objective_references")
             if kind == "ta_office_hours":
                 if tool_input.get("completion_criteria") is not None:
@@ -1113,6 +1286,12 @@ class MentorStandaloneToolExecutor:
                     {"objective_slug": slug} for slug in derived_slugs
                 ]
                 ta_topics_json = json.dumps(normalized_topics, separators=(",", ":"))
+            elif kind == "predict_run":
+                prediction_entries, items_error = self._validate_prediction_items(
+                    tool_input.get("prediction_items")
+                )
+                if items_error is not None:
+                    return items_error
             elif kind == "broken_code":
                 # Mirror the manager-route requirements; the mentor path
                 # additionally requires manager_prompt — it is the coach's
@@ -1162,6 +1341,14 @@ class MentorStandaloneToolExecutor:
                 if integrity_error is not None:
                     return integrity_error
 
+            snippet_note = ""
+            if kind == "predict_run":
+                snippet_error, snippet_note = await self._prediction_snippet_report(
+                    prediction_entries, image=image_tag
+                )
+                if snippet_error is not None:
+                    return snippet_error
+
             # Smoke-test the setup script end to end before creating the exercise
             # so a broken sandbox is caught here, not by the first student.
             before_script = tool_input.get("before_script") or ""
@@ -1192,6 +1379,7 @@ class MentorStandaloneToolExecutor:
                 focus=tool_input.get("focus"),
                 starter_code=tool_input.get("starter_code"),
                 before_script=tool_input.get("before_script"),
+                prediction_items_json=serialize_prediction_items(prediction_entries),
                 created_by_user_id=user_id,
                 target_user_id=user_id,
                 **criteria_fields,
@@ -1217,6 +1405,8 @@ class MentorStandaloneToolExecutor:
                 message = f"{message} {verb_warning}"
             if package_warning:
                 message = f"{message}{package_warning}"
+            if snippet_note:
+                message = f"{message}{snippet_note}"
             return message
         except Exception as exc:
             logger.error("Failed to create exercise via tool: %s", exc)

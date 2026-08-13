@@ -283,6 +283,7 @@ class ExerciseRepository:
         hidden_tests: str | None = None,
         before_script: str | None = None,
         runner_image_id: int | None = None,
+        prediction_items_json: str = "[]",
     ) -> Exercise:
         """Create an exercise scoped to a specific user."""
         if persona_names is None:
@@ -297,15 +298,16 @@ class ExerciseRepository:
             "  status, objective_ids_json, completion_criteria,"
             "  hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, persona_names,"
-            "  created_by_user_id, target_user_id, before_script, runner_image_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  created_by_user_id, target_user_id, before_script, runner_image_id,"
+            "  prediction_items_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 new_exercise_uid(), kind, title, description, manager_prompt, topics,
                 ta_topics_json, objective_ids_json,
                 completion_criteria, hidden_tests,
                 now, now, mode, focus, starter_code,
                 starter_code_language, persona_names, created_by_user_id, target_user_id,
-                before_script, runner_image_id,
+                before_script, runner_image_id, prediction_items_json,
             ),
         ) as cur:
             row_id = cur.lastrowid

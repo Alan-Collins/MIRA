@@ -179,10 +179,14 @@ async def test_set_student_name_rejects_a_name_that_sanitizes_to_nothing() -> No
     assert cached == []
 
 
-def test_create_exercise_tool_schema_offers_broken_code_kind() -> None:
+def test_create_exercise_tool_schema_offers_the_authorable_kinds() -> None:
+    """The four kinds the mentor can author, and deliberately not ai_assisted_dev
+    — that one needs an invocation contract, decision points and hidden checks,
+    which this tool has no fields for."""
     enum = CREATE_EXERCISE_TOOL["input_schema"]["properties"]["kind"]["enum"]
-    assert "broken_code" in enum
-    assert set(enum) == {"ta_office_hours", "pair_coding", "broken_code"}
+    assert set(enum) == {
+        "ta_office_hours", "pair_coding", "broken_code", "predict_run",
+    }
 
 
 async def test_get_exercise_authoring_guide_returns_full_spec() -> None:

@@ -1046,3 +1046,237 @@ async def test_create_exercise_warns_predicts_in_ta_office_hours_but_creates(tmp
         assert len(exercise_repo.created) == 1
     finally:
         await real_repo.close()
+
+
+# ---------------------------------------------------------------------------
+# create_exercise — predict_run authoring
+#
+# The mentor could not create this kind at all until now: it was absent from the
+# tool's `kind` enum and there was no path for `prediction_items` to reach
+# storage. It matters because `predicts_traces` criteria have no other home —
+# `verb_kind_fit` only ever warns about them in a talk-only TA session.
+# ---------------------------------------------------------------------------
+
+
+class SnippetRunner:
+    """Runner that answers each snippet from a canned, per-code result.
+
+    Records every call so a test can assert the smoke test ran once per snippet
+    with that snippet's own language and setup script. Anything not named in
+    ``results`` runs cleanly, and the before_script smoke test keeps working.
+    """
+
+    def __init__(self, results: dict[str, tuple[str, str, int]] | None = None) -> None:
+        self.results = results or {}
+        self.calls: list[dict[str, Any]] = []
+
+    async def run(self, script, language, args="", **kwargs):
+        from mira.execution.types import RunResult
+        from mira.orchestration.tools.mentor import SETUP_SMOKE_MARKER
+
+        self.calls.append({"script": script, "language": language, **kwargs})
+        for needle, (stdout, stderr, code) in self.results.items():
+            if needle in script:
+                return RunResult(stdout=stdout, stderr=stderr, exit_code=code)
+        stdout = f"{SETUP_SMOKE_MARKER}\n" if SETUP_SMOKE_MARKER in script else ""
+        return RunResult(stdout=stdout, stderr="", exit_code=0)
+
+
+def _predict_run_input(items: list[dict], **overrides) -> dict:
+    payload = {
+        "kind": "predict_run",
+        "title": "Predict the output",
+        "description": "Work out what each snippet prints before running it.",
+        "prediction_items": items,
+    }
+    payload.update(overrides)
+    return payload
+
+
+async def _run_predict_create(llm, exercise_repo, conv_id, runner=None):
+    service, ws = _make_service_with_exercise_repo(llm, exercise_repo, runner=runner)
+    service._conns.register(conv_id, ws)
+    await service.on_join(
+        conv_id=conv_id, is_popup=False, parent_conv_id=None,
+        user=UserRef(id=42, username="42"), ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id=conv_id, content="make me a predict-and-run exercise",
+        user=UserRef(id=42, username="42"),
+    )
+    return service
+
+
+async def test_create_exercise_offers_predict_run_in_its_schema() -> None:
+    """The tool advertises the kind and the field that carries its snippets."""
+    from mira.orchestration.tools.mentor import CREATE_EXERCISE_TOOL
+
+    props = CREATE_EXERCISE_TOOL["input_schema"]["properties"]
+    assert "predict_run" in props["kind"]["enum"]
+    assert "prediction_items" in props
+    item_props = props["prediction_items"]["items"]["properties"]
+    assert set(item_props) >= {"language", "code", "question"}
+
+
+async def test_create_exercise_predict_run_requires_prediction_items() -> None:
+    """A predict_run exercise with no snippets has nothing for a student to do."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult("create_exercise", _predict_run_input([]))
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-empty")
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Error:")
+    assert "prediction_items" in llm.tool_result
+    assert len(exercise_repo.created) == 0
+
+
+async def test_create_exercise_predict_run_rejects_blank_code() -> None:
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "python", "code": "print(1)", "question": "What prints?"},
+            {"language": "python", "code": "   ", "question": "And this?"},
+        ]),
+    )
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-blank")
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Error:")
+    assert "2" in llm.tool_result  # names the offending item
+    assert len(exercise_repo.created) == 0
+
+
+async def test_create_exercise_predict_run_rejects_unsupported_language() -> None:
+    """Sandbox scope is python + bash end to end; anything else cannot run."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "ruby", "code": "puts 1", "question": "What prints?"},
+        ]),
+    )
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-lang")
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Error:")
+    assert "ruby" in llm.tool_result
+    assert len(exercise_repo.created) == 0
+
+
+async def test_create_exercise_predict_run_forwards_items_with_uids() -> None:
+    """Snippets reach storage in the shape the student view and grader read,
+    each carrying a stable uid the mentor never has to invent."""
+    import json as _json
+
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "python", "code": "print([1, 2][0])", "question": "What prints?"},
+            {"language": "bash", "code": "echo hi", "question": "And this?",
+             "before_script": "touch data.txt\n"},
+        ]),
+    )
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-ok")
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Exercise created with ID 1.")
+    assert "#/exercise/1)" in llm.tool_result
+    created = exercise_repo.created[0]
+    assert created["kind"] == "predict_run"
+    # predict_run is a visible-description kind, unlike ta_office_hours.
+    assert created["description"] == "Work out what each snippet prints before running it."
+    items = _json.loads(created["prediction_items_json"])
+    assert [i["language"] for i in items] == ["python", "bash"]
+    assert [i["code"] for i in items] == ["print([1, 2][0])", "echo hi"]
+    assert items[1]["before_script"] == "touch data.txt\n"
+    uids = [i["item_uid"] for i in items]
+    assert all(uids) and len(set(uids)) == 2
+
+
+async def test_create_exercise_predict_run_rejects_snippet_that_cannot_parse() -> None:
+    """A snippet the interpreter cannot even parse is never a valid prediction
+    item — the student is predicting runtime output, not a syntax error."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "python", "code": "print(1", "question": "What prints?"},
+        ]),
+    )
+    runner = SnippetRunner({
+        "print(1": ("", 'File "<stdin>", line 1\n    print(1\nSyntaxError: '
+                        "'(' was never closed\n", 1),
+    })
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-syntax", runner)
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Error:")
+    assert "1" in llm.tool_result
+    assert len(exercise_repo.created) == 0
+
+
+async def test_create_exercise_predict_run_rejects_failing_setup_script() -> None:
+    """A per-snippet setup script that fails leaves the student a dead snippet."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "python", "code": "print(open('data.txt').read())",
+             "question": "What prints?", "before_script": "mkdir /root/nope\n"},
+        ]),
+    )
+    await _run_predict_create(
+        llm, exercise_repo, "mentor-standalone-pr-setup", SetupFailingRunner()
+    )
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Error:")
+    assert "setup" in llm.tool_result.lower()
+    assert len(exercise_repo.created) == 0
+
+
+async def test_create_exercise_predict_run_allows_a_snippet_that_raises() -> None:
+    """Predicting an exception is legitimate practice, so a runtime error must
+    not block creation — but the mentor is told, in case it was unintended."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "python", "code": "print([1, 2][5])", "question": "What prints?"},
+        ]),
+    )
+    runner = SnippetRunner({
+        "[1, 2][5]": ("", "Traceback (most recent call last):\n"
+                          "IndexError: list index out of range\n", 1),
+    })
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-raises", runner)
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Exercise created with ID 1.")
+    assert "IndexError" in llm.tool_result or "error" in llm.tool_result.lower()
+    assert len(exercise_repo.created) == 1
+
+
+async def test_create_exercise_predict_run_smoke_tests_every_snippet() -> None:
+    """Each snippet is run once, in its own language, with its own setup script."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "python", "code": "print('a')", "question": "q1"},
+            {"language": "bash", "code": "echo b", "question": "q2",
+             "before_script": "touch seed\n"},
+        ]),
+    )
+    runner = SnippetRunner()
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-smoke", runner)
+
+    assert llm.tool_result is not None and llm.tool_result.startswith("Exercise created")
+    snippet_calls = [c for c in runner.calls if c["script"] in ("print('a')", "echo b")]
+    assert len(snippet_calls) == 2
+    assert snippet_calls[0]["language"] == "python"
+    assert snippet_calls[0].get("before_script") in (None, "")
+    assert snippet_calls[1]["language"] == "bash"
+    assert snippet_calls[1]["before_script"] == "touch seed\n"

@@ -42,6 +42,7 @@ from ..storage.user_exercise_state_repository import (
 )
 from .drafter import DraftError
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
+from .prediction_items import serialize_prediction_items
 from .sandbox_files_service import refresh_exercise_listing
 from .utils import (
     assign_persona_names as _assign_persona_names,
@@ -281,28 +282,21 @@ def _pin_ai_assisted_dev_fields(fields: dict) -> None:
 
 
 def _prediction_items_to_storage(items: list[PredictionItem] | None) -> str:
-    """Serialize predict_run items, assigning a stable uid to any that lack one
-    (and de-duplicating collisions), so transcript/grader references stay valid."""
-    if not items:
-        return "[]"
-    out: list[dict] = []
-    seen: set[str] = set()
-    for item in items:
-        uid = (item.item_uid or "").strip()
-        while not uid or uid in seen:
-            uid = secrets.token_hex(4)
-        seen.add(uid)
-        entry: dict = {
-            "item_uid": uid,
+    """Serialize predict_run items to the shared storage shape.
+
+    The uid assignment lives in ``exercise/prediction_items.py`` because the
+    mentor's ``create_exercise`` tool writes the same rows from raw dicts.
+    """
+    return serialize_prediction_items([
+        {
+            "item_uid": item.item_uid,
             "language": item.language,
             "code": item.code,
-            "question": item.question or "",
+            "question": item.question,
+            "before_script": item.before_script,
         }
-        before = (item.before_script or "").strip()
-        if before:
-            entry["before_script"] = item.before_script
-        out.append(entry)
-    return json.dumps(out, separators=(",", ":"))
+        for item in (items or [])
+    ])
 
 
 def _prediction_items_from_exercise(ex: Exercise) -> list[PredictionItem]:
