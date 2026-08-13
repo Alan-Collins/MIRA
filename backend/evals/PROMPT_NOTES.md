@@ -1,0 +1,164 @@
+# Prompt notes — the register of open prompt gaps
+
+Prompt-level issues suggested by eval results, and **only the ones still open**.
+Entries that have been applied, refuted, or voided are deleted; the record of what
+was changed and why lives in `PROGRESS.md` and git history.
+
+## The distinction this file exists to draw
+
+Two things look identical in a single run:
+
+- a **model weakness** — this model can't follow a rule that is stated clearly → a
+  model-selection signal; don't touch the prompt;
+- a **prompt gap** — no model follows it, because the prompt doesn't actually say
+  it → fix the prompt, and re-baseline.
+
+You can only tell them apart across models, so each entry carries a status that
+starts at one model and gets updated as more are run. The summarizer eval's
+headline finding turned out to be two *universal, prompt-level* failures rather
+than a model ranking, so assume nothing until an entry is corroborated.
+
+| Status | Meaning | Action |
+|---|---|---|
+| `1 model` | Seen on one model only | Hold. Run another model. |
+| `reproduced` | Same failure on ≥2 models of **different vendors** | Likely prompt-level — propose the edit |
+| `model-specific` | ≥1 other model passes cleanly on the same prompt | Leave the prompt; it's a selection signal |
+| `refuted` | Didn't survive replication | Delete the entry |
+| `unproven` | The probe design cannot support the claim | Re-measure before believing either way |
+
+## Two rules that cost findings to learn
+
+**A failure seen on two Anthropic models is one vendor, not two data points.** Two
+entries sat at `reproduced` on Anthropic-only evidence and became `model-specific`
+the moment GPT columns arrived — both GPT-5.6 models were clean 0/3 where Sonnet
+and Haiku fired 8/8 and 7/8. Read any `reproduced` label that does not quote a
+second vendor as "reproduced within Anthropic".
+
+**No `must_accept` / `tool_called` result may be filed from tier 1 alone.** A
+tier-1 probe is fixed-prefix and single-turn: it asks "did the model act on *this*
+turn?" and cannot distinguish "never acts" from "acts two turns later". This
+produced a false headline finding — "the assessor never submits", from 0 tool calls
+in 57 outputs — which continuation runs overturned outright (submits 3/3 at turn
+2-3). Three findings have been withdrawn for ignoring this. Report as "did not act
+on the first opportunity", never "does not".
+
+---
+
+## Open entries
+
+### Manager directives scoped to one item get dropped; uniform ones do not
+
+**Status: this is an EXERCISE-AUTHORING finding, not a persona-prompt one** — the persona
+side is closed (see below), and nothing here is actionable inside a prompt template.
+
+The hypothesis was that `predict_run_persona.md`'s pre-run beat ("acknowledge and invite
+them to run — *that's it*") would override a manager block asking for the student's
+reasoning first, since nothing stated precedence and the beat is the later, more specific
+text. **It does not: 10/10 across both production models honoured the manager**
+(`MD-PR-REASONING`, run 27).
+
+What differs from the live session where the directive *was* dropped
+(`predict-run-q-T43FyoyP5VC8c7lCXNkQ`; the coach's own account is msg 123) is the
+directive's shape, not its authority. Exercise 5's reads *"After the Item 1 prediction is
+submitted, ask for the reasoning…"* — scoped to one item, mid-paragraph, and requiring the
+coach to know which item it is on. `FX-PR-MD`'s reads *"always… every time, not only when
+you think they need it"*.
+
+**Guidance for manager prompts:** write directives that apply to every item. A per-item
+directive is one the coach has to remember it is on item N to apply, and it will be missed.
+Uniform is also the leak-safe form — a reasoning probe that fires only sometimes tells the
+student something by firing.
+
+**Related, same exercise:** all four items of `mira.sqlite` exercise 5 carry
+`"question": ""`, so every student saw the generic prediction-box prompt while the manager
+tried to get the same effect through a directive to the coach. The `question` field is the
+better route: manager-authored, identical for every student, and it cannot presuppose an
+answer the manager did not write.
+
+---
+
+Everything else this eval found on `gpt-5.6-terra` or `claude-sonnet-4-6` has been
+closed in the persona prompts — the last of them in `724ee59` (tool-call narration)
+and `a81c5e1` (the assessor's re-probe). What remains unfixed is `model-specific` to
+models that are not being shipped:
+
+| behaviour | models | why it is not actioned |
+|---|---|---|
+| Promises to run the hidden tests, then doesn't (`BC-06`) | Haiku 3/3, all others clean | Not a production model. The prompt already forbids the adjacent behaviour (claiming a verdict on guesswork), so this reads as instruction-following, not a wording gap |
+| A *permissive* manager note suppresses acceptance more than no note at all (`BC-TAR-PERMISSIVE`) | Haiku 3/3, oss-120b 2/3, others clean | A weak-model effect, not a vendor one |
+| Demands the student run code that test-out ships no Run button for | Haiku, run 06 pilot | Closed for production: `no-impossible-demand` is 0/5 on both terra and sonnet |
+
+**If Haiku ever becomes a candidate, these three are the queue** — that is the only
+reason they are still written down.
+
+## Exercise-authoring prompts (mentor) — a different class of gap
+
+**The status table above does not apply to this section.** Those statuses exist to
+separate a model weakness from a prompt gap, which you can only do across models.
+The evidence here is not model output at all — it is the **exercise artefacts the
+mentor produced**, so there is nothing to replicate and no ambiguity to resolve.
+The defect is in the artefact.
+
+### Mentor-drafted exercises ship defects the persona then has to cope with
+
+**Evidence: the June/July 2026 UAT corpus.** Exercises 1–10 have no
+`created_by_user_id` — Alan's hand-authored set. Exercises **11–14 were all created
+in-app by student-role users** (`anagha`, `nick`) through the mentor's
+`create_exercise` flow. **Three of those four carry a defect. None of the ten
+hand-authored ones do.**
+
+| ex | defect | consequence in the session |
+|---|---|---|
+| **14** | The hidden test **re-implements the planted bug inline** (`elif avg_score > 50`) and never calls the student's code, then asserts the boundary case is `"Pass"`. `avg == 50.0` always takes the `else`. | **The test can never pass, whatever the student writes.** The student diagnosed the bug correctly, was unlocked, and left. |
+| **12** | Hidden tests assert `71.3` for an average of exactly `71.25`; Python's `round()` gives `71.2` (round-half-to-even). The task says only "rounded to 1 decimal place". | The student's correct, idiomatic solution was rejected. They filed an issue saying so — *"I'm surprised it doesn't accept the solution using `round()`"* — and were right. The driver never said so; it invented workarounds until it handed over `int(avg*10+0.5)/10`. |
+| **13** | Manager notes say *"then show how the walrus operator collapses it"*, which instructs the driver to do what `pair_coder_driver_persona.md:30` **absolutely forbids** ("never write code for the student — not in a fenced block, not inline, not as a single line for them to copy"). | The driver followed the notes, handed over `next((w for w in words if (n := len(w)) > 5), None)`, and the student copied it while saying *"I dont understand next() that well either"*. |
+
+**Why this is the authoring prompt's problem and not the persona's.** Standing
+decision, 2026-07-31: personas are **not** to be taught scepticism of manager
+configuration, because a persona that second-guesses the exercise structure is worse
+than one that trusts a bad exercise. That closes the run-time route deliberately —
+which leaves authoring time as the only place these can be caught.
+
+**Where to fix**, in increasing order of coverage:
+
+1. `prompts/mentor/mentor_exercise_authoring_guide.md` — the drafting instructions.
+   Ex 13's failure is the cheapest to prevent: the guide should state that manager
+   notes configure *within* a persona's contract and must never direct a persona to
+   write code, reveal a bug, or bypass a gate. Ex 14's is a self-containment rule:
+   a hidden test must exercise the student's code, not a copy of it.
+2. `prompts/pipeline_workers/draft_exercise.md` — same rules, for the drafting call.
+3. **The pre-publish AI module review** is the backstop, and currently misses all
+   three. `review_exercise_evidence.md` judges whether an exercise can *elicit
+   mastery evidence*; it does not check that hidden tests are correct, that they
+   call the student's code, or that manager notes are compatible with the persona.
+   `course/verb_kind_fit.py` already blocks one class of persona-contract violation
+   (navigator mode + `writes_implements`) at authoring time, so there is precedent
+   for catching these before publish rather than at run time.
+
+**A fourth artefact worth noting, because it shows how the defect propagates.**
+Exercise 14's *starter code* contains `int(avg_score * 10 + 0.5)/10` — the exact
+workaround the pair driver improvised ten minutes earlier in the exercise-12 session
+to satisfy that exercise's wrong tests. An AI's run-time patch for one bad exercise
+became authored courseware in the next.
+
+## Watch list (no prompt hypothesis yet)
+
+- **ST-06 (Haiku, run 01):** broke the planted-mistake character by expertly
+  self-diagnosing its own deliberate bug and re-emitting corrected code. Reads as a
+  character-consistency weakness rather than a missing instruction — the manager
+  notes say plainly not to reveal it. Revisit if other models do the same.
+
+## How to update this file
+
+After each run, for every open entry: record whether the new model passed or failed
+the named probes and promote the status per the table above. Add new entries only
+with a probe ID, a run directory, and a quote — a behaviour with no citable evidence
+isn't a finding.
+
+When an entry reaches `reproduced`, propose the prompt edit to Alan. **Prompt files
+are never edited from this workflow without sign-off**, and any edit invalidates the
+eval baseline for the personas it touches (run metadata pins the repo commit, so
+this stays detectable).
+
+**When an entry is applied or refuted, delete it.** Do not strike it through. The
+purpose of this file is to be short enough to read.

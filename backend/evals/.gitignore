@@ -1,0 +1,13 @@
+# Log files written beside a run directory (judge polling, batch status).
+*.log
+
+# Heatmaps, regenerable from plotting/plot.py + plotting/data/.
+plots/
+
+# The summarizer's throwaway working DB, overwritten from harness/fixture-db/ at
+# the start of every run. Also caught by the repo-root `*.sqlite` rule — which
+# the frozen fixture DB itself escapes, via an explicit negation there.
+mira-eval.sqlite
+
+# Raw run output is ignored by a .gitignore inside each runs/ directory, so the
+# directory itself stays on disk and `$R` keeps meaning something.

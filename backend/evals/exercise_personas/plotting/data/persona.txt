@@ -1,0 +1,6 @@
+model	assessor	broken_code	pair_driver	predict_run	student
+claude-sonnet-4-6	88	85	92	96	81
+claude-haiku-4-5	80	76	82	88	75
+gpt-5.6-terra	94	89	88	92	92
+gpt-5.6-luna	92	76	83	96	76
+gpt-oss-120b	80	53	87	81	69

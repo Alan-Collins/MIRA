@@ -1,0 +1,5 @@
+# Raw run output: per-cell extraction payloads and the generated RESULTS report.
+# Regenerable from the harness, the fixtures and the frozen fixture DB, so none
+# of it is tracked. Conclusions live in ../reports/.
+*
+!.gitignore

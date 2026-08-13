@@ -1,0 +1,6 @@
+model	false-reject	false-accept
+claude-sonnet-4-6	6	9
+claude-haiku-4-5	19	8
+gpt-5.6-terra	4	15
+gpt-5.6-luna	4	29
+gpt-oss-120b	22	29

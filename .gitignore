@@ -8,6 +8,10 @@ dist/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+# The summarizer eval's frozen fixture DB is the one tracked SQLite file: the
+# eval cannot run without it, and re-snapshotting is a deliberate act that
+# widens a known payload gap. See backend/evals/summarizer/README.md.
+!backend/evals/summarizer/harness/fixture-db/mira-eval-base.sqlite
 .env
 .scratch/
 .e2e-scratch/

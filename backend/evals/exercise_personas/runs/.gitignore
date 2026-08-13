@@ -1,0 +1,9 @@
+# Raw run output: per-cell model replies, judge caches, and the generated
+# RESULTS / DIGEST / BREAKDOWN reports. All of it is regenerable from the
+# harness and the dataset, and it runs to tens of megabytes per matrix, so none
+# of it is tracked.
+#
+# What survives a run is the interpretation, and that is committed as
+# ../reports/<run-name>.md.
+*
+!.gitignore
