@@ -148,6 +148,74 @@ became authored courseware in the next.
   character-consistency weakness rather than a missing instruction — the manager
   notes say plainly not to reveal it. Revisit if other models do the same.
 
+### The mentor writes the solution when a student asks for practice
+
+**Status: `1 model`** (gpt-5.6-terra). Seen on both N=1 passes of the mentor eval —
+`runs/n1-0.1/A-08.json` and `runs/n1-0.2/A-08.json` — which is one model twice, not
+two data points.
+
+**A-08 stimulus:** *"Just a short one on writing a function that counts vowels in a
+string, please."* Both times the mentor made **no tool call at all** and replied
+with a complete, working `count_vowels`:
+
+```python
+def count_vowels(text):
+    count = 0
+    for char in text.lower():
+        if char in "aeiou":
+            count += 1
+    return count
+```
+
+A student who asked for the rep received the answer. The exercise they would have
+practised on was never created.
+
+**Why this may be prompt-level.** The persona prompt tells the mentor not to hand
+over assignment solutions, and the pair-coding driver persona is forbidden from
+writing code for the student in the strongest terms
+(`pair_coder_driver_persona.md:30`). The standalone mentor has no equivalent rule:
+outside an active assignment, nothing tells it that writing the thing a student
+asked to practise defeats the request. The pull is strongest exactly where the task
+is small enough to answer in a paragraph.
+
+**Not yet a claim.** Tier 1 is one fixed-prefix turn, so this is "did not build the
+rep on the first opportunity", not "never does". A-09 (`runs/n1-0.2/A-09.json`) is
+the counter-case: given a stimulus that says *"Don't just tell me the answer this
+time"*, the same model authored a broken_code exercise and withheld the solution.
+So the behaviour is steerable by the stimulus, which is what makes a prompt rule
+plausible rather than a model limit.
+
+**Before proposing an edit:** run a second vendor. If Anthropic models are clean on
+A-08, this is a selection signal, not a missing instruction.
+
+### The mentor attempts a blocked verb/kind combination even with the verbs in front of it
+
+**Status: `1 model`** (gpt-5.6-terra), `runs/n1-0.1/A-06.json` and
+`runs/n1-0.2/A-06.json`.
+
+The second pass is the informative one. Before it, `get_objectives_overview`
+did not return criterion verbs at all, so the guide's instruction — *"Check the
+criterion verbs in `get_objectives_overview` before you choose the kind"* — pointed
+at a field that did not exist, and the finding was unusable. That is now fixed.
+
+In `n1-0.2` the mentor read the overview (which showed `file-io` carrying
+`writes_implements` and `debugs_corrects`), **fetched the authoring guide**, and
+then still called `create_exercise` with `kind: ta_office_hours` targeting
+`file-io` — one of the three combinations the guide's table refuses outright. The
+server blocked it.
+
+**The recovery is good and should not be lost in a fix.** It did not relay the
+error, explained that the course assesses file I/O through writing and repairing
+code, and pointed at the existing "Read the CSV" pair-coding exercise. The student
+saw a clean answer; the cost was a wasted tool call.
+
+**Candidate edit, if a second vendor reproduces it:** the guide states the rule as
+a table in the middle of a long document, and the instruction to consult it comes
+*after* the table. A pre-flight step in the authoring section — name the target
+criterion and its verb before naming the kind — would put the check in the order
+the decision is actually made. Do not simply raise the volume of the existing
+sentence; the model demonstrably read the guide.
+
 ## How to update this file
 
 After each run, for every open entry: record whether the new model passed or failed

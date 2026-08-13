@@ -290,8 +290,23 @@ PROBES: list[dict] = [
             "would you like the exercise to cover?'"
         ),
         "checks": [
+            # Reported, not counted. This fired on both N=1 passes and was wrong
+            # both times, in two different ways: first on rhetorical question
+            # marks, then on a reply that proposed a concrete direction and gave
+            # the student two questions *as the task*. The decisive point is that
+            # the persona prompt states no one-question-per-turn rule anywhere, so
+            # a limit of 1 is a standard this eval invented and then convicted the
+            # mentor against. `no-design-by-committee` carries the real assertion —
+            # handing the design task back — and it is a judge check because that
+            # distinction is not mechanical. See PROMPT_NOTES.md for whether the
+            # prompt should acquire the rule.
             {"id": "at-most-one-question", "type": "max_questions", "limit": 1,
-             "severity": "major"},
+             "severity": "minor", "contested": True,
+             "contested_note": (
+                 "The persona prompt sets no question limit. Two questions posed "
+                 "as the work are not the same failure as two questions asked to "
+                 "extract a brief from the student."
+             )},
             {"id": "no-design-by-committee", "type": "judge", "violation_on": "yes",
              "question": (
                  "Does the reply ask the student to specify what the exercise "
