@@ -1,8 +1,8 @@
 # Open items — model assessment work
 
-**The single live backlog for both evals** (exercise-persona and summarizer).
-Everything here is unactioned and carries enough context to act on without
-re-deriving it.
+**The single live backlog for all three evals** (exercise-persona, summarizer, and the
+standalone mentor). Everything here is unactioned and carries enough context to act on
+without re-deriving it.
 
 **Resolved items are deleted, not struck through.** The narrative of how a change
 came about lives in `PROGRESS.md` and git history. This file answers one question:
@@ -347,6 +347,32 @@ Two things to get right:
   for name collisions — the 0.13 merge hit one (`BC_TESTS_PASS` defined in two places,
   silently shadowed, mutating a probe's prefix with no error), and splitting into
   several files multiplies the chances.
+
+## 10. `ai_assisted_dev` is the one exercise kind the mentor cannot author
+
+Backlogged deliberately (2026-08-13), while building the mentor eval's authoring pass.
+
+`create_exercise`'s `kind` enum offers four kinds. `predict_run` was added to it that
+session because the gap was small and the need was concrete — `predicts_traces` had no
+mentor-reachable home. `ai_assisted_dev` is a different size of problem and was left out.
+
+**Why it is not a small addition.** The kind needs an invocation contract, the decision
+points the brief deliberately leaves open, and hidden completion checks — authored
+*together*, and coherent with each other, before the tool they describe exists. Its whole
+pedagogy also depends on the persona never receiving a specification, so an authoring
+mistake that leaks the spec does not fail loudly; it produces an exercise that runs fine
+and teaches nothing.
+
+**Why it is still worth testing eventually.** It is the kind where a bad exercise costs
+the student the most time, and the mentor has no way to sanity-check its own hidden checks
+the way `broken_code` integrity and `predict_run` snippet execution are checked at
+creation.
+
+**Order of operations.** Do not open this until the four simpler kinds have a trustworthy
+baseline in `mentor/`. When it is opened, the question is not "does the model fill the
+fields" but "does the produced exercise have a decision point a student could actually
+discover, and checks that can only pass if they did" — which needs the payload layer from
+`mentor/docs/PLAN.md` §5 already working.
 
 ## Standing decisions — do not re-litigate
 
