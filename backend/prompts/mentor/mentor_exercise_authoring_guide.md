@@ -64,9 +64,20 @@ weak:
 | `debugs_corrects` | `ta_office_hours` | `broken_code` |
 | `predicts_traces` | `ta_office_hours` — allowed, but it only counts when the student commits to a prediction before the answer appears, which a conversation rarely enforces | `predict_run`, which enforces exactly that |
 
-Check the criterion verbs in `get_objectives_overview` before you choose the kind. If the
-objective's criteria pull in different directions, target the ones this exercise can actually
-demonstrate rather than listing them all.
+**Do this in order, before you name a kind.** The kind is the *last* decision, not the first:
+
+1. Name the criterion this exercise is for.
+2. Read that criterion's `verb` from `get_objectives_overview` — it is on every criterion in
+   the payload. Say it to yourself.
+3. Look it up in the table above. If the shape you had in mind is in the "do not use" column,
+   it cannot be the answer, **however clearly the student asked for it**. A student who says
+   "let's do an office-hours thing about files" is telling you what they enjoy, not what the
+   criterion can be graded on — acknowledge the preference, then give them a shape that can
+   carry it.
+4. Only now choose the kind.
+
+If the objective's criteria pull in different directions, target the ones this exercise can
+actually demonstrate rather than listing them all.
 
 ## What the sandbox can run
 
