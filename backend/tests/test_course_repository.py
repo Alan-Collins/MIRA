@@ -879,6 +879,11 @@ async def _seed_used_run(
         (f"htr{suffix}", conv, exercise.id, 1, "code", "test", 0, "passed", now),
     )
     await conn.execute(
+        "INSERT INTO probe_runs (run_uid, conv_id, exercise_id, user_id, seq,"
+        " script, exit_code, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (f"pr{suffix}", conv, exercise.id, 1, 1, "seqstat f", 0, now),
+    )
+    await conn.execute(
         "INSERT INTO student_criterion_states (user_id, course_run_id, objective_id,"
         " criterion_id, current_status, trend, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         (1, run.id, objective.id, criterion.id, "partial", "flat", now),
@@ -923,6 +928,7 @@ async def test_delete_run_succeeds_for_a_run_students_have_used(
     assert await exercise_repo.get(draft.id) is None
     for table, where, params in [
         ("hidden_test_runs", "exercise_id = ?", (exercise.id,)),
+        ("probe_runs", "exercise_id = ?", (exercise.id,)),
         ("student_learning_notes", "course_run_id = ?", (run.id,)),
         ("student_objective_optouts", "objective_id = ?", (objective.id,)),
         ("student_criterion_states", "course_run_id = ?", (run.id,)),

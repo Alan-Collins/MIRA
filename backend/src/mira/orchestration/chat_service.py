@@ -1864,6 +1864,7 @@ class ChatService:
                 ),
             )
             return
+        await self._record_probe_run(conv_id, exercise, content, args, result)
         interpreter = "python3" if language == "python" else "bash"
         stdin_line = f"{interpreter} {filename} {args}".rstrip()
         lines = [TerminalLine(stream="stdin", text=stdin_line)]
@@ -1872,6 +1873,46 @@ class ChatService:
         if result.stderr:
             lines.append(TerminalLine(stream="stderr", text=result.stderr))
         await self._broadcast(conv_id, TerminalOutput(lines=lines))
+
+    async def _record_probe_run(
+        self, conv_id: str, exercise, script: str, args: str, result
+    ) -> None:
+        """Keep an ``ai_assisted_dev`` probe: the script and what it printed.
+
+        Only this kind. Everywhere else the code surface is the student's
+        *solution*, already recorded as a snapshot and judged by hidden tests. In
+        aidev the student never sees the tool's source, so what they run is not
+        an attempt at a solution — it is an experiment, and the sequence of them
+        is the exercise. Nothing else in the session records it: the snapshot
+        column holds one script (each Run overwrites the last) and the output was
+        broadcast to the browser and dropped.
+
+        Deliberately not a message row. ``hidden`` does not keep a row out of the
+        model's context, so a probe stored as a message would feed the student's
+        experiments straight back to the persona — the specification leak this
+        kind is built to prevent, and the reason the ``[CODE CHANGE]`` rider is
+        stripped upstream.
+
+        Best-effort: a probe that ran and printed something has already served
+        the student, so a failure to file it must never surface as a failed run.
+        """
+        if kind_for_conv_id(conv_id) != "ai_assisted_dev":
+            return
+        if self._evidence_repo is None or exercise is None:
+            return
+        try:
+            await self._evidence_repo.create_probe_run(
+                conv_id=conv_id,
+                exercise_id=exercise.id,
+                user_id=self._session_uid(conv_id),
+                script=script,
+                args=args,
+                exit_code=result.exit_code,
+                stdout=result.stdout,
+                stderr=result.stderr,
+            )
+        except Exception:  # noqa: BLE001 - evidence capture never breaks a run
+            logger.exception("failed to record probe run for %s", conv_id)
 
     # ---- Auto-title --------------------------------------------------------
 

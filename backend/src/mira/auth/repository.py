@@ -341,6 +341,7 @@ class UserRepository:
         # Direct user_id FK tables
         for table in (
             "hidden_test_runs",
+            "probe_runs",
             "student_objective_states",
             "learning_evidence_events",
             "pipeline_audit_logs",

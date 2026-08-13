@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import json
 from typing import Any
+from uuid import uuid4
 
 import aiosqlite
 
@@ -111,6 +112,64 @@ class HiddenTestRun:
     created_at: str
 
 
+@dataclass(frozen=True)
+class ProbeRun:
+    """One Run in an ``ai_assisted_dev`` session: an experiment and its result.
+
+    ``script``, ``stdout`` and ``stderr`` are ``None`` when byte-identical to the
+    previous run's — never when empty, which is stored as ``''``. Use
+    :func:`resolve_probe_runs` to fill the chain forward for a reader that wants
+    plain rows; the extractor keeps them raw so a repeat reads *as* a repeat.
+    """
+
+    id: int
+    run_uid: str
+    conv_id: str
+    exercise_id: int
+    user_id: str | None
+    seq: int
+    script: str | None
+    args: str
+    exit_code: int
+    stdout: str | None
+    stderr: str | None
+    created_at: str
+
+
+# Per-field storage cap for a probe's script and output. One `find /` can
+# outweigh a whole session, and unlike a hidden-test run these accumulate at one
+# row per Run. Generous enough to stay useful to a manager reading a debrief;
+# the extraction prompt truncates again, much harder.
+_PROBE_FIELD_CHAR_CAP = 8000
+
+
+def _cap(text: str | None, cap: int = _PROBE_FIELD_CHAR_CAP) -> str | None:
+    """Trim a probe field to ``cap`` chars, keeping the head and the tail.
+
+    Both ends matter: a script's opening lines say what it sets up and its last
+    say what it asserts, and an error almost always lands at the end of output.
+    """
+    if text is None or len(text) <= cap:
+        return text
+    half = cap // 2
+    elided = len(text) - (half * 2)
+    return f"{text[:half]}\n… [{elided} chars elided] …\n{text[-half:]}"
+
+
+def resolve_probe_runs(runs: list[ProbeRun]) -> list[ProbeRun]:
+    """Fill each run's NULL fields forward from the preceding run."""
+    resolved: list[ProbeRun] = []
+    script, stdout, stderr = "", "", ""
+    for run in runs:
+        script = run.script if run.script is not None else script
+        stdout = run.stdout if run.stdout is not None else stdout
+        stderr = run.stderr if run.stderr is not None else stderr
+        resolved.append(
+            replace(run, script=script, stdout=stdout, stderr=stderr)
+        )
+    return resolved
+
+
 _EVENT_COLS = (
     "id, event_uid, user_id, course_run_id, objective_id, criterion_id, exercise_id,"
     " conv_id, session_id, status, evidence_kind, evidence_excerpt, interpretation,"
@@ -135,6 +194,27 @@ _HIDDEN_TEST_COLS = (
     "id, run_uid, conv_id, exercise_id, user_id, code_snapshot, test_code,"
     " stdout, stderr, exit_code, status, created_at"
 )
+_PROBE_RUN_COLS = (
+    "id, run_uid, conv_id, exercise_id, user_id, seq, script, args,"
+    " exit_code, stdout, stderr, created_at"
+)
+
+
+def _row_to_probe_run(row: tuple) -> ProbeRun:
+    return ProbeRun(
+        id=row[0],
+        run_uid=row[1],
+        conv_id=row[2],
+        exercise_id=row[3],
+        user_id=str(row[4]) if row[4] is not None else None,
+        seq=row[5],
+        script=row[6],
+        args=row[7],
+        exit_code=row[8],
+        stdout=row[9],
+        stderr=row[10],
+        created_at=row[11],
+    )
 
 
 def _row_to_event(row: tuple) -> LearningEvidenceEvent:
@@ -680,6 +760,98 @@ class EvidenceRepository:
             (status, _now_iso(), note_uid),
         )
         await self._conn.commit()
+
+    async def create_probe_run(
+        self,
+        *,
+        conv_id: str,
+        exercise_id: int,
+        user_id: str | None,
+        script: str,
+        args: str = "",
+        exit_code: int,
+        stdout: str = "",
+        stderr: str = "",
+    ) -> ProbeRun:
+        """Append one experiment to the session's probe record.
+
+        Assigns ``seq`` and applies the adjacent-repeat rule here rather than at
+        the call site, so no caller can write a chain whose NULLs do not resolve.
+
+        A run is a throwaway container seeded from the same manager-authored
+        files every time, so a byte-identical consecutive script is genuinely the
+        same experiment and stores a pointer. Its *output* is only pointed at
+        when that also matches: a re-run that printed something different is the
+        one trace a student's nondeterminism finding would ever leave.
+        """
+        previous = await self._last_probe_run(conv_id)
+        script_c, stdout_c, stderr_c = _cap(script), _cap(stdout), _cap(stderr)
+        seq = 1
+        if previous is not None:
+            seq = previous.seq + 1
+            if previous.script == script_c:
+                script_c = None
+                if (
+                    previous.stdout == stdout_c
+                    and previous.stderr == stderr_c
+                    and previous.exit_code == exit_code
+                ):
+                    stdout_c, stderr_c = None, None
+        run_uid = f"pr_{uuid4().hex}"
+        async with self._conn.execute(
+            "INSERT INTO probe_runs"
+            " (run_uid, conv_id, exercise_id, user_id, seq, script, args,"
+            " exit_code, stdout, stderr, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_uid, conv_id, exercise_id, user_id, seq, script_c, args,
+                exit_code, stdout_c, stderr_c, _now_iso(),
+            ),
+        ) as cur:
+            row_id = cur.lastrowid
+        await self._conn.commit()
+        async with self._conn.execute(
+            f"SELECT {_PROBE_RUN_COLS} FROM probe_runs WHERE id = ?", (row_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        assert row is not None
+        return _row_to_probe_run(row)
+
+    async def _last_probe_run(self, conv_id: str) -> ProbeRun | None:
+        """The most recent run for this conversation, with its chain resolved.
+
+        Resolved, because the immediately preceding row may itself be a pointer:
+        three identical runs in a row must compare against the text, not against
+        the NULL the second one stored.
+        """
+        runs = await self.list_probe_runs(conv_id=conv_id)
+        return resolve_probe_runs(runs)[-1] if runs else None
+
+    async def list_probe_runs(
+        self,
+        *,
+        conv_id: str | None = None,
+        exercise_id: int | None = None,
+        user_id: str | None = None,
+    ) -> list[ProbeRun]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if conv_id is not None:
+            clauses.append("conv_id = ?")
+            params.append(conv_id)
+        if exercise_id is not None:
+            clauses.append("exercise_id = ?")
+            params.append(exercise_id)
+        if user_id is not None:
+            clauses.append("user_id = ?")
+            params.append(user_id)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        async with self._conn.execute(
+            f"SELECT {_PROBE_RUN_COLS} FROM probe_runs{where} ORDER BY conv_id, seq",
+            tuple(params),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_probe_run(row) for row in rows]
 
     async def create_hidden_test_run(
         self,

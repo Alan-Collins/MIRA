@@ -98,6 +98,9 @@ async def purge_conversations(
     await conn.execute(
         f"DELETE FROM hidden_test_runs WHERE conv_id IN ({ph})", conv_ids
     )
+    await conn.execute(
+        f"DELETE FROM probe_runs WHERE conv_id IN ({ph})", conv_ids
+    )
 
     # Conversation-tied audit logs (course-setup logs have conv_id NULL and are
     # left intact). Null the candidate FK first (it has no ON DELETE clause);

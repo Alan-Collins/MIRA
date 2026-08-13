@@ -708,14 +708,20 @@ class CourseRepository:
         """
         conv_ids = await self._conv_ids_for_run(run_id)
 
-        # Conversations first: hidden_test_runs FKs to exercises with no ON DELETE
-        # clause, so the exercise delete below fails while any run survives.
+        # Conversations first: hidden_test_runs and probe_runs FK to exercises with
+        # no ON DELETE clause, so the exercise delete below fails while any run
+        # of either kind survives.
         await purge_conversations(self._conn, conv_ids)
         # Sessions can also reference an exercise without a conversation the purge
         # reached (a test run whose session was already archived away), so sweep
         # the remainder by exercise as ExerciseRepository.delete does.
         await self._conn.execute(
             "DELETE FROM hidden_test_runs WHERE exercise_id IN"
+            " (SELECT id FROM exercises WHERE course_run_id = ?)",
+            (run_id,),
+        )
+        await self._conn.execute(
+            "DELETE FROM probe_runs WHERE exercise_id IN"
             " (SELECT id FROM exercises WHERE course_run_id = ?)",
             (run_id,),
         )

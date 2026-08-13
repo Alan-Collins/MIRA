@@ -129,6 +129,12 @@ async def test_purge_removes_per_session_analytics(conn):
         ("office_hours:old", old),
     )
     await conn.execute(
+        "INSERT INTO probe_runs"
+        " (run_uid, conv_id, exercise_id, user_id, seq, script, exit_code, created_at)"
+        " VALUES ('p1', ?, 1, 1, 1, 'seqstat f', 0, ?)",
+        ("office_hours:old", old),
+    )
+    await conn.execute(
         "INSERT INTO pipeline_audit_logs"
         " (audit_uid, pipeline_name, conv_id, user_id, status, created_at)"
         " VALUES ('a1', 'summarizer', ?, 1, 'succeeded', ?)",
@@ -142,6 +148,7 @@ async def test_purge_removes_per_session_analytics(conn):
     for table in (
         "session_summaries",
         "hidden_test_runs",
+        "probe_runs",
         "pipeline_audit_logs",
     ):
         async with conn.execute(f"SELECT COUNT(*) FROM {table}") as cur:

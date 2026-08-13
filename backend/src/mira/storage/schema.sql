@@ -528,6 +528,33 @@ CREATE TABLE IF NOT EXISTS hidden_test_runs (
     FOREIGN KEY (exercise_id) REFERENCES exercises(id)
 );
 
+-- One row per Run in an ai_assisted_dev session: the student's probe script and
+-- what it printed. The student never reads the tool's source, so this is their
+-- experiment record — a hypothesis turned into bash, and the result that
+-- answered it — and the primary evidence the extractor scores.
+--
+-- NULL script/stdout/stderr mean "byte-identical to the previous run", never
+-- "empty" (empty output is stored as ''). Adjacent repeats are common and cost
+-- almost nothing this way, while a re-run whose *output* changed still stores
+-- it, because that is the only trace of a nondeterminism finding.
+CREATE TABLE IF NOT EXISTS probe_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_uid TEXT NOT NULL UNIQUE,
+    conv_id TEXT NOT NULL,
+    exercise_id INTEGER NOT NULL,
+    user_id INTEGER REFERENCES users(id),
+    seq INTEGER NOT NULL,
+    script TEXT,
+    args TEXT NOT NULL DEFAULT '',
+    exit_code INTEGER NOT NULL,
+    stdout TEXT,
+    stderr TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (exercise_id) REFERENCES exercises(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_probe_runs_conv ON probe_runs(conv_id, seq);
+
 CREATE TABLE IF NOT EXISTS messages (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     conv_id      TEXT NOT NULL,

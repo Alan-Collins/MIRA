@@ -606,6 +606,11 @@ class ExerciseRepository:
         await self._conn.execute(
             "DELETE FROM hidden_test_runs WHERE exercise_id = ?", (exercise_id,)
         )
+        # Probe runs are the same case: an experiment against *this* exercise's
+        # tool, meaningless once the exercise it interrogated is gone.
+        await self._conn.execute(
+            "DELETE FROM probe_runs WHERE exercise_id = ?", (exercise_id,)
+        )
         await self._conn.execute("DELETE FROM exercises WHERE id = ?", (exercise_id,))
         await self._conn.commit()
 

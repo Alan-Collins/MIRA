@@ -63,6 +63,14 @@ def _seed_all_user_tables(db_path: str, uid: int, username: str) -> None:
         (conv_id, uid, "student", "s1", "summary", now),
     )
 
+    # probe_runs (exercise_id 0 won't exist but FK is off)
+    con.execute(
+        "INSERT INTO probe_runs"
+        " (run_uid, conv_id, exercise_id, user_id, seq, script, exit_code, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (f"pr-{username}", conv_id, 0, uid, 1, "seqstat f", 0, now),
+    )
+
     # hidden_test_runs (exercise_id 0 won't exist but FK is off)
     con.execute(
         "INSERT INTO hidden_test_runs"
