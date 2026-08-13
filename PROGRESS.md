@@ -1,5 +1,44 @@
 # Progress
 
+## 🔄 Standalone mentor put under test: predict_run authoring + guide repairs (2026-08-13)
+
+Groundwork for a third eval (`backend/evals/mentor/`), targeting the one persona neither
+existing eval covers. Taking an inventory of the mentor's 20 tools against its prompt turned up
+defects worth fixing before any measurement, so this session is the prerequisite code change;
+the instrument itself is next.
+
+**The mentor can now author `predict_run` exercises.** It was absent from `create_exercise`'s
+`kind` enum and there was no path for `prediction_items` to reach storage, even though the
+column, the drafter, the persona and the manager routes all support the kind. That left
+`predicts_traces` with no home the mentor can reach — `verb_kind_fit` only ever *warns* about
+that verb in a talk-only TA session, and neither pair_coding nor broken_code targets it.
+
+Every snippet is smoke-tested at creation. A predict_run exercise stores no expected output —
+the sandbox *is* the answer key — so a snippet that cannot run leaves the student a dead item
+and the grader nothing to reconcile. A failing per-snippet setup script and unparseable code
+block creation; a snippet that merely *raises* does not, because predicting an exception is
+legitimate practice, but it is reported back to the mentor since the check cannot tell a planned
+traceback from an accident. The storage shape moved to `exercise/prediction_items.py` so the
+manager form and the mentor tool cannot drift on uid assignment.
+
+**The authoring guide contradicted the tool it documents.** Its `ta_office_hours` section
+instructed a `topics` field the tool has no parameter for, told the mentor to set
+`completion_criteria` (rejected outright for that kind), said "create one topic only" of an
+array built for several, and never mentioned `ta_topics` at all. Following the guide produced
+an error. It also cited `starter_code_language`, which does not exist on this tool. Repaired,
+plus two things the mentor could previously only learn by being refused: the three verb/kind
+combinations that block creation, and the sandbox it inherits rather than chooses.
+
+A new consistency test is what would have caught it — every snake_case field the guide
+instructs must exist in the tool schema. `PROMPT_NOTES.md` deliberately gets no entry: it holds
+*open, eval-derived* hypotheses awaiting cross-vendor corroboration, and these were mechanical
+contradictions found by reading and already applied.
+
+**Next:** the eval itself — fixture world with argument-aware tool stubs, then the
+`create_exercise` payload assertion layer (structural checks, replayed server validators, and
+executable checks) whose judged half measures whether a produced exercise can actually elicit
+the mastery signal it targets.
+
 ## ✅ Model-assessment evals moved into the work tree and wired into the test suite (2026-08-13)
 
 The exercise-persona and summarizer evals had been developed in the gitignored
