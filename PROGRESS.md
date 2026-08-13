@@ -1,5 +1,44 @@
 # Progress
 
+## ✅ AI-assisted-development sessions produce learning evidence at all, built on a probe record (2026-08-12)
+
+Audit of evidence extraction across every exercise kind. `predict_run` was fully wired —
+dedicated prompt section, `prediction_items` in the context, deterministic completion, popup
+pre-pass, floor of 1. `ai_assisted_dev` **never ran**: the kind allow-list in
+`maybe_run_pipeline` omits it, so every session returned at "unsupported kind" before doing
+anything. Its whole extraction half already existed and was unit-tested by calling
+`run_pipeline` directly, which is how the gap survived — scenario framing, deterministic
+completion off `[CHECKS p/t]`, the objective-less completion event, and a
+`_has_kind_completion_definition` branch downstream waiting for events nothing ever wrote.
+
+**The evidence was not being recorded either.** In this kind the student never reads the
+tool's source, so their evidence is not code that solves anything — it is the bash they wrote
+to find out how the tool behaves, and the sequence of those experiments is the exercise. A
+probe run left almost no trace: the script overwrote one `sessions.code_snapshot_content`
+column (only the last one survived) and the output was broadcast to the browser and dropped.
+New `probe_runs` table, one row per Run. `NULL` script/output means byte-identical to the
+previous run — sound because every run is a throwaway container seeded from the same
+manager-authored files — but a re-run whose *output* changed still stores it, the only trace a
+nondeterminism finding leaves. Deliberately a side table: `hidden` does not keep a message out
+of the model's context, so probes stored as messages would feed the student's experiments back
+to the persona.
+
+**`[CHECKS p/t]` was reaching the persona**, for that same reason — telling it a hidden suite
+exists, how many checks it holds, and how many still fail, to the one persona built never to
+learn the spec. Filtered by marker, not by the flag: four of the five `hidden` writers (both
+halves of a tool round-trip, the greeting seed, the mentor share marker) must keep being
+replayed.
+
+Extraction context now carries `probe_runs`, the invocation contract, the decision points and
+the persona's `decision_log`, and drops the tool's source from the transcript (it was reaching
+the extractor by accident, as the largest block in it). New `kind_ai_assisted_dev` prompt
+section: score `writes / implements` against the probe scripts and nothing else, judge whether
+an experiment isolates what it claims to test and follows from the last result, read the
+sequence as refinement, and treat a wrong tool as evidence about the student's *specification*.
+
+Design write-up in `docs/exercise-kind-ai-assisted-development.md`; the other kinds are to
+follow in a later session.
+
 ## ✅ Course packages carry predict-run and AI-dev authoring data; course runs are deletable in-app (2026-08-12)
 
 Two gaps found while testing the import/export loop.
