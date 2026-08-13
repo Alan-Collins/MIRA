@@ -20,9 +20,9 @@ PROMPTS_DIR = BACKEND_DIR / "prompts"
 DOCS_DIR = BACKEND_DIR.parent / "docs"
 
 FRAGMENT_STEM = "verb_evidence_standards"
-LO_DOC = DOCS_DIR / "authoring-learning-objectives.md"
-EX_DOC = DOCS_DIR / "authoring-exercises.md"
-PROFILE_DOC = DOCS_DIR / "learning_profile_technical_details.md"
+LO_DOC = DOCS_DIR / "authoring" / "authoring-learning-objectives.md"
+EX_DOC = DOCS_DIR / "authoring" / "authoring-exercises.md"
+PROFILE_DOC = DOCS_DIR / "learning-profile" / "learning-profile-technical-details.md"
 
 
 def _fragment_text() -> str:
