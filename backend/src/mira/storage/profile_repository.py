@@ -12,6 +12,28 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def join_summary_passes(texts: list[str]) -> str | None:
+    """One readable record from a session's successive summary passes.
+
+    Summarisation is incremental: each pass is told to emit nothing for evidence
+    an earlier pass already recorded, so the newest row on its own can read as an
+    empty summary of a session that was in fact rich. The honest reconstruction
+    is every pass in order.
+
+    A single pass — the common case — is returned untouched, so nothing acquires
+    scaffolding it does not need.
+    """
+    passes = [text for text in texts if text and text.strip()]
+    if not passes:
+        return None
+    if len(passes) == 1:
+        return passes[0]
+    return "\n\n".join(
+        f"--- Pass {index} of {len(passes)} ---\n\n{text}"
+        for index, text in enumerate(passes, start=1)
+    )
+
+
 class ProfileRepository:
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self._conn = conn
@@ -186,6 +208,47 @@ class ProfileRepository:
         ) as cur:
             row = await cur.fetchone()
         return row[0] if row is not None else None
+
+    async def list_session_summaries(self, conv_id: str) -> list[str]:
+        """Every summary pass for a conversation, oldest first."""
+        async with self._conn.execute(
+            "SELECT summary_text FROM session_summaries"
+            " WHERE conv_id = ? ORDER BY id",
+            (conv_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [row[0] for row in rows]
+
+    async def get_full_session_summary(self, conv_id: str) -> str | None:
+        """The whole summary record for a session — every pass, in order.
+
+        Prefer this over ``get_latest_session_summary`` anywhere a human or a
+        persona is being told what happened in a session; the latest row alone
+        is only the most recent increment.
+        """
+        return join_summary_passes(await self.list_session_summaries(conv_id))
+
+    async def get_full_session_summary_for_exercise(
+        self, user_id: str, exercise_id: int
+    ) -> str | None:
+        """Every pass of the student's most recent summarised session for an exercise.
+
+        Scoped to one session on purpose: a repeat attempt is its own session with
+        its own entry in Exercise History, and rolling several attempts into one
+        blob would make it impossible to tell which run is being described.
+        """
+        async with self._conn.execute(
+            "SELECT ss.conv_id"
+            " FROM session_summaries ss"
+            " JOIN sessions s ON ss.conv_id = s.conv_id"
+            " WHERE ss.user_id = ? AND s.exercise_id = ?"
+            " ORDER BY ss.id DESC LIMIT 1",
+            (user_id, exercise_id),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return await self.get_full_session_summary(row[0])
 
     async def get_latest_session_summary_for_exercise(
         self, user_id: str, exercise_id: int

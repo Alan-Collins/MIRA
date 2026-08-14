@@ -44,7 +44,7 @@ class FakeProfileRepo:
     def __init__(self, summaries: dict[str, str] | None = None) -> None:
         self.summaries = summaries or {}
 
-    async def get_latest_session_summary(self, conv_id: str) -> str | None:
+    async def get_full_session_summary(self, conv_id: str) -> str | None:
         return self.summaries.get(conv_id)
 
 

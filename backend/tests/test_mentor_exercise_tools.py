@@ -113,7 +113,7 @@ class FakeProfileRepoWithExercises:
     async def list_exercises_with_sessions(self, user_id: str) -> list[dict]:
         return self._exercises
 
-    async def get_latest_session_summary_for_exercise(
+    async def get_full_session_summary_for_exercise(
         self, user_id: str, exercise_id: int
     ) -> str | None:
         return self._summaries.get((user_id, exercise_id))

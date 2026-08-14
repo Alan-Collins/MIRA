@@ -1484,7 +1484,7 @@ class MentorStandaloneToolExecutor:
         if exercise_id is None:
             return "Error: exercise_id is required."
         try:
-            summary = await self._profile_repo.get_latest_session_summary_for_exercise(
+            summary = await self._profile_repo.get_full_session_summary_for_exercise(
                 user_id, int(exercise_id)
             )
             if summary:
@@ -1770,7 +1770,7 @@ class MentorStandaloneToolExecutor:
         if self._profile_repo is None:
             return "Error: tool not available."
         try:
-            summary = await self._profile_repo.get_latest_session_summary(conv_id)
+            summary = await self._profile_repo.get_full_session_summary(conv_id)
         except Exception as exc:
             logger.error("Failed to get session summary: %s", exc)
             return f"Error: {exc}"

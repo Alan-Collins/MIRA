@@ -77,10 +77,10 @@ async def _summary_for_share(request: Request, share: SharedExercise) -> str | N
     """
     profile = _profile_repo(request)
     if share.conv_id:
-        summary = await profile.get_latest_session_summary(share.conv_id)
+        summary = await profile.get_full_session_summary(share.conv_id)
         if summary is not None:
             return summary
-    return await profile.get_latest_session_summary_for_exercise(
+    return await profile.get_full_session_summary_for_exercise(
         share.user_id, share.exercise_id
     )
 

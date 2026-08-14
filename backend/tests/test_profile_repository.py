@@ -162,3 +162,95 @@ async def test_get_latest_session_summary_returns_most_recent(db, repo) -> None:
 async def test_get_latest_session_summary_returns_none_when_missing(db, repo) -> None:
     """Returns None when the conversation has no summary."""
     assert await repo.get_latest_session_summary("nope") is None
+
+
+# ---------------------------------------------------------------------------
+# get_full_session_summary — every pass, not just the last
+# ---------------------------------------------------------------------------
+
+
+async def test_get_full_session_summary_joins_every_pass(db, repo) -> None:
+    """Summarisation is incremental and each pass deliberately omits what an
+    earlier pass already recorded, so the newest row alone can be a near-empty
+    increment of a rich session. The whole record is every row in order."""
+    await db.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, created_at)"
+        " VALUES ('sess-a', 'student', 1, '2024-01-01')"
+    )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-a', 1, 'TA', 'sid-1', 'First summary', '2024-01-02')"
+    )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-a', 1, 'TA', 'sid-2', 'Second summary', '2024-01-03')"
+    )
+    await db.commit()
+
+    result = await repo.get_full_session_summary("sess-a")
+    assert result is not None
+    assert "First summary" in result
+    assert "Second summary" in result
+    assert result.index("First summary") < result.index("Second summary")
+    # Labelled, so a reader knows why the same session is described twice.
+    assert "pass 1" in result.lower()
+    assert "pass 2" in result.lower()
+
+
+async def test_get_full_session_summary_leaves_a_single_pass_unadorned(db, repo) -> None:
+    """One pass is the common case and needs no scaffolding around it."""
+    await db.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, created_at)"
+        " VALUES ('sess-a', 'student', 1, '2024-01-01')"
+    )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-a', 1, 'TA', 'sid-1', 'Only summary', '2024-01-02')"
+    )
+    await db.commit()
+
+    assert await repo.get_full_session_summary("sess-a") == "Only summary"
+
+
+async def test_get_full_session_summary_returns_none_when_missing(db, repo) -> None:
+    assert await repo.get_full_session_summary("nope") is None
+
+
+async def test_get_full_session_summary_for_exercise_covers_the_latest_session(
+    db, repo
+) -> None:
+    """Exercise-scoped lookup: every pass of the student's most recent session for
+    that exercise. Earlier attempts are separate sessions and stay separate — the
+    student reaches them through their own Exercise History entries."""
+    await db.execute(
+        "INSERT INTO exercises (kind, title, created_at, updated_at)"
+        " VALUES ('pair_coding', 'Loops', '2024-01-01', '2024-01-01')"
+    )
+    async with db.execute("SELECT last_insert_rowid()") as cur:
+        ex_id = (await cur.fetchone())[0]
+
+    for conv, created in (("sess-old", "2024-01-01"), ("sess-new", "2024-02-01")):
+        await db.execute(
+            "INSERT INTO sessions (conv_id, kind, user_id, exercise_id, created_at)"
+            " VALUES (?, 'pair_coder', 1, ?, ?)",
+            (conv, ex_id, created),
+        )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-old', 1, 'pair_coder', 'sid-0', 'Old attempt', '2024-01-02')"
+    )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-new', 1, 'pair_coder', 'sid-1', 'New pass one', '2024-02-02')"
+    )
+    await db.execute(
+        "INSERT INTO session_summaries (conv_id, user_id, persona_name, session_id, summary_text, created_at)"
+        " VALUES ('sess-new', 1, 'pair_coder', 'sid-2', 'New pass two', '2024-02-03')"
+    )
+    await db.commit()
+
+    result = await repo.get_full_session_summary_for_exercise(1, ex_id)
+    assert result is not None
+    assert "New pass one" in result
+    assert "New pass two" in result
+    assert "Old attempt" not in result
