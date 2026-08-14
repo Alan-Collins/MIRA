@@ -209,11 +209,14 @@ async def test_advances_watermark_to_last_message_id_after_run(
 # ---------------------------------------------------------------------------
 
 
-async def test_skips_when_new_user_turns_below_threshold(
-    repo: SqliteRepository,
-) -> None:
-    """With only 1 new user turn since watermark (below min_turns=3 for student),
-    do not fire."""
+async def test_office_hours_fires_at_one_turn(repo: SqliteRepository) -> None:
+    """The floor is one genuine human turn for every kind, office hours included.
+
+    It used to be three, on the assumption that open-ended dialogue spends a
+    couple of exchanges on pleasantries. User testing says otherwise: students
+    jump straight into informative messages, so the higher floor mostly dropped
+    real sessions.
+    """
     await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_user_turns(repo, "office_hours-a", count=1)
 
@@ -221,7 +224,43 @@ async def test_skips_when_new_user_turns_below_threshold(
     summarizer = RecordingSummarizer()
     await service.maybe_run_pipeline("office_hours-a", 1, summarizer)
 
+    assert len(summarizer.calls) == 1
+
+
+async def test_hidden_seed_turn_alone_does_not_clear_the_floor(
+    repo: SqliteRepository,
+) -> None:
+    """A hidden system-written user row is not a human turn.
+
+    The auto-greeting seed and the ``[SHARED EXERCISE]`` marker are stored as
+    hidden ``user`` rows. With a floor of one they would otherwise clear it on
+    their own, summarising a session the student never spoke in.
+    """
+    await repo.ensure_session("office_hours-seed", kind="student", user_id=1)
+    await repo.append_message("office_hours-seed", "user", "greeting", hidden=True)
+    await repo.append_message("office_hours-seed", "assistant", "Hello!")
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("office_hours-seed", 1, summarizer)
+
     assert summarizer.calls == []
+
+
+async def test_fires_once_the_student_answers_the_seeded_greeting(
+    repo: SqliteRepository,
+) -> None:
+    """One real turn on top of the hidden seed clears the floor."""
+    await repo.ensure_session("office_hours-seed2", kind="student", user_id=1)
+    await repo.append_message("office_hours-seed2", "user", "greeting", hidden=True)
+    await repo.append_message("office_hours-seed2", "assistant", "Hello!")
+    await _seed_user_turns(repo, "office_hours-seed2", count=1)
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    await service.maybe_run_pipeline("office_hours-seed2", 1, summarizer)
+
+    assert len(summarizer.calls) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -234,9 +273,7 @@ async def test_threshold_counts_total_conversation_not_delta(
 ) -> None:
     """A short trailing burst after an earlier summary must still fire: the
     warm-up floor is measured against the whole conversation, not the turns
-    since the watermark. A student session summarised at 3 turns, then given a
-    single extra turn, has 4 total turns (>= 3) and new content, so it fires
-    again — even though the delta alone (1 turn) is below the floor."""
+    since the watermark."""
     await repo.ensure_session("office_hours-a", kind="student", user_id=1)
     await _seed_user_turns(repo, "office_hours-a", count=3)
 
@@ -324,13 +361,14 @@ async def test_ai_assisted_dev_fires_at_one_turn(repo: SqliteRepository) -> None
 # ---------------------------------------------------------------------------
 
 
-async def test_pair_coder_below_threshold_without_passing_tests_skips(
+async def test_pair_coder_with_no_human_turn_and_no_passing_tests_skips(
     repo: SqliteRepository,
 ) -> None:
-    """A pair_coding session with only 1 turn and no passing hidden-test run
-    stays below the floor of 2 and does not fire."""
+    """Nothing to summarise: no human turn, and no passing hidden-test run to
+    bypass the floor with."""
     await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
-    await _seed_user_turns(repo, "pair-a", count=1)
+    await repo.append_message("pair-a", "user", "greeting", hidden=True)
+    await repo.append_message("pair-a", "assistant", "Hi, shall we start?")
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
@@ -339,10 +377,10 @@ async def test_pair_coder_below_threshold_without_passing_tests_skips(
     assert summarizer.calls == []
 
 
-async def test_pair_coder_fires_at_two_turns(repo: SqliteRepository) -> None:
-    """Two turns clears the pair_coding floor of 2."""
+async def test_pair_coder_fires_at_one_turn(repo: SqliteRepository) -> None:
+    """One turn clears the pair_coding floor."""
     await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
-    await _seed_user_turns(repo, "pair-a", count=2)
+    await _seed_user_turns(repo, "pair-a", count=1)
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
@@ -358,7 +396,8 @@ async def test_pair_coder_completion_bypass_fires_below_floor(
     run PASSED bypasses the floor and is summarised — the task is verifiably
     complete, which is exactly the evidence we want to keep."""
     await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
-    await _seed_user_turns(repo, "pair-a", count=1)
+    await repo.append_message("pair-a", "user", "greeting", hidden=True)
+    await repo.append_message("pair-a", "assistant", "Done.")
 
     ex = await ExerciseRepository(repo._conn).create(kind="pair_coding", title="P")
     evidence_repo = EvidenceRepository(repo._conn)
@@ -378,10 +417,11 @@ async def test_pair_coder_completion_bypass_fires_below_floor(
 async def test_pair_coder_completion_bypass_requires_passed(
     repo: SqliteRepository,
 ) -> None:
-    """A failing hidden-test run does NOT trigger the bypass: a single-turn
-    pair_coding session with only a failed run stays below the floor."""
+    """A failing hidden-test run does NOT trigger the bypass: a pair_coding
+    session with no human turn and only a failed run stays below the floor."""
     await repo.ensure_session("pair-a", kind="pair_coder", user_id=1)
-    await _seed_user_turns(repo, "pair-a", count=1)
+    await repo.append_message("pair-a", "user", "greeting", hidden=True)
+    await repo.append_message("pair-a", "assistant", "Trying something.")
 
     ex = await ExerciseRepository(repo._conn).create(kind="pair_coding", title="P")
     evidence_repo = EvidenceRepository(repo._conn)

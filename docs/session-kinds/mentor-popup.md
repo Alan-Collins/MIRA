@@ -90,7 +90,7 @@ difference in capability, and it is what "narrower, in-context version" means co
 ## 4. What gets recorded
 
 Unlike standalone mentor chats — which are skipped unless the mentor flags them — **popup
-sessions are always summarized**, with a **warm-up floor of one user turn**. A popup with no
+sessions are always summarized**, with a **warm-up floor of one human turn**. A popup with no
 parent exercise resolved is skipped, as is any manager-owned session (including a popup opened
 during a manager's test-drive of a draft exercise, which carries no test flag of its own).
 

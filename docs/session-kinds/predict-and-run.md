@@ -139,7 +139,7 @@ snippet.
 
 ## 4. What the summarizer extracts
 
-Standard pipeline, **warm-up floor of one user turn** — convergent, like broken code: a single
+Standard pipeline, **warm-up floor of one human turn** — convergent, like broken code: a single
 committed prediction and its reveal is already gradeable.
 
 The extraction prompt has its own `kind_predict_run` section, selected on `session_kind`. In

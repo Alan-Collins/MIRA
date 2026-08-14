@@ -120,9 +120,10 @@ references, computed at save into the exercise's `objective_ids_json` /
 ## 4. What the summarizer extracts
 
 Sessions run through the standard pipeline (`ChatService.maybe_run_pipeline` →
-`Summarizer.run_pipeline`) with a **warm-up floor of three user turns** — the highest of any
-kind. Open-ended dialogue can spend two exchanges on pleasantries and produce nothing scorable,
-whereas the convergent kinds reach a verifiable state in one.
+`Summarizer.run_pipeline`) with a **warm-up floor of one human turn**, as every kind now has.
+This kind carried the highest floor in MIRA — three turns, on the theory that open-ended dialogue
+spends its opening exchanges on pleasantries. User testing did not bear that out: students open
+by teaching, so the floor was dropping real sessions rather than filtering preamble.
 
 The extractor is told plainly whose errors are whose: the HUMAN USER is the TA, so their
 mistakes are USER_ERRORs; the persona's confusion, naive questions and planted errors are

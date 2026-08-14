@@ -138,10 +138,10 @@ the AI's work, and passing them says nothing about the student.
 
 ## 4. What the summarizer extracts
 
-Standard pipeline, **warm-up floor of two user turns** — with one bypass: if the hidden tests
-have passed, the pipeline runs regardless of turn count. A student who solved the task in one
-turn has produced completion-grade evidence, and dropping it because the conversation was short
-would lose exactly the strongest sessions.
+Standard pipeline, **warm-up floor of one human turn** — with one bypass: if the hidden tests
+have passed, the pipeline runs regardless of turn count. A student who solved the task without
+saying anything has produced completion-grade evidence, and dropping it because the conversation
+was short would lose exactly the strongest sessions.
 
 The extractor's framing for this kind is short and blunt: the human and the persona are pair
 coding; the human's errors are USER_ERRORs, and mistakes the persona introduced deliberately

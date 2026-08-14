@@ -138,7 +138,7 @@ any unrelated weaknesses that were already in their code.
 
 ## 4. What the summarizer extracts
 
-Standard pipeline, **warm-up floor of one user turn**. Broken code is convergent: it reaches a
+Standard pipeline, **warm-up floor of one human turn**. Broken code is convergent: it reaches a
 verifiable correct/incorrect state quickly, so any genuine attempt is worth capturing, and a
 fast correct solve is high-value evidence rather than noise.
 

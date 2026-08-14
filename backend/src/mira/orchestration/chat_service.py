@@ -952,8 +952,13 @@ class ChatService:
                     conv_id, watermark, max_message_id,
                 )
                 return
-            # content_json rows are tool_result plumbing (role="user"); exclude
-            # them so they don't inflate the turn count or skew the threshold.
+            # What counts as a turn. content_json rows are tool_result plumbing
+            # (role="user"), and hidden rows are system-written seeds — the
+            # auto-greeting the persona is answering, the `[SHARED EXERCISE]`
+            # marker, the `[CHECKS p/t]` breadcrumb. Neither is a human turn, and
+            # with a floor of one a seed alone would otherwise summarise a session
+            # the student never spoke in.
+            #
             # The warm-up floor is measured against the WHOLE conversation, not
             # just the turns since the watermark: once a session has cleared its
             # low-signal preamble it has cleared it for good, so a short trailing
@@ -963,25 +968,16 @@ class ChatService:
             # this maturity gate.
             total_user_turns = [
                 m for m in messages
-                if m.role == "user" and m.content_json is None
+                if m.role == "user" and m.content_json is None and not m.hidden
             ]
-            # Per-kind warm-up floor. Convergent exercises (broken_code,
-            # predict_run) reach a verifiable correct/incorrect state in a single
-            # turn, so any genuine attempt is worth capturing — a fast correct
-            # solve is high-value evidence, not noise. Open-ended office-hours
-            # dialogue keeps a higher floor because a couple of exchanges may hold
-            # no objective-level signal.
-            # ai_assisted_dev sits with the convergent kinds for a different
-            # reason: chat volume is the wrong measure of it. The evidence is the
-            # probe runs, so a student who specifies the tool in one instruction
-            # and then probes it fifteen times has produced a full session's
-            # signal that the turn count cannot see.
-            if kind in ("mentor", "broken_code", "predict_run", "ai_assisted_dev"):
-                min_turns = 1
-            elif kind in ("mentor_standalone", "testout", "pair_coder"):
-                min_turns = 2
-            else:
-                min_turns = 3
+            # One genuine human turn, for every kind. The floor used to vary
+            # (3 for office hours, 2 for pair coding / test-out / standalone
+            # mentor) on the assumption that open-ended dialogue spends its first
+            # exchanges on preamble that carries no scorable signal. User testing
+            # says otherwise: students jump straight into informative messages, so
+            # the higher floors were mostly discarding real sessions rather than
+            # filtering noise.
+            min_turns = 1
             # pair_coding also reaches completion via its hidden tests: a passing
             # run means the task is done even if the student solved it below the
             # floor, so a passing run bypasses the threshold entirely (mirrors the

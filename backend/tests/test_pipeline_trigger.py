@@ -205,17 +205,16 @@ async def test_end_session_dispatch_forwards_requested_status() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_maybe_run_pipeline_skips_fewer_than_three_user_messages() -> None:
-    """maybe_run_pipeline does not call run_pipeline when user message count < 3."""
+async def test_maybe_run_pipeline_skips_when_no_human_turn() -> None:
+    """The floor is one *human* turn: a hidden system seed does not clear it."""
     repo = FakeRepo()
     service, _ = _make_service(repo)
     mock_summarizer = MockSummarizer()
 
-    # 2 user messages — below the threshold.
+    # Only the hidden auto-greeting seed and the persona's opener.
     repo._messages["office_hours-abc"] = [
-        Message(role="user", content="hi", ts="t"),
+        Message(role="user", content="greeting", ts="t", hidden=True),
         Message(role="assistant", content="hello", ts="t"),
-        Message(role="user", content="bye", ts="t"),
     ]
 
     await service.maybe_run_pipeline("office_hours-abc", 1, mock_summarizer)
@@ -531,18 +530,19 @@ async def test_archive_session_triggers_pipeline_when_eligible() -> None:
         mock_create_task.call_args.args[0].close()
 
 
-async def test_archive_session_skips_pipeline_too_few_messages() -> None:
-    """ArchiveSession dispatch does NOT fire pipeline when session has fewer than 3 user messages."""
+async def test_archive_session_skips_pipeline_with_no_human_turn() -> None:
+    """ArchiveSession dispatch does NOT fire the pipeline for a session the
+    student never spoke in."""
     mock_summarizer = MockSummarizer()
     repo = FakeRepo()
     service, _ = _make_service(repo)
     conn_manager = ConnectionManager()
     handler = WSHandler(chat_service=service, conn_manager=conn_manager)
 
-    # Only 1 user message — below threshold.
+    # Only the hidden greeting seed — no human turn, so below the floor.
     repo._sessions["office_hours-arc2"] = Session(conv_id="office_hours-arc2", kind="student", created_at="t")
     repo._messages["office_hours-arc2"] = [
-        Message(role="user", content="just one", ts="t"),
+        Message(role="user", content="greeting", ts="t", hidden=True),
     ]
     ws = FakeWS(summarizer=mock_summarizer)
 

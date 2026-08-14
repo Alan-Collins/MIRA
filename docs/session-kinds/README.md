@@ -52,13 +52,18 @@ summarizer's normalizer order):
    above still reports something.
 5. Otherwise `not_applicable` — an absent signal, never "unmet".
 
-**Warm-up floors** decide whether a session is summarized at all, per kind:
+**The warm-up floor** decides whether a session is summarized at all: **one genuine human turn,
+for every kind.** A hidden system-written row — the auto-greeting seed the persona is answering,
+the `[SHARED EXERCISE]` marker, the `[CHECKS p/t]` breadcrumb — is not a human turn and does not
+clear it, so a session the student never spoke in is never summarized.
 
-| Floor | Kinds | Why |
-|---|---|---|
-| 1 user turn | broken code, predict & run, AI-assisted dev, mentor popup | Convergent — a single attempt is already gradeable. For AI-assisted dev, chat volume is simply the wrong measure; the evidence is in the probe runs. |
-| 2 user turns | pair coding, standalone mentor, test-out | Pair coding also bypasses the floor entirely when the hidden tests have passed. |
-| 3 user turns | TA office hours | Open-ended dialogue can spend two exchanges producing nothing scorable. |
+The floor used to vary by kind (3 for TA office hours, 2 for pair coding, test-out and the
+standalone mentor), on the assumption that open-ended dialogue spends its opening exchanges on
+preamble carrying nothing scorable. User testing showed students jump straight into informative
+messages, so the higher floors were discarding real sessions rather than filtering noise.
+
+Pair coding additionally bypasses the floor when the hidden tests have passed — a verifiably
+complete task is worth keeping even from a session with no human turn at all.
 
 Standalone mentor chats are additionally gated on the mentor having flagged a learning signal;
 test runs and manager-owned sessions never write student evidence at all.

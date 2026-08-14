@@ -149,7 +149,7 @@ earlier, so the extractor emits no objective-level pass/fail of its own. Resolut
 misconceptions are emitted against their ledger ids — one clear correct demonstration resolves
 one, and a misconception the assessor never substantively probed is never resolved.
 
-The pipeline's **warm-up floor is two user turns**.
+The pipeline's **warm-up floor is one human turn**, as for every kind.
 
 ## 6. Notes for managers
 

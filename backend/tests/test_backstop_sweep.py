@@ -157,8 +157,10 @@ async def test_sweep_does_not_redispatch_settled_below_threshold_session(
     the student returns with enough new turns to cross the threshold."""
     conv_id = "office_hours-abandoned"
     await repo.ensure_session(conv_id, kind="student", user_id=1)
-    # Below the student threshold (min_turns=3): 1 user turn.
-    await _seed_messages(repo, conv_id, n=1)
+    # Below the floor of one *human* turn: the persona greeted (off a hidden
+    # seed row) and the student never replied.
+    await repo.append_message(conv_id, "user", "greeting", hidden=True)
+    await repo.append_message(conv_id, "assistant", "Hello?")
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
@@ -177,9 +179,9 @@ async def test_sweep_does_not_redispatch_settled_below_threshold_session(
     )
     assert d2 == 0
 
-    # Student returns with enough turns to cross the threshold: re-included and
-    # this time actually summarised.
-    await _seed_messages(repo, conv_id, n=3)
+    # Student returns and actually says something: re-included and this time
+    # actually summarised.
+    await _seed_messages(repo, conv_id, n=1)
     d3 = await sweep_unsummarised_sessions(
         repo=repo, chat_service=service, summarizer=summarizer, limit=10
     )

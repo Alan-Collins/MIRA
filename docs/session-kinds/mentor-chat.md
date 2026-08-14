@@ -200,7 +200,7 @@ drive a criterion to `mastered` on its own, and holds it at `partial` with `pend
 set until an unassisted mastery event reinforces it. That flag is what the brief surfaces as
 "needs an unassisted demonstration", closing the loop back to §3.
 
-Other pipeline specifics for this kind: **warm-up floor of two user turns**; `exercise_outcome`
+Other pipeline specifics for this kind: **warm-up floor of one human turn**; `exercise_outcome`
 is meaningless (there is no exercise) and is set to `insufficient_evidence`; and the extractor
 is told there are **no PERSONA_ERRORs** in mentor sessions — the mentor is a genuine advisor,
 not a persona playing a pedagogical role, so it is not roleplaying mistakes for the student to
