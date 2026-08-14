@@ -8,8 +8,6 @@ import {
   type SortValue,
 } from './tableTools';
 
-type FilterableRow = { user_id?: string | null; current_status?: string | null };
-
 export type ReportTable<T> = {
   /** Filtered and sorted, ready to render. */
   rows: T[];
@@ -26,8 +24,11 @@ export type ReportTable<T> = {
  * Every table on these pages needs the same three things, and the filter has to
  * run before the sort so the header count describes what is actually shown.
  * `accessor` must be stable across renders (define it at module scope) — it is
- * a memo dependency. */
-export function useReportTable<T extends FilterableRow>(
+ * a memo dependency.
+ *
+ * Rows that carry no student or status simply pass the filter untouched; see
+ * `filterRows` for why the constraint is `object` rather than `FilterableRow`. */
+export function useReportTable<T extends object>(
   rows: T[],
   filters: ReportFilters,
   accessor: (row: T, key: string) => SortValue,

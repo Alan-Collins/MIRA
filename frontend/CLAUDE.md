@@ -66,6 +66,21 @@ Tests live alongside source files as `<module>.test.ts(x)`. Shared utilities are
 - Cover error/negative cases alongside the happy path
 - Run with: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
 
+## Type checking
+
+**Every frontend change must end with a clean `npx tsc -b`.** Vitest strips types rather than
+checking them, so a green test run says nothing about whether the build compiles — a type error
+can pass all 1800 tests and still break `npm run build` (`tsc -b && vite build`).
+
+```bash
+cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npx tsc -b
+```
+
+**`tsc --noEmit -p tsconfig.json` is not a substitute — it checks nothing.** The root
+`tsconfig.json` is a solution file: `"files": []` plus references to `tsconfig.app.json` and
+`tsconfig.node.json`. Pointing `-p` at it type-checks an empty file list and exits 0 no matter
+what is broken. Only `-b` (build mode) walks the references.
+
 ## Styling
 
 All pages must follow the design system documented in `docs/style-guide.md`. Key points:

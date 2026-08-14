@@ -66,17 +66,24 @@ export function filtersActive(filters: ReportFilters): boolean {
   return filters.userId !== 'all' || filters.status !== 'all';
 }
 
-type FilterableRow = { user_id?: string | null; current_status?: string | null };
+/** The two fields a page-level filter can read, both optional by design. */
+export type FilterableRow = { user_id?: string | null; current_status?: string | null };
 
 /** Narrow per-student rows to the selected student and/or status.
  *
  * A row missing the field a filter names is left alone rather than dropped:
  * the same helper runs over aggregate tables (per objective, per exercise)
  * that have no student or status column, and emptying those would report a
- * gap in the data that does not exist. */
-export function filterRows<T extends FilterableRow>(rows: T[], filters: ReportFilters): T[] {
+ * gap in the data that does not exist.
+ *
+ * Constrained to `object`, deliberately not to `FilterableRow`. Every property
+ * of `FilterableRow` is optional, which makes it a *weak type*: `T extends
+ * FilterableRow` is rejected for exactly the aggregate rows this function is
+ * documented to accept, because they share no property with it. */
+export function filterRows<T extends object>(rows: T[], filters: ReportFilters): T[] {
   if (!filtersActive(filters)) return rows;
-  return rows.filter((row) => {
+  return rows.filter((candidate) => {
+    const row = candidate as FilterableRow;
     if (filters.userId !== 'all' && row.user_id != null && String(row.user_id) !== filters.userId) {
       return false;
     }
