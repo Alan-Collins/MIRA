@@ -1,5 +1,20 @@
 # Progress
 
+## ✅ My Skills stopped printing a raw status slug (2026-08-14)
+
+An objective badge could read `NOT_OBSERVED`. `STATE_LABEL` in `ObjectivesView.tsx` covered
+`untouched` but not `not_observed`, and the render falls back to the raw `student_state`, so the
+slug leaked — the map's own comment shows `not_observed` was believed to be criterion-only.
+
+It is not. `untouched` is the sentinel for *no* `student_objective_states` row; `not_observed` is a
+stored roll-up for an objective whose criteria were targeted but produced only
+`not_observed`/`insufficient_evidence` events (`_derive_base_state` creates that row on purpose, so
+an objective touched by inconclusive signal is not indistinguishable from an untouched one).
+
+Both now read **Not started** on the objective badge: the distinction is real upstream but not one
+a student can act on, and `my-skills.md` documents exactly four objective labels. The criteria
+breakdown still says *Not observed*, where it is the only "nothing yet" state there is.
+
 ## ✅ The mentor can actually debrief an exercise (2026-08-14)
 
 Traced the whole share → review-queue → mentor path and closed what it was missing. The mentor

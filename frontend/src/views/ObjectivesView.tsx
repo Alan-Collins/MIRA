@@ -66,9 +66,17 @@ const STATE_LABEL: Record<string, string> = {
   struggling: 'Needs work',
   misconception: 'Needs work',
   untouched: 'Not started',
+  // An objective reads `not_observed` when its criteria were targeted but every
+  // event was inconclusive, and `untouched` when there is no evidence row at all.
+  // Real states, but not a distinction a student can act on — both are "you
+  // haven't shown me this yet", so the badge says the same thing for both. The
+  // criteria breakdown below keeps them apart.
+  not_observed: 'Not started',
 };
 
-// Per-criterion states use the same vocabulary but include not_observed.
+// Per-criterion states use the same vocabulary, but there `not_observed` is the
+// one that carries meaning (a criterion has no `untouched`), so it keeps its own
+// label. Declared after the spread so it wins.
 const CRITERION_STATE_LABEL: Record<string, string> = {
   ...STATE_LABEL,
   not_observed: 'Not observed',

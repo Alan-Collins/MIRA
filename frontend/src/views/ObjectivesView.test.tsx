@@ -160,6 +160,27 @@ describe('ObjectivesView', () => {
     expect(within(handleRow).getByText(/not observed/i)).toBeInTheDocument();
   });
 
+  it('reads an objective touched only by inconclusive evidence as Not started', async () => {
+    // The backend stores `not_observed` on an objective whose criteria were
+    // targeted but produced no meaningful signal — distinct from `untouched`
+    // (no evidence at all), but not a distinction a student can act on. The
+    // criteria breakdown still says "Not observed"; only the objective badge
+    // collapses the two.
+    const response = makeResponse();
+    response.sections[0].modules[0].objectives[0].student_state = 'not_observed';
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(response) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    const card = screen.getByText('File IO').closest('li') as HTMLElement;
+    expect(within(card).getByText('Not started')).toBeInTheDocument();
+    expect(within(card).queryByText(/not_observed/i)).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /criteria/i }));
+    const handleRow = screen.getByText('Handle errors').closest('li') as HTMLElement;
+    expect(within(handleRow).getByText('Not observed')).toBeInTheDocument();
+  });
+
   it('shows an encouraging hint on a criterion capped pending an unassisted demo', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
     await renderView();
