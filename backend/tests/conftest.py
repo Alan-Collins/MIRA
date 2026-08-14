@@ -218,6 +218,7 @@ def _set_test_env(db_path: Path) -> None:
     os.environ["MIRA_ADMIN_PASSWORD"] = TEST_ADMIN_PASSWORD
     os.environ["MIRA_DB_PATH"] = str(db_path)
     os.environ["MIRA_DATA_FILES_DIR"] = str(Path(db_path).parent / "exercise_data_files")
+    os.environ["MIRA_PLAYGROUND_FILES_DIR"] = str(Path(db_path).parent / "playground_files")
     os.environ.setdefault("MIRA_TEST_FAST_BCRYPT", "1")
 
 
@@ -243,6 +244,7 @@ def client(tmp_path_factory, request):
     get_settings.cache_clear()
     os.environ.pop("MIRA_DB_PATH", None)
     os.environ.pop("MIRA_DATA_FILES_DIR", None)
+    os.environ.pop("MIRA_PLAYGROUND_FILES_DIR", None)
 
 
 @pytest.fixture(autouse=True)

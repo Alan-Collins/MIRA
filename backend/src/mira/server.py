@@ -55,6 +55,8 @@ from .manager.stats_routes import router as manager_stats_router
 from .manager.user_routes import router as manager_user_router
 from .learning.routes import router as learning_router
 from .usage.routes import router as usage_router
+from .playground.file_service import PlaygroundFileStore
+from .playground.routes import router as playground_router
 from .ui_state.routes import router as ui_state_router
 from .lti.embedding import (
     X_FRAME_OPTIONS_VALUE,
@@ -198,6 +200,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     runner_image_file_store = RunnerImageFileStore(
         RunnerImageFileRepository(repo._conn), settings.runner_image_files_dir
     )
+    playground_file_store = PlaygroundFileStore(settings.playground_files_dir)
     usage_repo = UsageRepository(repo._conn)
     ui_state_repo = UiStateRepository(repo._conn)
     batch_repo = BatchJobRepository(repo._conn)
@@ -397,6 +400,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.runner = runner
     app.state.runner_image_repo = runner_image_repo
     app.state.runner_image_file_store = runner_image_file_store
+    app.state.playground_file_store = playground_file_store
     app.state.image_build_service = image_build_service
     app.state.chat_service = chat_service
     app.state.conn_manager = conn_manager
@@ -564,6 +568,7 @@ def create_app() -> FastAPI:
     app.include_router(learning_router)
     app.include_router(usage_router)
     app.include_router(ui_state_router)
+    app.include_router(playground_router)
     app.include_router(mentor_router)
     app.include_router(lti_router)
 

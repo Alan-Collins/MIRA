@@ -149,6 +149,15 @@ class Settings(BaseSettings):
         default=50 * 1024 * 1024, alias="MIRA_MAX_SINGLE_FILE_BYTES"
     )
 
+    # Code-playground scratch files: bytes on disk under
+    # <playground_files_dir>/<user_id>/<filename>, mounted into /sandbox/data on
+    # that manager's playground runs. No table — the directory is the whole
+    # record (see playground/file_service.py). Shares the exercise data-file
+    # budget: same bytes, same place in the container, same cost per run.
+    playground_files_dir: Path = Field(
+        default=Path("playground_files"), alias="MIRA_PLAYGROUND_FILES_DIR"
+    )
+
     # --- Canvas LTI 1.3 SSO (all optional; feature is dormant unless a key is set) ---
     # The tool's RSA private key (PEM) used to sign LTI service/Deep-Link JWTs and
     # whose public half is published at /lti/jwks. Provide EITHER the PEM inline
