@@ -182,9 +182,22 @@ async def test_batching_enabled_by_truthy_config(value):
 
 
 @pytest.mark.parametrize("value", [None, "", "0", "false", "off", "maybe"])
-async def test_batching_off_by_default_and_for_falsy_config(value):
+async def test_batching_off_for_falsy_or_absent_config(value):
+    """A missing row reads as off. The shipped default lives in CONFIG_DEFAULTS
+    (below) rather than here, so an unreadable config can only ever fall back to
+    the live path, never silently defer a student's summary."""
     svc = _Svc(_Cfg({"batch_session_summaries": value}), _LLM())
     assert await svc._should_batch_summaries() is False
+
+
+def test_batching_ships_on_by_default():
+    """Batch tokens bill at roughly half, and measured turnaround on a
+    single-session summary is minutes rather than the contractual 24h window, so
+    the saving is worth having wherever the provider can actually do it. The
+    provider gate above keeps it inert where it cannot."""
+    from mira.storage.config_repository import CONFIG_DEFAULTS
+
+    assert CONFIG_DEFAULTS["batch_session_summaries"] == "true"
 
 
 async def test_batching_inert_when_provider_cannot_batch():

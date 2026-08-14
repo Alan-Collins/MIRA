@@ -63,13 +63,26 @@ def test_parse_label_empty_string() -> None:
         ("broken_code", "live_conversation"),
         ("mentor", "live_conversation"),
         ("mentor_standalone", "live_conversation"),
+        # Added after the first three exercise kinds shipped; they were falling
+        # through to "other", so a whole exercise kind's cost sat outside the
+        # exercises category.
+        ("predict_run", "live_conversation"),
+        ("ai_assisted_dev", "live_conversation"),
+        # A student taking a quiz to test out of an objective — student
+        # activity, despite the name's resemblance to the test_* prefix that
+        # marks a *manager* test-driving a draft.
+        ("testout", "live_conversation"),
         ("learning_evidence_extraction", "post_session_pipeline"),
         ("course_objective_extraction", "manager_activities"),
+        # Drafting an exercise is manager work, not uncategorised spend.
+        ("exercise_draft", "manager_activities"),
         ("course_material_indexing", "course_setup"),
         ("auto_title", "utility"),
         ("test_student", "test_runs"),
         ("test_pair_coder", "test_runs"),
         ("test_broken_code", "test_runs"),
+        ("test_predict_run", "test_runs"),
+        ("test_ai_assisted_dev", "test_runs"),
         ("some_future_label", "other"),
         ("", "other"),
     ],

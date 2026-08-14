@@ -4,6 +4,17 @@ import userEvent from '@testing-library/user-event';
 import type { SpendBreakdownResponse } from './SpendBreakdown';
 import { SpendBreakdown } from './SpendBreakdown';
 
+/** A minimal label row; token counts are irrelevant to grouping. */
+function spendRow(label: string, spend: number) {
+  return {
+    label,
+    spend_usd: spend,
+    input_tokens: 100, output_tokens: 50,
+    cache_read_tokens: 0, cache_creation_tokens: 0,
+    sub_labels: [],
+  };
+}
+
 const FIXTURE: SpendBreakdownResponse = {
   total_spend_usd: 25.0,
   by_model: {
@@ -118,6 +129,59 @@ describe('SpendBreakdown', () => {
     // Component personas are hidden until the group is expanded; raw labels never show.
     expect(screen.queryByText('student')).not.toBeInTheDocument();
     expect(screen.queryByText('pair_coder')).not.toBeInTheDocument();
+  });
+
+  it('folds every exercise kind into the Exercises group, not loose rows', () => {
+    // predict-and-run, AI-assisted dev and test-out all post-date the original
+    // three-member group. Left out of it they render as their own rows beside
+    // it, so the "Exercises" figure understates what exercises actually cost.
+    const breakdown = {
+      total_spend_usd: 4,
+      by_model: { 'claude-sonnet-4-6': 4 },
+      categories: [
+        {
+          category: 'live_conversation',
+          spend_usd: 4,
+          labels: [
+            spendRow('student', 1),
+            spendRow('predict_run', 1),
+            spendRow('ai_assisted_dev', 1),
+            spendRow('testout', 1),
+          ],
+        },
+      ],
+    };
+    render(<SpendBreakdown breakdown={breakdown} />);
+
+    expect(screen.getByText('Exercises')).toBeInTheDocument();
+    for (const raw of ['predict_run', 'ai_assisted_dev', 'testout']) {
+      expect(screen.queryByText(raw)).not.toBeInTheDocument();
+    }
+  });
+
+  it('shows display names for the newer exercise kinds when expanded', async () => {
+    const user = userEvent.setup();
+    const breakdown = {
+      total_spend_usd: 3,
+      by_model: { 'claude-sonnet-4-6': 3 },
+      categories: [
+        {
+          category: 'live_conversation',
+          spend_usd: 3,
+          labels: [
+            spendRow('predict_run', 1),
+            spendRow('ai_assisted_dev', 1),
+            spendRow('testout', 1),
+          ],
+        },
+      ],
+    };
+    render(<SpendBreakdown breakdown={breakdown} />);
+    await user.click(screen.getByRole('button', { name: /expand Exercises breakdown/i }));
+
+    expect(screen.getByText(/predict & run/i)).toBeInTheDocument();
+    expect(screen.getByText(/AI-assisted dev/i)).toBeInTheDocument();
+    expect(screen.getByText(/test-out quiz/i)).toBeInTheDocument();
   });
 
   it('uses display names for pipeline labels and never shows raw labels', () => {

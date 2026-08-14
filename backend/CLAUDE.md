@@ -271,11 +271,42 @@ Pieces:
 - `summarization/batch_handler.py` — the `session_summary` handler.
 
 Session summaries are the one wired pipeline, behind the **`batch_session_summaries` config key
-(default off)**. A queued session deliberately does not advance its `last_summarized_message_id`
-watermark and does not reach `pipeline_status='complete'`; only the handler's successful write-back
-does both, which is what lets the backstop sweep re-queue anything a failed batch leaves behind.
+(default **on**, toggled in System Configuration → "Batch session summaries")**. The toggle is
+inert where the provider has no batch API, and the UI disables it there off `supports_batch` from
+`GET /manager/llm/providers` rather than offering a switch that silently changes nothing. A queued
+session deliberately does not advance its `last_summarized_message_id` watermark and does not reach
+`pipeline_status='complete'`; only the handler's successful write-back does both.
 `pipeline_status='queued'` is the new state, and unlike `'running'` it is **not** reset at startup —
 the batch is still out there.
+
+A batch that dies (expired/rejected) **parks** every session it covered rather than releasing them
+to the sweep: it will die the same way on resubmission, and an automatic re-queue of a
+provider-side failure is a loop with no exit.
+
+### Summarisation failures are parked, never auto-retried
+
+`pipeline_status='failed'` is **terminal**. The sweep excludes it, `pipeline_error` /
+`pipeline_attempts` record what happened, and only a manager (`POST
+/manager/stats/summarisation-failures/{conv_id}/retry`) releases a session for one further attempt.
+
+This is not a tuning choice, and **do not add a backoff ladder**. The sweep selects on the
+watermark, so before this a deterministic failure — context overflow, an unparseable evidence
+response — re-fired every 30 seconds forever, and where the failure came after a billed response
+each attempt was charged to the *student's* spend limit until it emptied and locked them out for
+the rest of the period. The provider SDKs already retry transport failures internally
+(`max_retries=2` by default, and MIRA adds none), so anything reaching this layer has had its
+retries: it either needs a human or cannot succeed at all.
+
+Two carve-outs:
+- **`deferred_cap`** is a deferral, not a failure — rejected pre-flight at no cost, clears itself at
+  the spend-period rollover. It stays on the automatic path and must never reach the manager queue.
+- **Stale `'running'`** at startup resets to NULL, not `'failed'`: a restart mid-summarisation is
+  not a summarisation failure, and parking those would strand them behind a manual retry.
+
+The sweep's candidate window (`list_sessions_with_unsummarised_messages`) excludes live sockets in
+SQL and drains **oldest-first**. Both matter: connected sessions selected into a capped window and
+skipped in Python let a cohort chatting at once starve a finished session out of the sweep
+entirely, and newest-first ordering put the least-ready sessions at the front.
 
 To add another pipeline: build its request via `prepare_*`-style split (see the summarizer's
 `prepare_evidence_call` / `finalize_evidence`), keep the payload **serialisable** — it must survive a

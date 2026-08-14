@@ -2548,7 +2548,7 @@ class ChatService:
                 messages=[{"role": "user", "content": greeting}],
                 cache=True,
                 user_id=self._session_uid(conv_id),
-                label="testout",
+                label=self.usage_label(conv_id, "testout"),
             ))
             if reply is None:
                 return

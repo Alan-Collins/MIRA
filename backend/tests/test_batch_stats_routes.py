@@ -96,8 +96,10 @@ def test_pending_items_counted_per_kind(client: TestClient):
     assert body["pending_items"] == [{"kind": "session_summary", "items": 3}]
 
 
-def test_summarisation_backlog_grouped_by_session_kind(client: TestClient):
-    """'Sessions by type' — what the manager panel renders."""
+def test_health_counts_only_what_a_manager_can_act_on(client: TestClient):
+    """The old panel tabulated every session by kind and pipeline status, which
+    was mostly `complete` and `none` — normal states a manager can do nothing
+    with, burying the two rows that matter. Only the actionable states survive."""
     repo = client.app.state.repo
 
     async def _seed():
@@ -105,12 +107,38 @@ def test_summarisation_backlog_grouped_by_session_kind(client: TestClient):
         await repo.set_pipeline_status("office_hours-a", "queued")
         await repo.ensure_session("office_hours-b", kind="student", user_id="1")
         await repo.set_pipeline_status("office_hours-b", "complete")
+        await repo.ensure_session("office_hours-c", kind="student", user_id="1")
+        await repo.record_pipeline_failure("office_hours-c", "context length exceeded")
         await repo.ensure_session("pair-a", kind="pair_coder", user_id="1")
-        await repo.set_pipeline_status("pair-a", "queued")
+        await repo.set_pipeline_status("pair-a", "deferred_cap")
 
     _run(_seed())
+    health = client.get(
+        "/manager/stats/batch", headers=_headers(_manager_token(client))
+    ).json()["health"]
+
+    assert health["parked_failures"] == 1
+    assert health["queued"] == 1
+    assert health["deferred_cap"] == 1
+
+
+def test_health_is_all_zero_on_a_healthy_deployment(client: TestClient):
+    health = client.get(
+        "/manager/stats/batch", headers=_headers(_manager_token(client))
+    ).json()["health"]
+    assert health == {"parked_failures": 0, "queued": 0, "deferred_cap": 0}
+
+
+def test_histogram_reports_bins_per_kind(client: TestClient):
+    for i, secs in enumerate([10, 45, 200]):
+        _seed_completed_job(client, f"h-{i}", "session_summary", secs)
+
     body = client.get("/manager/stats/batch", headers=_headers(_manager_token(client))).json()
-    rows = {(r["session_kind"], r["status"]): r["sessions"] for r in body["summarisation"]}
-    assert rows[("student", "queued")] == 1
-    assert rows[("student", "complete")] == 1
-    assert rows[("pair_coder", "queued")] == 1
+    entry = next(e for e in body["histogram"] if e["kind"] == "session_summary")
+    counts = {b["label"]: b["count"] for b in entry["bins"]}
+
+    assert entry["completed"] == 3
+    assert entry["failed"] == 0
+    assert counts["<30s"] == 1
+    assert counts["30–60s"] == 1
+    assert counts["2–5m"] == 1

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manager/SpendBreakdown';
 import { BatchStatus, type BatchStatsResponse } from '../components/manager/BatchStatus';
+import { SummarisationFailures } from '../components/manager/SummarisationFailures';
 import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/SpendTrendChart';
 import { ModuleFilter } from '../components/manager/ModuleFilter';
 import { ReportFilterBar } from '../components/manager/ReportFilterBar';
@@ -619,6 +620,10 @@ export function ReportingView() {
                   <BatchStatus data={batchStats} />
                 </section>
               )}
+
+              {/* Renders nothing unless a session is actually parked. */}
+              <SummarisationFailures />
+
 
               <section className="reporting-section">
                 <h2>Class Spend Trend</h2>

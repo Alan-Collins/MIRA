@@ -566,3 +566,83 @@ describe('SystemConfigView — student spend limit', () => {
     expect(lastPricingPatch().usage_timezone).toBe('Europe/Dublin');
   });
 });
+
+describe('SystemConfigView — deferred (batch) processing', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  /** Config carrying the batch key, with a provider list we can vary. */
+  function batchFetch(providers = PROVIDERS_RESPONSE, value = 'true') {
+    return (url: string) => {
+      if (url === '/manager/config') {
+        return makeResponse({ config: { ...CONFIG_RESPONSE.config, batch_session_summaries: value } });
+      }
+      if (url === '/manager/users') return makeResponse(USERS_RESPONSE);
+      if (url === '/manager/llm/providers') return makeResponse(providers);
+      return makeResponse({});
+    };
+  }
+
+  it('renders a named toggle rather than the raw config key', async () => {
+    mockFetch.mockImplementation(batchFetch());
+    await renderView();
+
+    expect(
+      await screen.findByRole('checkbox', { name: /batch session summaries/i })
+    ).toBeChecked();
+    // The key name is an implementation detail; it used to leak into the UI as
+    // the only way a manager could learn the setting existed at all.
+    expect(screen.queryByText('batch_session_summaries')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Batch session summaries.*number/i)).not.toBeInTheDocument();
+  });
+
+  it('disables the toggle when the active provider cannot batch', async () => {
+    // Anthropic is active in PROVIDERS_RESPONSE and declares no batch API.
+    mockFetch.mockImplementation(batchFetch());
+    await renderView();
+
+    const toggle = await screen.findByRole('checkbox', { name: /batch session summaries/i });
+    expect(toggle).toBeDisabled();
+    expect(screen.getByText(/does not support batch/i)).toBeInTheDocument();
+  });
+
+  it('enables the toggle when the active provider has a batch API', async () => {
+    const providers = {
+      ...PROVIDERS_RESPONSE,
+      providers: [
+        { ...PROVIDERS_RESPONSE.providers[0], active: false },
+        { ...PROVIDERS_RESPONSE.providers[1], configured: true, active: true, supports_batch: true },
+      ],
+    };
+    mockFetch.mockImplementation(batchFetch(providers));
+    await renderView();
+
+    const toggle = await screen.findByRole('checkbox', { name: /batch session summaries/i });
+    expect(toggle).toBeEnabled();
+  });
+
+  it('saves the toggle through PATCH /manager/config', async () => {
+    const providers = {
+      ...PROVIDERS_RESPONSE,
+      providers: [
+        { ...PROVIDERS_RESPONSE.providers[0], active: false },
+        { ...PROVIDERS_RESPONSE.providers[1], configured: true, active: true, supports_batch: true },
+      ],
+    };
+    mockFetch.mockImplementation(batchFetch(providers));
+    await renderView();
+
+    await userEvent.click(
+      await screen.findByRole('checkbox', { name: /batch session summaries/i })
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    const calls = mockFetch.mock.calls.filter(
+      ([url, opts]: any[]) => url === '/manager/config' && opts?.method === 'PATCH'
+    );
+    const updates = JSON.parse(calls[calls.length - 1][1].body as string).updates;
+    expect(updates.batch_session_summaries).toBe('false');
+  });
+});

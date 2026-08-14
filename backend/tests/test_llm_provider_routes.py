@@ -71,6 +71,7 @@ def test_list_providers_shape_and_anthropic_active(client: TestClient):
         "active",
         "tiers",
         "supports_reasoning_effort",
+        "supports_batch",
     }
     assert anthropic["display_name"] == "Anthropic (Claude)"
     assert anthropic["configured"] is True
@@ -113,6 +114,21 @@ def test_list_providers_flags_reasoning_support_per_provider(client: TestClient)
     token = _manager_token(client)
     providers = client.get("/manager/llm/providers", headers=_auth(token)).json()["providers"]
     support = {p["name"]: p["supports_reasoning_effort"] for p in providers}
+    assert support["openai_responses"] is True
+    assert support["anthropic"] is False
+    assert support["openai"] is False
+
+
+def test_list_providers_flags_batch_support_per_provider(client: TestClient):
+    """The batch toggle in System Configuration gates on this.
+
+    Only the Responses provider implements a batch API, so on any other provider
+    the setting is inert — and a live-looking switch that silently does nothing
+    is worse than one the manager can see is unavailable.
+    """
+    token = _manager_token(client)
+    providers = client.get("/manager/llm/providers", headers=_auth(token)).json()["providers"]
+    support = {p["name"]: p["supports_batch"] for p in providers}
     assert support["openai_responses"] is True
     assert support["anthropic"] is False
     assert support["openai"] is False

@@ -39,6 +39,10 @@ class ProviderInfo:
     # Whether this provider applies the deployment-wide reasoning effort; the
     # manager UI locks its selector when False.
     supports_reasoning_effort: bool = False
+    # Whether this provider has a batch API. The deferred-summaries toggle is
+    # inert without one, so the manager UI disables it rather than offering a
+    # switch that silently changes nothing.
+    supports_batch: bool = False
 
 
 class ProviderRegistry:
@@ -84,6 +88,7 @@ class ProviderRegistry:
                 cls.is_configured(),
                 cls.tier_models(),
                 cls.SUPPORTS_REASONING_EFFORT,
+                cls.SUPPORTS_BATCH,
             )
             for cls in self._classes.values()
         ]

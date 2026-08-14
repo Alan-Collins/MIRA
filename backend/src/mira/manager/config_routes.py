@@ -52,6 +52,9 @@ class ProviderInfoResponse(BaseModel):
     # Whether this provider applies `llm_reasoning_effort`. False ⇒ the manager
     # UI locks the reasoning selector rather than showing an inert control.
     supports_reasoning_effort: bool
+    # Whether this provider has a batch API. False ⇒ the manager UI disables the
+    # deferred-summaries toggle instead of offering an inert switch.
+    supports_batch: bool
 
 
 class ProvidersResponse(BaseModel):
@@ -222,6 +225,7 @@ async def list_providers(
                 active=(info.name == active),
                 tiers=info.tiers,
                 supports_reasoning_effort=info.supports_reasoning_effort,
+                supports_batch=info.supports_batch,
             )
             for info in registry.available()
         ],

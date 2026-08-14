@@ -1,5 +1,67 @@
 # Progress
 
+## ✅ Failed summarisations are parked, and the spend panel counts every exercise kind (2026-08-14)
+
+Testing the manager "Spend & usage" view turned up three things; the third one turned out to be a
+live cost-and-lockout path, so it was fixed first.
+
+**A failed summarisation used to retry itself forever.** The backstop sweep selects on the
+watermark alone, and `maybe_run_pipeline` refused only `queued`, so a session that failed
+*deterministically* — context overflow, an unparseable evidence response — re-ran every 30 seconds
+indefinitely. Where the failure landed after a response the provider had already billed, each
+attempt was charged to the **student's** own spend limit until it emptied, at which point the
+pipeline flipped to `deferred_cap` and MIRA stopped answering that student for the rest of the
+period, over a background job they never saw. No manager action existed, and none was possible.
+
+A failure is now **terminal**: `pipeline_error` and `pipeline_attempts` land on the session, the
+sweep skips `pipeline_status='failed'`, and a manager releases one for a single further attempt
+from a new "Summarisation failures" table (`GET`/`POST /manager/stats/summarisation-failures`). No
+backoff ladder — the provider SDKs already exhaust their own transport retries before an exception
+reaches this layer, so what is left either needs a human or cannot succeed at all, and paying five
+times to discover that is the thing worth avoiding. `deferred_cap` is carved out: it costs nothing
+(rejected pre-flight) and clears itself at the period rollover, so it stays automatic. Batch
+failures park too — an expired batch expires again on resubmission, and auto-requeueing that is a
+loop with no exit. The startup reset now writes NULL rather than `'failed'` for stale `'running'`
+rows, since a restart mid-summarisation is not a summarisation failure.
+
+**The same query was starving finished sessions out of the sweep.** Connected sessions were
+selected into the `LIMIT 50` window and only *then* skipped in Python, so 50 students chatting at
+once could occupy every slot while a finished session sat at row 51 — and the window sorted
+*newest* first, which is exactly the sessions least ready to summarise. The justification in the
+docstring (`the end/disconnect trigger handles real endings`) predated the change that made the
+sweep the sole trigger for socket-drop summarisation. Live sockets are excluded in SQL now, the
+window drains oldest-first, and the cap rises to 200 — a throughput cap rather than a correctness
+risk.
+
+**`predict_run`, `ai_assisted_dev` and `testout` were not counted as exercises.** All three
+post-date `_LIVE_CONVERSATION_LABELS`, so their spend fell through to the grey "other" category
+and, in the frontend, out of the "Exercises" group. `testout` is student activity despite the name
+— a student quizzing out of an objective, unrelated to the `test_` prefix that marks a manager
+test-driving a draft — and now routes through `usage_label` like every other persona so a test run
+would be prefixed properly. `exercise_draft` moves to `manager_activities`.
+
+**`batch_session_summaries` had no UI at all.** It was not in `CONFIG_DEFAULTS`, so no row ever
+existed and the generic settings loop never rendered it; the only mention anywhere was the raw key
+leaking into the batch panel's empty-state text. It ships **on** now (batch tokens bill at roughly
+half, and measured turnaround on a one-session batch is minutes against the contractual 24h
+window), with a named toggle in System Configuration that disables itself, with an explanation,
+when the active provider has no batch API — `supports_batch` joins `supports_reasoning_effort` on
+`GET /manager/llm/providers`. Only `OpenAIResponsesProvider` implements batching; Anthropic's
+Message Batches API is still unwired. The poll interval drops 120s → 30s, since it is added to
+every batch's turnaround before a student sees a debrief.
+
+**The batch panel's "Summarisation by session type" table is gone.** It tabulated every session
+kind against every pipeline status, and four fifths of it (`complete`, and `none` — sessions too
+short to summarise) was normal state nobody could act on, which buried the rows that mattered. In
+its place: a one-line health readout naming only parked failures, queued and paused sessions, and a
+**turnaround histogram** — twelve 1–2–5 bins from `<30s` to `24h+`, log-scale toggle, shown once
+there are 20+ completed batches and listed as raw observations below that. Failed batches are
+counted beside it, never binned: a long run finished and needs nothing, an expired one needs
+resubmitting. That distinction also fixes a real defect in `turnaround_stats`, which was folding
+expired batches into median/p90/max as though they were slow successes and could trip the "24h
+window" warning on what was actually a fault. Both tables in the panel also carried a `data-table`
+class that no stylesheet defines, so they rendered as unstyled plain text.
+
 ## ✅ The code playground can mount files and run a setup script (2026-08-14)
 
 Planning an exercise in the playground stopped at the point where the exercise needed data files:

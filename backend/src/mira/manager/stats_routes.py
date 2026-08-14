@@ -664,10 +664,33 @@ class BatchPendingRow(BaseModel):
     items: int
 
 
-class SummarisationRow(BaseModel):
-    session_kind: str
-    status: str
-    sessions: int
+class TurnaroundBin(BaseModel):
+    label: str
+    count: int
+
+
+class TurnaroundHistogram(BaseModel):
+    kind: str
+    completed: int
+    failed: int
+    bins: list[TurnaroundBin]
+
+
+class SummarisationHealth(BaseModel):
+    """Only the states a manager can do something about.
+
+    The panel used to tabulate every session by kind and pipeline status. Four of
+    the five statuses it showed (`complete`, `none`) are normal, and `none` —
+    dominated by sessions too short to be worth summarising — reads as a backlog
+    when it is nothing of the kind. What is left is what someone can act on.
+    """
+
+    # Failed and awaiting a manager's decision; see /summarisation-failures.
+    parked_failures: int
+    # In flight on a provider batch. Nothing to do but wait.
+    queued: int
+    # Held back by a student's spend limit; clears at the period rollover.
+    deferred_cap: int
 
 
 class BatchStatsResponse(BaseModel):
@@ -675,7 +698,8 @@ class BatchStatsResponse(BaseModel):
 
     turnaround: list[BatchTurnaroundRow]
     pending_items: list[BatchPendingRow]
-    summarisation: list[SummarisationRow]
+    histogram: list[TurnaroundHistogram]
+    health: SummarisationHealth
 
 
 @router.get("/batch", response_model=BatchStatsResponse)
@@ -692,6 +716,7 @@ async def batch_stats(
     batch_repo = getattr(request.app.state, "batch_repo", None)
     turnaround: list[BatchTurnaroundRow] = []
     pending: list[BatchPendingRow] = []
+    histogram: list[TurnaroundHistogram] = []
     if batch_repo is not None:
         stats = await batch_repo.turnaround_stats()
         turnaround = [
@@ -701,14 +726,32 @@ async def batch_stats(
         pending = [
             BatchPendingRow(kind=kind, items=items) for kind, items in sorted(counts.items())
         ]
+        histogram = [
+            TurnaroundHistogram(
+                kind=kind,
+                completed=entry["completed"],
+                failed=entry["failed"],
+                bins=[TurnaroundBin(**b) for b in entry["bins"]],
+            )
+            for kind, entry in sorted((await batch_repo.turnaround_histogram()).items())
+        ]
 
     repo = request.app.state.repo
-    summarisation = [
-        SummarisationRow(session_kind=kind, status=status, sessions=count)
-        for kind, status, count in await repo.count_sessions_by_kind_and_pipeline_status()
-    ]
+    by_status: dict[str, int] = {}
+    for _kind, status, count in await repo.count_sessions_by_kind_and_pipeline_status():
+        by_status[status] = by_status.get(status, 0) + count
+    # Counted off the same query the queue itself lists, so the number in the
+    # banner and the number of rows a manager finds behind it cannot disagree.
+    parked = len(await repo.list_parked_pipeline_failures())
     return BatchStatsResponse(
-        turnaround=turnaround, pending_items=pending, summarisation=summarisation
+        turnaround=turnaround,
+        pending_items=pending,
+        histogram=histogram,
+        health=SummarisationHealth(
+            parked_failures=parked,
+            queued=by_status.get("queued", 0),
+            deferred_cap=by_status.get("deferred_cap", 0),
+        ),
     )
 
 

@@ -17,19 +17,28 @@ from ..llm.pricing import Prices
 # Category mapping
 # ---------------------------------------------------------------------------
 
+# Every persona a *student* talks to. `testout` belongs here despite the name:
+# it is a student taking a quiz to test out of an objective, and is billed to
+# their own account — unrelated to the `test_` prefix below, which marks a
+# manager test-driving a draft. Keep this in step with the "Exercises" group in
+# `SpendBreakdown.tsx`, which subdivides this category for display.
 _LIVE_CONVERSATION_LABELS: frozenset[str] = frozenset({
     "student",
     "pair_coder",
     "broken_code",
+    "predict_run",
+    "ai_assisted_dev",
+    "testout",
     "mentor",
     "mentor_standalone",
 })
 
-# Manager-driven work (course objective extraction). Single source of truth: the
-# "Usage by User" summary excludes exactly these labels from student rows so its
-# manager bucket matches this category.
+# Manager-driven work (course objective extraction, exercise drafting). Single
+# source of truth: the "Usage by User" summary excludes exactly these labels from
+# student rows so its manager bucket matches this category.
 MANAGER_ACTIVITY_LABELS: frozenset[str] = frozenset({
     "course_objective_extraction",
+    "exercise_draft",
 })
 
 _POST_SESSION_PIPELINE_LABELS: frozenset[str] = frozenset({

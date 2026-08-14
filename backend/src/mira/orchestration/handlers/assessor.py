@@ -132,7 +132,7 @@ class AssessorHandler(PersonaHandler):
                 tool_executor=executor.execute,
                 cache=True,
                 user_id=user_id,
-                label="testout",
+                label=svc.usage_label(conv_id, "testout"),
                 conv_id=conv_id,
                 on_delta=stream.on_delta,
                 on_preamble=lambda text: persist_preamble(svc, conv_id, stream, text),

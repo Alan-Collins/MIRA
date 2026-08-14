@@ -507,9 +507,54 @@
   font-size: 13px;
 }
 
-/* Queued / failed sessions are the rows a manager can do something about. */
-.batch-status__row--actionable {
-  background: var(--warning-bg);
+/* The one-line summarisation health readout. Only states a manager can act on
+   reach it, so anything shown here is worth the emphasis. */
+.batch-status__health {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin: 4px 0 16px;
+}
+
+.batch-status__health--attention {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.batch-status__distribution {
+  margin-top: 20px;
+}
+
+.batch-status__outcome,
+.batch-status__samples,
+.batch-status__caption {
+  font-size: 13px;
+  margin: 4px 0;
+}
+
+.batch-status__caption {
+  margin-bottom: 12px;
+}
+
+.batch-status__scale-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 8px 0;
+}
+
+.batch-status__histogram {
+  width: 100%;
+}
+
+/* The failure reason is provider/exception text of unpredictable length; it must
+   wrap inside its cell rather than stretching the table off the page. */
+.summarisation-failure-reason {
+  font-family: var(--font-code);
+  font-size: 12px;
+  white-space: normal;
+  word-break: break-word;
 }
 
 /* -- Collapsible report sections ------------------------------------------ */

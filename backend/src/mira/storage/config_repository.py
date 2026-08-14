@@ -54,6 +54,13 @@ CONFIG_DEFAULTS: dict[str, str] = {
     "llm_price_batch_cache_write": "1.875",
     "llm_price_batch_cache_read": "0.15",
     "llm_price_batch_output": "7.50",
+    # Send session summaries through the provider's batch API (roughly half
+    # price) instead of running them live. On by default, and inert on a provider
+    # with no batch API — `ChatService._should_batch_summaries` gates on
+    # `batch_supported()`, so the setting can never strand a summary. It trades
+    # latency for cost, but measured turnaround on a one-session batch is minutes
+    # against a contractual 24h window, so the trade is usually free.
+    "batch_session_summaries": "true",
     "tool_use_loop_cap": "20",
     # Free-form warning banner shown on student home pages. Empty = no banner.
     # `student_banner_updated_at` is bumped whenever the text changes and acts as

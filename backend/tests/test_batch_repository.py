@@ -8,6 +8,7 @@ stats element reports.
 from __future__ import annotations
 
 import pathlib
+from datetime import datetime, timedelta, timezone
 
 import aiosqlite
 import pytest
@@ -107,6 +108,98 @@ async def _job_with_turnaround(repo, batch_id, kind, seconds):
          batch_id),
     )
     await repo._conn.commit()
+
+
+async def _job_lasting(repo, batch_id, kind, seconds):
+    """Like `_job_with_turnaround` but correct past an hour.
+
+    The older helper formats minutes/seconds by hand, which silently produces an
+    unparseable "00:1440:00" for a multi-hour span — and an unparseable stamp is
+    dropped from the statistics, so a test asserting an exclusion could pass
+    without the exclusion existing.
+    """
+    start = datetime(2026, 8, 1, tzinfo=timezone.utc)
+    await repo.create(batch_id=batch_id, provider="p", kind=kind, payload={}, item_count=1)
+    await repo._conn.execute(
+        "UPDATE llm_batch_jobs SET submitted_at = ?, completed_at = ? WHERE batch_id = ?",
+        (start.isoformat(), (start + timedelta(seconds=seconds)).isoformat(), batch_id),
+    )
+    await repo._conn.commit()
+
+
+async def _failed_job(repo, batch_id, kind, seconds, reason="batch ended with status 'expired'"):
+    """A batch that reached a terminal state carrying no results.
+
+    The poller marks these applied too (there is nothing left to do with them),
+    so `status` cannot tell them apart — `error` is the discriminator.
+    """
+    await _job_lasting(repo, batch_id, kind, seconds)
+    await repo._conn.execute(
+        "UPDATE llm_batch_jobs SET error = ?, status = 'applied' WHERE batch_id = ?",
+        (reason, batch_id),
+    )
+    await repo._conn.commit()
+
+
+async def test_turnaround_stats_excludes_batches_that_produced_no_results(repo):
+    """An expired batch is not a slow success.
+
+    It was being folded into median/p90/max, so a batch that died at the 24h wall
+    inflated the percentiles — and could trip the "approaching the 24h window"
+    warning — as though the provider had merely been slow.
+    """
+    await _job_with_turnaround(repo, "ok-1", "session_summary", 60)
+    await _job_with_turnaround(repo, "ok-2", "session_summary", 120)
+    await _failed_job(repo, "dead", "session_summary", 86400)
+
+    row = (await repo.turnaround_stats())["session_summary"]
+    assert row["count"] == 2
+    assert row["max_seconds"] == 120
+
+
+async def test_turnaround_histogram_bins_successful_durations(repo):
+    for i, secs in enumerate([10, 20, 45, 90, 200]):
+        await _job_with_turnaround(repo, f"b-{i}", "session_summary", secs)
+
+    hist = await repo.turnaround_histogram()
+    counts = {b["label"]: b["count"] for b in hist["session_summary"]["bins"]}
+
+    assert counts["<30s"] == 2       # 10s, 20s
+    assert counts["30–60s"] == 1     # 45s
+    assert counts["1–2m"] == 1       # 90s
+    assert counts["2–5m"] == 1       # 200s
+    assert hist["session_summary"]["completed"] == 5
+    assert hist["session_summary"]["failed"] == 0
+
+
+async def test_turnaround_histogram_counts_failures_separately(repo):
+    """A long run and a failure are distinct results: one needs no action, the
+    other needs a resubmission. They never share a bar."""
+    await _job_lasting(repo, "slow", "session_summary", 90000)  # >24h, real
+    await _failed_job(repo, "dead", "session_summary", 86400)
+
+    hist = await repo.turnaround_histogram()
+    counts = {b["label"]: b["count"] for b in hist["session_summary"]["bins"]}
+
+    assert counts["24h+"] == 1
+    assert hist["session_summary"]["completed"] == 1
+    assert hist["session_summary"]["failed"] == 1
+
+
+async def test_turnaround_histogram_reports_every_bin_including_empty(repo):
+    """Empty bins are part of the shape — a histogram with holes punched out of
+    it misreads as a different distribution."""
+    await _job_with_turnaround(repo, "b-1", "session_summary", 45)
+
+    bins = (await repo.turnaround_histogram())["session_summary"]["bins"]
+    assert [b["label"] for b in bins] == [
+        "<30s", "30–60s", "1–2m", "2–5m", "5–10m", "10–30m", "30–60m",
+        "1–2h", "2–5h", "5–12h", "12–24h", "24h+",
+    ]
+
+
+async def test_turnaround_histogram_empty_when_nothing_terminal(repo):
+    assert await repo.turnaround_histogram() == {}
 
 
 async def test_turnaround_stats_reports_median_p90_and_max(repo):

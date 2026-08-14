@@ -21,6 +21,32 @@ import aiosqlite
 # Statuses that mean the provider is done with the batch, whatever the outcome.
 TERMINAL_STATUSES = ("completed", "failed", "expired", "cancelled")
 
+# Turnaround histogram bins as (label, exclusive upper bound in seconds); the
+# last bin is open-ended. A 1–2–5 progression, finest where the distribution
+# actually sits — measured turnaround on a one-session summary batch is minutes,
+# so a single "under a minute" bucket would hold most of the sample.
+TURNAROUND_BINS: tuple[tuple[str, int | None], ...] = (
+    ("<30s", 30),
+    ("30–60s", 60),
+    ("1–2m", 120),
+    ("2–5m", 300),
+    ("5–10m", 600),
+    ("10–30m", 1800),
+    ("30–60m", 3600),
+    ("1–2h", 7200),
+    ("2–5h", 18000),
+    ("5–12h", 43200),
+    ("12–24h", 86400),
+    ("24h+", None),
+)
+
+
+def _bin_index(seconds: int) -> int:
+    for index, (_, upper) in enumerate(TURNAROUND_BINS):
+        if upper is None or seconds < upper:
+            return index
+    return len(TURNAROUND_BINS) - 1
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -174,18 +200,20 @@ class BatchJobRepository:
             rows = await cur.fetchall()
         return {row[0]: row[1] for row in rows}
 
-    async def turnaround_stats(self) -> dict[str, dict[str, int]]:
-        """Provider-side turnaround per kind: count, median, p90, max (seconds).
+    async def _successful_durations(self) -> dict[str, list[int]]:
+        """Per-kind turnaround samples for batches that actually produced results.
 
-        Percentiles use nearest-rank on the sorted sample, which needs no
-        interpolation and returns a real observed value — the right choice for a
-        small sample where an interpolated "p90" would be a number that never
-        actually happened.
+        A failed or expired batch has a turnaround too — it is how long the
+        deployment waited before finding out — but it is not a slow success, and
+        blending the two inflated the percentiles and could trip the "approaching
+        the 24h window" warning on what was really a fault. `status` cannot
+        separate them (the poller marks a dead batch applied as well, since there
+        is nothing further to do with it), so `error` is the discriminator.
         """
         async with self._conn.execute(
             "SELECT kind, submitted_at, completed_at, "
             "provider_submitted_at, provider_completed_at "
-            "FROM llm_batch_jobs WHERE completed_at IS NOT NULL"
+            "FROM llm_batch_jobs WHERE completed_at IS NOT NULL AND error IS NULL"
         ) as cur:
             rows = await cur.fetchall()
 
@@ -197,6 +225,56 @@ class BatchJobRepository:
             if delta is None:
                 continue
             by_kind.setdefault(kind, []).append(delta)
+        return by_kind
+
+    async def turnaround_histogram(self) -> dict[str, dict]:
+        """Per kind: the distribution of successful turnarounds, plus a failure count.
+
+        Session summaries are submitted one session per batch, so a bar here is
+        a count of students and the shape is "how long a student waits for their
+        debrief" — the measurement that decides whether batching is worth having
+        on at all. Bins are 1–2–5 across the range, finest at the fast end where
+        the real distribution sits: a single `<1m` bucket would swallow most of
+        the sample and say nothing.
+
+        Every bin is returned, empty ones included — the gaps are part of the
+        shape. Failures are counted, never binned: a long run finished and needs
+        nothing, while an expired batch needs resubmitting.
+        """
+        by_kind = await self._successful_durations()
+
+        async with self._conn.execute(
+            "SELECT kind, COUNT(*) FROM llm_batch_jobs"
+            " WHERE completed_at IS NOT NULL AND error IS NOT NULL GROUP BY kind"
+        ) as cur:
+            failed_by_kind = {kind: count for kind, count in await cur.fetchall()}
+
+        result: dict[str, dict] = {}
+        for kind in set(by_kind) | set(failed_by_kind):
+            samples = by_kind.get(kind, [])
+            counts = [0] * len(TURNAROUND_BINS)
+            for value in samples:
+                counts[_bin_index(value)] += 1
+            result[kind] = {
+                "completed": len(samples),
+                "failed": failed_by_kind.get(kind, 0),
+                "bins": [
+                    {"label": label, "count": count}
+                    for (label, _), count in zip(TURNAROUND_BINS, counts)
+                ],
+            }
+        return result
+
+    async def turnaround_stats(self) -> dict[str, dict[str, int]]:
+        """Provider-side turnaround per kind: count, median, p90, max (seconds).
+
+        Percentiles use nearest-rank on the sorted sample, which needs no
+        interpolation and returns a real observed value — the right choice for a
+        small sample where an interpolated "p90" would be a number that never
+        actually happened. Measured over successful batches only; see
+        ``_successful_durations``.
+        """
+        by_kind = await self._successful_durations()
 
         stats: dict[str, dict[str, int]] = {}
         for kind, samples in by_kind.items():

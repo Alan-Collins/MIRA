@@ -17,6 +17,8 @@ type ProviderInfo = {
   configured: boolean;
   active: boolean;
   tiers: Record<string, string>;
+  // Absent on a provider plugin that predates the flag; treated as false.
+  supports_batch?: boolean;
 };
 
 const PERSONALITY_OPTIONS = [
@@ -31,6 +33,7 @@ function formatKey(key: string): string {
 }
 
 const OPTOUT_KEY = 'student_objective_optout_enabled';
+const BATCH_KEY = 'batch_session_summaries';
 
 // The rate card, laid out as a table: one column per rate, one row per billing
 // mode. Field ids double as the config-key suffix (`llm_price_<key>`).
@@ -71,8 +74,10 @@ const HIDDEN_KEYS = new Set([
   // Managed by the dedicated Student Banner section below.
   'student_banner_text',
   'student_banner_updated_at',
-  // Rendered as a dedicated toggle, not the generic number field.
+  // Rendered as dedicated toggles, not the generic number field — which would
+  // show them as `type="number"` inputs labelled with the raw key.
   OPTOUT_KEY,
+  BATCH_KEY,
   // Managed by the dedicated LLM Provider section below; otherwise the generic
   // settings loop would render them as type="number" inputs.
   'llm_provider',
@@ -312,6 +317,11 @@ export function SystemConfigView() {
   // picking one shows what you would get before you save it.
   const selectedProvider = providers.find((p) => p.name === providerDraft);
 
+  // Batching is a property of the provider that will actually run the work, so
+  // this follows the *saved* active provider, not the unsaved draft above.
+  const activeProvider = providers.find((p) => p.active);
+  const batchAvailable = Boolean(activeProvider?.supports_batch);
+
   return (
     <div className="system-config-view">
       <header>
@@ -535,6 +545,26 @@ export function SystemConfigView() {
               onChange={(e) => setDraftValue(OPTOUT_KEY, e.target.checked ? 'true' : 'false')}
             />
           </div>
+
+          <div className="config-field config-field--toggle">
+            <label htmlFor={`cfg-${BATCH_KEY}`}>
+              Batch session summaries
+              <HelpIcon text="Sends the post-session summary through the provider's batch API, which bills at roughly half the standard rate. The provider's completion window is contractually 24 hours, so a student could in principle open the mentor before their debrief exists — in practice a one-session batch returns in minutes. Turn this off if a summary must always be ready the moment a session ends." />
+            </label>
+            <input
+              id={`cfg-${BATCH_KEY}`}
+              type="checkbox"
+              checked={(draft[BATCH_KEY] ?? 'false') === 'true'}
+              disabled={!batchAvailable}
+              onChange={(e) => setDraftValue(BATCH_KEY, e.target.checked ? 'true' : 'false')}
+            />
+          </div>
+          {!batchAvailable && (
+            <p className="config-field-note text-muted">
+              {activeProvider?.display_name ?? 'The active provider'} does not support batch
+              processing, so this setting has no effect while it is selected.
+            </p>
+          )}
 
           <div className="config-actions">
             {saveError && <p className="alert alert--error">{saveError}</p>}

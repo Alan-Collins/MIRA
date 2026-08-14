@@ -63,15 +63,23 @@ const LABEL_DISPLAY: Record<string, string> = {
   student: 'TA office hours',
   pair_coder: 'pair coding',
   broken_code: 'broken code',
+  predict_run: 'predict & run',
+  ai_assisted_dev: 'AI-assisted dev',
+  // A student taking a quiz to test out of an objective — not a manager's test
+  // run, which carries the `test_` prefix below.
+  testout: 'test-out quiz',
   mentor: 'mentor (popup)',
   mentor_standalone: 'mentor standalone',
   course_objective_extraction: 'objective extraction',
+  exercise_draft: 'exercise drafting',
   learning_evidence_extraction: 'learning evidence',
   course_material_indexing: 'material indexing',
   auto_title: 'auto-title',
   test_student: 'test: TA office hours',
   test_pair_coder: 'test: pair coding',
   test_broken_code: 'test: broken code',
+  test_predict_run: 'test: predict & run',
+  test_ai_assisted_dev: 'test: AI-assisted dev',
 };
 
 function categoryDisplay(category: string): string {
@@ -84,8 +92,17 @@ function labelDisplay(label: string): string {
 
 // Within "exercises/mentor sessions", roll the per-persona labels into two expandable
 // groups so the table stays scannable.
+// Keep the Exercises members in step with `_LIVE_CONVERSATION_LABELS` in
+// `manager/spend_breakdown.py`: a kind missing here still reaches the category
+// but renders as its own row beside the group, understating what the group says
+// exercises cost.
 const LIVE_GROUPS: { name: string; members: string[] }[] = [
-  { name: 'Exercises', members: ['student', 'pair_coder', 'broken_code'] },
+  {
+    name: 'Exercises',
+    members: [
+      'student', 'pair_coder', 'broken_code', 'predict_run', 'ai_assisted_dev', 'testout',
+    ],
+  },
   { name: 'mentor sessions', members: ['mentor', 'mentor_standalone'] },
 ];
 
