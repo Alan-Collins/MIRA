@@ -78,3 +78,45 @@ def build_resource_report(
         "oom_killed": oom_killed,
         "warnings": warnings,
     }
+
+
+def format_resource_lines(report: dict) -> list[str]:
+    """Render a report for a terminal: a cost line, then anything alarming.
+
+    The playground prints this after every run, which is a different job from
+    the authoring diagnostics' panel — there a manager has asked a question and
+    is reading the answer, here the numbers appear unbidden beneath the output.
+    So the summary is one line and the notes are phrased around *choosing* a
+    limit for an exercise, rather than raising one already set on it.
+
+    Returns an empty list when nothing was measured: a line reading "time —,
+    memory —" is worse than no line.
+    """
+    peak, duration_ms = report["peak_mem_mb"], report["duration_ms"]
+    mem_limit, timeout = report["mem_limit_mb"], report["timeout_s"]
+
+    measured: list[str] = []
+    if duration_ms is not None:
+        measured.append(f"time {duration_ms / 1000:.2f}s of {timeout}s")
+    if peak is not None:
+        measured.append(f"peak memory {peak} MB of {mem_limit} MB ({report['mem_pct']}%)")
+    if not measured:
+        return []
+
+    lines = [" · ".join(measured)]
+    if report["oom_killed"]:
+        lines.append(
+            f"Killed: out of memory at the {mem_limit} MB limit. Raise the memory "
+            "limit above to find out how much this needs."
+        )
+    elif report["mem_pct"] is not None and report["mem_pct"] >= RESOURCE_WARN_RATIO * 100:
+        lines.append(
+            f"That is {report['mem_pct']}% of the {mem_limit} MB memory limit — an "
+            "exercise doing this should set a higher one."
+        )
+    if report["time_pct"] is not None and report["time_pct"] >= RESOURCE_WARN_RATIO * 100:
+        lines.append(
+            f"That is {report['time_pct']}% of the {timeout}s time limit — an exercise "
+            "doing this should set a higher one."
+        )
+    return lines

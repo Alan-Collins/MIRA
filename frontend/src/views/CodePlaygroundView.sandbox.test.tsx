@@ -185,3 +185,38 @@ describe('CodePlaygroundView — mounted files', () => {
     );
   });
 });
+
+describe('CodePlaygroundView — sandbox limits', () => {
+  it('sends the memory limit and timeout with a run', async () => {
+    const user = userEvent.setup();
+    render(<CodePlaygroundView />);
+
+    await user.type(await screen.findByLabelText('Memory limit (MB)'), '512');
+    await user.type(screen.getByLabelText('Timeout (s)'), '30');
+    await typeAndRun(user);
+
+    await waitFor(() => expect(lastRun()?.code.mem_limit_mb).toBe(512));
+    expect(lastRun()?.code.timeout_s).toBe(30);
+  });
+
+  it('omits the limits when left blank, so the defaults apply', async () => {
+    const user = userEvent.setup();
+    render(<CodePlaygroundView />);
+    await screen.findByLabelText('Memory limit (MB)');
+
+    await typeAndRun(user);
+
+    await waitFor(() => expect(lastRun()).toBeDefined());
+    expect(lastRun()?.code.mem_limit_mb).toBeUndefined();
+    expect(lastRun()?.code.timeout_s).toBeUndefined();
+  });
+
+  it('restores limits chosen in an earlier session', async () => {
+    localStorage.setItem('mira_playground_mem_limit_mb', '256');
+    localStorage.setItem('mira_playground_timeout_s', '45');
+    render(<CodePlaygroundView />);
+
+    expect(await screen.findByLabelText('Memory limit (MB)')).toHaveValue(256);
+    expect(screen.getByLabelText('Timeout (s)')).toHaveValue(45);
+  });
+});

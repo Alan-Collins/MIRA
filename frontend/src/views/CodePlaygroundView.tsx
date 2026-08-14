@@ -53,6 +53,14 @@ export function CodePlaygroundView() {
   const [beforeScript, setBeforeScript] = useState(
     () => localStorage.getItem('mira_playground_before_script') ?? ''
   );
+  // Blank means "the deployment default", as on the exercise form — so the
+  // playground can also show what a run costs *at* the default.
+  const [memLimitMb, setMemLimitMb] = useState(
+    () => localStorage.getItem('mira_playground_mem_limit_mb') ?? ''
+  );
+  const [timeoutS, setTimeoutS] = useState(
+    () => localStorage.getItem('mira_playground_timeout_s') ?? ''
+  );
 
   const [termHeight, setTermHeight] = useState(() =>
     Number(localStorage.getItem('mira_playground_term_px')) || 220
@@ -79,6 +87,16 @@ export function CodePlaygroundView() {
   const updateBeforeScript = (value: string) => {
     setBeforeScript(value);
     localStorage.setItem('mira_playground_before_script', value);
+  };
+
+  const updateMemLimit = (value: string) => {
+    setMemLimitMb(value);
+    localStorage.setItem('mira_playground_mem_limit_mb', value);
+  };
+
+  const updateTimeout = (value: string) => {
+    setTimeoutS(value);
+    localStorage.setItem('mira_playground_timeout_s', value);
   };
 
   // Resolve (or reuse) this manager's playground conversation on mount.
@@ -157,6 +175,9 @@ export function CodePlaygroundView() {
         // Likewise omitted when blank: no setup step at all beats an empty one,
         // which the runner would still stage and source.
         ...(beforeScript.trim() ? { before_script: beforeScript } : {}),
+        // Same convention again: blank leaves the deployment default in force.
+        ...(Number(memLimitMb) ? { mem_limit_mb: Number(memLimitMb) } : {}),
+        ...(Number(timeoutS) ? { timeout_s: Number(timeoutS) } : {}),
       },
     });
   };
@@ -231,6 +252,10 @@ export function CodePlaygroundView() {
           <PlaygroundSandboxPanel
             beforeScript={beforeScript}
             onBeforeScriptChange={updateBeforeScript}
+            memLimitMb={memLimitMb}
+            onMemLimitChange={updateMemLimit}
+            timeoutS={timeoutS}
+            onTimeoutChange={updateTimeout}
           />
         </div>
       </div>

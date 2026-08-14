@@ -27,6 +27,7 @@ from ..execution.aidev_checks import (
 )
 from ..execution.aidev_sandbox import compose_before_script, tool_name_from_contract
 from ..execution.base import CodeRunner
+from ..execution.resource_report import build_resource_report, format_resource_lines
 from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
 from ..course.objective_extraction_service import ObjectiveExtractionService
@@ -1201,21 +1202,34 @@ class ChatService:
         return kwargs
 
     def _playground_run_kwargs(
-        self, conv_id: str, before_script: str | None, user: UserRef | None
+        self,
+        conv_id: str,
+        before_script: str | None,
+        user: UserRef | None,
+        mem_limit_mb: int | None = None,
+        timeout_s: int | None = None,
     ) -> dict:
-        """Mounted files and setup script for a playground run.
+        """Mounted files, setup script and resource limits for a playground run.
 
-        Both are the manager's own: the files from their per-user scratch area,
-        the script off the run frame — the editor's current, unsaved text, as
-        every authoring diagnostic already does. Files are keyed on ``users.id``
-        rather than the conversation, so a re-minted playground conv_id still
-        finds them.
+        All of it is the manager's own: the files from their per-user scratch
+        area, the rest off the run frame — the editor's current, unsaved text,
+        as every authoring diagnostic already does. Files are keyed on
+        ``users.id`` rather than the conversation, so a re-minted playground
+        conv_id still finds them.
+
+        The limits are applied *after* the image's own floor, mirroring how an
+        exercise's overrides beat the image default: the manager set these to
+        find out what an exercise will need, so nothing may quietly widen them.
         """
         if kind_for_conv_id(conv_id) != "playground":
             return {}
         kwargs: dict = {}
         if before_script and before_script.strip():
             kwargs["before_script"] = before_script
+        if mem_limit_mb is not None:
+            kwargs["mem_limit_mb"] = mem_limit_mb
+        if timeout_s is not None:
+            kwargs["timeout_s"] = timeout_s
         ref = user or self._session_user.get(conv_id)
         if self._playground_file_store is not None and ref is not None:
             files = self._playground_file_store.files_for_run(ref.id)
@@ -1232,6 +1246,8 @@ class ChatService:
         args: str = "",
         image_slug: str | None = None,
         before_script: str | None = None,
+        mem_limit_mb: int | None = None,
+        timeout_s: int | None = None,
         user: UserRef | None = None,
     ) -> None:
         if not await self._require_owner(conv_id, user):
@@ -1256,12 +1272,15 @@ class ChatService:
             args=args,
             image_slug=image_slug,
             # Playground-only, exactly like image_slug. Everywhere else the
-            # exercise owns the setup script, and honouring a client's would let
-            # a hand-rolled one overwrite the exercise's mounted data files or
-            # replace the bytecode tool an ai_assisted_dev session installs.
+            # exercise owns the setup script and the limits, and honouring a
+            # client's would let a hand-rolled one overwrite the exercise's
+            # mounted data files, replace the bytecode tool an ai_assisted_dev
+            # session installs, or lift its own memory cap and timeout.
             before_script=(
                 before_script if kind_for_conv_id(conv_id) == "playground" else None
             ),
+            mem_limit_mb=mem_limit_mb if kind_for_conv_id(conv_id) == "playground" else None,
+            timeout_s=timeout_s if kind_for_conv_id(conv_id) == "playground" else None,
             user=user,
         )
 
@@ -1825,6 +1844,8 @@ class ChatService:
         run: bool = True,
         image_slug: str | None = None,
         before_script: str | None = None,
+        mem_limit_mb: int | None = None,
+        timeout_s: int | None = None,
         user: UserRef | None = None,
     ) -> None:
         filename = "solution.py" if language == "python" else "solution.sh"
@@ -1870,8 +1891,29 @@ class ChatService:
             run_kwargs.update(
                 await self.resolve_playground_image(self._image_repo, image_slug)
             )
-            run_kwargs.update(self._playground_run_kwargs(conv_id, before_script, user))
+            run_kwargs.update(
+                self._playground_run_kwargs(
+                    conv_id, before_script, user, mem_limit_mb, timeout_s
+                )
+            )
+        # Only the playground measures. It is the one place the numbers are for
+        # the person watching — a manager sizing an exercise's limits — and the
+        # instrumented run.sh costs a little on every other session's runs.
+        is_playground = kind_for_conv_id(conv_id) == "playground"
+        if is_playground:
+            run_kwargs["collect_metrics"] = True
         result = await self._runner.run(content, language, args, **run_kwargs)
+        resource_lines = (
+            format_resource_lines(
+                build_resource_report(
+                    result,
+                    mem_limit_mb=run_kwargs.get("mem_limit_mb"),
+                    timeout_s=run_kwargs.get("timeout_s"),
+                )
+            )
+            if is_playground
+            else []
+        )
         if result.exit_code != 0 and "code runner busy" in result.stderr:
             await self._broadcast(
                 conv_id,
@@ -1894,6 +1936,9 @@ class ChatService:
                         TerminalLine(
                             stream="stderr", text=strip_setup_marker(result.stderr).strip()
                         ),
+                        # A setup script that dies for want of memory looks like
+                        # any other failure without these.
+                        *(TerminalLine(stream="info", text=t) for t in resource_lines),
                     ]
                 ),
             )
@@ -1924,6 +1969,7 @@ class ChatService:
             lines.append(TerminalLine(stream="stdout", text=result.stdout))
         if result.stderr:
             lines.append(TerminalLine(stream="stderr", text=result.stderr))
+        lines.extend(TerminalLine(stream="info", text=t) for t in resource_lines)
         await self._broadcast(conv_id, TerminalOutput(lines=lines))
 
     async def _record_probe_run(

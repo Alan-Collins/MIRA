@@ -38,9 +38,18 @@ interface ExerciseOption {
 export function PlaygroundSandboxPanel({
   beforeScript,
   onBeforeScriptChange,
+  memLimitMb,
+  onMemLimitChange,
+  timeoutS,
+  onTimeoutChange,
 }: {
   beforeScript: string;
   onBeforeScriptChange: (value: string) => void;
+  /** Blank means "the deployment default" — the same convention as the exercise form. */
+  memLimitMb: string;
+  onMemLimitChange: (value: string) => void;
+  timeoutS: string;
+  onTimeoutChange: (value: string) => void;
 }) {
   const [files, setFiles] = useState<PlaygroundFile[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -253,6 +262,33 @@ export function PlaygroundSandboxPanel({
         )}
 
         {error && <p className="playground-sandbox__error">{error}</p>}
+      </section>
+
+      <section className="playground-sandbox__section">
+        <h3>
+          Sandbox limits{' '}
+          <HelpIcon text="The memory cap and timeout this run gets, matching the fields on an exercise. Leave blank for the deployment defaults (64 MB, 12 s). Every run prints what it actually used against these, so raising the memory limit until a script stops dying tells you what the exercise should be set to." />
+        </h3>
+        <div className="playground-sandbox__limits">
+          <label>
+            <span>Memory limit (MB)</span>
+            <input
+              type="number" min={64} max={4096}
+              value={memLimitMb}
+              placeholder="default (64)"
+              onChange={(e) => onMemLimitChange(e.target.value)}
+            />
+          </label>
+          <label>
+            <span>Timeout (s)</span>
+            <input
+              type="number" min={1} max={120}
+              value={timeoutS}
+              placeholder="default (12)"
+              onChange={(e) => onTimeoutChange(e.target.value)}
+            />
+          </label>
+        </div>
       </section>
     </aside>
   );

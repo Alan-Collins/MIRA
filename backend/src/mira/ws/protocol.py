@@ -62,6 +62,11 @@ class CodePayload(BaseModel):
     # text with the run. The server drops this for every other kind — see
     # ``ChatService.on_run_code`` — where the exercise is the authority.
     before_script: Annotated[str | None, Field(max_length=32000)] = None
+    # Also code-playground only, and bounded to the same range the exercise form
+    # accepts: it is where a manager works out which limits an exercise needs,
+    # so it must be able to reach the same values — and no further.
+    mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
+    timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
 
 
 class RunCodeRequest(BaseModel):

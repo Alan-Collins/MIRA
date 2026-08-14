@@ -228,3 +228,134 @@ async def test_playground_setup_failure_prints_the_scripts_error():
     assert SETUP_FAILED_MARKER not in text
     # And never the student-facing notice, which says to report it to an instructor.
     assert not [m for m in ws.sent if m.get("type") == "system"]
+
+
+# --- Resource limits and their measurement -----------------------------------
+#
+# The limits an exercise will run under are invisible until they bite, in a
+# student's session. The playground is where a manager finds out what to set:
+# it takes both limits from the sidebar and prints what each run actually cost.
+
+
+async def test_playground_run_passes_the_managers_limits_and_asks_for_metrics():
+    service, ws, runner = _make_playground_service()
+    service._conns.register("playground-abc", ws)
+
+    await service.on_run_code(
+        conv_id="playground-abc",
+        language="python",
+        content="print(1)",
+        args="",
+        mem_limit_mb=512,
+        timeout_s=30,
+        user=UserRef(id=3, username="admin", role="manager"),
+    )
+
+    assert runner.kwargs[0]["mem_limit_mb"] == 512
+    assert runner.kwargs[0]["timeout_s"] == 30
+    assert runner.kwargs[0]["collect_metrics"] is True
+
+
+async def test_manager_limits_override_the_images_own_floor():
+    """The sidebar is the more specific setting, as an exercise override is."""
+    from types import SimpleNamespace
+
+    class FakeImageRepo:
+        async def get_by_slug(self, slug):
+            return SimpleNamespace(
+                tag="mira-runner-pandas:1", is_usable=True, default_mem_limit_mb=512
+            )
+
+    service, ws, runner = _make_playground_service()
+    service._image_repo = FakeImageRepo()
+    service._conns.register("playground-abc", ws)
+
+    await service.on_run_code(
+        conv_id="playground-abc",
+        language="python",
+        content="print(1)",
+        args="",
+        image_slug="pandas",
+        mem_limit_mb=1024,
+        user=UserRef(id=3, username="admin", role="manager"),
+    )
+
+    assert runner.kwargs[0]["mem_limit_mb"] == 1024
+
+
+async def test_limits_are_dropped_outside_the_playground():
+    """An exercise's limits are the exercise's; a client cannot raise its own."""
+    service, ws, runner = _make_playground_service()
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(
+        conv_id="pair-abc",
+        language="python",
+        content="print(1)",
+        args="",
+        mem_limit_mb=4096,
+        timeout_s=120,
+        user=UserRef(id=3, username="student", role="user"),
+    )
+
+    assert "mem_limit_mb" not in runner.kwargs[0]
+    assert "timeout_s" not in runner.kwargs[0]
+    assert not runner.kwargs[0].get("collect_metrics")
+
+
+async def test_playground_run_prints_what_it_cost():
+    result = RunResult(
+        stdout="42\n", stderr="", exit_code=0, duration_ms=830, peak_mem_mb=41.2
+    )
+    service, ws, _ = _make_playground_service(result=result)
+    service._conns.register("playground-abc", ws)
+
+    await service.on_run_code(
+        conv_id="playground-abc",
+        language="python",
+        content="print(42)",
+        args="",
+        user=UserRef(id=3, username="admin", role="manager"),
+    )
+
+    lines = [m for m in ws.sent if m.get("type") == "terminal_output"][0]["lines"]
+    info = [line["text"] for line in lines if line["stream"] == "info"]
+    assert any("0.83s of 12s" in text and "41.2 MB of 64 MB" in text for text in info)
+
+
+async def test_playground_reports_an_out_of_memory_kill():
+    """The case this exists for: output missing because the run was killed."""
+    result = RunResult(
+        stdout="", stderr="", exit_code=137, duration_ms=400, oom_killed=True
+    )
+    service, ws, _ = _make_playground_service(result=result)
+    service._conns.register("playground-abc", ws)
+
+    await service.on_run_code(
+        conv_id="playground-abc",
+        language="python",
+        content="x = [0] * 10**9",
+        args="",
+        user=UserRef(id=3, username="admin", role="manager"),
+    )
+
+    lines = [m for m in ws.sent if m.get("type") == "terminal_output"][0]["lines"]
+    text = "\n".join(line["text"] for line in lines)
+    assert "out of memory" in text.lower()
+
+
+async def test_a_run_outside_the_playground_prints_no_metrics():
+    result = RunResult(stdout="ok", stderr="", exit_code=0, duration_ms=830, peak_mem_mb=41.2)
+    service, ws, _ = _make_playground_service(result=result)
+    service._conns.register("pair-abc", ws)
+
+    await service.on_run_code(
+        conv_id="pair-abc",
+        language="python",
+        content="print(1)",
+        args="",
+        user=UserRef(id=3, username="student", role="user"),
+    )
+
+    lines = [m for m in ws.sent if m.get("type") == "terminal_output"][0]["lines"]
+    assert [line for line in lines if line["stream"] == "info"] == []

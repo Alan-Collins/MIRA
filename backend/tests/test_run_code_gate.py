@@ -76,6 +76,8 @@ async def test_run_code_allowed_in_pair_coder_session():
         args="",
         image_slug=None,
         before_script=None,
+        mem_limit_mb=None,
+        timeout_s=None,
         user=UserRef(id=1, username="alice"),
     )
 
@@ -104,6 +106,8 @@ async def test_run_code_allowed_in_playground_session():
         args="",
         image_slug=None,
         before_script=None,
+        mem_limit_mb=None,
+        timeout_s=None,
         user=UserRef(id=1, username="alice"),
     )
 

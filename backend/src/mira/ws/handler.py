@@ -130,6 +130,8 @@ class WSHandler:
                 args=msg.code.args,
                 image_slug=msg.code.image_slug,
                 before_script=msg.code.before_script,
+                mem_limit_mb=msg.code.mem_limit_mb,
+                timeout_s=msg.code.timeout_s,
                 user=user,
             )
             return None
