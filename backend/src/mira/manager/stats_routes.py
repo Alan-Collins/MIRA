@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from ..auth.middleware import require_role
@@ -710,3 +710,72 @@ async def batch_stats(
     return BatchStatsResponse(
         turnaround=turnaround, pending_items=pending, summarisation=summarisation
     )
+
+
+# ---------------------------------------------------------------------------
+# Parked summarisation failures
+# ---------------------------------------------------------------------------
+
+
+class SummarisationFailureRow(BaseModel):
+    conv_id: str
+    kind: str
+    username: str | None
+    exercise_title: str | None
+    ended_at: str | None
+    attempts: int
+    error: str
+
+
+class SummarisationFailuresResponse(BaseModel):
+    failures: list[SummarisationFailureRow]
+
+
+@router.get("/summarisation-failures", response_model=SummarisationFailuresResponse)
+async def summarisation_failures(
+    request: Request,
+    _: User = Depends(require_role("manager")),
+) -> SummarisationFailuresResponse:
+    """Sessions whose summarisation failed and is now parked.
+
+    Parked means terminal: the backstop sweep skips these, so nothing happens
+    until a manager retries one. That is deliberate — the failures that reach
+    this queue have already had the provider SDK's own transport retries, and an
+    automatic re-run bills a student for an attempt that has proved it fails.
+    """
+    repo = request.app.state.repo
+    return SummarisationFailuresResponse(
+        failures=[
+            SummarisationFailureRow(
+                conv_id=row.conv_id,
+                kind=row.kind,
+                username=row.username,
+                exercise_title=row.exercise_title,
+                ended_at=row.ended_at,
+                attempts=row.attempts,
+                error=row.error,
+            )
+            for row in await repo.list_parked_pipeline_failures()
+        ]
+    )
+
+
+@router.post("/summarisation-failures/{conv_id}/retry")
+async def retry_summarisation(
+    conv_id: str,
+    request: Request,
+    _: User = Depends(require_role("manager")),
+) -> dict:
+    """Release one parked session for a single further attempt.
+
+    The session is un-parked rather than summarised inline: its watermark still
+    trails, so the next backstop sweep picks it up within the sweep interval and
+    runs it through the ordinary path. If it fails again it parks again, with the
+    attempt count one higher — which is the record of whether retrying this class
+    of failure ever actually works.
+    """
+    repo = request.app.state.repo
+    if await repo.get_pipeline_failure(conv_id) is None:
+        raise HTTPException(status_code=404, detail="No parked failure for that session.")
+    await repo.clear_pipeline_failure(conv_id)
+    return {"status": "retrying"}

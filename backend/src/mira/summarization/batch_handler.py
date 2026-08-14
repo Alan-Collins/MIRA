@@ -77,16 +77,21 @@ class SessionSummaryBatchHandler:
         logger.info("applied batched summary for %s", conv_id)
 
     async def on_failure(self, job: "BatchJob", reason: str) -> None:
-        """The whole batch died. Release every session it covered.
+        """The whole batch died. Park every session it covered.
 
-        The watermark stays where it was, so the backstop sweep re-queues these
-        sessions on its next pass — the work is deferred, not lost.
+        The watermark stays where it was, so nothing is lost — but the session is
+        parked rather than released back to the sweep. A batch that expires or is
+        rejected will do so again on resubmission, and an automatic re-queue of a
+        provider-side failure is the loop that has no exit: submit, expire,
+        submit. A manager retries it once the provider is known to be healthy.
         """
         for payload in job.payload.values():
             conv_id = payload.get("call", {}).get("conv_id")
             if conv_id:
-                await self._repo.set_pipeline_status(conv_id, "failed")
+                await self._repo.record_pipeline_failure(
+                    conv_id, f"batch {job.batch_id}: {reason}"
+                )
         logger.error(
-            "session-summary batch %s failed (%s); %d session(s) released for re-queue",
+            "session-summary batch %s failed (%s); %d session(s) parked",
             job.batch_id, reason, len(job.payload),
         )

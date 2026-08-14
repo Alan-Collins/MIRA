@@ -41,6 +41,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     topic_uid           TEXT,
     archived            INTEGER DEFAULT 0,
     pipeline_status     TEXT,
+    -- Why the last summarisation attempt failed, and how many attempts this
+    -- session has cost. `pipeline_status='failed'` is terminal — the sweep skips
+    -- it — so these are what a manager reads before deciding to retry. Cleared
+    -- when the session finally reaches 'complete'.
+    pipeline_error      TEXT,
+    pipeline_attempts   INTEGER NOT NULL DEFAULT 0,
     last_summarized_message_id INTEGER NOT NULL DEFAULT 0,
     -- For test-out (assessor) sessions: the single objective under assessment
     -- (course_objectives.id). The summarizer anchors extracted evidence to it;

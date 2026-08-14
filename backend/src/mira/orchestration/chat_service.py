@@ -1060,9 +1060,17 @@ class ChatService:
                     "will retry after reset", conv_id,
                 )
                 await self._repo.set_pipeline_status(conv_id, "deferred_cap")
-            except Exception:
+            except Exception as exc:
+                # Parked, not retried. The provider SDK has already exhausted its
+                # own transport retries by this point, so what is left either
+                # needs a human or cannot succeed at all — and where the failure
+                # came *after* a billed response, re-firing it every sweep spends
+                # the student's own limit until it locks them out. The reason is
+                # stored so a manager can tell those apart.
                 logger.error("summarisation pipeline failed for %s", conv_id, exc_info=True)
-                await self._repo.set_pipeline_status(conv_id, "failed")
+                await self._repo.record_pipeline_failure(
+                    conv_id, f"{type(exc).__name__}: {exc}"
+                )
         finally:
             # In-flight lock releases on every exit path so subsequent calls
             # can re-fire once new messages accumulate.

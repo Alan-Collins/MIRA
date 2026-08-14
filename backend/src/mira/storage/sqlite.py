@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from .base import (
     ConversationMeta,
     ExerciseHistoryEntry,
     Message,
+    ParkedPipelineFailure,
+    PipelineFailure,
     Session,
 )
 
@@ -52,6 +55,7 @@ class SqliteRepository:
         await self._add_missing_runner_image_columns()
         await self._add_missing_runner_image_build_columns()
         await self._add_missing_exercise_authoring_columns()
+        await self._add_missing_session_pipeline_columns()
         await self._create_exercise_slug_index()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
@@ -281,11 +285,38 @@ class SqliteRepository:
         await seed_builtin_image(self._db)
 
     async def _reset_stale_pipeline_statuses(self) -> None:
-        """Reset any pipeline_status='running' left over from a previous server crash."""
+        """Release any pipeline_status='running' left over from a previous run.
+
+        Cleared rather than marked 'failed': a restart mid-summarisation is not a
+        summarisation failure, and 'failed' is now terminal (the sweep skips it,
+        awaiting a manager). Writing it here would strand every session that
+        happened to be in flight behind a manual retry. Clearing puts them back
+        on the sweep's candidate list, which is what a backstop is for.
+        """
         await self._db.execute(
-            "UPDATE sessions SET pipeline_status = 'failed' WHERE pipeline_status = 'running'"
+            "UPDATE sessions SET pipeline_status = NULL WHERE pipeline_status = 'running'"
         )
         await self._db.commit()
+
+    async def _add_missing_session_pipeline_columns(self) -> None:
+        """Add the parked-failure columns to a `sessions` table that predates them."""
+        wanted = {
+            "pipeline_error": "TEXT",
+            "pipeline_attempts": "INTEGER NOT NULL DEFAULT 0",
+        }
+        async with self._db.execute("PRAGMA table_info(sessions)") as cur:
+            existing = {row[1] for row in await cur.fetchall()}
+        if not existing:
+            return
+        added = False
+        for column, decl in wanted.items():
+            if column not in existing:
+                await self._db.execute(
+                    f"ALTER TABLE sessions ADD COLUMN {column} {decl}"
+                )
+                added = True
+        if added:
+            await self._db.commit()
 
     async def _seed_system_config(self) -> None:
         from .config_repository import CONFIG_DEFAULTS
@@ -815,11 +846,109 @@ class SqliteRepository:
         return row[0] if row else None
 
     async def set_pipeline_status(self, conv_id: str, status: str) -> None:
+        """Set the status, clearing any parked failure once 'complete' is reached.
+
+        A session that finally summarises has no failure left to report, and
+        leaving the reason and the attempt count behind would keep it in the
+        manager's queue after the problem is gone.
+        """
+        if status == "complete":
+            await self._conn.execute(
+                "UPDATE sessions SET pipeline_status = ?, pipeline_error = NULL,"
+                " pipeline_attempts = 0 WHERE conv_id = ?",
+                (status, conv_id),
+            )
+        else:
+            await self._conn.execute(
+                "UPDATE sessions SET pipeline_status = ? WHERE conv_id = ?",
+                (status, conv_id),
+            )
+        await self._conn.commit()
+
+    async def record_pipeline_failure(self, conv_id: str, error: str) -> None:
+        """Park the session: record why it failed and count the attempt.
+
+        Terminal by design. The provider SDKs already retry transport failures
+        internally, so what reaches here is either an outage that outlived those
+        retries or something deterministic (context overflow, an unparseable
+        response) that will fail identically forever. Re-firing it every sweep
+        bills a student for attempts that cannot succeed, so the next attempt is
+        a manager's decision — see ``list_parked_pipeline_failures``.
+        """
         await self._conn.execute(
-            "UPDATE sessions SET pipeline_status = ? WHERE conv_id = ?",
-            (status, conv_id),
+            "UPDATE sessions SET pipeline_status = 'failed', pipeline_error = ?,"
+            " pipeline_attempts = pipeline_attempts + 1 WHERE conv_id = ?",
+            (error, conv_id),
         )
         await self._conn.commit()
+
+    async def clear_pipeline_failure(self, conv_id: str) -> None:
+        """Release a parked session for one more attempt (the manager's retry).
+
+        The attempt count is deliberately kept: it is the evidence for whether a
+        failure class ever turns into a success, which is the question a retry
+        button exists to answer.
+        """
+        await self._conn.execute(
+            "UPDATE sessions SET pipeline_status = NULL, pipeline_error = NULL"
+            " WHERE conv_id = ? AND pipeline_status = 'failed'",
+            (conv_id,),
+        )
+        await self._conn.commit()
+
+    async def get_pipeline_attempts(self, conv_id: str) -> int:
+        """Failed summarisation attempts on this session, parked or not.
+
+        Survives a retry so the manager can see a failure class that has now
+        cost several attempts and never succeeded.
+        """
+        async with self._conn.execute(
+            "SELECT pipeline_attempts FROM sessions WHERE conv_id = ?", (conv_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return row[0] if row else 0
+
+    async def get_pipeline_failure(self, conv_id: str) -> PipelineFailure | None:
+        """The session's parked failure, or None if it is not parked."""
+        async with self._conn.execute(
+            "SELECT pipeline_attempts, pipeline_error FROM sessions"
+            " WHERE conv_id = ? AND pipeline_status = 'failed'",
+            (conv_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return PipelineFailure(conv_id=conv_id, attempts=row[0], error=row[1] or "")
+
+    async def list_parked_pipeline_failures(self) -> list[ParkedPipelineFailure]:
+        """Every session awaiting a manager's decision, oldest failure first.
+
+        Manager test runs never reach the pipeline, so one can only be parked by
+        a direct write; excluded anyway so the queue is student work only.
+        """
+        async with self._conn.execute(
+            """
+            SELECT s.conv_id, s.kind, s.pipeline_attempts, s.pipeline_error,
+                   u.username, e.title, MAX(m.ts) AS ended_at
+            FROM sessions s
+            LEFT JOIN users u ON u.id = s.user_id
+            LEFT JOIN exercises e ON e.id = s.exercise_id
+            LEFT JOIN messages m ON m.conv_id = s.conv_id
+            WHERE s.pipeline_status = 'failed'
+              AND (s.archived = 0 OR s.archived IS NULL)
+              AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
+            GROUP BY s.conv_id
+            ORDER BY ended_at ASC
+            """
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            ParkedPipelineFailure(
+                conv_id=r[0], kind=r[1], attempts=r[2], error=r[3] or "",
+                username=r[4], exercise_title=r[5], ended_at=r[6],
+            )
+            for r in rows
+        ]
 
     async def get_last_summarized_message_id(self, conv_id: str) -> int:
         async with self._conn.execute(
@@ -848,7 +977,7 @@ class SqliteRepository:
         await self._conn.commit()
 
     async def list_sessions_with_unsummarised_messages(
-        self, limit: int = 50
+        self, limit: int = 50, *, exclude_conv_ids: Sequence[str] | None = None
     ) -> list[tuple[str, str | None]]:
         """Return (conv_id, user_id) for non-archived sessions with unresolved
         messages: newest message id exceeds BOTH the summary watermark
@@ -858,19 +987,33 @@ class SqliteRepository:
         recirculating every interval; new messages push max_id past it, so a
         session the student returns to is re-included automatically.
 
-        Ordered by the id of the newest unresolved message (``max_id``), newest
-        first, so the most recently active sessions are handled before the limit
-        is reached. (Message ids are a global autoincrement, so ``max_id`` tracks
-        recency, not per-session backlog; ordering by ``max_id - watermark`` would
-        rank never-summarized sessions — watermark 0 — by absolute id, which is
-        also recency, so we order by ``max_id`` directly for clarity.) Sessions
-        with no messages are excluded (the INNER JOIN drops them). A session with
-        a low ``max_id`` can be starved past the limit by newer arrivals; that is
-        acceptable — genuinely-ended sessions are summarized synchronously by the
-        end/disconnect trigger, so the sweep only backstops recent misses.
+        Ordered by the id of the newest unresolved message (``max_id``), **oldest
+        first**, so the backlog drains from the front and the limit can never
+        strand a session indefinitely. Newest-first was safe while the sweep only
+        backstopped the live end/disconnect trigger; it is not now that the sweep
+        is the *sole* trigger for socket-drop summarisation (see `sweep.py`),
+        because the newest sessions are exactly the ones still in progress and
+        least ready to summarise.
+
+        Everything the sweep would refuse is excluded here rather than after the
+        limit has been applied, so a full window is a window of real work:
+
+        - ``exclude_conv_ids`` — sessions with a live socket. Selecting them and
+          skipping them in Python let a cohort of students chatting at once
+          occupy every slot while a finished session waited forever.
+        - ``pipeline_status='failed'`` — parked for a manager (see
+          ``chat_service.maybe_run_pipeline``). Re-firing these every interval
+          re-bills a summary that has already proved it cannot succeed.
+          ``'deferred_cap'`` is deliberately *not* excluded: it is a deferral
+          that costs nothing and clears itself when the spend period rolls over.
+
+        Sessions with no messages are excluded (the INNER JOIN drops them).
         """
+        excluded = list(exclude_conv_ids or ())
+        placeholders = ",".join("?" for _ in excluded)
+        not_in_clause = f" AND s.conv_id NOT IN ({placeholders})" if excluded else ""
         async with self._conn.execute(
-            """
+            f"""
             SELECT s.conv_id, s.user_id
             FROM sessions s
             JOIN (
@@ -882,10 +1025,12 @@ class SqliteRepository:
               AND m.max_id > s.sweep_settled_message_id
               AND (s.archived = 0 OR s.archived IS NULL)
               AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
-            ORDER BY m.max_id DESC
+              AND (s.pipeline_status IS NULL OR s.pipeline_status != 'failed')
+              {not_in_clause}
+            ORDER BY m.max_id ASC
             LIMIT ?
             """,
-            (limit,),
+            (*excluded, limit),
         ) as cur:
             rows = await cur.fetchall()
         return [(r[0], r[1]) for r in rows]

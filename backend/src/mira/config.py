@@ -109,8 +109,11 @@ class Settings(BaseSettings):
     summarisation_sweep_interval_seconds: float = Field(
         default=30.0, alias="MIRA_SUMMARISATION_SWEEP_INTERVAL_SECONDS"
     )
+    # Candidate cap per sweep pass. A throughput cap, not a correctness one: the
+    # query now excludes connected sessions and parked failures and drains
+    # oldest-first, so nothing eligible can be starved out of a full window.
     summarisation_sweep_limit: int = Field(
-        default=50, alias="MIRA_SUMMARISATION_SWEEP_LIMIT"
+        default=200, alias="MIRA_SUMMARISATION_SWEEP_LIMIT"
     )
     # Grace period before the connection-aware sweep summarises a disconnected
     # session, so transient drops (HMR, network blips, tab-switches) that
@@ -118,11 +121,13 @@ class Settings(BaseSettings):
     summarisation_disconnect_grace_seconds: float = Field(
         default=30.0, alias="MIRA_SUMMARISATION_DISCONNECT_GRACE_SECONDS"
     )
-    # How often to poll for finished batch (deferred) LLM work. Batch completion
-    # windows run to hours, so a slow tick costs nothing and polling harder does
-    # not make a batch finish sooner.
+    # How often to poll for finished batch (deferred) LLM work. The provider's
+    # completion window runs to 24h, but measured turnaround on a single-session
+    # summary batch is minutes — and this interval is added to every one of them
+    # before the student sees a debrief, so it is the student-visible half of the
+    # latency and worth spending a cheap poll on.
     batch_poll_interval_seconds: float = Field(
-        default=120.0, alias="MIRA_BATCH_POLL_INTERVAL_SECONDS"
+        default=30.0, alias="MIRA_BATCH_POLL_INTERVAL_SECONDS"
     )
     # Optional full LLM request/response trace logging. Off by default; when on,
     # every Anthropic call appends one JSONL record (request + response) to a

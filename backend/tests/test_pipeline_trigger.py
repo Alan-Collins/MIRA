@@ -33,6 +33,8 @@ class FakeRepo:
         self._sweep_settled: dict[str, int] = {}
         self._next_msg_id: int = 0
         self.pipeline_statuses: dict[str, str] = {}
+        self.pipeline_errors: dict[str, str] = {}
+        self.pipeline_attempts: dict[str, int] = {}
 
     async def ensure_session(self, conv_id, kind, parent_conv_id=None, user_id=None):
         s = Session(conv_id=conv_id, kind=kind, parent_conv_id=parent_conv_id, user_id=user_id, created_at="t")
@@ -76,6 +78,10 @@ class FakeRepo:
     async def get_session_owner(self, conv_id): return None
     async def set_pipeline_status(self, conv_id, status): self.pipeline_statuses[conv_id] = status
     async def get_pipeline_status(self, conv_id): return self.pipeline_statuses.get(conv_id)
+    async def record_pipeline_failure(self, conv_id, error):
+        self.pipeline_statuses[conv_id] = "failed"
+        self.pipeline_errors[conv_id] = error
+        self.pipeline_attempts[conv_id] = self.pipeline_attempts.get(conv_id, 0) + 1
 
     async def get_user_running_pipeline(self, user_id): return False
     async def get_code_snapshot_for_exercise(self, user_id, exercise_id): return None
@@ -86,7 +92,9 @@ class FakeRepo:
     async def set_sweep_settled_message_id(self, conv_id: str, message_id: int) -> None:
         if message_id > self._sweep_settled.get(conv_id, 0):
             self._sweep_settled[conv_id] = message_id
-    async def list_sessions_with_unsummarised_messages(self, limit: int = 50):
+    async def list_sessions_with_unsummarised_messages(
+        self, limit: int = 50, *, exclude_conv_ids=None
+    ):
         rows: list[tuple[str, str | None]] = []
         for conv_id, msgs in self._messages.items():
             if not msgs:
@@ -463,10 +471,13 @@ async def test_maybe_run_pipeline_deduplication_mentor_standalone() -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_maybe_run_pipeline_retries_after_failure() -> None:
-    """If run_pipeline raises, the in-flight lock is released and a subsequent
-    call (e.g. the backstop sweep) can retry — and once the retry succeeds, the
-    lock is again released so future runs aren't blocked permanently."""
+async def test_maybe_run_pipeline_releases_its_lock_after_a_failure() -> None:
+    """A failure must not leave the in-flight lock held.
+
+    The sweep no longer re-fires a failed session (it is parked for a manager),
+    but a manager's retry comes through this same path, so a lock still held
+    from the failed attempt would make the session permanently unsummarisable.
+    """
     repo = FakeRepo()
     service, _ = _make_service(repo)
 
@@ -488,12 +499,14 @@ async def test_maybe_run_pipeline_retries_after_failure() -> None:
 
     summarizer = FailThenSucceedSummarizer()
 
-    # First call — pipeline raises; the lock releases so the next call can retry.
+    # First call — pipeline raises and the session is parked; lock released.
     await service.maybe_run_pipeline("office_hours-abc", "alice", summarizer)
     assert calls == 1
+    assert repo.pipeline_statuses["office_hours-abc"] == "failed"
     assert "office_hours-abc" not in service._pipeline_started
 
-    # Second call — pipeline succeeds; lock releases on the success path too.
+    # A manager's retry clears the park and comes back through this path.
+    repo.pipeline_statuses.pop("office_hours-abc")
     await service.maybe_run_pipeline("office_hours-abc", "alice", summarizer)
     assert calls == 2
     assert "office_hours-abc" not in service._pipeline_started
@@ -611,14 +624,18 @@ async def test_maybe_run_pipeline_sets_status_running_then_complete() -> None:
     assert status_sequence == ["running", "complete"]
 
 
-async def test_maybe_run_pipeline_sets_status_failed_on_exception() -> None:
-    """maybe_run_pipeline sets pipeline_status='failed' when the pipeline raises."""
+async def test_maybe_run_pipeline_parks_with_the_reason_on_exception() -> None:
+    """A raising pipeline parks the session and records why it failed."""
     status_sequence: list[str] = []
 
     class TrackingRepo(FakeRepo):
         async def set_pipeline_status(self, conv_id, status):
             status_sequence.append(status)
             self.pipeline_statuses[conv_id] = status
+
+        async def record_pipeline_failure(self, conv_id, error):
+            status_sequence.append("failed")
+            await super().record_pipeline_failure(conv_id, error)
 
     tracking_repo = TrackingRepo()
     tracking_repo._sessions["office_hours-fail"] = Session(
@@ -636,3 +653,5 @@ async def test_maybe_run_pipeline_sets_status_failed_on_exception() -> None:
     await service_t.maybe_run_pipeline("office_hours-fail", "alice", FailSummarizer())
 
     assert status_sequence == ["running", "failed"]
+    assert tracking_repo.pipeline_attempts["office_hours-fail"] == 1
+    assert "boom" in tracking_repo.pipeline_errors["office_hours-fail"]

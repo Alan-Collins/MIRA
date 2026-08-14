@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -39,6 +40,25 @@ class Session:
     test_seq: int | None = None
     learning_signal: bool = False
     learning_signal_objective_slugs: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class PipelineFailure:
+    """A session whose summarisation failed and is parked awaiting a decision."""
+
+    conv_id: str
+    attempts: int
+    error: str
+
+
+@dataclass(frozen=True)
+class ParkedPipelineFailure(PipelineFailure):
+    """A parked failure with the context a manager needs to judge it."""
+
+    kind: str
+    username: str | None = None
+    exercise_title: str | None = None
+    ended_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +153,6 @@ class ConversationRepository(Protocol):
     async def set_last_summarized_message_id(self, conv_id: str, message_id: int) -> None: ...
     async def set_sweep_settled_message_id(self, conv_id: str, message_id: int) -> None: ...
     async def list_sessions_with_unsummarised_messages(
-        self, limit: int = 50
+        self, limit: int = 50, *, exclude_conv_ids: Sequence[str] | None = None
     ) -> list[tuple[str, str | None]]: ...
     async def list_child_popup_conv_ids(self, parent_conv_id: str) -> list[str]: ...

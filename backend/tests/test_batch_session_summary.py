@@ -18,10 +18,14 @@ from mira.llm.base import BatchResult, LLMResponse, LLMUsage
 class _FakeRepo:
     def __init__(self) -> None:
         self.statuses: list[tuple[str, str]] = []
+        self.failures: list[tuple[str, str]] = []
         self.watermarks: list[tuple[str, int]] = []
 
     async def set_pipeline_status(self, conv_id, status):
         self.statuses.append((conv_id, status))
+
+    async def record_pipeline_failure(self, conv_id, error):
+        self.failures.append((conv_id, error))
 
     async def set_last_summarized_message_id(self, conv_id, message_id):
         self.watermarks.append((conv_id, message_id))
@@ -125,12 +129,16 @@ async def test_unknown_custom_id_is_skipped_not_crashed():
     assert repo.watermarks == []
 
 
-async def test_batch_failure_releases_every_covered_session():
+async def test_batch_failure_parks_every_covered_session_with_the_reason():
+    """A provider-side failure parks rather than re-queues: an expired batch
+    expires again on resubmission, and an automatic re-queue of that is a loop
+    with no exit. The watermark stays put either way, so nothing is lost."""
     repo, summarizer = _FakeRepo(), _FakeSummarizer()
     job = _Job({"a": _payload("a", 1), "b": _payload("b", 2)})
     await _handler(summarizer, repo).on_failure(job, "expired")
 
-    assert sorted(repo.statuses) == [("a", "failed"), ("b", "failed")]
+    assert [conv_id for conv_id, _ in sorted(repo.failures)] == ["a", "b"]
+    assert all("expired" in reason for _, reason in repo.failures)
     assert repo.watermarks == []
 
 

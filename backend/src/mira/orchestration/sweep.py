@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from ..storage.retention import purge_expired_conversation_data
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 class _SweepableRepo(Protocol):
     async def list_sessions_with_unsummarised_messages(
-        self, limit: int = 50
+        self, limit: int = 50, *, exclude_conv_ids: Sequence[str] | None = None
     ) -> list[tuple[str, str | None]]: ...
 
 
@@ -59,10 +60,18 @@ async def sweep_unsummarised_sessions(
     - disconnected longer than the grace, or no live socket and no recent
       disconnect record (e.g. a session predating a server restart) → dispatch.
 
+    Connected sessions are excluded in the *query* rather than skipped here, so
+    they cannot consume slots in a capped candidate window and starve a finished
+    session out of the sweep entirely. The `is_connected` check below is kept as
+    the race guard: a student can reconnect between the query and the dispatch.
+
     With ``conn_manager=None`` every lagging session is dispatched (legacy
     behaviour, used where connection state is irrelevant).
     """
-    rows = await repo.list_sessions_with_unsummarised_messages(limit=limit)
+    rows = await repo.list_sessions_with_unsummarised_messages(
+        limit=limit,
+        exclude_conv_ids=conn_manager.active_conv_ids() if conn_manager else None,
+    )
     dispatched = 0
     for conv_id, user_id in rows:
         if not user_id:

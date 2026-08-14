@@ -348,6 +348,99 @@ async def test_sweep_runs_session_with_no_connection_record_after_restart(
 
 
 # ---------------------------------------------------------------------------
+# Candidate-window fairness: nothing eligible may be starved out of the sweep
+# ---------------------------------------------------------------------------
+
+
+async def test_list_orders_oldest_waiting_first(repo: SqliteRepository) -> None:
+    """Oldest unresolved session first, so the backlog drains from the front.
+
+    The sweep is the only trigger for socket-drop summarisation, so ordering by
+    newest (the old behaviour) put the sessions least ready to summarise at the
+    front of a capped window and starved the ones that were actually finished.
+    """
+    for name in ("office_hours-first", "office_hours-second", "office_hours-third"):
+        await repo.ensure_session(name, kind="student", user_id=1)
+        await _seed_messages(repo, name, n=1)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+    assert [r[0] for r in rows] == [
+        "office_hours-first", "office_hours-second", "office_hours-third",
+    ]
+
+
+async def test_list_excludes_parked_failures(repo: SqliteRepository) -> None:
+    """A session parked after a failed summarisation is out of the sweep until a
+    manager retries it — it must not re-fire (and re-bill) every 30 seconds."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+    await repo.set_pipeline_status("office_hours-a", "failed")
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+    assert all(r[0] != "office_hours-a" for r in rows)
+
+
+async def test_list_includes_deferred_cap_sessions(repo: SqliteRepository) -> None:
+    """`deferred_cap` is a deferral, not a failure: the call was rejected
+    pre-flight at no cost and resolves itself when the spend period rolls over,
+    so it stays on the automatic path and never reaches a manager."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+    await repo.set_pipeline_status("office_hours-a", "deferred_cap")
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+    assert any(r[0] == "office_hours-a" for r in rows)
+
+
+async def test_list_excludes_named_conv_ids(repo: SqliteRepository) -> None:
+    """Live sockets are excluded in SQL, not after the limit has been applied."""
+    for name in ("office_hours-a", "office_hours-b"):
+        await repo.ensure_session(name, kind="student", user_id=1)
+        await _seed_messages(repo, name, n=3)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(
+        limit=10, exclude_conv_ids=["office_hours-a"]
+    )
+    conv_ids = {r[0] for r in rows}
+    assert conv_ids == {"office_hours-b"}
+
+
+async def test_sweep_does_not_let_connected_sessions_fill_the_window(
+    repo: SqliteRepository,
+) -> None:
+    """The regression this whole change exists for.
+
+    Connected sessions used to be selected into the capped window and only then
+    skipped in Python, so a cohort of students chatting at once could occupy
+    every slot and the one finished session waiting to be summarised was never
+    reached. A connected session is seeded at each end of the ordering so the
+    starvation does not depend on which way the window sorts: with a limit of 1,
+    either end takes the only slot and the finished session in the middle is
+    never dispatched.
+    """
+    await repo.ensure_session("office_hours-live-old", kind="student", user_id=2)
+    await _seed_messages(repo, "office_hours-live-old", n=3)
+    await repo.ensure_session("office_hours-done", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-done", n=3)
+    await repo.ensure_session("office_hours-live-new", kind="student", user_id=2)
+    await _seed_messages(repo, "office_hours-live-new", n=3)
+
+    conns = ConnectionManager()
+    conns.register("office_hours-live-old", FakeWS())
+    conns.register("office_hours-live-new", FakeWS())
+
+    service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+    dispatched = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=service, summarizer=summarizer, limit=1,
+        conn_manager=conns, disconnect_grace_seconds=30.0,
+    )
+
+    assert dispatched == 1
+    assert [c["conv_id"] for c in summarizer.calls] == ["office_hours-done"]
+
+
+# ---------------------------------------------------------------------------
 # run_retention_purge (config-driven)
 # ---------------------------------------------------------------------------
 
