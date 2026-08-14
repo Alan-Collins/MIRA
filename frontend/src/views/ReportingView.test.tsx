@@ -8,7 +8,9 @@ vi.mock('../lib/auth', () => ({ getToken: () => 'manager-token' }));
 
 // Keep heavy/charting children out of the ReportingView unit tests.
 vi.mock('../components/manager/MasteryGrid', () => ({
-  MasteryGrid: () => <div data-testid="mastery-grid" />,
+  MasteryGrid: ({ moduleId }: { moduleId?: number | 'all' }) => (
+    <div data-testid="mastery-grid">module:{String(moduleId)}</div>
+  ),
 }));
 vi.mock('../components/manager/SpendBreakdown', () => ({
   SpendBreakdown: () => <div data-testid="spend-breakdown" />,
@@ -437,6 +439,23 @@ describe('ReportingView — reading the reports', () => {
     // would be a control that cannot change what is on screen.
     expect(screen.queryByLabelText('Student')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Hide empty tables')).toBeInTheDocument();
+  });
+
+  it('applies the module filter to the objective mastery grid', async () => {
+    // The grid is grouped by module on the server and fetched unscoped, so the
+    // page-level module selection has to reach the component itself.
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/courses') return json([{ slug: 'bio', published: true, starts_at: null, timezone: 'UTC' }]);
+      if (url.includes('/modules')) return json([{ id: 4, title: 'Text tools', starts_at: null, ends_at: null }]);
+      return route(url);
+    });
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Objective mastery' }));
+    // The page opens on the course's active module, as the other sections do.
+    expect(await screen.findByTestId('mastery-grid')).toHaveTextContent('module:4');
+
+    await userEvent.selectOptions(screen.getByLabelText('Module'), 'all');
+    expect(screen.getByTestId('mastery-grid')).toHaveTextContent('module:all');
   });
 
   it('filters the exercise history by student', async () => {

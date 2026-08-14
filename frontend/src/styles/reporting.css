@@ -597,7 +597,9 @@
 
 /* -- Sortable column headers ---------------------------------------------- */
 
-.report-th-sortable {
+/* Must out-specify `.reporting-table th`'s own padding, or the cell keeps it and
+   the button's padding stacks on top of it. */
+.reporting-table th.report-th-sortable {
   padding: 0;
 }
 
@@ -653,6 +655,16 @@
 
 .report-section .report-section .reporting-table thead th {
   background: var(--surface);
+}
+
+/* The mastery grid is a tree, not a drawer — it scrolls with the page, so its
+   header sticks to the settings pane instead. */
+.reporting-view .settings-main .mastery-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--border);
 }
 
 /* -- Status chips ---------------------------------------------------------- */

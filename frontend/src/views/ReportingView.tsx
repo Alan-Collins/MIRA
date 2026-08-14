@@ -467,7 +467,11 @@ export function ReportingView() {
           {activeSection === 'objective-mastery' && (
             <section className="reporting-section">
               <h2>Objective Mastery</h2>
-              {masteryGrid ? <MasteryGrid grid={masteryGrid} /> : <p>Loading…</p>}
+              {masteryGrid ? (
+                <MasteryGrid grid={masteryGrid} moduleId={selectedModuleId ?? 'all'} />
+              ) : (
+                <p>Loading…</p>
+              )}
             </section>
           )}
 
