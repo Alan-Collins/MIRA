@@ -2514,7 +2514,9 @@ class ChatService:
         messages = await self._repo.list_messages(parent_id)
         if not messages:
             return _EMPTY_TRANSCRIPT
-        return _format_transcript(messages)
+        return _format_transcript(
+            messages, session_kind=kind_for_conv_id(parent_id)
+        )
 
     def _render_current_code(self, mentor_conv_id: str) -> str:
         """Render the student's live editor buffer captured at popup-join time.
@@ -2725,14 +2727,31 @@ def _display_content(kind: str, msg: Message) -> str:
     return msg.content
 
 
-def _format_transcript(messages: list[Message]) -> str:
+# Who is who in a parent transcript, per session kind: (human label, AI label).
+# TA office hours is the one kind that inverts them — the human is the teaching
+# assistant and the persona is the confused student. Labelling every kind that
+# way told the popup mentor the AI had written the student's turns and vice
+# versa, in exactly the sessions where it is looking at the student's own code.
+_TRANSCRIPT_ROLE_LABELS: dict[str, tuple[str, str]] = {
+    "student": ("Teaching Assistant", "Student"),
+    "pair_coder": ("Student", "Pair Partner"),
+    "broken_code": ("Student", "Debugging Coach"),
+    "predict_run": ("Student", "Prediction Coach"),
+    "ai_assisted_dev": ("Student", "AI Coder"),
+}
+
+
+def _format_transcript(messages: list[Message], *, session_kind: str = "student") -> str:
+    human_label, ai_label = _TRANSCRIPT_ROLE_LABELS.get(
+        session_kind, ("Student", "AI")
+    )
     blocks: list[str] = []
     for m in messages:
         if m.hidden:
             continue
         if m.role == "user":
-            blocks.append(f"**Teaching Assistant:** {m.content}")
+            blocks.append(f"**{human_label}:** {m.content}")
         elif m.role == "assistant":
-            body = _display_content("student", m)
-            blocks.append(f"**Student:** {body}")
+            body = _display_content(session_kind, m)
+            blocks.append(f"**{ai_label}:** {body}")
     return "\n\n".join(blocks) if blocks else _EMPTY_TRANSCRIPT

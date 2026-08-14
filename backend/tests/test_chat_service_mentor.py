@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 from mira.auth.models import UserRef
-from mira.orchestration.chat_service import ChatService
+from mira.orchestration.chat_service import ChatService, _format_transcript
 from mira.orchestration.tools.mentor import GET_MATERIAL_SECTION_TOOL
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry
@@ -1766,3 +1766,54 @@ async def test_mentor_refuses_to_write_pre_due_solution() -> None:
     assert sent, "no chat message was broadcast"
     reply_text = sent[0]["content"]
     assert any(word in reply_text.lower() for word in ("think", "what", "walk", "try", "step", "approach"))
+
+
+# ---------------------------------------------------------------------------
+# The popup mentor's view of its parent session
+# ---------------------------------------------------------------------------
+
+
+def test_parent_transcript_labels_office_hours_roles_swapped() -> None:
+    """TA office hours inverts the roles on purpose: the human is the TA and the
+    persona is the confused student."""
+    messages = [
+        Message(role="user", content="A loop runs until its condition fails.", ts="t1"),
+        Message(role="assistant", content='{"response_message": "So it never runs?"}', ts="t2"),
+    ]
+    rendered = _format_transcript(messages, session_kind="student")
+    assert "**Teaching Assistant:** A loop runs" in rendered
+    assert "**Student:** So it never runs?" in rendered
+
+
+def test_parent_transcript_labels_coding_kinds_with_the_student_as_student() -> None:
+    """Every other kind has the human as the student. Labelling them "Teaching
+    Assistant" told the popup mentor the AI had written the student's turns."""
+    messages = [
+        Message(role="user", content="I think the bound is wrong.", ts="t1"),
+        Message(role="assistant", content='{"response_message": "What does it reach?"}', ts="t2"),
+    ]
+    for kind, ai_label in (
+        ("pair_coder", "Pair Partner"),
+        ("broken_code", "Debugging Coach"),
+        ("predict_run", "Prediction Coach"),
+        ("ai_assisted_dev", "AI Coder"),
+    ):
+        rendered = _format_transcript(messages, session_kind=kind)
+        assert "**Student:** I think the bound is wrong." in rendered, kind
+        assert f"**{ai_label}:** What does it reach?" in rendered, kind
+
+
+def test_parent_transcript_hides_persona_private_fields() -> None:
+    """The popup's parent transcript shows what the student saw: the persona's
+    visible reply only. (The standalone mentor's session lookup is the surface
+    that hands over the raw payload.)"""
+    messages = [
+        Message(
+            role="assistant",
+            content='{"response_message": "Try it.", "scratchpad": "keep the bug"}',
+            ts="t1",
+        ),
+    ]
+    rendered = _format_transcript(messages, session_kind="pair_coder")
+    assert "keep the bug" not in rendered
+    assert "Try it." in rendered

@@ -752,17 +752,25 @@ class SqliteRepository:
             row = await cur.fetchone()
         return row[0] if row else 0
 
+    # Kinds whose editor the *student* writes in. Office hours and predict & run
+    # both hold a read-only editor — the persona's illustration and the manager's
+    # snippet respectively — so their snapshots are not the student's code and
+    # must never be handed back as such.
+    STUDENT_AUTHORED_CODE_KINDS = ("pair_coder", "broken_code", "ai_assisted_dev")
+
     async def get_code_snapshot_for_exercise(
         self, user_id: str, exercise_id: int
     ) -> tuple[str, str] | None:
-        """Return (language, code) from the most recent pair_coder session for this user+exercise."""
+        """Return (language, code) from the most recent student-authored session
+        for this user+exercise."""
+        placeholders = ",".join("?" for _ in self.STUDENT_AUTHORED_CODE_KINDS)
         async with self._conn.execute(
             "SELECT code_snapshot_language, code_snapshot_content"
             " FROM sessions"
-            " WHERE user_id = ? AND exercise_id = ? AND kind = 'pair_coder'"
+            f" WHERE user_id = ? AND exercise_id = ? AND kind IN ({placeholders})"
             "   AND code_snapshot_content IS NOT NULL"
             " ORDER BY created_at DESC LIMIT 1",
-            (user_id, exercise_id),
+            (user_id, exercise_id, *self.STUDENT_AUTHORED_CODE_KINDS),
         ) as cur:
             row = await cur.fetchone()
         if row is None or row[0] is None:

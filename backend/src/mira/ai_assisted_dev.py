@@ -13,6 +13,7 @@ predict-run precedent instead of duplicating a regex.
 
 from __future__ import annotations
 
+import json
 import re
 
 CHECKS_MARKER_RE = re.compile(r"^\[CHECKS (\d+)/(\d+)\]")
@@ -51,6 +52,28 @@ def all_checks_passed(messages) -> bool:
         if counts is not None and counts[0] == counts[1] and counts[1] > 0:
             return True
     return False
+
+
+def strip_tool_source(content: str) -> str:
+    """An ``ai_assisted_dev`` persona turn with its ``code`` field removed.
+
+    The turn is *stored* as raw JSON because the persona has to see its own reply
+    verbatim on the next turn, so the tool's full source rides along into every
+    downstream reader of the transcript. It is dropped on **cost**, not secrecy:
+    it is by far the largest block in the transcript and is of no use to a grader
+    or a debrief. What the persona said stays, and so does its ``decision_log`` —
+    which cheap resolution it picked is exactly what a student's instruction had
+    to pin down.
+
+    Anything that is not a persona JSON turn passes through untouched.
+    """
+    try:
+        payload = json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return content
+    if not isinstance(payload, dict) or "code" not in payload:
+        return content
+    return json.dumps({k: v for k, v in payload.items() if k != "code"})
 
 
 def first_submission_counts(messages) -> tuple[int, int] | None:

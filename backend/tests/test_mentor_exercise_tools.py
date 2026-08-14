@@ -549,6 +549,81 @@ async def test_get_exercise_code_returns_not_found_message() -> None:
     assert "no code" in result.lower() or "not found" in result.lower()
 
 
+class FakeExerciseRepoWithStarter:
+    def __init__(self, exercise) -> None:
+        self._exercise = exercise
+
+    async def get(self, exercise_id: int):
+        return self._exercise if exercise_id == self._exercise.id else None
+
+
+def _exercise_with_starter(starter: str):
+    from mira.storage.exercise_repository import Exercise
+
+    return Exercise(
+        id=5, kind="broken_code", title="Off by one", description=None,
+        manager_prompt=None, topics=None, created_at="t", updated_at="t",
+        starter_code=starter, starter_code_language="python",
+    )
+
+
+async def test_get_exercise_code_includes_the_starter_code() -> None:
+    """The student's code alone cannot say what they wrote: without the starting
+    point, code they were handed reads exactly like code they authored."""
+    repo = FakeRepoWithCode(code_by_exercise={5: ("python", "for i in range(n):")})
+    llm = FakeLLMCapturingToolResult("get_exercise_code", {"exercise_id": 5})
+    service, ws = _make_service(FakeProfileRepoWithExercises(), llm, repo=repo)
+    service._exercise_repo = FakeExerciseRepoWithStarter(
+        _exercise_with_starter("for i in range(n + 1):")
+    )
+    service._conns.register("mentor-standalone-starter", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-starter",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=1, username="alice"),
+        ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id="mentor-standalone-starter", content="get code for exercise 5"
+    )
+
+    result = llm.tool_result
+    assert result is not None
+    assert "for i in range(n):" in result
+    assert "for i in range(n + 1):" in result
+    assert "starter" in result.lower()
+
+
+async def test_get_exercise_code_offers_starter_when_student_saved_nothing() -> None:
+    """A student who never saved code still leaves the mentor something concrete
+    to talk about."""
+    repo = FakeRepoWithCode(code_by_exercise={})
+    llm = FakeLLMCapturingToolResult("get_exercise_code", {"exercise_id": 5})
+    service, ws = _make_service(FakeProfileRepoWithExercises(), llm, repo=repo)
+    service._exercise_repo = FakeExerciseRepoWithStarter(
+        _exercise_with_starter("for i in range(n + 1):")
+    )
+    service._conns.register("mentor-standalone-starter2", ws)
+
+    await service.on_join(
+        conv_id="mentor-standalone-starter2",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=1, username="alice"),
+        ws=ws,
+    )
+    await service.on_chat_message(
+        conv_id="mentor-standalone-starter2", content="get code for exercise 5"
+    )
+
+    result = llm.tool_result
+    assert result is not None
+    assert "for i in range(n + 1):" in result
+    assert "no code snapshot" in result.lower()
+
+
 # ---------------------------------------------------------------------------
 # structured learning/course tools
 # ---------------------------------------------------------------------------

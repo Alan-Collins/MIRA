@@ -161,12 +161,38 @@ async def test_get_code_snapshot_for_exercise_returns_none_when_no_session(repo:
     assert result is None
 
 
-async def test_get_code_snapshot_for_exercise_ignores_non_pair_coder_sessions(repo: SqliteRepository) -> None:
-    await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None, user_id=1)
-    await repo.set_session_exercise("office_hours-a", 5)
-    await repo.save_code_snapshot("office_hours-a", "python", "x = 1")
+async def test_get_code_snapshot_for_exercise_includes_broken_code(repo: SqliteRepository) -> None:
+    """Broken code saves snapshots through the same `[CODE CHANGE]` path, and the
+    student's fix is exactly what a debrief (or an inject-a-bug follow-up) wants."""
+    await repo.ensure_session("broken-code-a", kind="broken_code", parent_conv_id=None, user_id=1)
+    await repo.set_session_exercise("broken-code-a", 5)
+    await repo.save_code_snapshot("broken-code-a", "python", "fixed = True")
     result = await repo.get_code_snapshot_for_exercise(1, 5)
-    assert result is None
+    assert result == ("python", "fixed = True")
+
+
+async def test_get_code_snapshot_for_exercise_includes_ai_assisted_dev(repo: SqliteRepository) -> None:
+    """The aidev editor holds the student's probe script — their own writing."""
+    await repo.ensure_session("aidev-a", kind="ai_assisted_dev", parent_conv_id=None, user_id=1)
+    await repo.set_session_exercise("aidev-a", 6)
+    await repo.save_code_snapshot("aidev-a", "bash", "./count.py sample.txt")
+    result = await repo.get_code_snapshot_for_exercise(1, 6)
+    assert result == ("bash", "./count.py sample.txt")
+
+
+async def test_get_code_snapshot_for_exercise_ignores_read_only_editor_kinds(repo: SqliteRepository) -> None:
+    """Office hours and predict & run give the student a read-only editor: what
+    is in it was authored by the persona or the manager, never the student, so it
+    is not "the student's code" and must not be returned as such."""
+    await repo.ensure_session("office_hours-a", kind="student", parent_conv_id=None, user_id=1)
+    await repo.set_session_exercise("office_hours-a", 8)
+    await repo.save_code_snapshot("office_hours-a", "python", "x = 1")
+    assert await repo.get_code_snapshot_for_exercise(1, 8) is None
+
+    await repo.ensure_session("predict-run-a", kind="predict_run", parent_conv_id=None, user_id=1)
+    await repo.set_session_exercise("predict-run-a", 9)
+    await repo.save_code_snapshot("predict-run-a", "python", "print(1)")
+    assert await repo.get_code_snapshot_for_exercise(1, 9) is None
 
 
 async def test_get_code_snapshot_for_exercise_returns_latest_of_multiple(repo: SqliteRepository) -> None:

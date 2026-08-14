@@ -16,7 +16,11 @@ from mira.learning.state_service import _status_rank
 from mira.learning.testout_rubric import build_testout_rubric
 from mira.llm.service import LLMService
 from mira.personas.prompt_loader import PromptLoader
-from mira.ai_assisted_dev import all_checks_passed, first_submission_counts
+from mira.ai_assisted_dev import (
+    all_checks_passed,
+    first_submission_counts,
+    strip_tool_source,
+)
 from mira.execution.aidev_checks import decode_checks
 from mira.predict_run import run_output_item_uid
 from mira.storage.base import Message
@@ -2224,24 +2228,14 @@ class Summarizer:
     def _strip_tool_source(msg: Message) -> str:
         """An ``ai_assisted_dev`` persona turn with its ``code`` field removed.
 
-        The turn is *stored* as raw JSON because the persona has to see its own
-        reply verbatim on the next turn, so the tool's full source was reaching
-        the extractor as a side effect. The student never read it, it is never
-        USER evidence, and it is by far the largest block in the transcript. What
-        the persona said stays, and so does its ``decision_log`` — which cheap
-        resolution it picked is exactly what a student's instruction had to pin.
-
-        Anything that is not a persona JSON turn passes through untouched.
+        Shares ``ai_assisted_dev.strip_tool_source`` with the mentor's
+        ``get_session_transcript``, which drops the same block for the same
+        reason — the tool's source is the largest thing in the transcript and
+        useful to neither reader.
         """
         if msg.role != "assistant":
             return msg.content
-        try:
-            payload = json.loads(msg.content)
-        except (json.JSONDecodeError, TypeError):
-            return msg.content
-        if not isinstance(payload, dict) or "code" not in payload:
-            return msg.content
-        return json.dumps({k: v for k, v in payload.items() if k != "code"})
+        return strip_tool_source(msg.content)
 
     @staticmethod
     def _probe_run_context(run) -> dict:

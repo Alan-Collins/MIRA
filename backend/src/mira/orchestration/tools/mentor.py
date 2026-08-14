@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 
 from pydantic import BaseModel
 
+from ...ai_assisted_dev import strip_tool_source
 from ...auth.repository import MAX_PREFERRED_NAME, sanitize_preferred_name
 from ...course.verb_kind_fit import evaluate_verb_kind_fit
 from ...exercise.constants import EXERCISE_FIELD_LIMITS as _EXERCISE_FIELD_LIMITS
@@ -311,17 +312,19 @@ GET_EXERCISE_SUMMARY_TOOL: dict = {
 GET_EXERCISE_CODE_TOOL: dict = {
     "name": "get_exercise_code",
     "description": (
-        "Retrieve the student's final code state from a pair coding exercise. "
-        "Use this when you want to build on code the student wrote previously — "
-        "for example, pass the returned code as starter_code when calling create_exercise "
-        "to create a follow-up exercise that extends their prior work."
+        "Retrieve the student's final code state from an exercise they wrote code in "
+        "(pair coding, broken code, or AI-assisted development — the others give them a "
+        "read-only editor), together with the starter code they began from so you can "
+        "tell what they wrote from what they were handed. Use this to ground a debrief "
+        "of their code, or to build on it — for example, pass the returned code as "
+        "starter_code when calling create_exercise to extend their prior work."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "exercise_id": {
                 "type": "integer",
-                "description": "The ID of the pair coding exercise. Use list_student_exercises to find it.",
+                "description": "The ID of the exercise. Use list_student_exercises to find it.",
             }
         },
         "required": ["exercise_id"],
@@ -636,8 +639,15 @@ def format_session_transcript(messages: list, session_kind: str) -> str:
     Hidden rows and structured tool-turn rows (``content_json``) are dropped. The
     human student is always the ``user`` role; the AI persona is labelled by kind.
     Over the cap, older turns are trimmed so the most recent context survives.
+
+    Persona turns are stored as raw JSON and are handed over as-is: what an
+    exercise conceals from a student in-session — a navigator's ``planned_code``,
+    a persona's ``scratchpad`` — is concealed for roleplay fidelity, and a debrief
+    is exactly where discussing it is useful. The one exception is the
+    ``ai_assisted_dev`` tool source, dropped on cost (see ``strip_tool_source``).
     """
     ai_label = "Mentor" if session_kind.startswith("mentor") else "AI"
+    strip_source = session_kind == "ai_assisted_dev"
     blocks: list[str] = []
     for m in messages:
         if getattr(m, "hidden", False) or getattr(m, "content_json", None) is not None:
@@ -645,7 +655,8 @@ def format_session_transcript(messages: list, session_kind: str) -> str:
         if m.role == "user":
             blocks.append(f"**Student:** {m.content}")
         elif m.role == "assistant":
-            blocks.append(f"**{ai_label}:** {m.content}")
+            content = strip_tool_source(m.content) if strip_source else m.content
+            blocks.append(f"**{ai_label}:** {content}")
     if not blocks:
         return "This session has no visible transcript yet."
     text = "\n\n".join(blocks)
@@ -1498,13 +1509,50 @@ class MentorStandaloneToolExecutor:
             result = await self._repo.get_code_snapshot_for_exercise(
                 user_id, int(exercise_id)
             )
+            starter = await self._starter_code_block(int(exercise_id))
             if result is None:
+                if starter:
+                    return (
+                        f"No code snapshot found for exercise {exercise_id} — the "
+                        "student saved no code of their own. The starter code they "
+                        f"were given:\n\n{starter}"
+                    )
                 return f"No code snapshot found for exercise {exercise_id}."
             language, code = result
-            return f"Language: {language}\n\n```{language}\n{code}\n```"
+            body = (
+                f"The student's code (latest saved state):\n\nLanguage: {language}\n\n"
+                f"```{language}\n{code}\n```"
+            )
+            # Without the starting point there is no way to tell what the student
+            # wrote from what they were handed — the difference is the whole
+            # question in a debrief.
+            return f"{body}\n\n{starter}" if starter else body
         except Exception as exc:
             logger.error("Failed to get exercise code: %s", exc)
             return f"Error: {exc}"
+
+    async def _starter_code_block(self, exercise_id: int) -> str:
+        """The exercise's starter code, rendered as a fenced block, or "".
+
+        Best-effort: the student's own code is the point of the tool, so a
+        missing exercise row or an exercise with no starter simply contributes
+        nothing rather than failing the call.
+        """
+        if self._exercise_repo is None:
+            return ""
+        try:
+            exercise = await self._exercise_repo.get(exercise_id)
+        except Exception as exc:
+            logger.error("Failed to load starter code: %s", exc)
+            return ""
+        starter = (getattr(exercise, "starter_code", None) or "").strip()
+        if not exercise or not starter:
+            return ""
+        language = getattr(exercise, "starter_code_language", None) or "python"
+        return (
+            "The starter code they began from:\n\n"
+            f"```{language}\n{starter}\n```"
+        )
 
     async def _get_student_learning_brief(self, tool_input: dict) -> str:
         user_id = self._user_id
