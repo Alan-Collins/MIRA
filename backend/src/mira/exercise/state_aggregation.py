@@ -220,6 +220,15 @@ def _latest_outcome_status(events: list[LearningEvidenceEvent]) -> str | None:
     return latest[1] if latest is not None else None
 
 
+def latest_outcome_status(events: list[LearningEvidenceEvent]) -> str | None:
+    """Public alias of :func:`_latest_outcome_status`.
+
+    The mentor's debrief pack reports the assessed verdict for one session and
+    has no use for the rest of the roll-up, which needs criterion ids resolved.
+    """
+    return _latest_outcome_status(events)
+
+
 def completion_summary(
     exercise: Exercise,
     events: list[LearningEvidenceEvent],

@@ -58,6 +58,8 @@ TOOL_NOTICES: dict[str, str] = {
     "list_mentor_sessions": "look up your past mentor conversations",
     "get_session_summary": "review the summary of one of your past sessions",
     "get_session_transcript": "read the transcript of one of your past sessions",
+    "list_exercise_sessions": "look up which sessions you have for an exercise",
+    "get_exercise_session_detail": "look over what you worked on in that exercise",
 }
 
 # Tools deliberately surfaced through their own dedicated UI rather than a

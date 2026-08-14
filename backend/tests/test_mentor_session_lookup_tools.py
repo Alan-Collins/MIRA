@@ -25,6 +25,8 @@ class FakeConvRepo:
         self.messages: dict[str, list[Message]] = {}
         self.sessions: dict[str, Session] = {}
         self.conversations: list[ConversationMeta] = []
+        # (user_id, exercise_id) -> sessions for that exercise
+        self.exercise_sessions: dict[tuple[str, int], list[Session]] = {}
 
     async def get_session_owner(self, conv_id: str) -> str | None:
         return self.owners.get(conv_id)
@@ -39,6 +41,11 @@ class FakeConvRepo:
         assert kind == "mentor_standalone"
         return self.conversations
 
+    async def list_sessions_for_exercise_user(
+        self, user_id: str, exercise_id: int
+    ) -> list[Session]:
+        return self.exercise_sessions.get((str(user_id), exercise_id), [])
+
 
 class FakeProfileRepo:
     def __init__(self, summaries: dict[str, str] | None = None) -> None:
@@ -47,8 +54,14 @@ class FakeProfileRepo:
     async def get_full_session_summary(self, conv_id: str) -> str | None:
         return self.summaries.get(conv_id)
 
+    async def list_session_summaries(self, conv_id: str) -> list[str]:
+        text = self.summaries.get(conv_id)
+        return [text] if text else []
 
-def _executor(conv_repo, profile_repo=None, user_id=7) -> MentorStandaloneToolExecutor:
+
+def _executor(
+    conv_repo, profile_repo=None, user_id=7, exercise_repo=None
+) -> MentorStandaloneToolExecutor:
     async def _broadcast(conv_id, msg):
         pass
 
@@ -56,7 +69,7 @@ def _executor(conv_repo, profile_repo=None, user_id=7) -> MentorStandaloneToolEx
         conv_id="mentor-standalone-current",
         user_id=user_id,
         owner_uid=user_id,
-        exercise_repo=None,
+        exercise_repo=exercise_repo,
         profile_repo=profile_repo,
         conv_repo=conv_repo,
         user_repo=None,
@@ -235,3 +248,68 @@ async def test_get_session_transcript_not_owned_is_refused() -> None:
     )
     assert "private" not in result
     assert result.startswith("Error:")
+
+
+# ---------------------------------------------------------------------------
+# list_exercise_sessions
+# ---------------------------------------------------------------------------
+
+
+class FakeExerciseRepoForSessions:
+    def __init__(self, exercise) -> None:
+        self._exercise = exercise
+
+    async def get(self, exercise_id: int):
+        return self._exercise if exercise_id == self._exercise.id else None
+
+
+def _ta_exercise():
+    from mira.storage.exercise_repository import Exercise
+
+    return Exercise(
+        id=12, kind="ta_office_hours", title="Recursion", description=None,
+        manager_prompt=None, topics=None, created_at="t", updated_at="t",
+        ta_topics_json=json.dumps([
+            {"uid": "base-case", "question": "How does a base case end recursion?"},
+            {"uid": "stack", "question": "What is on the call stack?"},
+        ]),
+    )
+
+
+def test_list_exercise_sessions_is_registered() -> None:
+    assert "list_exercise_sessions" in {t["name"] for t in MENTOR_STANDALONE_TOOLS}
+
+
+async def test_list_exercise_sessions_lists_conv_ids_with_topics_and_summary_state() -> None:
+    """The share marker carries a conv_id only when the client had one to hand.
+    Without this tool the mentor has no other way to reach a session's id, so the
+    transcript fallback is simply unavailable to it."""
+    conv_repo = FakeConvRepo()
+    conv_repo.exercise_sessions[(  "7", 12)] = [
+        Session(conv_id="office_hours-a", kind="student", user_id="7",
+                created_at="2026-01-01T09:00:00", exercise_id=12, topic_uid="base-case"),
+        Session(conv_id="office_hours-b", kind="student", user_id="7",
+                created_at="2026-01-02T09:00:00", exercise_id=12, topic_uid="stack"),
+    ]
+    profile = FakeProfileRepo({"office_hours-a": "They got it."})
+    result = await _executor(
+        conv_repo, profile, exercise_repo=FakeExerciseRepoForSessions(_ta_exercise())
+    ).execute("list_exercise_sessions", {"exercise_id": 12})
+
+    assert "office_hours-a" in result
+    assert "office_hours-b" in result
+    # Topics are named, so the mentor can pick the session the student means.
+    assert "How does a base case end recursion?" in result
+    assert "What is on the call stack?" in result
+    # And it can tell which of them it can summarise versus must read.
+    assert "summary available" in result
+    assert "no summary yet" in result
+
+
+async def test_list_exercise_sessions_reports_no_sessions() -> None:
+    conv_repo = FakeConvRepo()
+    result = await _executor(
+        conv_repo, FakeProfileRepo(),
+        exercise_repo=FakeExerciseRepoForSessions(_ta_exercise()),
+    ).execute("list_exercise_sessions", {"exercise_id": 12})
+    assert "no sessions" in result.lower()

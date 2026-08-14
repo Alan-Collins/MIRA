@@ -60,6 +60,8 @@ from ...learning.mentor_tools import (
     get_recent_learning_evidence,
     get_student_learning_brief,
 )
+from ...exercise.state_aggregation import latest_outcome_status
+from ...learning.debrief_detail import load_debrief_brief, render_session_detail
 from ...learning.state_service import LearningStateService
 from ...llm.service import LLMService
 from ...personas.prompt_loader import PromptLoader
@@ -581,6 +583,62 @@ GET_SESSION_SUMMARY_TOOL: dict = {
     },
 }
 
+GET_EXERCISE_SESSION_DETAIL_TOOL: dict = {
+    "name": "get_exercise_session_detail",
+    "description": (
+        "The full picture of one exercise session, for debriefing it: what the "
+        "student was asked to do, the kind-specific artifacts they were working "
+        "with (the buggy program and its answer key, the snippets they predicted, "
+        "the topic and what the persona was waiting to hear, the invocation "
+        "contract and decision points with the reading the tool actually took), "
+        "their own code and probe runs, and how the hidden tests or checks went. "
+        "Call this before debriefing an exercise — the session summary says what "
+        "they demonstrated, this says what they were looking at. Pair it with "
+        "get_session_summary rather than replacing it. Omit conv_id to get their "
+        "most recent session for the exercise."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {
+                "type": "integer",
+                "description": "The exercise to describe.",
+            },
+            "conv_id": {
+                "type": "string",
+                "description": (
+                    "A specific session of that exercise (from the [SHARED EXERCISE] "
+                    "marker's 'Related conversation' line, or list_exercise_sessions). "
+                    "Omit for the most recent one."
+                ),
+            },
+        },
+        "required": ["exercise_id"],
+    },
+}
+
+LIST_EXERCISE_SESSIONS_TOOL: dict = {
+    "name": "list_exercise_sessions",
+    "description": (
+        "List the student's own sessions for one exercise: conversation ID (conv_id), "
+        "the TA topic where the exercise has topics, when it started, and whether a "
+        "summary exists yet. Use this to get a conv_id you can pass to "
+        "get_exercise_session_detail, get_session_summary or get_session_transcript — "
+        "a repeated exercise has one session per attempt, and a TA office-hours "
+        "exercise has one per topic."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "exercise_id": {
+                "type": "integer",
+                "description": "The exercise whose sessions to list.",
+            }
+        },
+        "required": ["exercise_id"],
+    },
+}
+
 GET_SESSION_TRANSCRIPT_TOOL: dict = {
     "name": "get_session_transcript",
     "description": (
@@ -626,6 +684,8 @@ MENTOR_STANDALONE_TOOLS: list[dict] = [
     LIST_MENTOR_SESSIONS_TOOL,
     GET_SESSION_SUMMARY_TOOL,
     GET_SESSION_TRANSCRIPT_TOOL,
+    LIST_EXERCISE_SESSIONS_TOOL,
+    GET_EXERCISE_SESSION_DETAIL_TOOL,
 ]
 
 # Transcripts handed to the model are bounded to their most recent characters —
@@ -1056,6 +1116,8 @@ class MentorStandaloneToolExecutor:
             "list_mentor_sessions": self._list_mentor_sessions,
             "get_session_summary": self._get_session_summary,
             "get_session_transcript": self._get_session_transcript,
+            "list_exercise_sessions": self._list_exercise_sessions,
+            "get_exercise_session_detail": self._get_exercise_session_detail,
         }
         handler = dispatch.get(tool_name)
         if handler is None:
@@ -1781,6 +1843,143 @@ class MentorStandaloneToolExecutor:
             "conversations are never summarized. Use get_session_transcript to read "
             "it directly."
         )
+
+    async def _resolve_owned_session(self, exercise_id: int, conv_id: str | None):
+        """The session to debrief: the named one, or the student's most recent.
+
+        Ownership is enforced the same way as the session-lookup tools — a conv_id
+        circulates in copy/paste, so it is only ever resolved against this
+        student's own sessions for this exercise.
+        """
+        sessions = await self._repo.list_sessions_for_exercise_user(
+            str(self._user_id), exercise_id
+        )
+        if not sessions:
+            return None
+        if conv_id:
+            return next((s for s in sessions if s.conv_id == conv_id), None)
+        return sessions[-1]
+
+    async def _get_exercise_session_detail(self, tool_input: dict) -> str:
+        exercise_id = tool_input.get("exercise_id")
+        if exercise_id is None:
+            return "Error: exercise_id is required."
+        if self._repo is None or self._exercise_repo is None or not self._user_id:
+            return "Error: tool not available."
+        conv_id = str(tool_input.get("conv_id") or "").strip() or None
+        try:
+            exercise = await self._exercise_repo.get(int(exercise_id))
+            if exercise is None:
+                return f"Error: no exercise with ID {exercise_id}."
+            session = await self._resolve_owned_session(int(exercise_id), conv_id)
+            if session is None:
+                return (
+                    f"No session of exercise {exercise_id} "
+                    + (f"with ID '{conv_id}' " if conv_id else "")
+                    + "belongs to this student."
+                )
+            messages = await self._repo.list_messages(session.conv_id)
+            student_code = None
+            snapshot = await self._repo.get_code_snapshot(session.conv_id)
+            if snapshot is not None and snapshot[1]:
+                student_code = snapshot
+            probe_runs: list = []
+            hidden_test_runs: list = []
+            outcome_status = None
+            if self._evidence_repo is not None:
+                if exercise.kind == "ai_assisted_dev":
+                    probe_runs = await self._evidence_repo.list_probe_runs(
+                        conv_id=session.conv_id
+                    )
+                if exercise.kind in ("pair_coding", "broken_code"):
+                    hidden_test_runs = await self._evidence_repo.list_hidden_test_runs(
+                        conv_id=session.conv_id
+                    )
+                events = await self._evidence_repo.list_events(conv_id=session.conv_id)
+                outcome_status = latest_outcome_status(events)
+            return render_session_detail(
+                exercise=exercise,
+                session=session,
+                messages=messages,
+                student_code=student_code,
+                probe_runs=probe_runs,
+                hidden_test_runs=hidden_test_runs,
+                outcome_status=outcome_status,
+                brief=load_debrief_brief(self._prompts, exercise.kind),
+            )
+        except Exception as exc:
+            logger.error("Failed to build exercise session detail: %s", exc)
+            return f"Error: {exc}"
+
+    async def _ta_topic_questions(self, exercise) -> dict[str, str]:
+        """``{topic_uid: question}`` for a TA exercise, else ``{}``."""
+        raw = getattr(exercise, "ta_topics_json", None)
+        try:
+            topics = json.loads(raw or "[]")
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        if not isinstance(topics, list):
+            return {}
+        return {
+            topic["uid"]: topic["question"]
+            for topic in topics
+            if isinstance(topic, dict)
+            and isinstance(topic.get("uid"), str)
+            and isinstance(topic.get("question"), str)
+        }
+
+    async def _list_exercise_sessions(self, tool_input: dict) -> str:
+        user_id = self._user_id
+        exercise_id = tool_input.get("exercise_id")
+        if exercise_id is None:
+            return "Error: exercise_id is required."
+        if self._repo is None or not user_id:
+            return "Error: tool not available."
+        try:
+            sessions = await self._repo.list_sessions_for_exercise_user(
+                str(user_id), int(exercise_id)
+            )
+        except Exception as exc:
+            logger.error("Failed to list exercise sessions: %s", exc)
+            return f"Error: {exc}"
+        if not sessions:
+            return f"There are no sessions for exercise {exercise_id} for this student."
+
+        questions: dict[str, str] = {}
+        if self._exercise_repo is not None:
+            try:
+                exercise = await self._exercise_repo.get(int(exercise_id))
+            except Exception as exc:
+                logger.error("Failed to load exercise for session list: %s", exc)
+                exercise = None
+            if exercise is not None:
+                questions = await self._ta_topic_questions(exercise)
+
+        lines = [f"Sessions for exercise {exercise_id} (oldest first):"]
+        for session in sessions:
+            parts = [f"- {session.conv_id}"]
+            question = questions.get(session.topic_uid or "")
+            if question:
+                parts.append(f'topic: "{question}"')
+            if session.created_at:
+                parts.append(f"started {session.created_at}")
+            if getattr(session, "archived", False):
+                parts.append("restarted/discarded")
+            summarised = False
+            if self._profile_repo is not None:
+                try:
+                    summarised = bool(
+                        await self._profile_repo.list_session_summaries(session.conv_id)
+                    )
+                except Exception as exc:
+                    logger.error("Failed to check session summaries: %s", exc)
+            parts.append("summary available" if summarised else "no summary yet")
+            lines.append(" — ".join(parts))
+        lines.append(
+            "Pass a conv_id to get_exercise_session_detail for the full picture of "
+            "one session, or to get_session_summary / get_session_transcript."
+        )
+        return "\n".join(lines)
 
     async def _get_session_transcript(self, tool_input: dict) -> str:
         conv_id = str(tool_input.get("conv_id") or "").strip()
