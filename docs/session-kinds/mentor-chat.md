@@ -83,11 +83,42 @@ Roughly twenty tools, in five groups.
 `get_assignment_context`.
 
 **Exercises** — `create_exercise`, `get_exercise_authoring_guide`, `list_student_exercises`,
-`get_exercise_summary`, `get_exercise_code`.
+`get_exercise_summary`, `get_exercise_code`, `get_exercise_session_detail`.
 
-**Past sessions** — `list_mentor_sessions`, `get_session_summary`, `get_session_transcript`.
-These return only the requesting student's own sessions; an id that is not theirs comes back as
-not found, and the mentor relays that plainly rather than guessing at the contents.
+**Past sessions** — `list_mentor_sessions`, `get_session_summary`, `get_session_transcript`,
+`list_exercise_sessions`. These return only the requesting student's own sessions; an id that is
+not theirs comes back as not found, and the mentor relays that plainly rather than guessing at
+the contents.
+
+### Debriefing an exercise: two halves
+
+A session summary says what the student **demonstrated**. It says nothing about what they were
+asked to do or what they were looking at — so a mentor working from one alone is debriefing a
+bug it cannot see, predictions about snippets absent from the transcript, or probe runs that were
+never transcript messages at all.
+
+`get_exercise_session_detail(exercise_id, conv_id?)` is the other half, assembled from the same
+artifacts the summarizer's extraction context draws on: the task, the kind's own materials (the
+buggy program **and its answer key**, the ordered snippets, the topic and its expected answers,
+the invocation contract with the decision points and the reading the tool actually took), the
+student's code, their probe runs, the hidden-test or `[CHECKS p/t]` verdict, and whether a
+broken-code editor was ever unlocked. Each kind's payload is prefixed with a short
+*how this exercise works* brief (`prompts/mentor/debrief_briefs/`) explaining the roles and what
+the transcript's markers mean.
+
+Most of that was withheld from the student **during** the exercise. That concealment protects
+roleplay fidelity while they work; it is not a secret, nothing in MIRA is graded, and working
+through the real answer afterwards is a legitimate way to finish learning it. Two things stay out
+on **cost**, not secrecy: the `ai_assisted_dev` tool source (the largest block in any transcript)
+and hidden-test source (bulky; the verdict is the part that matters).
+
+The brief rides on the tool result rather than living in the system prompt because shares queue,
+so one conversation can debrief exercises of several kinds, while the opening section is chosen
+once from a session-stable signal.
+
+`list_exercise_sessions` exists because a `conv_id` was otherwise unreachable: the share marker
+carries one only when the client had it in local storage, a repeated exercise has one session per
+attempt, and a TA exercise one per topic.
 
 **Housekeeping** — `set_student_name`, and `flag_learning_signal` (§6).
 
@@ -152,12 +183,21 @@ selected by the situation:
   trajectory without narrating a status report.
 - **Shared exercises** — the conversation was opened from an exercise the student sent over via
   the exercise menu, and the history begins with hidden `[SHARED EXERCISE]` markers. The mentor
-  calls `get_exercise_summary` to ground itself **before** saying anything, acknowledges the
-  specific exercise, and — when the marker carries a `Topic:` line — proposes that flagged area
-  as the starting point.
+  grounds itself **before** saying anything, down a three-step ladder —
+  `get_exercise_session_detail` (what the exercise was and what they did),
+  `get_exercise_summary` (what they demonstrated), `get_session_transcript` (their exact words)
+  — then acknowledges the specific exercise and, when the marker carries a `Topic:` line,
+  proposes that flagged area as the starting point.
 
 Shares queue up like notifications, so a student can flag several exercises over a week and
 work through them in one conversation.
+
+Sharing fires the summarisation pipeline for that session (`share-with-mentor` →
+`maybe_run_pipeline`, idempotent under the watermark). Nothing else did: the pipeline runs when a
+session ends or when the backstop sweep reaches it, so a student who shared and opened the review
+immediately could meet a mentor with no summary at all. When one still is not ready, the review
+queue says so on the row and the mentor works from the detail and the transcript rather than
+telling the student it has no record.
 
 ## 6. What gets recorded, and what does not
 

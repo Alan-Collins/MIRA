@@ -104,6 +104,16 @@ export function ReviewQueueModal({
                       <span className="review-queue__date">
                         Shared {formatDateTime(item.shared_at, BROWSER_TZ) ?? ''}
                       </span>
+                      {!item.has_summary && (
+                        // Without this the row just omits "View summary", which
+                        // reads as an empty summary rather than one still being
+                        // written. Not a gate: your mentor reads the transcript
+                        // and the exercise itself either way.
+                        <span className="review-queue__pending">
+                          Still writing up this session — your mentor will read the
+                          transcript instead.
+                        </span>
+                      )}
                     </div>
                     <div className="review-queue__actions">
                       {item.has_summary && (

@@ -12,7 +12,10 @@ Templates are grouped into subdirectories by role:
 - `exercise_personas/` — interactive personas a student talks to in a session
   (`student`, `pair_coder` driver/nav, `broken_code`, `assessor`).
 - `mentor/` — the mentor personas and authoring guide, plus `mentor/personalities/` (the
-  selectable mentor voices: `warm`, `formal`, `socratic`, `mentor`).
+  selectable mentor voices: `warm`, `formal`, `socratic`, `mentor`) and
+  `mentor/debrief_briefs/` (`debrief_brief_<kind>.md`: the "how this exercise works" briefing
+  prefixed to a `get_exercise_session_detail` payload — loaded by the tool, not by a render
+  site, because a mentor conversation can debrief exercises of several kinds in turn).
 - `pipeline_workers/` — single-shot background LLM calls (evidence/objective extraction, material
   indexing, exercise drafting).
 - `shared/` — consumer-neutral fragments injected into several prompts via a `{name}` placeholder

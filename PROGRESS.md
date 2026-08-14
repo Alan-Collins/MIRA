@@ -1,5 +1,44 @@
 # Progress
 
+## ✅ The mentor can actually debrief an exercise (2026-08-14)
+
+Traced the whole share → review-queue → mentor path and closed what it was missing. The mentor
+had a one-line description and a transcript full of markers pointing at artifacts it could not
+see: the buggy program, the snippets behind `[PREDICTION item-N]`, the invocation contract, and
+the probe runs that are AI-assisted development's entire evidence base and were never transcript
+messages to begin with.
+
+**The warm-up floor is one human turn, for every kind.** The per-kind floors (3 for TA office
+hours, 2 for pair coding / test-out / standalone mentor) assumed open-ended dialogue opens with
+preamble; user testing shows students jump straight in, so they were dropping real sessions. The
+count now excludes hidden rows as well as `content_json` plumbing — the auto-greeting seed, the
+`[SHARED EXERCISE]` marker and the `[CHECKS p/t]` breadcrumb are system-written, and at a floor
+of one they would otherwise summarise a session the student never spoke in.
+
+**`get_exercise_session_detail`** assembles the per-kind pack (`learning/debrief_detail.py`) from
+the same sources the summarizer's extraction context reads — including the broken-code answer
+key, a TA topic's expected answers, and the reading the aidev persona actually took. What an
+exercise conceals protects roleplay fidelity *in-session*; nothing is graded, and working through
+the real answer in a debrief is a legitimate way to learn it. Two things stay out on **cost**: the
+aidev tool source and hidden-test source. Each kind's payload is prefixed with a *how this
+exercise works* brief (`prompts/mentor/debrief_briefs/`), delivered with the tool result rather
+than in the system prompt because shares queue and one conversation can debrief several kinds.
+`list_exercise_sessions` makes a `conv_id` reachable at all.
+
+**Summaries stopped being truncated twice.** Each incremental pass deliberately omits what an
+earlier one recorded, and every reader took `ORDER BY id DESC LIMIT 1` — so a rich session could
+read as an empty one. `get_full_session_summary` joins the passes in order, for the student's
+evidence modal, the manager's, and the mentor's lookups. Scoped to one session: a repeat attempt
+is its own Exercise History entry.
+
+**Smaller fixes.** `get_exercise_code` was hard-filtered to `pair_coder`, so a broken-code fix or
+an aidev probe script was unreachable though stored; it now covers every kind whose editor the
+student writes in and returns the starter code alongside. The popup mentor's parent transcript
+labelled every kind with office hours' inverted roles, telling it the AI wrote the student's
+turns. Sharing now fires the pipeline, the review queue says when a summary is still being
+written, and the transcript budget went 8k → 24k with superseded `[CODE CHANGE]` bodies collapsed
+so the head of a session survives.
+
 ## ✅ Mastery reaches the dashboards, and the reporting views become readable (2026-08-13)
 
 Two changes, found by a manager-dashboard bug report: an exercise showed three mastered criteria

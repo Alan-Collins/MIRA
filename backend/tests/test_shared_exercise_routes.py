@@ -74,6 +74,56 @@ def test_share_with_mentor_inserts_pending_row(client: TestClient):
     assert pending[0].conv_id == "pair-1"
 
 
+def test_share_with_mentor_kicks_off_summarization(client: TestClient, monkeypatch):
+    """Sharing is the moment a summary starts to matter.
+
+    Nothing else forces one: the pipeline fires when a session ends or the
+    backstop sweep reaches it, so a student who shared and opened the review
+    straight away could meet a mentor with nothing to ground itself in."""
+    calls: list[str] = []
+
+    async def _fake_pipeline(conv_id, user_id, summarizer):
+        calls.append(conv_id)
+
+    monkeypatch.setattr(
+        client.app.state.chat_service, "maybe_run_pipeline", _fake_pipeline
+    )
+
+    user = _user_token(client)
+    ex_id = _create_pair(client)
+    resp = client.post(
+        f"/exercises/{ex_id}/share-with-mentor",
+        json={"conv_id": "pair-1"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    assert resp.status_code == 204
+    assert calls == ["pair-1"]
+
+
+def test_share_with_mentor_without_a_conv_id_summarizes_nothing(client: TestClient, monkeypatch):
+    """A share from the library names no session, so there is nothing to run."""
+    calls: list[str] = []
+
+    async def _fake_pipeline(conv_id, user_id, summarizer):
+        calls.append(conv_id)
+
+    monkeypatch.setattr(
+        client.app.state.chat_service, "maybe_run_pipeline", _fake_pipeline
+    )
+
+    user = _user_token(client)
+    ex_id = _create_pair(client)
+    resp = client.post(
+        f"/exercises/{ex_id}/share-with-mentor",
+        json={},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    assert resp.status_code == 204
+    assert calls == []
+
+
 def test_share_with_mentor_rejects_unknown_topic_uid(client: TestClient):
     user = _user_token(client)
     ex_id = _create_ta(client)

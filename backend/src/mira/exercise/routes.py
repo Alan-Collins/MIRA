@@ -2562,6 +2562,19 @@ async def share_exercise_with_mentor(
         topic_uid=topic_uid,
         conv_id=body.conv_id,
     )
+    # Sharing is the moment a summary starts to matter, and nothing else forces
+    # one: the pipeline fires when a session ends or when the backstop sweep
+    # reaches it, so a student who shares and opens the review immediately could
+    # otherwise meet a mentor with nothing to ground itself in. Idempotent under
+    # the watermark, so a share of an already-summarised session costs nothing.
+    if body.conv_id:
+        asyncio.create_task(
+            request.app.state.chat_service.maybe_run_pipeline(
+                body.conv_id,
+                user.id,
+                request.app.state.summarizer,
+            )
+        )
     # Starting a mentor review is a deliberate "I've seen the flag" action.
     await _clear_review_flag(request, exercise_id, user.id)
 

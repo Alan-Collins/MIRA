@@ -313,3 +313,43 @@ async def test_list_exercise_sessions_reports_no_sessions() -> None:
         exercise_repo=FakeExerciseRepoForSessions(_ta_exercise()),
     ).execute("list_exercise_sessions", {"exercise_id": 12})
     assert "no sessions" in result.lower()
+
+
+# ---------------------------------------------------------------------------
+# Transcript bounding
+# ---------------------------------------------------------------------------
+
+
+async def test_transcript_collapses_all_but_the_last_code_change_body() -> None:
+    """A [CODE CHANGE] rider carries the student's whole file on every turn, so a
+    coding session spends its whole budget replaying near-identical copies and
+    the opening of the session is what gets dropped. Only the latest state is
+    worth its bytes; the earlier ones become a note that an edit happened."""
+    conv_repo = FakeConvRepo()
+    conv_repo.owners["pair-2"] = "7"
+    conv_repo.sessions["pair-2"] = Session(
+        conv_id="pair-2", kind="pair_coder", user_id="7"
+    )
+    conv_repo.messages["pair-2"] = [
+        Message(
+            role="user",
+            content="[CODE CHANGE]\nFirst go.\n\n```python\nEARLY_VERSION = 1\n```",
+            ts="t1",
+        ),
+        Message(role="assistant", content="Keep going.", ts="t2"),
+        Message(
+            role="user",
+            content="[CODE CHANGE]\nFixed it.\n\n```python\nFINAL_VERSION = 2\n```",
+            ts="t3",
+        ),
+    ]
+    result = await _executor(conv_repo).execute(
+        "get_session_transcript", {"conv_id": "pair-2"}
+    )
+
+    # What they said survives every turn; only the superseded code is dropped.
+    assert "First go." in result
+    assert "Fixed it." in result
+    assert "EARLY_VERSION" not in result
+    assert "FINAL_VERSION" in result
+    assert "code edit" in result.lower()

@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from ...ai_assisted_dev import strip_tool_source
 from ...auth.repository import MAX_PREFERRED_NAME, sanitize_preferred_name
+from ...code_change import extract_code_change, split_code_change
 from ...course.verb_kind_fit import evaluate_verb_kind_fit
 from ...exercise.constants import EXERCISE_FIELD_LIMITS as _EXERCISE_FIELD_LIMITS
 from ...execution.base import CodeRunner
@@ -688,9 +689,37 @@ MENTOR_STANDALONE_TOOLS: list[dict] = [
     GET_EXERCISE_SESSION_DETAIL_TOOL,
 ]
 
-# Transcripts handed to the model are bounded to their most recent characters —
-# the mentor should reach for the summary first; a raw transcript is a fallback.
-_TRANSCRIPT_CHAR_CAP = 8000
+# Transcripts handed to the model are bounded to their most recent characters.
+# The budget is spent on turns, so superseded code bodies are collapsed first
+# (see ``_collapse_superseded_code``) and only then is the head trimmed — a
+# debrief that has lost the opening of the session has lost where it went wrong.
+_TRANSCRIPT_CHAR_CAP = 24000
+
+
+def _last_code_change_index(messages: list) -> int:
+    """Index of the last ``[CODE CHANGE]`` turn, or a sentinel past the end."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if message.role == "user" and extract_code_change(message.content) is not None:
+            return index
+    return len(messages)
+
+
+def _collapse_superseded_code(content: str) -> str:
+    """Replace a superseded ``[CODE CHANGE]`` body with a one-line note.
+
+    The client rides the student's whole editor buffer along with every chat
+    turn, so a coding session's transcript is mostly near-identical copies of the
+    same file. Only the last one describes the code they ended with; the earlier
+    ones matter as *events* ("they edited here"), which a note carries just as
+    well. What the student actually typed is kept in full either way.
+    """
+    edited = extract_code_change(content)
+    if edited is None:
+        return content
+    text, _ = split_code_change(content)
+    note = "[code edit — superseded by a later version, body omitted]"
+    return f"{text}\n\n{note}" if text.strip() else note
 
 
 def format_session_transcript(messages: list, session_kind: str) -> str:
@@ -708,12 +737,20 @@ def format_session_transcript(messages: list, session_kind: str) -> str:
     """
     ai_label = "Mentor" if session_kind.startswith("mentor") else "AI"
     strip_source = session_kind == "ai_assisted_dev"
+    visible = [
+        m for m in messages
+        if not getattr(m, "hidden", False)
+        and getattr(m, "content_json", None) is None
+    ]
+    keep_code_from = _last_code_change_index(visible)
     blocks: list[str] = []
-    for m in messages:
-        if getattr(m, "hidden", False) or getattr(m, "content_json", None) is not None:
-            continue
+    for index, m in enumerate(visible):
         if m.role == "user":
-            blocks.append(f"**Student:** {m.content}")
+            content = (
+                m.content if index >= keep_code_from
+                else _collapse_superseded_code(m.content)
+            )
+            blocks.append(f"**Student:** {content}")
         elif m.role == "assistant":
             content = strip_tool_source(m.content) if strip_source else m.content
             blocks.append(f"**{ai_label}:** {content}")
@@ -1554,9 +1591,21 @@ class MentorStandaloneToolExecutor:
             count = await self._repo.count_visible_messages_for_user_exercise(
                 user_id, int(exercise_id)
             )
+            if count == 0:
+                return (
+                    f"There is no session for exercise {exercise_id} for this "
+                    "student — they have not started it."
+                )
+            # A message count is not a summary. Say what is actually missing and
+            # name the two tools that answer anyway, or the mentor stalls here
+            # holding a number it cannot use.
             return (
-                f"No session summary available yet for exercise {exercise_id}."
-                f" The session has {count} visible messages."
+                f"No summary has been written for exercise {exercise_id} yet — it "
+                "may still be being processed, or the session may have been too "
+                f"short to summarise ({count} visible messages). Use "
+                "get_exercise_session_detail for what the exercise was and what "
+                "the student did, and get_session_transcript for the exchange "
+                "itself; do not tell the student you have nothing to go on."
             )
         except Exception as exc:
             logger.error("Failed to get exercise summary: %s", exc)

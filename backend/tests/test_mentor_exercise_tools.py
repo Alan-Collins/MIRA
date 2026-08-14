@@ -233,7 +233,11 @@ async def test_get_exercise_summary_returns_summary() -> None:
 
 
 async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
-    """Falls back to message count when no session summary exists."""
+    """With no summary written yet, say so and name the tools that still answer.
+
+    A bare message count is not a summary, and a mentor holding one has nothing
+    it can act on — it tends to tell the student it has no record of the session
+    when in fact the transcript and the exercise detail are both available."""
     from mira.storage.sqlite import SqliteRepository
 
     real_repo = SqliteRepository(tmp_path / "t.sqlite")
@@ -279,7 +283,9 @@ async def test_get_exercise_summary_fallback_when_no_summary(tmp_path) -> None:
     result = llm.tool_result
     assert result is not None
     assert "4" in result
-    assert "No session summary" in result
+    assert "No summary" in result
+    assert "get_exercise_session_detail" in result
+    assert "get_session_transcript" in result
 
     await real_repo.close()
 
