@@ -37,6 +37,22 @@ Platform resolution, most specific first: the image's own **`platform` field** �
   localStorage cannot answer that (a lab machine or a second browser re-nags, and nothing can
   reset it centrally). Generic key/value on purpose, so the next onboarding flag needs no
   migration; client-writable, hence the key pattern and value-length limits on the route
+- `playground/` — the code playground's own state, since it is the one session with **no
+  exercise** to inherit a sandbox from. `file_service.py` is a per-user scratch directory
+  (`<playground_files_dir>/<user_id>/<filename>`) mounted into `/sandbox/data` on that manager's
+  runs, keyed on `users.id` rather than the conversation (the playground conv_id is re-minted
+  whenever the stored one goes missing, orphaning anything keyed on it). Deliberately **table-free**
+  — the exercise store keeps a row per file because its sha256 fingerprints the cached sandbox
+  listing, and the playground caches no listing — so the directory is the whole record. `routes.py`
+  is manager-only upload/list/delete under `/manager/playground/files`, plus
+  `POST /load-from-exercise/{id}`, which copies an exercise's data files in and returns its
+  `before_script` (one call fills both halves of the sidebar). The setup script itself is **not**
+  stored here: it travels on the run frame as a playground-only `CodePayload.before_script` and is
+  dropped server-side for every other kind, where the exercise is the authority — honouring a
+  client's would let a hand-rolled one overwrite an exercise's mounted files or replace the
+  bytecode tool an `ai_assisted_dev` session installs. A playground setup script that fails prints
+  its own stderr in the terminal instead of the student-facing "report this to your instructor"
+  notice: here the manager *is* the instructor, and debugging it is the point
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
 Outside `src/mira/`, `backend/evals/` holds the two model assessments — the exercise

@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ The code playground can mount files and run a setup script (2026-08-14)
+
+Planning an exercise in the playground stopped at the point where the exercise needed data files:
+it is the one session with no exercise to inherit `before_script` or `data_files` from, so
+`build_run_kwargs` returned nothing but an image. Both now come from the manager instead.
+
+**Files are a per-user scratch directory** (`playground/file_service.py`), keyed on `users.id`
+rather than the conversation — `getOrCreatePlaygroundConvId` re-mints a conv_id whenever the
+stored one goes missing, and files keyed on that would be orphaned by an ordinary browser reset.
+Disk-only, no table: the exercise store keeps a row per file because its sha256 fingerprints the
+cached sandbox listing, and the playground caches nothing (you can just run `ls`). Manager-only
+upload/list/delete under `/manager/playground/files`, plus `load-from-exercise/{id}`, which copies
+an exercise's data files in and returns its setup script — the fastest way to reproduce a sandbox
+that is misbehaving in a live session.
+
+**The setup script rides on the run frame**, as a playground-only `before_script` on `CodePayload`
+beside `image_slug`, and is dropped server-side for every other kind: honouring a client's
+elsewhere would let a hand-rolled one overwrite an exercise's mounted files or replace the bytecode
+tool an `ai_assisted_dev` session installs. It is the editor's current text, never saved first,
+matching what the exercise form's own diagnostics already do.
+
+**A failing playground setup script prints its own stderr.** Everywhere else that is hidden behind
+"report this to your instructor" — here the manager *is* the instructor, and debugging the script
+is most of why the field exists.
+
+Front end: a resizable right-hand pane (`PlaygroundSandboxPanel`) with the same `CodeField` the
+exercise form uses, so a script that works here pastes straight across; files can be uploaded,
+pasted as text, or pulled from an exercise. The script persists in `localStorage`, like the editor
+buffer beside it (`user_ui_state` caps values at 200 characters by design). Also fixed: `Tooltip`
+never cleared its pending show-timer on unmount, which the new tests surfaced.
+
 ## ✅ My Skills stopped printing a raw status slug (2026-08-14)
 
 An objective badge could read `NOT_OBSERVED`. `STATE_LABEL` in `ObjectivesView.tsx` covered
