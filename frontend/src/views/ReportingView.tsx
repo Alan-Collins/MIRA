@@ -4,7 +4,14 @@ import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manag
 import { BatchStatus, type BatchStatsResponse } from '../components/manager/BatchStatus';
 import { SpendTrendChart, type SpendTrendPoint } from '../components/manager/SpendTrendChart';
 import { ModuleFilter } from '../components/manager/ModuleFilter';
+import { ReportFilterBar } from '../components/manager/ReportFilterBar';
+import { SortableTh } from '../components/manager/SortableTh';
 import { MasteryGrid, type MasteryGrid as MasteryGridData } from '../components/manager/MasteryGrid';
+import { OverviewPanel } from './reporting/OverviewPanel';
+import { ObjectiveReportsPanel } from './reporting/ObjectiveReportsPanel';
+import { AuthoringInsightsPanel } from './reporting/AuthoringInsightsPanel';
+import { NO_REPORT_FILTERS, type ReportFilters, type SortValue } from './reporting/tableTools';
+import { useReportTable } from './reporting/useReportTable';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
 import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
@@ -16,6 +23,7 @@ import type {
   HourlyStat,
   KindStat,
   ManagerActivityStat,
+  ManagerExerciseHistoryItem,
   ManagerExerciseHistoryResponse,
   ModelTokenStat,
   ModuleOption,
@@ -25,13 +33,7 @@ import type {
   UserRecord,
   UserStat,
 } from './reporting/types';
-import {
-  authHeaders,
-  displayObjectiveName,
-  displayUserName,
-  formatDate,
-  renderEvidenceAnchor,
-} from './reporting/shared';
+import { authHeaders, displayUserName, formatDate } from './reporting/shared';
 import { shiftHourBucketsToTimeZone, tzAbbrev } from '../lib/datetime';
 
 type CourseRunSummary = {
@@ -67,6 +69,19 @@ const ROLLUP_LABEL: Record<string, string> = {
   partial: 'Partial',
   not_observed: 'Not observed',
   no_criteria: 'No criteria',
+};
+
+// Sections whose rows carry a student and a mastery status, and can therefore
+// be narrowed by the page-level student/status filters.
+const STUDENT_FILTERABLE: SectionId[] = ['objective-reports', 'exercise-history'];
+// Sections built out of collapsible tables, where "hide empty" has something to hide.
+const COLLAPSIBLE_SECTIONS: SectionId[] = ['overview', 'objective-reports', 'authoring-insights'];
+
+const historyAccessor = (row: ManagerExerciseHistoryItem, key: string): SortValue => {
+  if (key === 'student') return displayUserName(row);
+  if (key === 'started') return row.created_at;
+  if (key === 'mastery') return row.mastery_rollup;
+  return row.mastery_counts.mastered;
 };
 
 async function fetchCourseTimeZone(): Promise<string> {
@@ -112,6 +127,9 @@ export function ReportingView() {
   const [selectedModuleId, setSelectedModuleId] = useState<number | 'all' | undefined>(undefined);
   const [courseTimeZone, setCourseTimeZone] = useState<string>(DEFAULT_STATS_TZ);
   const [users, setUsers] = useState<UserRecord[]>([]);
+  // Page-level row filters, applied to every table in the active section.
+  const [filters, setFilters] = useState<ReportFilters>(NO_REPORT_FILTERS);
+  const [hideEmpty, setHideEmpty] = useState(false);
 
   // Module-scoped section data (refetched when the filter changes).
   const moduleKey = selectedModuleId === undefined ? '' : String(selectedModuleId);
@@ -377,6 +395,11 @@ export function ReportingView() {
 
   const objectives = analyticsOverview?.objectives;
   const pickerExercises = authoring?.per_exercise_criteria ?? [];
+  // Memoised so the table's filter/sort memos see a stable array identity.
+  const historyItems = useMemo(() => exerciseHistory?.items ?? [], [exerciseHistory]);
+  const historyTable = useReportTable(historyItems, filters, historyAccessor);
+  const showRowFilters = STUDENT_FILTERABLE.includes(activeSection);
+  const showFilterBar = showRowFilters || COLLAPSIBLE_SECTIONS.includes(activeSection);
 
   return (
     <div className="reporting-view">
@@ -398,6 +421,16 @@ export function ReportingView() {
             value={selectedModuleId ?? 'all'}
             onChange={setSelectedModuleId}
           />
+          {showFilterBar && (
+            <ReportFilterBar
+              users={users}
+              filters={filters}
+              onChange={setFilters}
+              showStudentAndStatus={showRowFilters}
+              hideEmpty={hideEmpty}
+              onHideEmptyChange={setHideEmpty}
+            />
+          )}
         </div>
       </header>
 
@@ -424,39 +457,7 @@ export function ReportingView() {
             <section className="reporting-section">
               <h2>Overview</h2>
               {analyticsOverview ? (
-                <>
-                  <p>
-                    {analyticsOverview.totals.student_count} students across{' '}
-                    {analyticsOverview.totals.exercise_count} exercises and{' '}
-                    {analyticsOverview.totals.session_count} analyzed sessions.
-                  </p>
-                  <h3>Objective Mastery Summary</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Objective</th>
-                        <th>Students</th>
-                        <th>Mastered</th>
-                        <th>Misconceptions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.mastery_distribution ?? []).map((item) => (
-                        <tr key={item.objective_id}>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{item.student_count}</td>
-                          <td>{item.mastered_count}</td>
-                          <td>{item.misconception_count}</td>
-                        </tr>
-                      ))}
-                      {(objectives?.mastery_distribution ?? []).length === 0 && (
-                        <tr>
-                          <td colSpan={4}>No objective states derived yet.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </>
+                <OverviewPanel overview={analyticsOverview} hideEmpty={hideEmpty} />
               ) : (
                 <p>Loading…</p>
               )}
@@ -476,205 +477,14 @@ export function ReportingView() {
               {!analyticsOverview ? (
                 <p>Loading…</p>
               ) : (
-                <>
-                  <h3>Status by Student</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Objective</th>
-                        <th>Student</th>
-                        <th>Status</th>
-                        <th>Trend</th>
-                        <th>Evidence</th>
-                        <th>Debug</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.status_by_student ?? []).map((item) => (
-                        <tr key={`${item.objective_id}-${item.user_id}`}>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{displayUserName(item)}</td>
-                          <td>{item.current_status}</td>
-                          <td>{item.trend}</td>
-                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                          <td>
-                            <button className="btn-secondary btn-small" onClick={() => void loadObjectiveDebug(item)}>
-                              Debug
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                      {(objectives?.status_by_student ?? []).length === 0 && (
-                        <tr>
-                          <td colSpan={6}>No objective states derived yet.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-
-                  {objectiveDebug && (
-                    <div className="custom-exercise-detail" aria-live="polite">
-                      <h4>Objective Debug</h4>
-                      {objectiveDebugKey && <p>Selected row: {objectiveDebugKey}</p>}
-                      <pre className="profile-text">{JSON.stringify(objectiveDebug, null, 2)}</pre>
-                    </div>
-                  )}
-
-                  <h3>Objective Mastery Distribution</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Objective</th>
-                        <th>Students</th>
-                        <th>Mastered</th>
-                        <th>Misconceptions</th>
-                        <th>Evidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.mastery_distribution ?? []).map((item) => (
-                        <tr key={item.objective_id}>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{item.student_count}</td>
-                          <td>{item.mastered_count}</td>
-                          <td>{item.misconception_count}</td>
-                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <h3>Misconception Frequency</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Objective</th>
-                        <th>Events</th>
-                        <th>Open</th>
-                        <th>Resolved</th>
-                        <th>Students</th>
-                        <th>Evidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.misconception_frequency ?? []).map((item) => (
-                        <tr key={item.objective_id}>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{item.event_count}</td>
-                          <td>{item.open_count}</td>
-                          <td>{item.resolved_count}</td>
-                          <td>{item.student_count}</td>
-                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                        </tr>
-                      ))}
-                      {(objectives?.misconception_frequency ?? []).length === 0 && (
-                        <tr>
-                          <td colSpan={6}>No misconceptions recorded.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-
-                  <h3>Regressions</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Objective</th>
-                        <th>Student</th>
-                        <th>Status</th>
-                        <th>Evidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.regression_cases ?? []).map((item) => (
-                        <tr key={`${item.objective_id}-${item.user_id}`}>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{displayUserName(item)}</td>
-                          <td>{item.current_status}</td>
-                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                        </tr>
-                      ))}
-                      {(objectives?.regression_cases ?? []).length === 0 && (
-                        <tr>
-                          <td colSpan={4}>No regressions detected.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-
-                  <h3>Completion vs Mastery</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Exercise</th>
-                        <th>Completed</th>
-                        <th>Mastered</th>
-                        <th>Completed Without Mastery</th>
-                        <th>Popup uses</th>
-                        <th>Evidence</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.exercise_completion_vs_mastery ?? []).map((item) => (
-                        <tr key={item.exercise_id}>
-                          <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                          <td>{item.completed_count}</td>
-                          <td>{item.mastered_student_count}</td>
-                          <td>{item.completed_without_mastery_count}</td>
-                          <td>{item.popup_session_count ?? 0}</td>
-                          <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <h3>Hidden Tests</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Exercise</th>
-                        <th>Runs</th>
-                        <th>Passed</th>
-                        <th>Passed Without Mastery</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.hidden_test_results ?? []).map((item) => (
-                        <tr key={item.exercise_id}>
-                          <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                          <td>{item.run_count}</td>
-                          <td>{item.passed_count}</td>
-                          <td>{item.passed_without_mastery_count}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-
-                  <h3>Assignment Gaps</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Assignment</th>
-                        <th>Objective</th>
-                        <th>Students Needing Follow-up</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(objectives?.assignment_gaps ?? []).map((item) => (
-                        <tr key={`${item.assignment_slug}-${item.objective_id}`}>
-                          <td>{item.assignment_title ?? '—'}</td>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{item.gap_student_count}</td>
-                        </tr>
-                      ))}
-                      {(objectives?.assignment_gaps ?? []).length === 0 && (
-                        <tr>
-                          <td colSpan={3}>No due-date-gated assignment gaps.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </>
+                <ObjectiveReportsPanel
+                  objectives={objectives}
+                  filters={filters}
+                  hideEmpty={hideEmpty}
+                  objectiveDebug={objectiveDebug}
+                  objectiveDebugKey={objectiveDebugKey}
+                  onDebug={(row) => void loadObjectiveDebug(row)}
+                />
               )}
             </section>
           )}
@@ -685,102 +495,7 @@ export function ReportingView() {
               {!authoring ? (
                 <p>Loading…</p>
               ) : (
-                <>
-                  <h3>Criterion Bottlenecks</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Criterion</th>
-                        <th>Objective</th>
-                        <th>Students</th>
-                        <th>Stalled</th>
-                        <th>Mastered</th>
-                        <th>Stall rate</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {authoring.criterion_bottlenecks.map((item) => (
-                        <tr key={item.criterion_id}>
-                          <td>{item.criterion_label}</td>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{item.student_count}</td>
-                          <td>{item.stalled_count}</td>
-                          <td>{item.mastered_count}</td>
-                          <td>{Math.round(item.stall_rate * 100)}%</td>
-                        </tr>
-                      ))}
-                      {authoring.criterion_bottlenecks.length === 0 && (
-                        <tr>
-                          <td colSpan={6}>No criterion states yet.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-
-                  <h3>Per-Exercise Criterion Scoring</h3>
-                  {authoring.per_exercise_criteria.length === 0 && (
-                    <p>No exercises target mastery criteria yet.</p>
-                  )}
-                  {authoring.per_exercise_criteria.map((ex) => (
-                    <div key={ex.exercise_id} className="reporting-subsection">
-                      <h4>
-                        {ex.exercise_title ?? `Exercise ${ex.exercise_id}`}{' '}
-                        <span className="text-muted">({ex.attempted_count} attempted)</span>
-                      </h4>
-                      <table className="reporting-table">
-                        <thead>
-                          <tr>
-                            <th>Criterion</th>
-                            <th>Mastered</th>
-                            <th>Partial</th>
-                            <th>Struggling</th>
-                            <th>Misconception</th>
-                            <th>Insufficient</th>
-                            <th>Not observed</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {ex.criteria.map((c) => (
-                            <tr key={c.criterion_id}>
-                              <td>{c.criterion_label}</td>
-                              <td>{c.counts.mastered}</td>
-                              <td>{c.counts.partial}</td>
-                              <td>{c.counts.struggling}</td>
-                              <td>{c.counts.misconception}</td>
-                              <td>{c.counts.insufficient_evidence}</td>
-                              <td>{c.counts.not_observed}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ))}
-
-                  <h3>Coverage Gaps</h3>
-                  <table className="reporting-table">
-                    <thead>
-                      <tr>
-                        <th>Criterion</th>
-                        <th>Objective</th>
-                        <th>Gap</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {authoring.coverage_gaps.map((item) => (
-                        <tr key={item.criterion_id}>
-                          <td>{item.criterion_label}</td>
-                          <td>{displayObjectiveName(item)}</td>
-                          <td>{item.reason === 'untargeted' ? 'No exercise targets it' : 'Never observed'}</td>
-                        </tr>
-                      ))}
-                      {authoring.coverage_gaps.length === 0 && (
-                        <tr>
-                          <td colSpan={3}>No coverage gaps — every criterion is targeted and observed.</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </>
+                <AuthoringInsightsPanel authoring={authoring} hideEmpty={hideEmpty} />
               )}
             </section>
           )}
@@ -808,21 +523,42 @@ export function ReportingView() {
               {exerciseHistory && !exerciseHistoryLoading && (
                 <>
                   <p className="text-muted">
-                    {exerciseHistory.targeted_criteria_count} targeted criteria · {exerciseHistory.items.length}{' '}
-                    sessions
+                    {exerciseHistory.targeted_criteria_count} targeted criteria · {historyTable.count} of{' '}
+                    {historyTable.total} sessions
                   </p>
                   <table className="reporting-table">
                     <thead>
                       <tr>
-                        <th>Student</th>
-                        <th>Started</th>
-                        <th>Mastery</th>
-                        <th>Detail</th>
+                        <SortableTh
+                          sortKey="student"
+                          label="Student"
+                          sort={historyTable.sort}
+                          onSort={historyTable.onSort}
+                        />
+                        <SortableTh
+                          sortKey="started"
+                          label="Started"
+                          sort={historyTable.sort}
+                          onSort={historyTable.onSort}
+                        />
+                        <SortableTh
+                          sortKey="mastery"
+                          label="Mastery"
+                          sort={historyTable.sort}
+                          onSort={historyTable.onSort}
+                        />
+                        <SortableTh
+                          sortKey="detail"
+                          label="Detail"
+                          sort={historyTable.sort}
+                          onSort={historyTable.onSort}
+                          numeric
+                        />
                         <th>Transcript</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {exerciseHistory.items.map((item) => (
+                      {historyTable.rows.map((item) => (
                         <tr key={item.conv_id}>
                           <td>{displayUserName(item)}</td>
                           <td>{formatDate(item.created_at, courseTimeZone)}</td>
@@ -847,7 +583,7 @@ export function ReportingView() {
                           </td>
                         </tr>
                       ))}
-                      {exerciseHistory.items.length === 0 && (
+                      {historyTable.rows.length === 0 && (
                         <tr>
                           <td colSpan={5}>No processed sessions for this exercise yet.</td>
                         </tr>

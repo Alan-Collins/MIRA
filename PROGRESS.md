@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Mastery reaches the dashboards, and the reporting views become readable (2026-08-13)
+
+Two changes, found by a manager-dashboard bug report: an exercise showed three mastered criteria
+in `learning_evidence_events`, and the Overview, Objective mastery and Objective report views all
+read 0.
+
+**The evidence pipeline now projects into the derived state cache.** `learning_evidence_events`
+is append-only, but nothing reads it directly — manager reporting, "My Skills" and the mentor
+brief all read the rolled-up `student_objective_states` / `student_criterion_states`. Nothing
+refreshed those on the normal path: only a test-out assessment (`tools/assessor.py`) or the
+mentor brief's one-shot lazy fill (`learning_brief`, which derives only when a student has *zero*
+rows) ever recomputed them. A student who did an exercise and never opened the mentor had their
+mastery recorded in the log and shown nowhere. `Summarizer._project_derived_state` now rolls up
+each (student, run) the pass touched, at the end of `_persist_learning_evidence` so the live and
+batch paths both get it; best-effort, since the events are already durable and the next
+extraction recomputes from the whole log. Authoring insights was the one view that looked right
+because its per-exercise section reads the raw events.
+
+Existing sessions are not re-extracted, so historical evidence needs the backfill that already
+exists: `uv run python scripts/derive_student_state.py --user-id <username>`.
+
+**Reporting views: collapsed drawers, page-level filters, sortable columns.** Objective reports
+stacked eight fully-expanded tables. Every table is now a closed `ReportSection` whose header
+carries its row count, so the page lands as a list of headings; a student/status filter beside
+the module picker narrows every table in the section at once; every column sorts (asc → desc →
+back to the server's own order, which is meaningful where the backend ranks by frequency);
+statuses render as colour-coded chips; and a "hide empty tables" toggle drops zero-row sections.
+The filters are hidden in Authoring insights, whose rows are cohort aggregates that carry neither
+a student nor a status. `ObjectiveReportsPanel` / `AuthoringInsightsPanel` / `OverviewPanel` were
+extracted from `ReportingView.tsx` so each owns its own table hooks.
+
 ## 🔄 Four mentor prompt edits, each measured before and after (2026-08-13)
 
 Four edits to `backend/prompts/mentor/`, every one justified by a four-model N=5 matrix and

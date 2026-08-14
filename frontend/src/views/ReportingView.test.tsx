@@ -47,6 +47,17 @@ const OVERVIEW = {
         trend: 'regression',
         evidence_link: 'mira://evidence?conv_id=conv-a&user_id=2&tab=transcript',
       },
+      {
+        objective_id: 21,
+        objective_slug: 'tuple-mutability',
+        objective_label: 'Tuple mutability',
+        user_id: '3',
+        username: 'bob',
+        preferred_name: 'Bob',
+        current_status: 'mastered',
+        trend: 'improving',
+        evidence_link: null,
+      },
     ],
     mastery_distribution: [
       {
@@ -62,19 +73,7 @@ const OVERVIEW = {
     misconception_frequency: [
       { objective_id: 21, objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', event_count: 3, open_count: 2, resolved_count: 1, student_count: 1, evidence_link: null },
     ],
-    regression_cases: [
-      {
-        objective_id: 21,
-        objective_slug: 'tuple-mutability',
-        objective_label: 'Tuple mutability',
-        user_id: '2',
-        username: 'alice',
-        preferred_name: 'Alice',
-        current_status: 'misconception',
-        trend: 'regression',
-        evidence_link: null,
-      },
-    ],
+    regression_cases: [],
     exercise_completion_vs_mastery: [
       { exercise_id: 30, exercise_title: 'Tuple Sorter', completed_count: 2, mastered_student_count: 1, completed_without_mastery_count: 1, popup_session_count: 0, evidence_link: null },
     ],
@@ -170,7 +169,10 @@ const SUMMARY = {
   },
 };
 
-const USERS = [{ id: 2, username: 'alice', role: 'user', created_at: '2024-01-01T00:00:00Z' }];
+const USERS = [
+  { id: 2, username: 'alice', role: 'user', created_at: '2024-01-01T00:00:00Z' },
+  { id: 3, username: 'bob', role: 'user', created_at: '2024-01-01T00:00:00Z' },
+];
 
 function route(url: string) {
   if (url === '/courses') return json([]);
@@ -195,6 +197,15 @@ async function renderView() {
   await screen.findByText(/analyzed sessions/);
 }
 
+/** Report tables are collapsed drawers; open the one under test by its title. */
+async function openSection(title: string | RegExp) {
+  const toggle = await screen.findByRole('button', {
+    name: typeof title === 'string' ? new RegExp(`^${title}`) : title,
+  });
+  await userEvent.click(toggle);
+  return toggle;
+}
+
 describe('ReportingView — sidebar sections', () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -210,6 +221,7 @@ describe('ReportingView — sidebar sections', () => {
 
   it('names objectives by label, not slug, in the overview summary', async () => {
     await renderView();
+    await openSection('Objective Mastery Summary');
     expect(await screen.findByText('Tuple mutability')).toBeInTheDocument();
     expect(screen.queryByText('tuple-mutability')).toBeNull();
   });
@@ -217,9 +229,8 @@ describe('ReportingView — sidebar sections', () => {
   it('names objectives by label, not slug, in the objective reports', async () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
-    await screen.findByText('Completion vs Mastery');
-    // Mastery distribution, misconception frequency, regressions, status-by-student
-    // and assignment gaps all name the same objective.
+    await openSection('Status by Student');
+    await openSection('Objective Mastery Distribution');
     expect(screen.getAllByText('Tuple mutability').length).toBeGreaterThan(1);
     expect(screen.queryByText('tuple-mutability')).toBeNull();
   });
@@ -227,7 +238,8 @@ describe('ReportingView — sidebar sections', () => {
   it('names objectives by label, not slug, in the authoring insights', async () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Authoring insights' }));
-    await screen.findByText('Criterion Bottlenecks');
+    await openSection('Criterion Bottlenecks');
+    await openSection('Coverage Gaps');
     expect(screen.getAllByText('Tuple mutability').length).toBeGreaterThan(1);
     expect(screen.queryByText('tuple-mutability')).toBeNull();
   });
@@ -245,8 +257,9 @@ describe('ReportingView — sidebar sections', () => {
     expect(screen.getByText('Status by Student')).toBeInTheDocument();
     expect(screen.getByText('Misconception Frequency')).toBeInTheDocument();
     // Open vs resolved counts are surfaced per objective alongside the total.
-    expect(screen.getByText('Open')).toBeInTheDocument();
-    expect(screen.getByText('Resolved')).toBeInTheDocument();
+    await openSection('Misconception Frequency');
+    expect(screen.getByRole('columnheader', { name: /Open/ })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Resolved/ })).toBeInTheDocument();
   });
 
   it('renders the authoring insights (A1-A3)', async () => {
@@ -256,8 +269,10 @@ describe('ReportingView — sidebar sections', () => {
     expect(screen.getByText('Per-Exercise Criterion Scoring')).toBeInTheDocument();
     expect(screen.getByText('Coverage Gaps')).toBeInTheDocument();
     // A2 stall rate rendered as a percentage.
+    await openSection('Criterion Bottlenecks');
     expect(screen.getByText('67%')).toBeInTheDocument();
     // A3 untargeted gap label.
+    await openSection('Coverage Gaps');
     expect(screen.getByText('No exercise targets it')).toBeInTheDocument();
   });
 
@@ -301,5 +316,137 @@ describe('ReportingView — sidebar sections', () => {
   it('does not render a Back button (the app shell owns navigation)', async () => {
     await renderView();
     expect(screen.queryByRole('button', { name: 'Back' })).not.toBeInTheDocument();
+  });
+});
+
+describe('ReportingView — reading the reports', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockFetch.mockImplementation((url: string) => route(url));
+  });
+
+  async function openObjectiveReports() {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
+    await screen.findByText('Status by Student');
+  }
+
+  it('lands on eight closed drawers rather than eight open tables', async () => {
+    await openObjectiveReports();
+    expect(screen.getByRole('button', { name: /^Status by Student/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    // No row content until something is opened.
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+  });
+
+  it('tells you how many rows a closed drawer holds', async () => {
+    await openObjectiveReports();
+    expect(screen.getByRole('button', { name: /Status by Student.*2 rows/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Regressions.*empty/ })).toBeInTheDocument();
+  });
+
+  it('narrows every table to one student and says so in the header', async () => {
+    await openObjectiveReports();
+    await userEvent.selectOptions(screen.getByLabelText('Student'), '3');
+
+    expect(screen.getByRole('button', { name: /Status by Student.*1 of 2/ })).toBeInTheDocument();
+    await openSection('Status by Student');
+    expect(screen.getByText('Bob')).toBeInTheDocument();
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+  });
+
+  it('narrows by mastery status', async () => {
+    await openObjectiveReports();
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'mastered');
+
+    await openSection('Status by Student');
+    expect(screen.getByText('Bob')).toBeInTheDocument();
+    expect(screen.queryByText('Alice')).not.toBeInTheDocument();
+  });
+
+  it('leaves aggregate tables alone when a student filter cannot speak to them', async () => {
+    await openObjectiveReports();
+    await userEvent.selectOptions(screen.getByLabelText('Student'), '3');
+    // Per-objective totals have no student column; emptying them would report a
+    // gap in the data that does not exist.
+    expect(
+      screen.getByRole('button', { name: /Objective Mastery Distribution.*1 row/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('drops empty tables from the page when asked', async () => {
+    await openObjectiveReports();
+    expect(screen.getByRole('button', { name: /^Regressions/ })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByLabelText('Hide empty tables'));
+
+    expect(screen.queryByRole('button', { name: /^Regressions/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Status by Student/ })).toBeInTheDocument();
+  });
+
+  it('sorts a column both ways, then back to the server order', async () => {
+    await openObjectiveReports();
+    await openSection('Status by Student');
+    const table = screen.getByRole('table');
+    const students = () =>
+      within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('cell')[1].textContent);
+    expect(students()).toEqual(['Alice', 'Bob']);
+
+    const header = within(table).getByRole('button', { name: /Student/ });
+    await userEvent.click(header);
+    expect(students()).toEqual(['Alice', 'Bob']);
+    expect(within(table).getByRole('columnheader', { name: /Student/ })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    );
+
+    await userEvent.click(header);
+    expect(students()).toEqual(['Bob', 'Alice']);
+    expect(within(table).getByRole('columnheader', { name: /Student/ })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+
+    await userEvent.click(header);
+    expect(within(table).getByRole('columnheader', { name: /Student/ })).toHaveAttribute(
+      'aria-sort',
+      'none',
+    );
+  });
+
+  it('colour-codes the status column instead of printing raw enum text', async () => {
+    await openObjectiveReports();
+    await openSection('Status by Student');
+    // Scoped to the table: the status filter's own <option> list uses the same words.
+    const table = within(screen.getByRole('table'));
+    expect(table.getByText('mastered')).toHaveClass('status-chip--mastered');
+    expect(table.getByText('misconception')).toHaveClass('status-chip--misconception');
+  });
+
+  it('hides the student and status filters where no row carries them', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Authoring insights' }));
+    await screen.findByText('Criterion Bottlenecks');
+    // Authoring insights are cohort aggregates — offering a student filter here
+    // would be a control that cannot change what is on screen.
+    expect(screen.queryByLabelText('Student')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Hide empty tables')).toBeInTheDocument();
+  });
+
+  it('filters the exercise history by student', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Exercise history' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Exercise'), '30');
+    expect(await screen.findByText('All mastered')).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText('Student'), '3');
+    expect(screen.queryByText('All mastered')).not.toBeInTheDocument();
+    expect(screen.getByText(/0 of 1 sessions/)).toBeInTheDocument();
   });
 });
