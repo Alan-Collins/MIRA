@@ -263,6 +263,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         course_repo=course_repo,
         audit_repo=pipeline_audit_repo,
         config_repo=config_repo,
+        state_service=learning_state_service,
     )
 
     try:

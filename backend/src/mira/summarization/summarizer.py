@@ -28,6 +28,7 @@ from mira.storage.profile_repository import ProfileRepository
 from pydantic import BaseModel, Field, ValidationError
 
 if TYPE_CHECKING:
+    from mira.learning.state_service import LearningStateService
     from mira.storage.config_repository import ConfigRepository
 
 
@@ -500,6 +501,7 @@ class Summarizer:
         audit_repo: PipelineAuditRepository | None = None,
         model: str | None = None,
         config_repo: "ConfigRepository | None" = None,
+        state_service: "LearningStateService | None" = None,
     ) -> None:
         self._llm = llm
         self._profile_repo = profile_repo
@@ -509,6 +511,7 @@ class Summarizer:
         self._audit_repo = audit_repo
         self._model = model
         self._config_repo = config_repo
+        self._state_service = state_service
         self._loader = PromptLoader(prompts_dir)
 
     async def _resolve_model(self) -> str:
@@ -1039,7 +1042,47 @@ class Summarizer:
                     },
                 )
             )
+        await self._project_derived_state(events)
         return events
+
+    async def _project_derived_state(self, events: list) -> None:
+        """Roll the just-written evidence up into the derived state cache.
+
+        ``learning_evidence_events`` is append-only, but nothing reads it directly:
+        manager reporting, the student's "My Skills" view and the mentor brief all
+        read ``student_objective_states`` / ``student_criterion_states``. Extraction
+        is the only moment new evidence comes into being, so it is the only place
+        that can keep the cache in step — before this, a session's mastery was
+        recorded in the log and shown by no view at all, unless a later mentor
+        session or test-out happened to trigger a recompute.
+
+        ``derive_for_student`` recomputes a whole (student, run) from the entire
+        log, so one call per distinct pair covers every objective the pass touched.
+
+        Best-effort by design: the events are already durable, and failing here
+        would cost the session its summary over a cache the next extraction
+        rebuilds from scratch anyway.
+        """
+        if self._state_service is None:
+            return
+        pairs = sorted(
+            {
+                (str(event.user_id), event.course_run_id)
+                for event in events
+                if event.course_run_id is not None
+            }
+        )
+        for user_id, course_run_id in pairs:
+            try:
+                await self._state_service.derive_for_student(
+                    user_id=user_id, course_run_id=course_run_id
+                )
+            except Exception:
+                logger.exception(
+                    "learning state projection failed for user=%s course_run=%s",
+                    user_id,
+                    course_run_id,
+                )
 
     async def _apply_criterion_linked_completion(
         self,
