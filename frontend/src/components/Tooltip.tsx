@@ -1,4 +1,4 @@
-import { useRef, useState, useLayoutEffect, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useLayoutEffect, type ReactNode } from 'react';
 
 interface TooltipProps {
   text?: string;
@@ -28,6 +28,13 @@ export function Tooltip({ text, content, children, delay = 500, placement = 'abo
     setVisible(false);
     setCoords(null);
   }
+
+  // Drop a pending show-timer on unmount: a hover that ends by the wrapper
+  // going away (a panel closing, a row deleted) fires no mouseleave, so the
+  // timeout would otherwise wake up and set state on a gone component.
+  useEffect(() => () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+  }, []);
 
   useLayoutEffect(() => {
     if (!visible || !wrapperRef.current || !tooltipRef.current) return;

@@ -10,6 +10,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ResizeHandle } from '../components/ResizeHandle';
 import { Tooltip } from '../components/Tooltip';
 import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
+import { PlaygroundSandboxPanel } from '../components/PlaygroundSandboxPanel';
 import { useRunGate } from '../hooks/useRunGate';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
@@ -29,6 +30,12 @@ const RUNNABLE_LANGUAGES: { value: Language; label: string }[] = [
  * With no exercise to inherit from, the image is chosen here — which makes this
  * the fastest way to sanity-check a freshly built image. The backend validates
  * the slug against the image table, so nothing arbitrary can reach Docker.
+ *
+ * The right-hand pane supplies the other two things an exercise would have
+ * brought: the sandbox setup script and the mounted data files, so an exercise
+ * built on either can be worked out here rather than by saving one and running
+ * a test session. The script rides along with each run (there is nothing to
+ * save); the files live server-side, since they are bytes to mount.
  */
 export function CodePlaygroundView() {
   const [convId, setConvId] = useState('');
@@ -39,15 +46,39 @@ export function CodePlaygroundView() {
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
 
+  // The setup script is client-owned, like the editor buffer beside it: nothing
+  // in the playground round-trips to the server until a run, and the one
+  // server-side per-user store MIRA has (user_ui_state) caps values at 200
+  // characters by design.
+  const [beforeScript, setBeforeScript] = useState(
+    () => localStorage.getItem('mira_playground_before_script') ?? ''
+  );
+
   const [termHeight, setTermHeight] = useState(() =>
     Number(localStorage.getItem('mira_playground_term_px')) || 220
   );
   const startTermHeightRef = useRef(termHeight);
 
+  const [sideWidth, setSideWidth] = useState(() =>
+    Number(localStorage.getItem('mira_playground_side_px')) || 340
+  );
+  const startSideWidthRef = useRef(sideWidth);
+
   const handleVerticalResize = (delta: number) => {
     const newH = Math.max(80, Math.min(window.innerHeight * 0.6, startTermHeightRef.current - delta));
     setTermHeight(newH);
     localStorage.setItem('mira_playground_term_px', String(newH));
+  };
+
+  const handleHorizontalResize = (delta: number) => {
+    const newW = Math.max(240, Math.min(window.innerWidth * 0.6, startSideWidthRef.current - delta));
+    setSideWidth(newW);
+    localStorage.setItem('mira_playground_side_px', String(newW));
+  };
+
+  const updateBeforeScript = (value: string) => {
+    setBeforeScript(value);
+    localStorage.setItem('mira_playground_before_script', value);
   };
 
   // Resolve (or reuse) this manager's playground conversation on mount.
@@ -123,6 +154,9 @@ export function CodePlaygroundView() {
         args: '',
         // Omitted for the default image so the backend's own default applies.
         ...(imageSlug ? { image_slug: imageSlug } : {}),
+        // Likewise omitted when blank: no setup step at all beats an empty one,
+        // which the runner would still stage and source.
+        ...(beforeScript.trim() ? { before_script: beforeScript } : {}),
       },
     });
   };
@@ -170,22 +204,35 @@ export function CodePlaygroundView() {
         <div style={{ flex: 1 }} />
       </TopBar>
       <div className="playground-main">
-        <EditableCodePanel
-          language={codeLanguage}
-          value={codeValue}
-          onChange={setCodeValue}
-        />
+        <div className="playground-workspace">
+          <EditableCodePanel
+            language={codeLanguage}
+            value={codeValue}
+            onChange={setCodeValue}
+          />
+          <ResizeHandle
+            direction="vertical"
+            onDragStart={() => { startTermHeightRef.current = termHeight; }}
+            onResize={handleVerticalResize}
+          />
+          <TerminalPanel
+            lines={termLines}
+            lastRunAt={lastRunAt}
+            onClear={() => { setTermLines([]); setLastRunAt(null); }}
+            style={{ height: termHeight }}
+          />
+        </div>
         <ResizeHandle
-          direction="vertical"
-          onDragStart={() => { startTermHeightRef.current = termHeight; }}
-          onResize={handleVerticalResize}
+          direction="horizontal"
+          onDragStart={() => { startSideWidthRef.current = sideWidth; }}
+          onResize={handleHorizontalResize}
         />
-        <TerminalPanel
-          lines={termLines}
-          lastRunAt={lastRunAt}
-          onClear={() => { setTermLines([]); setLastRunAt(null); }}
-          style={{ height: termHeight }}
-        />
+        <div className="playground-side" style={{ width: sideWidth }}>
+          <PlaygroundSandboxPanel
+            beforeScript={beforeScript}
+            onBeforeScriptChange={updateBeforeScript}
+          />
+        </div>
       </div>
     </div>
   );

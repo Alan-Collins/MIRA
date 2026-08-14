@@ -35,6 +35,11 @@ export interface CodePayload {
   language: Language;
   content: string;
   args?: string;
+  // Both are code-playground only — it is the one session with no exercise to
+  // take an image or a sandbox setup script from. The server ignores them
+  // everywhere else, where the exercise is the authority.
+  image_slug?: string;
+  before_script?: string;
 }
 
 export interface RunCodeRequest {

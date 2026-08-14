@@ -38,3 +38,138 @@
   font-family: var(--font-code);
   font-size: 13px;
 }
+
+/* Editor + terminal column, with the sandbox pane beside it. */
+.playground-main {
+  flex-direction: row;
+}
+
+.playground-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  /* Without this a long editor line grows the column and pushes the sandbox
+     pane off-screen instead of scrolling inside the editor. */
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.playground-side {
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
+
+/* Sandbox pane: setup script + mounted files. */
+.playground-sandbox {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px;
+}
+
+.playground-sandbox h3 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.playground-sandbox__empty {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.playground-sandbox__files {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.playground-sandbox__files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.playground-sandbox__files code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-code);
+}
+
+.playground-sandbox__size {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.playground-sandbox__upload {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.playground-sandbox__upload input {
+  display: block;
+  margin-top: 4px;
+  max-width: 100%;
+  font-size: 12px;
+}
+
+.playground-sandbox__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.playground-sandbox__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.playground-sandbox__form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.playground-sandbox__form input,
+.playground-sandbox__form select,
+.playground-sandbox__form textarea {
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.playground-sandbox__form textarea {
+  font-family: var(--font-code);
+  resize: vertical;
+}
+
+.playground-sandbox__error {
+  margin: 10px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}
