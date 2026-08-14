@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from ..summarization.summarizer import Summarizer
     from ..exercise.file_service import ExerciseFileStore
+    from ..playground.file_service import PlaygroundFileStore
 
 from pydantic import BaseModel
 
@@ -255,6 +256,7 @@ class ChatService:
         conn_manager: ConnectionManager,
         exercise_repo: ExerciseRepository | None = None,
         exercise_file_store: "ExerciseFileStore | None" = None,
+        playground_file_store: "PlaygroundFileStore | None" = None,
         exercise_sandbox_repo: Any | None = None,
         runner_image_repo: Any | None = None,
         user_exercise_state_repo: UserExerciseStateRepository | None = None,
@@ -276,6 +278,7 @@ class ChatService:
         self._conns = conn_manager
         self._exercise_repo = exercise_repo
         self._file_store = exercise_file_store
+        self._playground_file_store = playground_file_store
         self._sandbox_repo = exercise_sandbox_repo
         self._image_repo = runner_image_repo
         self._user_state_repo = user_exercise_state_repo
@@ -1197,6 +1200,29 @@ class ChatService:
             kwargs["mem_limit_mb"] = image.default_mem_limit_mb
         return kwargs
 
+    def _playground_run_kwargs(
+        self, conv_id: str, before_script: str | None, user: UserRef | None
+    ) -> dict:
+        """Mounted files and setup script for a playground run.
+
+        Both are the manager's own: the files from their per-user scratch area,
+        the script off the run frame — the editor's current, unsaved text, as
+        every authoring diagnostic already does. Files are keyed on ``users.id``
+        rather than the conversation, so a re-minted playground conv_id still
+        finds them.
+        """
+        if kind_for_conv_id(conv_id) != "playground":
+            return {}
+        kwargs: dict = {}
+        if before_script and before_script.strip():
+            kwargs["before_script"] = before_script
+        ref = user or self._session_user.get(conv_id)
+        if self._playground_file_store is not None and ref is not None:
+            files = self._playground_file_store.files_for_run(ref.id)
+            if files:
+                kwargs["data_files"] = files
+        return kwargs
+
     async def on_run_code(
         self,
         *,
@@ -1205,6 +1231,7 @@ class ChatService:
         content: str,
         args: str = "",
         image_slug: str | None = None,
+        before_script: str | None = None,
         user: UserRef | None = None,
     ) -> None:
         if not await self._require_owner(conv_id, user):
@@ -1228,6 +1255,14 @@ class ChatService:
             content=content,
             args=args,
             image_slug=image_slug,
+            # Playground-only, exactly like image_slug. Everywhere else the
+            # exercise owns the setup script, and honouring a client's would let
+            # a hand-rolled one overwrite the exercise's mounted data files or
+            # replace the bytecode tool an ai_assisted_dev session installs.
+            before_script=(
+                before_script if kind_for_conv_id(conv_id) == "playground" else None
+            ),
+            user=user,
         )
 
     def _run_language(self, conv_id: str, client_language: str) -> str:
@@ -1789,6 +1824,8 @@ class ChatService:
         args: str,
         run: bool = True,
         image_slug: str | None = None,
+        before_script: str | None = None,
+        user: UserRef | None = None,
     ) -> None:
         filename = "solution.py" if language == "python" else "solution.sh"
         prior = self._code_state.get(conv_id)
@@ -1833,12 +1870,31 @@ class ChatService:
             run_kwargs.update(
                 await self.resolve_playground_image(self._image_repo, image_slug)
             )
+            run_kwargs.update(self._playground_run_kwargs(conv_id, before_script, user))
         result = await self._runner.run(content, language, args, **run_kwargs)
         if result.exit_code != 0 and "code runner busy" in result.stderr:
             await self._broadcast(
                 conv_id,
                 SystemMessage(
                     content="The code runner is currently busy. Please try again in a moment."
+                ),
+            )
+            return
+        if is_setup_failure(result) and kind_for_conv_id(conv_id) == "playground":
+            # The playground's setup script is the manager's own, and debugging
+            # it is most of why it exists — so its error is the diagnostic, not
+            # something to hide behind the notice below.
+            await self._broadcast(
+                conv_id,
+                TerminalOutput(
+                    lines=[
+                        TerminalLine(
+                            stream="info", text="Setup script failed — your code did not run."
+                        ),
+                        TerminalLine(
+                            stream="stderr", text=strip_setup_marker(result.stderr).strip()
+                        ),
+                    ]
                 ),
             )
             return

@@ -57,6 +57,11 @@ class CodePayload(BaseModel):
     # a *slug*, looked up in runner_images — never a tag, so a hand-rolled
     # client cannot name an arbitrary registry image.
     image_slug: Annotated[str | None, Field(max_length=120)] = None
+    # Code-playground only, for the same reason: the playground has no exercise
+    # to hold a sandbox setup script, so the manager's editor sends its current
+    # text with the run. The server drops this for every other kind — see
+    # ``ChatService.on_run_code`` — where the exercise is the authority.
+    before_script: Annotated[str | None, Field(max_length=32000)] = None
 
 
 class RunCodeRequest(BaseModel):

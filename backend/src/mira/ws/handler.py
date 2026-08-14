@@ -129,6 +129,7 @@ class WSHandler:
                 content=msg.code.content,
                 args=msg.code.args,
                 image_slug=msg.code.image_slug,
+                before_script=msg.code.before_script,
                 user=user,
             )
             return None

@@ -346,6 +346,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         conn_manager=conn_manager,
         exercise_repo=exercise_repo,
         exercise_file_store=exercise_file_store,
+        playground_file_store=playground_file_store,
         exercise_sandbox_repo=exercise_sandbox_repo,
         runner_image_repo=runner_image_repo,
         user_exercise_state_repo=user_exercise_state_repo,
