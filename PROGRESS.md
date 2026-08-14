@@ -25,11 +25,21 @@ matching what the exercise form's own diagnostics already do.
 "report this to your instructor" — here the manager *is* the instructor, and debugging the script
 is most of why the field exists.
 
+**Limits are set here and measured here.** `mem_limit_mb` / `timeout_s` ride the run frame the same
+way, bounded to the exercise form's own range and applied *after* the image's memory floor. The
+playground is the only session that runs with `collect_metrics=True`, and prints time and peak
+memory against those limits after every run — `format_resource_lines` in
+`execution/resource_report.py`, beside the `build_resource_report` the authoring diagnostics
+already used. An OOM kill is named outright ("killed: out of memory at the 64 MB limit"), as is a
+run within 10% of either limit, because that is the case where output goes missing with no error to
+explain it.
+
 Front end: a resizable right-hand pane (`PlaygroundSandboxPanel`) with the same `CodeField` the
 exercise form uses, so a script that works here pastes straight across; files can be uploaded,
-pasted as text, or pulled from an exercise. The script persists in `localStorage`, like the editor
-buffer beside it (`user_ui_state` caps values at 200 characters by design). Also fixed: `Tooltip`
-never cleared its pending show-timer on unmount, which the new tests surfaced.
+pasted as text, or pulled from an exercise; and a limits section whose blank fields mean the
+deployment default. The script and both limits persist in `localStorage`, like the editor buffer
+beside them (`user_ui_state` caps values at 200 characters by design). Also fixed: `Tooltip` never
+cleared its pending show-timer on unmount, which the new tests surfaced.
 
 ## ✅ My Skills stopped printing a raw status slug (2026-08-14)
 

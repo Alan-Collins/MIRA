@@ -52,7 +52,13 @@ Platform resolution, most specific first: the image's own **`platform` field** �
   client's would let a hand-rolled one overwrite an exercise's mounted files or replace the
   bytecode tool an `ai_assisted_dev` session installs. A playground setup script that fails prints
   its own stderr in the terminal instead of the student-facing "report this to your instructor"
-  notice: here the manager *is* the instructor, and debugging it is the point
+  notice: here the manager *is* the instructor, and debugging it is the point. `mem_limit_mb` /
+  `timeout_s` ride along the same way, bounded to the range the exercise form accepts and applied
+  *after* the image's own floor (an override beats a default). The playground is also the only
+  session that runs with `collect_metrics=True`, printing `format_resource_lines`
+  (`execution/resource_report.py`) after every run: the numbers are for the person watching, who
+  is deciding what limits an exercise should carry, and instrumenting every student run to tell
+  nobody would be waste
 - `export/` — ZIP builder; `GET /export/me` (own data), `GET /export/all` (manager, all users)
 
 Outside `src/mira/`, `backend/evals/` holds the two model assessments — the exercise
