@@ -225,6 +225,27 @@ def test_latest_outcome_wins_over_an_earlier_one():
     assert _summary(ex, events).state == "none"
 
 
+def test_popup_outcome_does_not_override_the_attempt_verdict():
+    # A popup mentor chat is not an attempt at the exercise, and its pass sees no
+    # hidden-test run, so it always reports `in_progress`. Asking the mentor a
+    # question after passing the tests must not un-complete the card.
+    ex = _exercise(hidden_tests="assert True")
+    events = [
+        _event(outcome="completed", event_id=1, created_at="2026-01-01T00:00:00+00:00"),
+        _event(outcome="in_progress", event_id=2, conv_id="mentor-popup-1",
+               created_at="2026-01-02T00:00:00+00:00", popup=True),
+    ]
+    assert _summary(ex, events).state == "met"
+
+
+def test_popup_outcome_alone_cannot_complete_an_exercise():
+    # The reverse direction: predict-run's normalizer no-ops on a popup pass, so
+    # whatever the model says about a mentor chat survives unchecked.
+    ex = _exercise(kind="predict_run", prediction_items_json=json.dumps([{"item_uid": "i1"}]))
+    events = [_event(outcome="completed", conv_id="mentor-popup-1", popup=True)]
+    assert _summary(ex, events).state == "none"
+
+
 def test_predict_run_with_items_is_assessed():
     ex = _exercise(kind="predict_run", prediction_items_json=json.dumps([{"item_uid": "i1"}]))
     assert _summary(ex, [_event(outcome="completed")]).state == "met"
@@ -319,6 +340,29 @@ def test_ta_topic_uses_its_latest_session():
                created_at="2026-01-01T00:00:00+00:00"),
         _event(topic_uid="t1", topic_status="incomplete", conv_id="c2", event_id=2,
                created_at="2026-01-02T00:00:00+00:00"),
+    ]
+    assert _summary(ex, events).state == "none"
+
+
+def test_ta_rollup_ignores_popup_completion_signals():
+    # The popup pass is handed the exercise's topics with no topic binding, so it
+    # can score an expected answer it has no standing to judge — in either
+    # direction. Neither may reach the card.
+    ex = _ta_exercise("t1")
+    events = [
+        _event(topic_uid="t1", topic_status="complete", conv_id="c1", event_id=1,
+               created_at="2026-01-01T00:00:00+00:00"),
+        _event(topic_uid="t1", topic_status="incomplete", conv_id="mentor-popup-1",
+               event_id=2, created_at="2026-01-02T00:00:00+00:00", popup=True),
+    ]
+    assert _summary(ex, events).state == "met"
+
+
+def test_popup_completion_signal_alone_cannot_complete_a_topic():
+    ex = _ta_exercise("t1")
+    events = [
+        _event(topic_uid="t1", topic_status="complete", conv_id="mentor-popup-1",
+               popup=True),
     ]
     assert _summary(ex, events).state == "none"
 

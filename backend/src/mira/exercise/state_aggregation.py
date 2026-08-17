@@ -260,7 +260,16 @@ def completion_summary(
     Everything except the TA roll-up is scoped to the latest attempt: completion
     means "did the whole thing in one sitting", matching what the pipeline now
     records.
+
+    Popup-mentor evidence is dropped up front, for every path. Completion is a
+    property of an exercise *attempt*, and a popup is a conversation held beside
+    one — it never sees the attempt at all, so it has no standing to judge it in
+    either direction. The pipeline no longer writes completion signals from a
+    popup pass; this is the read-side half of the same rule, in one place rather
+    than three (``_latest_attempt_events`` used to be the only path that had it).
     """
+    events = [event for event in events if not _is_popup(event)]
+
     if selected_criterion_ids and exercise.kind != "ai_assisted_dev":
         return _count_met(_latest_attempt_events(events), selected_criterion_ids)
 

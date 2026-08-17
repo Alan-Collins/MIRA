@@ -1196,6 +1196,135 @@ async def test_popup_run_pipeline_without_parent_conv_id_does_not_crash(
     assert await EvidenceRepository(conn).list_events(conv_id="mentor-orphan") == []
 
 
+# ---------------------------------------------------------------------------
+# A popup speaks to mastery, never to completion
+#
+# The popup pass reads the mentor chat and resolves the *parent's* exercise, so
+# everything it writes is filed under that exercise. Completion is a property of
+# an exercise attempt, and a popup is not an attempt: it must therefore emit no
+# completion verdict at all, in either direction.
+# ---------------------------------------------------------------------------
+
+
+async def _seed_ta_exercise_on_conv_1(conn) -> int:
+    course_repo = CourseRepository(conn)
+    run = await course_repo.create_run(
+        run_uid="run_popup_ta", template_id=None, slug="popup-ta", title="Popup TA"
+    )
+    module = await course_repo.create_module(
+        module_uid="mod_popup_ta", course_run_id=run.id, slug="m", title="M"
+    )
+    objective = await course_repo.create_objective(
+        objective_uid="o_popup_ta", course_run_id=run.id, module_id=module.id,
+        slug="loops-impl", label="Loops", status="approved",
+    )
+    criterion = await course_repo.create_criterion(
+        objective.id, position=0, label="Writes a loop"
+    )
+    exercise = await ExerciseRepository(conn).create(
+        kind="ta_office_hours", title="OH", course_run_id=run.id, module_id=module.id,
+        ta_topics_json=json.dumps([
+            {
+                "uid": "topic-a", "question": "Loops?",
+                "objective_references": [
+                    {
+                        "objective_slug": "loops-impl",
+                        "criterion_uids": [criterion.criterion_uid],
+                    }
+                ],
+                "expected_answers": ["a loop runs a block repeatedly"],
+            }
+        ]),
+        objective_ids_json='["loops-impl"]',
+    )
+    await conn.execute(
+        "UPDATE sessions SET kind='student', exercise_id=?, topic_uid='topic-a'"
+        " WHERE conv_id='conv-1'",
+        (exercise.id,),
+    )
+    await conn.commit()
+    return exercise.id
+
+
+async def test_popup_evidence_records_no_exercise_outcome(
+    make_summarizer, conn
+) -> None:
+    """The verdict used to ride on every event a popup pass wrote and, being the
+    newest, became the exercise card's answer."""
+    await _seed_evidence_exercise(conn)
+    await _seed_popup_child_session(
+        conn, conv_id="mentor-popup-outcome", parent_conv_id="conv-1"
+    )
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("mentor-popup-outcome", "alice", "mentor", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="mentor-popup-outcome")
+    assert len(events) == 1
+    assert "exercise_outcome" not in events[0].source_json
+    # The mastery half is untouched: the assistance tag still caps this evidence.
+    assert events[0].source_json["assistance_context"] == "mentor_popup"
+
+
+async def test_popup_payload_carries_no_ta_topics(make_summarizer, conn) -> None:
+    """A popup session has no topic binding, so the topic-scoping fallback handed
+    the extractor *every* topic's expected answers to score against a mentor chat.
+    Sending none also keeps the `ta_completion` prompt section unrendered."""
+    await _seed_ta_exercise_on_conv_1(conn)
+    await _seed_popup_child_session(
+        conn, conv_id="mentor-popup-ta", parent_conv_id="conv-1"
+    )
+    summarizer, _ = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("mentor-popup-ta", "alice", "mentor", _MESSAGES)
+
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction", conv_id="mentor-popup-ta"
+    )
+    assert len(logs) == 1
+    assert logs[0].input_json["ta_topics"] == []
+    assert logs[0].input_json["exercise"]["ta_topics"] == []
+
+
+async def test_popup_pass_persists_no_ta_topic_completion(
+    make_summarizer, conn
+) -> None:
+    """Belt and braces on the write side: with no topics in the payload the
+    normalizer has nothing to reconcile against, so a volunteered completion
+    block would otherwise be persisted verbatim."""
+    await _seed_ta_exercise_on_conv_1(conn)
+    await _seed_popup_child_session(
+        conn, conv_id="mentor-popup-ta-vol", parent_conv_id="conv-1"
+    )
+    response = json.dumps({
+        "exercise_outcome": {"status": "completed", "rationale": "sounded fine"},
+        "objective_evidence": [],
+        "freeform_observations": [], "anchors": [], "open_threads": [],
+        "ta_topic_completion": [
+            {
+                "topic_uid": "topic-a",
+                "status": "complete",
+                "rationale": "The mentor explained loops and the student agreed.",
+                "components": [
+                    {
+                        "component": "a loop runs a block repeatedly",
+                        "status": "addressed",
+                        "evidence_excerpt": "Right, it repeats the body.",
+                        "interpretation": "The student echoed the mentor's phrasing.",
+                        "confidence": "medium",
+                    }
+                ],
+            }
+        ],
+    })
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline("mentor-popup-ta-vol", "alice", "mentor", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="mentor-popup-ta-vol")
+    assert [e for e in events if e.evidence_kind == "completion_signal"] == []
+
+
 async def test_run_pipeline_propagates_numeric_user_id_to_evidence_llm_call(
     make_summarizer, conn
 ) -> None:

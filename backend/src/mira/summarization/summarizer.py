@@ -941,7 +941,15 @@ class Summarizer:
                         "objective_slug": item.objective_slug,
                         "criterion_uid": item.criterion_uid,
                         "session_kind": session_kind,
-                        "exercise_outcome": extracted.exercise_outcome.model_dump(),
+                        # Omitted for a popup: the pass reads the mentor chat and
+                        # never the exercise attempt, so its verdict has no
+                        # standing — and being the newest, it used to become the
+                        # card's answer (`state_aggregation._latest_outcome_status`).
+                        **(
+                            {}
+                            if is_popup
+                            else {"exercise_outcome": extracted.exercise_outcome.model_dump()}
+                        ),
                         **_assistance_context(item.guided),
                         **({"assessment_mode": "test_out"} if is_testout else {}),
                     },
@@ -973,7 +981,11 @@ class Summarizer:
             extracted=extracted,
             audit_id=audit_id,
         )
-        for topic in extracted.ta_topic_completion:
+        # A popup pass is sent no topics, so the normalizer has nothing to
+        # reconcile a volunteered completion block against and would persist it
+        # verbatim. Same rule as the outcome above: a popup never speaks to
+        # completion.
+        for topic in ([] if is_popup else extracted.ta_topic_completion):
             for component in topic.components:
                 # Completion signals are decoupled from mastery: no objective/criterion
                 # linkage, so the criterion-based objective roll-up ignores them (they
@@ -1570,11 +1582,15 @@ class Summarizer:
         )
         # Office-hours sessions are per-topic: scope the exercise's TA topics to
         # the session's topic so the extractor only evaluates the one in play.
+        # A popup carries none at all — it has no topic binding, so the scoping
+        # fallback would hand it *every* topic's expected answers to score
+        # against a mentor chat it is not an attempt at. Empty also leaves the
+        # `ta_completion` prompt section unrendered (see `_evidence_sections`).
         ta_topics = (
             self._scope_ta_topics(
                 Summarizer._decode_json_array(exercise.ta_topics_json), topic_uid
             )
-            if exercise is not None
+            if exercise is not None and session_kind != "mentor"
             else []
         )
         return {

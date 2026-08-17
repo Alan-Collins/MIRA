@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ A mentor popup no longer votes on whether the exercise was completed (2026-08-17)
+
+Found while working out what data could drive two completion circles on the per-topic TA office
+hours cards. A popup mentor chat is its own conversation with its own full pipeline pass, and
+because it has no exercise of its own the pass resolves the **parent's** — so every event it wrote
+was filed under that exercise. Two of those events were completion verdicts about an attempt the
+pass had never seen.
+
+**`exercise_outcome` rode on every popup event.** For pair/broken code the normalizer keys on the
+*exercise* kind and looks for hidden-test runs on the popup conversation, of which there are none,
+so a popup pass reliably emitted `in_progress`; being newest it became the card's answer. Passing
+the hidden tests and then asking the mentor a question un-completed the card. Predict-run and aidev
+have the mirror hazard: their normalizers key on `session_kind` and no-op on a popup pass, so an
+unchecked `completed` about a mentor chat would have stood.
+
+**TA topics were handed over wholesale.** A popup session has no topic binding, and
+`_scope_ta_topics` falls back to the full list when there is none — so the extractor was asked to
+score *every* topic's expected answers against a mentor transcript, and the `ta_completion` prompt
+section rendered to tell it how. That could complete a topic the student never opened, or (more
+often) mark a completed one incomplete and overwrite the real verdict.
+
+The rule now stated once and enforced on both sides: **a popup speaks to mastery, never to
+completion.** Write side — a popup pass is sent no `ta_topics` (which also unrenders the prompt
+section), omits `exercise_outcome` from its events, and persists no `ta_topic_completion` even if
+the model volunteers one. Read side — `completion_summary` drops popup evidence up front for
+*every* path; `_latest_attempt_events` was previously the only one of three that filtered it.
+
+The mastery half is deliberately untouched: popup events keep `assistance_context: mentor_popup`,
+so `LearningStateService` still caps them at `partial`, the parent pass still gets its
+`mentor_popup_evidence` briefing, and the debrief still marks a topic as not independently
+completed.
+
+Next: the two-circle indicator on the TA topic cards, then the considered redesign — folding child
+popups into one labelled, timestamp-spliced pass over the whole exercise, so no pass is ever
+judging a transcript it cannot see.
+
 ## ✅ The aidev tool answers to its own name, and the help finally describes the app (2026-08-17)
 
 First user testing of `ai_assisted_dev` produced three reports. One of them was a live bug with a
