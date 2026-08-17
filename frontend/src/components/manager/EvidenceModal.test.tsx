@@ -479,6 +479,57 @@ describe('EvidenceModal', () => {
     expect(screen.getByText('Built it — try --help.')).toBeInTheDocument();
   });
 
+  it('gives a manager the tool source and the decision timeline', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        ...aidevPayload,
+        tool_versions: [
+          { ts: '2024-06-15T10:01:00Z', language: 'python', content: 'SECRET = 1' },
+          { ts: '2024-06-15T10:06:00Z', language: 'python', content: 'SECRET = 2' },
+        ],
+        decision_timeline: [
+          {
+            ts: '2024-06-15T10:01:00Z',
+            entries: [{ point_uid: 'dp_1', reading: 'cheapest', pinned_by_student: false }],
+            open_uids: ['dp_1'],
+          },
+          {
+            ts: '2024-06-15T10:06:00Z',
+            entries: [{ point_uid: 'dp_1', reading: 'counts partial', pinned_by_student: true }],
+            open_uids: [],
+          },
+        ],
+      }),
+    });
+
+    render(
+      <EvidenceModal convId="aidev-1" userId="7" initialTab="transcript" onClose={vi.fn()} />,
+    );
+
+    await user.click(await screen.findByRole('tab', { name: 'Tool & Decisions' }));
+    expect(screen.getByText('SECRET = 2')).toBeInTheDocument();
+    expect(screen.getByText(/counts partial/)).toBeInTheDocument();
+    expect(screen.getByText(/1 of 1 still open/)).toBeInTheDocument();
+    expect(screen.getByText(/all pinned/i)).toBeInTheDocument();
+  });
+
+  it('offers no tool tab to a student reviewing their own session', async () => {
+    // The payload simply does not carry it — but the tab must not appear even
+    // if a future payload did, since this is the one thing the exercise hides.
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(aidevPayload) });
+
+    render(
+      <EvidenceModal
+        convId="aidev-1" userId="alice" initialTab="transcript" source="self" onClose={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('Build a tool that counts sequences.');
+    expect(screen.queryByRole('tab', { name: 'Tool & Decisions' })).not.toBeInTheDocument();
+  });
+
   it('source="self" hides the hidden-tests tab for pair sessions', async () => {
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(pairPayload) });
 

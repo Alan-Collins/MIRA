@@ -330,3 +330,77 @@ def test_export_me_never_hands_over_the_aidev_tool_source(client: TestClient):
     assert "Built it" in transcript
     assert "SECRET_IMPLEMENTATION" not in transcript
     assert "decision_log" not in transcript
+
+
+def test_export_all_keeps_the_aidev_tool_source(client: TestClient):
+    """The manager export is the archive of record, and the source is the thing
+    an audit of one of these sessions most needs. It is withheld from the
+    student's own export only because they can re-attempt the exercise."""
+    username = "testuser"
+    repo = client.app.state.repo
+    reply = json.dumps({
+        "response_message": "Built it.",
+        "code": {"language": "python", "content": "SECRET_IMPLEMENTATION = 1\n"},
+        "decision_log": [{"point_uid": "dp_1", "reading": "partial matches count"}],
+    })
+
+    async def _setup():
+        uid = await _ensure_uid(client, username)
+        await repo.ensure_session("aidev-export-all", kind="ai_assisted_dev", user_id=uid)
+        await repo.append_message("aidev-export-all", "assistant", reply)
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+    resp = client.get("/export/all", headers={"Authorization": f"Bearer {_manager_token(client)}"})
+    assert resp.status_code == 200
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        transcript = next(
+            zf.read(n).decode()
+            for n in zf.namelist() if "aidev-export-all" in n and "transcript.md" in n
+        )
+    assert "SECRET_IMPLEMENTATION" in transcript
+    assert "partial matches count" in transcript
+
+
+def test_exports_carry_the_probe_runs(client: TestClient):
+    """The probes are the student's own work and the bulk of what they did, so
+    they belong in both exports — they were in neither."""
+    username = "testuser"
+    repo = client.app.state.repo
+
+    async def _setup():
+        uid = await _ensure_uid(client, username)
+        exercise = await client.app.state.exercise_repo.create(
+            kind="ai_assisted_dev", title="Seq stats", description="",
+        )
+        await repo.ensure_session("aidev-probe-export", kind="ai_assisted_dev", user_id=uid)
+        await repo.set_session_exercise("aidev-probe-export", exercise.id)
+        await client.app.state.evidence_repo.create_probe_run(
+            conv_id="aidev-probe-export", exercise_id=exercise.id, user_id=uid,
+            script="find-homologs q.faa s.fna out.bed out.txt", exit_code=0,
+            stdout="12 hits\n",
+        )
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+    token = _user_token(client, username)
+    for url, headers in (
+        ("/export/me", {"Authorization": f"Bearer {token}"}),
+        ("/export/all", {"Authorization": f"Bearer {_manager_token(client)}"}),
+    ):
+        resp = client.get(url, headers=headers)
+        assert resp.status_code == 200, url
+        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            names = [
+                n for n in zf.namelist()
+                if "aidev-probe-export" in n and n.endswith("probe_runs.md")
+            ]
+            assert names, f"no probe file in {url}"
+            body = zf.read(names[0]).decode()
+        assert "find-homologs q.faa s.fna out.bed out.txt" in body, url
+        assert "12 hits" in body, url

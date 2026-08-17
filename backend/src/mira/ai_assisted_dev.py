@@ -76,6 +76,72 @@ def strip_tool_source(content: str) -> str:
     return json.dumps({k: v for k, v in payload.items() if k != "code"})
 
 
+def _persona_payload(message) -> dict | None:
+    """A persona turn's decoded JSON, or None for anything else."""
+    if getattr(message, "role", None) != "assistant":
+        return None
+    try:
+        payload = json.loads(getattr(message, "content", ""))
+    except (TypeError, json.JSONDecodeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def tool_versions(messages) -> list[dict]:
+    """Every version of the tool the persona wrote, with the turn that wrote it.
+
+    Manager-facing only, and the exact thing the concealment withholds from the
+    student — which is why it is never assembled for a student-scoped reader.
+    Consecutive identical bodies collapse: the persona re-emits its whole code
+    field on turns that changed nothing, and a version list with six identical
+    entries tells a reader nothing about when the tool actually moved.
+    """
+    versions: list[dict] = []
+    previous: str | None = None
+    for message in messages or []:
+        payload = _persona_payload(message)
+        code = (payload or {}).get("code")
+        if not isinstance(code, dict):
+            continue
+        content = code.get("content")
+        if not isinstance(content, str) or content == previous:
+            continue
+        previous = content
+        versions.append({
+            "ts": getattr(message, "ts", ""),
+            "language": code.get("language", "python"),
+            "content": content,
+        })
+    return versions
+
+
+def decision_timeline(messages) -> list[dict]:
+    """What the persona had settled, and what was still open, at each turn.
+
+    ``_latest_decision_log`` answers where a session ended up. This answers when
+    it got there, which is what an audit of the student's instructions needs:
+    the turn a point stopped being open is the turn their words finally covered
+    it. Turns that logged nothing contribute nothing rather than an empty row.
+    """
+    timeline: list[dict] = []
+    for message in messages or []:
+        payload = _persona_payload(message)
+        log = (payload or {}).get("decision_log")
+        if not isinstance(log, list) or not log:
+            continue
+        entries = [entry for entry in log if isinstance(entry, dict)]
+        timeline.append({
+            "ts": getattr(message, "ts", ""),
+            "entries": entries,
+            "open_uids": [
+                str(entry.get("point_uid", ""))
+                for entry in entries
+                if not bool(entry.get("pinned_by_student", False))
+            ],
+        })
+    return timeline
+
+
 def first_submission_counts(messages) -> tuple[int, int] | None:
     """``(passed, total)`` for the earliest submission, else None.
 

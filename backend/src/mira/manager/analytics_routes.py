@@ -137,7 +137,7 @@ async def get_evidence(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> dict:
-    return await _service(request).get_evidence(conv_id)
+    return await _service(request).get_evidence(conv_id, privileged=True)
 
 
 @router.post("/evidence/{conv_id}/run-code")

@@ -381,6 +381,69 @@ def test_evidence_has_no_probe_runs_for_other_kinds(client: TestClient):
     assert resp.json()["probe_runs"] == []
 
 
+def _seed_aidev_audit_session(client: TestClient, conv_id: str) -> None:
+    repo = client.app.state.repo
+
+    async def _setup() -> None:
+        user = await client.app.state.user_repo.create_user("frank", "securepass12345", "user")
+        await repo.ensure_session(conv_id, kind="ai_assisted_dev", user_id=str(user.id))
+        await repo.append_message(conv_id, "user", "Build it.")
+        await repo.append_message(conv_id, "assistant", json.dumps({
+            "response_message": "Built it.",
+            "code": {"language": "python", "content": "SECRET_IMPLEMENTATION = 1"},
+            "decision_log": [
+                {"point_uid": "dp_1", "reading": "cheapest", "pinned_by_student": False},
+            ],
+        }))
+        await repo.append_message(conv_id, "assistant", json.dumps({
+            "response_message": "Updated.",
+            "code": {"language": "python", "content": "SECRET_IMPLEMENTATION = 2"},
+            "decision_log": [
+                {"point_uid": "dp_1", "reading": "counts partial", "pinned_by_student": True},
+            ],
+        }))
+
+    asyncio.run(_setup())
+
+
+def test_manager_evidence_carries_the_tool_source_and_decision_timeline(client: TestClient):
+    """Auditing one of these sessions is largely a question of what the tool
+    actually did, and when the student's words finally pinned each choice."""
+    token = _manager_token(client)
+    _seed_aidev_audit_session(client, "aidev-audit-1")
+
+    resp = client.get(
+        "/manager/analytics/evidence/aidev-audit-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert [v["content"] for v in data["tool_versions"]] == [
+        "SECRET_IMPLEMENTATION = 1", "SECRET_IMPLEMENTATION = 2",
+    ]
+    assert [t["open_uids"] for t in data["decision_timeline"]] == [["dp_1"], []]
+
+
+def test_student_evidence_never_carries_the_tool_source(client: TestClient):
+    """The student can re-attempt the exercise, and reading the source is the
+    one thing the whole mechanism exists to prevent."""
+    _seed_aidev_audit_session(client, "aidev-audit-2")
+    login = client.post(
+        "/auth/login", json={"username": "frank", "password": "securepass12345"}
+    )
+    token = login.json()["token"]
+
+    resp = client.get(
+        "/me/conversations/aidev-audit-2/evidence",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["tool_versions"] == []
+    assert data["decision_timeline"] == []
+    assert "SECRET_IMPLEMENTATION" not in json.dumps(data)
+
+
 def test_evidence_returns_transcript_and_code_without_ws_access(client: TestClient):
     token = _manager_token(client)
     ids = _seed_evidence_fixture(client)

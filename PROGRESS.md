@@ -1,5 +1,65 @@
 # Progress
 
+## ✅ The aidev tool answers to its own name, and the help finally describes the app (2026-08-17)
+
+First user testing of `ai_assisted_dev` produced three reports. One of them was a live bug with a
+cause nobody had guessed at, and chasing it turned up a class of error running through every
+exercise kind's help.
+
+**"The AI ignores the invocation contract in its help message" was the sandbox overwriting it.**
+`argparse` derives `prog` from `sys.argv[0]`, and the shim ran the tool as
+`exec python3 /sandbox/bin/solution.pyc "$@"` — so a persona that obeyed the contract to the letter
+still printed `usage: solution.pyc`, a command no student can type. The code surface then reported
+that faithfully, because it is built by running `<tool> --help` through the same shim: the one
+panel designed to be true by construction was accurately showing a name that did not exist. The
+shim now runs a launcher that sets `argv[0]` before `run_module(..., alter_sys=False)`. The form
+matters — `run_path` re-sets `argv[0]` to the path it is given, and `alter_sys=True` does the same
+from `__file__`, so either would have undone the fix while looking correct. The launcher trims its
+own frame and `runpy`'s out of tracebacks (matched by name, since a frozen stdlib reports
+`<frozen runpy>` while `__file__` still points at source), because probe output is the thing this
+exercise exists to read. A prompt line covers what argv cannot: a hand-written `usage:` string.
+
+Two hardening changes rode along. A contract may no longer *start* with an interpreter —
+`python3 seqstat.py <file>` would install a shim named `python3` in front of the real one on
+`PATH`, which the shim then re-resolves to itself, execing until the run times out — and the shim
+resolves `python3` absolutely while `PATH` is still the image's own. Both live aidev exercises use
+`find-homologs`, so nothing saved needed rewriting.
+
+**Students could not tell what the code panel was for.** Everything that answered them already
+existed in the long-form help page, which nobody opens mid-task; the modal tabs were abstract, and
+the two panels they were actually staring at said nothing — the editor was titled `Code`, the
+language is a constant no one can see, and the buffer opened empty. The tabs now walk the four
+steps and name bash, the panel is titled "Test script — bash", and an empty probe is seeded with a
+comment header and the exercise's own invocation contract. Both the seed and the tool panel's new
+first-time auto-open fire once and never over the student's own work.
+
+**Every kind's "Getting around" tab described a button that does not exist.** All five listed "End
+session"; the control is "Leave Session", and it opens a three-way modal where "I'm finished" is
+what hands the transcript to the summarizer. Written as control lists from memory rather than maps
+from the view, they had drifted: TA office hours told a TA to "run the code" when that view has no
+Run button at all (the AI's code runs on receipt — so a TA following the instruction can only ask
+the persona for a capability it hasn't got, and invite it to invent a result), broken code never
+mentioned the editor lock, and predict-and-run documented neither Run nor Next snippet. Each map is
+now grouped by region in reading order and says, per panel, whether the AI can see it. Pair coding
+is driver-only from here: navigator proved too passive, so the Mode picker is withdrawn from the
+form while every code path stays put and saved navigator exercises keep running.
+
+**The history view showed a transcript and almost none of the work.** For this kind the student
+characterises a tool they cannot read by running experiments, so the probes *are* the session.
+Nothing new is recorded — `probe_runs` already held it for the summarizer and the mentor debrief —
+so the evidence payload just carries it, resolved forward so a repeated run does not render as an
+empty script. They replay through the existing pane with the Run button gone (a replay sandbox
+never installs the AI's tool) and the terminal showing what the probe actually printed. The panel
+opens on source rather than a diff, since consecutive probes are separate experiments, and is
+labelled `probe.sh` — never `solution.sh`.
+
+A manager reviewing one also gets a **Tool & Decisions** tab: every version of the AI's source, and
+the turn-by-turn decision log showing when each point stopped being open, which is the shape of the
+student's instructions over time. Both are gated on `get_evidence(privileged=True)`, defaulting to
+False so a future caller leaks nothing by forgetting. The same split reaches the exports: the tool
+source is in `/export/all` only (a student can re-attempt the exercise), and probe runs — the
+student's own work — are now in both, having been in neither.
+
 ## ✅ Failed summarisations are parked, and the spend panel counts every exercise kind (2026-08-14)
 
 Testing the manager "Spend & usage" view turned up three things; the third one turned out to be a

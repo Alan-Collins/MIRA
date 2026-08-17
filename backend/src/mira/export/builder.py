@@ -28,7 +28,13 @@ def _date_prefix(ts: str) -> str:
         return "unknown-date"
 
 
-def _format_content(content: str, role: str = "user", kind: str | None = None) -> str:
+def _format_content(
+    content: str,
+    role: str = "user",
+    kind: str | None = None,
+    *,
+    privileged: bool = False,
+) -> str:
     """One message as Markdown.
 
     A JSON persona turn is normally pretty-printed whole: for ``student`` and
@@ -40,8 +46,13 @@ def _format_content(content: str, role: str = "user", kind: str | None = None) -
     from the outside, concealed as bytecode in the sandbox precisely so it
     cannot be read. An export that dumps the payload hands over what the whole
     mechanism withholds, so those turns export as the message the student saw.
+
+    ``privileged`` lifts that for the manager-wide export only. The concealment
+    exists because the *student* can re-attempt the exercise, which is not a
+    reason to keep the source out of the archive of record — auditing one of
+    these sessions is largely a question of what the tool actually did.
     """
-    if kind == "ai_assisted_dev" and role == "assistant":
+    if kind == "ai_assisted_dev" and role == "assistant" and not privileged:
         return visible_reply_text(content)
     try:
         parsed = json.loads(content)
@@ -51,13 +62,54 @@ def _format_content(content: str, role: str = "user", kind: str | None = None) -
 
 
 def _transcript_md(
-    messages: list[tuple[str, str, str]], kind: str | None = None
+    messages: list[tuple[str, str, str]],
+    kind: str | None = None,
+    *,
+    privileged: bool = False,
 ) -> str:
     lines = ["# Transcript\n"]
     for role, content, ts in messages:
         lines.append(f"**{role}** [{_format_timestamp(ts)}]\n")
-        lines.append(_format_content(content, role, kind))
+        lines.append(_format_content(content, role, kind, privileged=privileged))
         lines.append("\n")
+    return "\n".join(lines)
+
+
+def _resolve_probe_rows(rows: list[tuple]) -> list[tuple]:
+    """Fill each row's NULL script/stdout/stderr forward from the row before.
+
+    The same rule as ``evidence_repository.resolve_probe_runs``, applied to raw
+    tuples: the export reads SQL directly rather than through the repositories,
+    so it cannot reuse that function without loading the dataclass.
+    """
+    resolved: list[tuple] = []
+    script, stdout, stderr = "", "", ""
+    for seq, row_script, args, exit_code, row_stdout, row_stderr, created_at in rows:
+        script = row_script if row_script is not None else script
+        stdout = row_stdout if row_stdout is not None else stdout
+        stderr = row_stderr if row_stderr is not None else stderr
+        resolved.append((seq, script, args, exit_code, stdout, stderr, created_at))
+    return resolved
+
+
+def _probe_runs_md(runs: list[tuple]) -> str:
+    """The student's experiments, in order, with what each printed.
+
+    Only ``ai_assisted_dev`` records these, and there they are most of what the
+    student did — the transcript on its own understates the session badly.
+    Fields are resolved forward first: a repeated run stores NULL rather than a
+    copy, so the raw rows would show later probes as empty.
+    """
+    lines = ["# Probe runs\n"]
+    for seq, script, args, exit_code, stdout, stderr, created_at in runs:
+        lines.append(f"## Probe {seq} [{_format_timestamp(created_at)}] — exit {exit_code}\n")
+        if args:
+            lines.append(f"Arguments: `{args}`\n")
+        lines.append(f"```bash\n{script}\n```\n")
+        if stdout:
+            lines.append(f"**stdout**\n\n```\n{stdout}\n```\n")
+        if stderr:
+            lines.append(f"**stderr**\n\n```\n{stderr}\n```\n")
     return "\n".join(lines)
 
 
@@ -87,7 +139,7 @@ async def build_all_users_zip(conn: aiosqlite.Connection) -> bytes:
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for uid in user_ids:
             folder = username_by_id.get(uid, str(uid))
-            await _write_user_data(zf, conn, uid, prefix=f"{folder}/")
+            await _write_user_data(zf, conn, uid, prefix=f"{folder}/", privileged=True)
     return buf.getvalue()
 
 
@@ -96,6 +148,8 @@ async def _write_user_data(
     conn: aiosqlite.Connection,
     user_id: int,
     prefix: str,
+    *,
+    privileged: bool = False,
 ) -> None:
     # Custom exercises created for this user
     async with conn.execute(
@@ -143,9 +197,22 @@ async def _write_user_data(
 
         transcript_header = f"# {title or conv_id}\n\nSession: `{conv_id}`  \nDate: {_format_timestamp(created_at)}\n\n---\n\n"
         transcript_body = (
-            _transcript_md(list(messages), kind) if messages else "_No messages recorded._\n"
+            _transcript_md(list(messages), kind, privileged=privileged)
+            if messages else "_No messages recorded._\n"
         )
         zf.writestr(f"{session_dir}transcript.md", transcript_header + transcript_body)
+
+        # Probe runs (ai_assisted_dev only; no rows for any other kind)
+        async with conn.execute(
+            "SELECT seq, script, args, exit_code, stdout, stderr, created_at"
+            " FROM probe_runs WHERE conv_id = ? ORDER BY seq",
+            (conv_id,),
+        ) as cur:
+            probe_rows = await cur.fetchall()
+        if probe_rows:
+            zf.writestr(
+                f"{session_dir}probe_runs.md", _probe_runs_md(_resolve_probe_rows(probe_rows))
+            )
 
         # Per-session summaries
         async with conn.execute(

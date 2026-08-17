@@ -16,6 +16,7 @@ from ..execution.base import CodeRunner
 from ..storage.course_repository import CourseRepository
 from ..storage.base import POPUP_MARKER_ROLE, Message
 from ..exercise.file_service import build_run_kwargs
+from ..ai_assisted_dev import decision_timeline, tool_versions
 from ..llm.json_stream import visible_reply_text
 from ..storage.evidence_repository import (
     EvidenceRepository,
@@ -690,10 +691,21 @@ class ManagerAnalyticsService:
             for run in resolve_probe_runs(runs)
         ]
 
-    async def get_evidence(self, conv_id: str) -> dict[str, Any]:
-        return await self._get_raw_evidence(conv_id)
+    async def get_evidence(
+        self, conv_id: str, *, privileged: bool = False
+    ) -> dict[str, Any]:
+        """One session's evidence payload.
 
-    async def _get_raw_evidence(self, conv_id: str) -> dict[str, Any]:
+        ``privileged`` is set by the manager route only. It adds the two things
+        an ``ai_assisted_dev`` audit needs and a student must never receive: the
+        tool source, and when each decision point stopped being open. Defaulting
+        it to False means a new caller leaks nothing by forgetting it.
+        """
+        return await self._get_raw_evidence(conv_id, privileged=privileged)
+
+    async def _get_raw_evidence(
+        self, conv_id: str, *, privileged: bool = False
+    ) -> dict[str, Any]:
         session = await self._repo.get_session(conv_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Conversation evidence not found")
@@ -747,6 +759,16 @@ class ManagerAnalyticsService:
                 )
             ],
             "probe_runs": await self._probe_runs_payload(session.kind, conv_id),
+            # Manager-only, and empty for every other kind and every student
+            # caller. See get_evidence.
+            "tool_versions": (
+                tool_versions(visible_messages)
+                if privileged and session.kind == "ai_assisted_dev" else []
+            ),
+            "decision_timeline": (
+                decision_timeline(visible_messages)
+                if privileged and session.kind == "ai_assisted_dev" else []
+            ),
             "highlight_candidates": [],
             "evidence_events": [self._learning_event_payload(event) for event in evidence_events],
             "summary_text": await self._profile_repo.get_full_session_summary(conv_id),

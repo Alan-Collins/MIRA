@@ -511,6 +511,74 @@ async def test_pasted_output_still_reaches_the_persona(aidev_session):
 
 
 # ---------------------------------------------------------------------------
+# manager-facing session reconstruction
+# ---------------------------------------------------------------------------
+
+class _Msg:
+    def __init__(self, role: str, content: str, ts: str = "2026-01-01T00:00:00") -> None:
+        self.role = role
+        self.content = content
+        self.ts = ts
+
+
+def _turn(message: str, code: str | None, log: list[dict] | None) -> str:
+    payload: dict[str, Any] = {"response_message": message}
+    if code is not None:
+        payload["code"] = {"language": "python", "content": code}
+    if log is not None:
+        payload["decision_log"] = log
+    return json.dumps(payload)
+
+
+def test_tool_versions_records_each_rewrite():
+    from mira.ai_assisted_dev import tool_versions
+
+    messages = [
+        _Msg("user", "Build it."),
+        _Msg("assistant", _turn("v1", "print(1)", None), ts="t1"),
+        _Msg("assistant", _turn("unchanged", "print(1)", None), ts="t2"),
+        _Msg("assistant", _turn("v2", "print(2)", None), ts="t3"),
+    ]
+    versions = tool_versions(messages)
+    assert [v["content"] for v in versions] == ["print(1)", "print(2)"]
+    assert [v["ts"] for v in versions] == ["t1", "t3"]
+
+
+def test_tool_versions_ignores_turns_that_wrote_no_code():
+    from mira.ai_assisted_dev import tool_versions
+
+    assert tool_versions([_Msg("assistant", _turn("just talking", None, None))]) == []
+
+
+def test_decision_timeline_tracks_what_was_still_open_at_each_turn():
+    """The single latest log says where they ended up. What a manager auditing
+    the session needs is when each point got pinned — that is the shape of the
+    student's instructions over time."""
+    from mira.ai_assisted_dev import decision_timeline
+
+    messages = [
+        _Msg("assistant", _turn("v1", "c", [
+            {"point_uid": "dp_1", "reading": "cheapest", "pinned_by_student": False},
+            {"point_uid": "dp_2", "reading": "also cheapest", "pinned_by_student": False},
+        ]), ts="t1"),
+        _Msg("assistant", _turn("v2", "c", [
+            {"point_uid": "dp_1", "reading": "counts partial", "pinned_by_student": True},
+            {"point_uid": "dp_2", "reading": "also cheapest", "pinned_by_student": False},
+        ]), ts="t2"),
+    ]
+    timeline = decision_timeline(messages)
+    assert [t["ts"] for t in timeline] == ["t1", "t2"]
+    assert [t["open_uids"] for t in timeline] == [["dp_1", "dp_2"], ["dp_2"]]
+    assert timeline[1]["entries"][0]["reading"] == "counts partial"
+
+
+def test_decision_timeline_skips_turns_that_logged_nothing():
+    from mira.ai_assisted_dev import decision_timeline
+
+    assert decision_timeline([_Msg("assistant", _turn("hi", None, None))]) == []
+
+
+# ---------------------------------------------------------------------------
 # sandbox composition — bytecode only, never source
 # ---------------------------------------------------------------------------
 
