@@ -2761,13 +2761,12 @@ export function ExerciseConfigView() {
                 )}
                 {activeTab === 'pair_coding' && (
                   <>
-                    <label>
-                      <span className="label-header">Mode <HelpIcon text="Driver: AI guides and the student writes code. Navigator: AI writes code and the student guides it." /></span>
-                      <select value={pairForm.mode} onChange={(e) => setPairForm((f) => ({ ...f, mode: e.target.value }))}>
-                        <option value="driver">Driver (User writes code)</option>
-                        <option value="navigator">Navigator (User guides)</option>
-                      </select>
-                    </label>
+                    {/* No Mode picker: navigator is soft-deprecated. It proved too
+                        passive — the student types very little and the AI does the
+                        work — so every new pair exercise is a driver one. The mode
+                        still travels on `pairForm`, and an exercise already saved as
+                        navigator keeps its mode and keeps running, which is why this
+                        is a withdrawn control rather than a removed feature. */}
                     <label>
                       <span className="label-header">Interaction focus <HelpIcon text="Set the focus level the AI will use." /></span>
                       <select value={pairForm.focus} onChange={(e) => setPairForm((f) => ({ ...f, focus: e.target.value }))}>

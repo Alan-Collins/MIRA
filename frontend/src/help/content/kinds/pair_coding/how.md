@@ -10,5 +10,5 @@
 
 - The AI won't write the code.
 - The AI will provide suggestions and hints.
-- The AI will run hiddent tests to check if you have completed the task.
+- The AI will run hidden tests to check if you have completed the task.
 - The AI won't reveal the tests or their actual output - they'll just give you hints.

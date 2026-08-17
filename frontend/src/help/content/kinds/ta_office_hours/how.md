@@ -7,6 +7,6 @@
 
 **What to expect from the AI student**
 
-- The student will make mistake and ask naive questions. Any errors the student makes are not counted against your learning profile.
+- The student will make mistakes and ask naive questions. Any errors the student makes are not counted against your learning profile.
 - The student will accept your explanations as correct (the TA knows best!)
-- The student will notice contradictory explanations and struggle with vague expanations.
+- The student will notice contradictory explanations and struggle with vague explanations.
