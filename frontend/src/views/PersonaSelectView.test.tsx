@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const mockNavigate = vi.fn();
@@ -29,6 +29,19 @@ function makeResponse(body: unknown, ok = true): Promise<Response> {
   } as Response);
 }
 
+/**
+ * The view fetches its own per-topic progress on mount, so every test needs that
+ * request answered. Queued `mockReturnValueOnce` values still work for the calls
+ * a test drives itself, since they are queued after the mount fetch has run.
+ */
+function defaultFetch(topics: unknown = []) {
+  mockFetch.mockImplementation((url: unknown) =>
+    String(url).includes('/topic-progress')
+      ? makeResponse(topics)
+      : makeResponse({ ok: true }),
+  );
+}
+
 const EXERCISE = {
   id: 1, kind: 'ta_office_hours', title: 'Intro Python',
   description: 'Learn Python basics', topics: null,
@@ -41,10 +54,18 @@ const EXERCISE = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 
-async function renderView(exercise = EXERCISE) {
+async function renderView(
+  exercise: typeof EXERCISE & Record<string, unknown> = EXERCISE,
+) {
   vi.resetModules();
   const { PersonaSelectView } = await import('./PersonaSelectView');
-  return render(<PersonaSelectView exercise={exercise} />);
+  // Rendering inside act lets the mount fetch settle, so a test that asserts
+  // synchronously sees the fetched state rather than racing it.
+  let view!: ReturnType<typeof render>;
+  await act(async () => {
+    view = render(<PersonaSelectView exercise={exercise} />);
+  });
+  return view;
 }
 
 describe('PersonaSelectView — renders personas', () => {
@@ -53,6 +74,7 @@ describe('PersonaSelectView — renders personas', () => {
     mockGetOrCreate.mockReset();
     mockGetOrCreate.mockReturnValue('office_hours_1_0-testid');
     mockFetch.mockReset();
+    defaultFetch();
   });
 
   it('renders one card per topic/persona pair', async () => {
@@ -86,6 +108,7 @@ describe('PersonaSelectView — navigation', () => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
     mockFetch.mockReset();
+    defaultFetch();
   });
 
   it('clicking first persona navigates to ta-office-hours with topicIndex 0', async () => {
@@ -131,6 +154,7 @@ describe('PersonaSelectView — manager test mode', () => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
     mockFetch.mockReset();
+    defaultFetch();
   });
 
   it('clicking a topic creates a numbered test session and opens it', async () => {
@@ -177,14 +201,25 @@ describe('PersonaSelectView — topic progress labels', () => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
     mockFetch.mockReset();
+    defaultFetch();
   });
 
-  it('defaults each topic to Not Started when topic_states is missing', async () => {
+  it('shows both progress signals on every topic card', async () => {
     await renderView();
-    expect(screen.getAllByText('Not Started')).toHaveLength(3);
+    await waitFor(() =>
+      expect(screen.getAllByRole('img', { name: /your progress/i })).toHaveLength(3),
+    );
+    expect(screen.getAllByRole('img', { name: /completion criteria/i })).toHaveLength(3);
+    // The word badges are gone: the exercise card above these uses dots, and one
+    // indicator cannot mean two different things on two cards.
+    expect(screen.queryByText('Not Started')).not.toBeInTheDocument();
+    expect(screen.queryByText('In Progress')).not.toBeInTheDocument();
   });
 
-  it('renders the matching badge per topic from topic_states', async () => {
+  it('seeds each topic from the launch snapshot before the fetch lands', async () => {
+    // Never resolves: what the student sees in the moment before the live read
+    // arrives is the snapshot they were launched with, not three blank cards.
+    mockFetch.mockImplementation(() => new Promise<Response>(() => {}));
     const exercise = {
       ...EXERCISE,
       topic_states: [
@@ -194,11 +229,76 @@ describe('PersonaSelectView — topic progress labels', () => {
       ],
     };
     await renderView(exercise);
-    expect(screen.getByText('In Progress')).toBeInTheDocument();
-    expect(screen.getByText('In Progress')).toHaveClass('badge--in-progress');
-    expect(screen.getByText('Finished')).toBeInTheDocument();
-    expect(screen.getByText('Finished')).toHaveClass('badge--finished');
-    expect(screen.getByText('Not Started')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /your progress.*in progress/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /your progress.*finished/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /your progress.*not started/i })).toBeInTheDocument();
+  });
+
+  it('fetches live per-topic progress on mount', async () => {
+    defaultFetch([
+      { topic_uid: 'lists', state: 'finished', completion: { state: 'met', met_count: 2, total_count: 2 } },
+      { topic_uid: 'tuples', state: 'in_progress', completion: { state: 'partial', met_count: 1, total_count: 2 } },
+      { topic_uid: 'dicts', state: 'not_started', completion: { state: 'none', met_count: 0, total_count: 2 } },
+    ]);
+    await renderView();
+
+    await waitFor(() =>
+      expect(screen.getByRole('img', { name: /completion criteria.*all met/i })).toBeInTheDocument(),
+    );
+    expect(screen.getByRole('img', { name: /completion criteria.*partly met.*1 of 2/i })).toBeInTheDocument();
+    expect(mockFetch).toHaveBeenCalledWith(
+      '/exercises/1/topic-progress',
+      expect.objectContaining({ headers: expect.anything() }),
+    );
+  });
+
+  it('prefers the fetched status over the stale snapshot it was launched with', async () => {
+    // The exact case a student hits: they finished the topic in the session they
+    // just left, but the object this view was handed predates it.
+    defaultFetch([
+      { topic_uid: 'lists', state: 'finished', completion: { state: 'none', met_count: 0, total_count: 1 } },
+    ]);
+    await renderView({
+      ...EXERCISE,
+      topic_states: [{ topic_uid: 'lists', status: 'not_started' as const }],
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole('img', { name: /your progress.*finished/i })).toBeInTheDocument(),
+    );
+  });
+
+  it('refetches when the window regains focus', async () => {
+    await renderView();
+    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+
+    defaultFetch([
+      { topic_uid: 'lists', state: 'finished', completion: { state: 'met', met_count: 1, total_count: 1 } },
+    ]);
+    fireEvent(window, new Event('focus'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('img', { name: /your progress.*finished/i })).toBeInTheDocument(),
+    );
+  });
+
+  it('keeps the snapshot when the request fails', async () => {
+    mockFetch.mockImplementation(() => Promise.reject(new Error('offline')));
+    await renderView({
+      ...EXERCISE,
+      topic_states: [{ topic_uid: 'lists', status: 'in_progress' as const }],
+    });
+
+    await waitFor(() =>
+      expect(screen.getByRole('img', { name: /your progress.*in progress/i })).toBeInTheDocument(),
+    );
+  });
+
+  it('does not fetch progress in manager test mode', async () => {
+    await renderView({ ...EXERCISE, id: 99, testDraftId: 99 });
+    expect(mockFetch).not.toHaveBeenCalled();
+    // A test-drive has no student state to report, so neither dot is drawn.
+    expect(screen.queryByRole('img', { name: /your progress/i })).not.toBeInTheDocument();
   });
 });
 
@@ -211,11 +311,11 @@ describe('PersonaSelectView — topic actions', () => {
     mockPeekForPersona.mockReset();
     mockPeekForPersona.mockReturnValue('office_hours_1_0-current');
     mockFetch.mockReset();
+    defaultFetch();
   });
 
   it('sets status for an individual topic from the card menu', async () => {
     const user = userEvent.setup();
-    mockFetch.mockReturnValueOnce(makeResponse({ ok: true }));
     await renderView();
 
     await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
@@ -229,7 +329,9 @@ describe('PersonaSelectView — topic actions', () => {
         body: JSON.stringify({ topic_uid: 'lists', status: 'finished' }),
       }),
     );
-    expect(screen.getByText('Finished')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('img', { name: /your progress.*finished/i })).toBeInTheDocument(),
+    );
   });
 
   it('reports a problem for an individual topic with the topic fixed', async () => {
@@ -302,7 +404,9 @@ describe('PersonaSelectView — topic actions', () => {
     await user.click(screen.getByRole('menuitem', { name: /^restart conversation$/i }));
     await user.click(screen.getByRole('button', { name: /^restart$/i }));
 
-    expect(mockFetch).not.toHaveBeenCalled();
+    expect(
+      mockFetch.mock.calls.find((args) => String(args[0]).includes('/restart')),
+    ).toBeUndefined();
     expect(mockFreshForPersona).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -387,6 +491,7 @@ describe('PersonaSelectView — session debrief', () => {
     mockNavigate.mockReset();
     mockGetOrCreate.mockReset();
     mockFetch.mockReset();
+    defaultFetch();
     localStorage.clear();
   });
 
@@ -421,6 +526,7 @@ describe('PersonaSelectView — session debrief', () => {
     await waitFor(() => screen.getByRole('dialog'));
 
     mockFetch.mockReset();
+    defaultFetch();
     mockFetch.mockReturnValueOnce(makeResponse({ ok: true })); // share-with-mentor
     // Resolve the freshly-created share from the pending queue…
     mockFetch.mockReturnValueOnce(makeResponse({

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
+import { ProgressDots, type Completion } from '../components/ProgressDots';
 import { getToken } from '../lib/auth';
 import { freshConvIdForPersona, getOrCreateConvIdForPersona, peekConvIdForPersona } from '../lib/convId';
 import { navigate } from '../lib/navigate';
@@ -32,15 +33,16 @@ type Props = {
 
 type ShareNotice = { kind: 'info' | 'error'; text: string };
 
-const STATE_LABELS: Record<TopicState['status'], string> = {
-  not_started: 'Not Started',
-  in_progress: 'In Progress',
-  finished: 'Finished',
+type TopicProgress = {
+  topic_uid: string;
+  state: TopicState['status'];
+  completion: Completion;
 };
 
 export function PersonaSelectView({ exercise }: Props) {
   const topics = exercise.ta_topics?.length ? exercise.ta_topics : [];
   const [topicStates, setTopicStates] = useState<TopicState[]>(exercise.topic_states ?? []);
+  const [completions, setCompletions] = useState<Record<string, Completion>>({});
   const [reportTopic, setReportTopic] = useState<TaTopic | null>(null);
   const [reportTitle, setReportTitle] = useState('');
   const [reportDescription, setReportDescription] = useState('');
@@ -59,6 +61,45 @@ export function PersonaSelectView({ exercise }: Props) {
   const stateByUid = new Map<string, TopicState['status']>(
     topicStates.map((ts) => [ts.topic_uid, ts.status]),
   );
+
+  // The exercise arrives as a snapshot taken when it was launched, and leaving a
+  // session returns here with that same object — so a status the student changed
+  // in the session just ended would still read as it did before it. The assessed
+  // half can only ever arrive this way: it is written after the session, by the
+  // summarisation pipeline. Refetching on focus covers the return trip and a
+  // verdict that lands while the tab sits open.
+  const refreshProgress = useCallback(async () => {
+    if (testDraftId !== null) return;
+    const token = getToken();
+    if (!token) return;
+    try {
+      const resp = await fetch(`/exercises/${exercise.id}/topic-progress`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return;
+      const items = (await resp.json()) as TopicProgress[];
+      if (!Array.isArray(items)) return;
+      // Merged onto what we have rather than replacing it: the server is
+      // authoritative for the topics it reports, and silent about the rest.
+      setTopicStates((prev) => {
+        const next = new Map(prev.map((ts) => [ts.topic_uid, ts.status]));
+        for (const item of items) next.set(item.topic_uid, item.state);
+        return Array.from(next, ([topic_uid, status]) => ({ topic_uid, status }));
+      });
+      setCompletions((prev) => ({
+        ...prev,
+        ...Object.fromEntries(items.map((i) => [i.topic_uid, i.completion])),
+      }));
+    } catch {
+      // Keep the snapshot rather than blanking the cards on a failed refresh.
+    }
+  }, [exercise.id, testDraftId]);
+
+  useEffect(() => {
+    void refreshProgress();
+    window.addEventListener('focus', refreshProgress);
+    return () => window.removeEventListener('focus', refreshProgress);
+  }, [refreshProgress]);
 
   async function handlePersonaClick(topicIndex: number) {
     if (testDraftId !== null) {
@@ -262,11 +303,13 @@ export function PersonaSelectView({ exercise }: Props) {
               >
                 <div className="card__title-row">
                   <p className="persona-card__name">{personaName}</p>
-                  <span className={`badge badge--${status.replace('_', '-')}`}>
-                    {STATE_LABELS[status]}
-                  </span>
+                  {/* The same pair the exercise card above carries, meaning the
+                      same two things — a manager test-drive has neither. */}
                   {testDraftId === null && (
-                    <CardMenu items={menuItemsFor(topic, i)} ariaLabel={`Open menu for ${personaName}`} />
+                    <>
+                      <ProgressDots state={status} completion={completions[topic.uid]} />
+                      <CardMenu items={menuItemsFor(topic, i)} ariaLabel={`Open menu for ${personaName}`} />
+                    </>
                   )}
                 </div>
                 {/* The AI's opening question is intentionally not shown on the card —

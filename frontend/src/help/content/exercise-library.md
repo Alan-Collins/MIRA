@@ -6,9 +6,14 @@ review, and report your sessions.
 
 ## Statuses and badges
 
-- **Not Started / In Progress / Finished** — your progress on an exercise. MIRA can infer
-  this from your session, and you can also set it yourself using the three dot menu button
-  (see below).
+- **The two progress circles** — every exercise card carries a pair, and they answer different
+  questions. The first is **your own progress**: empty = not started, half-filled = in progress,
+  filled = you marked it finished. MIRA sets this when you open and leave a session, and you can
+  set it yourself from the three-dot menu (see below). The second, drawn with a ring around it, is
+  **how much of the exercise's completion criteria you have met** — MIRA's assessment of your
+  session, not your own claim, so the two can disagree. Hover over either circle to see what it
+  means. For TA Office Hours, each question below the exercise carries its own pair, and the
+  exercise's second circle counts the questions whose criteria you have fully met.
 - **Review suggested** — MIRA noticed something from your last session worth revisiting.
   This flag is assigned during the learning profile pipeline and indicates you may have
   missed something.

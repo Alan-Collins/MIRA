@@ -1,5 +1,41 @@
 # Progress
 
+## ✅ TA topic cards carry the same two circles as every other card (2026-08-17)
+
+The per-question cards under a TA office hours exercise showed a word badge — Not Started / In
+Progress / Finished — which is one of the two signals every other exercise card draws as a pair of
+circles, and the assessed half was not shown at all. The words are gone; both circles are there.
+
+**Per-topic completion is now the rule, and the exercise card counts it.** `ta_topic_completions`
+is the single definition: per topic, ticked completion criteria scoped to that topic's own session,
+otherwise its expected answers resolved (`addressed` or `not_known`, matching the pipeline's own
+rule for setting a topic complete) out of the total. `completion_summary` is a count of the topics
+it reports met, so the dot on a topic card and the dot on the exercise card above it are the same
+computation and cannot drift — changing what completion means is one edit in one function.
+
+That inversion fixed a real bug on the way. Criterion-linked completion was scoped by
+`_latest_attempt_events`, which keeps only the most recent conversation — correct everywhere else,
+but an office-hours exercise is one conversation *per topic*, so finishing topic 2 discarded every
+criterion proved in topic 1, and a multi-topic exercise could not be completed at all. Criteria are
+now counted within each topic's own session.
+
+**The cards read live state.** `GET /exercises/{id}/topic-progress` returns both axes per topic.
+The view had none: it was handed a snapshot of the exercise when it was launched, and leaving a
+session returned to that same object — so a status changed during the session still read as it did
+before it, and an assessed verdict (written afterwards, by the pipeline) could never appear at all.
+It now fetches on mount and on window focus, merged onto the snapshot rather than replacing it, so
+a failed refresh leaves the cards as they were. Dots are suppressed for a manager test-drive, which
+has no student state.
+
+**"In progress" is now written when a session opens.** It was already written on the first typed
+turn, so the gap was narrower than it looked, but a student who opened a topic, read the AI's
+greeting and left was still reported as Not Started. `promote_to_in_progress` is deliberately a
+promotion, not an assignment: reopening a topic to re-read it must not undo the student's own
+Finished, and unlike the parent row a topic row has no `manual_status` column to shield it.
+
+Help copy caught up too: the exercise library page still described the word badges as *the* status
+indicator, which had been stale for the exercise list since it moved to circles.
+
 ## ✅ A mentor popup no longer votes on whether the exercise was completed (2026-08-17)
 
 Found while working out what data could drive two completion circles on the per-topic TA office
