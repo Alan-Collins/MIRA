@@ -1986,3 +1986,41 @@ async def test_the_tool_source_is_kept_out_of_the_transcript(
     transcript = _input_json(llm)["transcript"]
     assert "SECRET_IMPLEMENTATION" not in transcript
     assert "Built it." in transcript, "the persona's actual words must survive"
+
+
+async def test_guided_evidence_is_tagged_as_assisted(make_summarizer, conn) -> None:
+    """`guided` marks a demonstration the mentor scaffolded in the same exchange.
+    `LearningStateService` reads the tag it produces to cap mastery at partial —
+    which it could never do while the output schema forbade the field."""
+    exercise_id = await _seed_evidence_exercise(conn)
+    # A mentor chat opened from an exercise the student shared, so the rubric in
+    # scope is that exercise's.
+    await conn.execute(
+        "INSERT INTO sessions (conv_id, kind, user_id, exercise_id, created_at)"
+        " VALUES ('mentor-standalone-1', 'mentor_standalone', 'alice', ?, '2024-01-01T00:00:00')",
+        (exercise_id,),
+    )
+    await conn.commit()
+    response = json.dumps({
+        "exercise_outcome": {"status": "insufficient_evidence", "rationale": "chat"},
+        "objective_evidence": [{
+            "objective_slug": "recursion-base-case",
+            "criterion_uid": None,
+            "status": "mastered",
+            "evidence_kind": "student_statement",
+            "evidence_excerpt": "So it stops when n reaches zero.",
+            "interpretation": "Restated the base case right after the mentor explained it.",
+            "confidence": "high",
+            "guided": True,
+        }],
+        "freeform_observations": [], "anchors": [], "open_threads": [],
+    })
+    summarizer, _ = make_summarizer([response], full=True)
+
+    await summarizer.run_pipeline(
+        "mentor-standalone-1", "alice", "mentor_standalone", _MESSAGES
+    )
+
+    events = await EvidenceRepository(conn).list_events(conv_id="mentor-standalone-1")
+    assert len(events) == 1
+    assert events[0].source_json["assistance_context"] == "mentor_standalone"

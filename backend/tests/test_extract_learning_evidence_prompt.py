@@ -58,3 +58,26 @@ def test_testout_prompt_mirrors_anchor_tightening() -> None:
     prompt = _read_testout_prompt()
     assert "durable, reusable teaching lever" in prompt
     assert "BAD:" in prompt and "GOOD:" in prompt
+
+
+# ---------------------------------------------------------------------------
+# The prompt and the output schema must agree about what the model may emit.
+# `additionalProperties: False` means a field the prompt asks for but the schema
+# omits can never arrive — the instruction is unreachable and the feature it
+# drives is silently dead.
+# ---------------------------------------------------------------------------
+
+
+def test_every_field_the_prompt_asks_for_is_emittable() -> None:
+    from mira.summarization.summarizer import LEARNING_EVIDENCE_OUTPUT_CONFIG
+
+    item = LEARNING_EVIDENCE_OUTPUT_CONFIG["format"]["schema"]["properties"][
+        "objective_evidence"
+    ]["items"]
+    assert item.get("additionalProperties") is False
+    assert "guided" in item["properties"], (
+        "the prompt instructs the model to set `guided`, and assistance capping "
+        "reads it, but the schema forbids any property it does not list"
+    )
+    assert item["properties"]["guided"]["type"] == "boolean"
+    assert "guided" in item["required"]

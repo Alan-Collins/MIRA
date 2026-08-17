@@ -282,6 +282,12 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                             "evidence_excerpt": {"type": "string", "minLength": 1},
                             "interpretation": {"type": "string", "minLength": 1},
                             "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
+                            # The mentor scaffolded this demonstration in the same
+                            # exchange. Drives the assistance cap in
+                            # `LearningStateService`; the prompt has asked for it
+                            # all along, but `additionalProperties: False` meant a
+                            # model obeying the schema could never send it.
+                            "guided": {"type": "boolean"},
                         },
                         "required": [
                             "objective_slug",
@@ -291,6 +297,7 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                             "evidence_excerpt",
                             "interpretation",
                             "confidence",
+                            "guided",
                         ],
                         "additionalProperties": False,
                     },
