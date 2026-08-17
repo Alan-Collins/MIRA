@@ -445,6 +445,11 @@ class ChatService:
             self._session_exercise[conv_id] = exercise
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
+        # Opening the session is itself the "in progress" signal: waiting for the
+        # first typed turn left a student who read the AI's greeting and left
+        # still reported as Not Started. No-ops for the mentor kinds, which bind
+        # no exercise above.
+        await self._promote_progress(conv_id, user_id)
         if kind == "mentor_standalone" and user is not None:
             preferred_name = None
             if self._user_repo is not None:
@@ -680,6 +685,25 @@ class ChatService:
         )
         await self._user_state_repo.set_status(
             user_id, exercise.id, status=status, topic_uid=topic_uid
+        )
+
+    async def _promote_progress(self, conv_id: str, user_id: int | None) -> None:
+        """Mark the current (user, exercise, topic) started, never lowering it.
+
+        Same no-op conditions as ``_record_progress``; the difference is that
+        this one can only lift ``not_started``, so it is safe to call on every
+        join — including a return visit to a topic the student marked finished.
+        """
+        if self._user_state_repo is None or not user_id:
+            return
+        exercise = self._session_exercise.get(conv_id)
+        if exercise is None:
+            return
+        topic_uid = self._resolve_topic_uid(
+            exercise, self._session_topic_index.get(conv_id)
+        )
+        await self._user_state_repo.promote_to_in_progress(
+            user_id, exercise.id, topic_uid=topic_uid
         )
 
     async def on_end_session(

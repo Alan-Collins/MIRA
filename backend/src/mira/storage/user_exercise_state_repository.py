@@ -96,6 +96,35 @@ class UserExerciseStateRepository:
         )
         await self._conn.commit()
 
+    async def promote_to_in_progress(
+        self,
+        user_id: str,
+        exercise_id: int,
+        *,
+        topic_uid: str = "",
+    ) -> None:
+        """Mark a session as started, without ever lowering an existing status.
+
+        Written when a session *opens*, so a student who reads the AI's greeting
+        and leaves is not still reported as Not Started. Deliberately not
+        ``set_status``: reopening a topic to re-read it would then undo the
+        student's own Finished, and unlike the parent row a topic row has no
+        ``manual_status`` column to shield their choice.
+        """
+        now = _now_iso()
+        await self._conn.execute(
+            "INSERT INTO user_exercise_state"
+            " (user_id, exercise_id, topic_uid, status, archived_at, pinned,"
+            "  display_title, manual_status, updated_at)"
+            " VALUES (?, ?, ?, 'in_progress', NULL, 0, NULL, NULL, ?)"
+            " ON CONFLICT(user_id, exercise_id, topic_uid) DO UPDATE SET"
+            "   status = excluded.status,"
+            "   updated_at = excluded.updated_at"
+            " WHERE user_exercise_state.status = 'not_started'",
+            (user_id, exercise_id, topic_uid, now),
+        )
+        await self._conn.commit()
+
     async def archive_for_user(self, user_id: str, exercise_id: int) -> None:
         """Mark the parent (topic_uid='') row as archived for this user.
 

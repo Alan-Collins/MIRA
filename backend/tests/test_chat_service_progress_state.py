@@ -134,9 +134,13 @@ class FakeStateRepo:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, int, str, str]] = []  # (user_id, ex_id, topic_uid, status)
+        self.promotions: list[tuple[str, int, str]] = []  # (user_id, ex_id, topic_uid)
 
     async def set_status(self, user_id, exercise_id, *, status, topic_uid=""):
         self.calls.append((user_id, exercise_id, topic_uid, status))
+
+    async def promote_to_in_progress(self, user_id, exercise_id, *, topic_uid=""):
+        self.promotions.append((user_id, exercise_id, topic_uid))
 
 
 class FakeWS:
@@ -167,6 +171,80 @@ def _make_service(
         user_exercise_state_repo=state_repo,
     )
     return service, repo, FakeWS(), llm
+
+
+# ---------------------------------------------------------------------------
+# on_join → in_progress
+#
+# Opening a session is itself the signal. Waiting for the first typed turn left
+# a student who opened a topic, read the AI's greeting and left with a card that
+# still said Not Started.
+# ---------------------------------------------------------------------------
+
+
+async def test_join_marks_the_topic_in_progress_before_any_message():
+    ex = _ta_exercise(exercise_id=10)
+    state = FakeStateRepo()
+    service, _, ws, _ = _make_service(
+        state_repo=state, exercise_repo=FakeExerciseRepo({10: ex})
+    )
+    await service.on_join(
+        conv_id="office_hours-a", is_popup=False, parent_conv_id=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=10, topic_index=1, mode=None,
+    )
+    assert state.promotions == [(1, 10, "tuples")]
+
+
+async def test_join_marks_a_non_topic_exercise_in_progress():
+    ex = _pair_exercise(exercise_id=5)
+    state = FakeStateRepo()
+    service, _, ws, _ = _make_service(
+        state_repo=state, exercise_repo=FakeExerciseRepo({5: ex})
+    )
+    await service.on_join(
+        conv_id="pair-a", is_popup=False, parent_conv_id=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=5, topic_index=None, mode="driver",
+    )
+    assert state.promotions == [(1, 5, "")]
+
+
+async def test_join_promotes_rather_than_assigning():
+    """The write must go through the promoting path, which cannot downgrade a
+    finished topic — there is no per-topic manual_status to protect it."""
+    ex = _ta_exercise(exercise_id=10)
+    state = FakeStateRepo()
+    service, _, ws, _ = _make_service(
+        state_repo=state, exercise_repo=FakeExerciseRepo({10: ex})
+    )
+    await service.on_join(
+        conv_id="office_hours-a", is_popup=False, parent_conv_id=None,
+        user=UserRef(id=1, username="alice"), ws=ws, exercise_id=10, topic_index=0, mode=None,
+    )
+    assert state.calls == []
+
+
+async def test_join_without_an_exercise_does_not_touch_state():
+    state = FakeStateRepo()
+    service, _, ws, _ = _make_service(state_repo=state)
+    await service.on_join(
+        conv_id="mentor-a", is_popup=False, parent_conv_id=None,
+        user=UserRef(id=1, username="alice"), ws=ws,
+    )
+    assert state.promotions == []
+    assert state.calls == []
+
+
+async def test_join_without_a_user_does_not_touch_state():
+    ex = _ta_exercise(exercise_id=10)
+    state = FakeStateRepo()
+    service, _, ws, _ = _make_service(
+        state_repo=state, exercise_repo=FakeExerciseRepo({10: ex})
+    )
+    await service.on_join(
+        conv_id="office_hours-a", is_popup=False, parent_conv_id=None,
+        user=None, ws=ws, exercise_id=10, topic_index=0, mode=None,
+    )
+    assert state.promotions == []
 
 
 # ---------------------------------------------------------------------------

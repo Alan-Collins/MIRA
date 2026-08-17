@@ -182,6 +182,70 @@ async def test_set_status_rejects_invalid_status(
 
 
 # ---------------------------------------------------------------------------
+# promote_to_in_progress — "you have been here", written when a session opens
+#
+# A promotion, never an assignment: opening a topic to re-read it must not undo
+# the student's own Finished, and there is no per-topic manual_status column to
+# protect it the way the parent row has one.
+# ---------------------------------------------------------------------------
+
+
+async def test_promote_to_in_progress_creates_the_row(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.promote_to_in_progress(1, ex_id)
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.status == "in_progress"
+
+
+async def test_promote_to_in_progress_lifts_a_not_started_row(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.set_status(1, ex_id, status="not_started")
+    await state_repo.promote_to_in_progress(1, ex_id)
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.status == "in_progress"
+
+
+async def test_promote_to_in_progress_never_downgrades_finished(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo, kind="ta_office_hours", title="TA")
+    await state_repo.set_status(1, ex_id, topic_uid="topic_a", status="finished")
+    await state_repo.promote_to_in_progress(1, ex_id, topic_uid="topic_a")
+    state = await state_repo.get_state(1, ex_id, topic_uid="topic_a")
+    assert state is not None
+    assert state.status == "finished"
+
+
+async def test_promote_to_in_progress_preserves_pinned_and_archived(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo)
+    await state_repo.archive_for_user(1, ex_id)
+    await state_repo.set_pinned(1, ex_id, pinned=True)
+    await state_repo.promote_to_in_progress(1, ex_id)
+    state = await state_repo.get_state(1, ex_id)
+    assert state is not None
+    assert state.status == "in_progress"
+    assert state.archived_at is not None
+    assert state.pinned is True
+
+
+async def test_promote_to_in_progress_only_touches_its_own_topic(
+    state_repo: UserExerciseStateRepository, exercise_repo: ExerciseRepository
+):
+    ex_id = await _make_exercise(exercise_repo, kind="ta_office_hours", title="TA")
+    await state_repo.promote_to_in_progress(1, ex_id, topic_uid="topic_a")
+    assert await state_repo.get_state(1, ex_id, topic_uid="topic_b") is None
+    assert await state_repo.get_state(1, ex_id) is None
+
+
+# ---------------------------------------------------------------------------
 # Topic-level rows (topic_uid != '')
 # ---------------------------------------------------------------------------
 
