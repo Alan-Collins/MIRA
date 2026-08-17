@@ -169,12 +169,18 @@ def _state_for(met: int, total: int) -> str:
     return "partial" if met else "none"
 
 
-# An expected answer is *resolved* once the session reached it — either the
-# student drew it out ("addressed") or established that the AI persona could not
-# supply it ("not_known"). Anything still open is "unresolved". This mirrors the
-# pipeline's own rule for setting a topic complete, which is what keeps a full
-# topic dot and the exercise's met-count in step.
-_RESOLVED_COMPONENT_STATUSES = {"addressed", "not_known"}
+# A filled dot means the student *explained* the expected answer. The other two
+# component statuses are both failures to, and differ only in whether the
+# transcript says so: `not_known` is the student stating they cannot explain it
+# or abandoning it, `unresolved` is the session never reaching it.
+#
+# This is deliberately stricter than the pipeline's own `ta_topic_status`, which
+# calls a topic complete on addressed-or-not_known — a session that reached a
+# conclusion on every point. That is a fair reading of "completion", but it is
+# not what a student reads a filled circle to mean: answering "I don't know" to
+# every expected answer would fill it. The debrief already counts only
+# `addressed` in "N of M key ideas covered"; the card now agrees with it.
+_RESOLVED_COMPONENT_STATUSES = {"addressed"}
 
 
 def _topic_conv_ids(
@@ -237,7 +243,14 @@ def _topic_recorded_verdict(
     conv_events: list[LearningEvidenceEvent], topic_uid: str
 ) -> CompletionSummary:
     """Fallback for a session with no component breakdown: the topic-level verdict
-    the pipeline recorded. Met or not, with no fraction to quote."""
+    the pipeline recorded. Met or not, with no fraction to quote.
+
+    Reached only for evidence the normalizer did not write, since it always emits
+    a complete component set alongside a topic verdict. Note it therefore carries
+    the pipeline's looser rule (see ``_RESOLVED_COMPONENT_STATUSES``) — there is
+    nothing finer to read here, and reporting "none" for a topic the pipeline
+    called complete would be the worse of the two inaccuracies.
+    """
     latest: tuple[tuple[str, int], str] | None = None
     for event in conv_events:
         source = _source(event)

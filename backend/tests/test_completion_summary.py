@@ -414,18 +414,29 @@ def test_every_configured_topic_gets_an_entry():
     assert result["t1"].state == "none"
 
 
-def test_topic_met_when_every_expected_answer_is_resolved():
+def test_topic_met_when_every_expected_answer_is_explained():
     ex = _ta_exercise("t1")
     events = [
         _component("t1", "a", "addressed", event_id=1),
-        # `not_known` counts as resolved: the answer was reached, and the student
-        # established the AI persona could not supply it. This is exactly the rule
-        # the pipeline applies when it sets ta_topic_status.
-        _component("t1", "b", "not_known", event_id=2),
+        _component("t1", "b", "addressed", event_id=2),
     ]
     summary = _topics(ex, events)["t1"]
     assert summary.state == "met"
     assert (summary.met_count, summary.total_count) == (2, 2)
+
+
+def test_an_answer_the_student_could_not_explain_does_not_count_as_met():
+    """`not_known` is the student saying they don't know or abandoning the point.
+    The pipeline still calls such a topic `complete` — nothing is left hanging —
+    but a filled circle claims the student explained it, so it must not fill."""
+    ex = _ta_exercise("t1")
+    events = [
+        _component("t1", "a", "addressed", topic_status="complete", event_id=1),
+        _component("t1", "b", "not_known", topic_status="complete", event_id=2),
+    ]
+    summary = _topics(ex, events)["t1"]
+    assert summary.state == "partial"
+    assert (summary.met_count, summary.total_count) == (1, 2)
 
 
 def test_topic_partial_when_one_expected_answer_is_unresolved():
