@@ -539,6 +539,16 @@ def test_install_script_compiles_then_deletes_the_source():
     assert "&& rm -f" in script
 
 
+def test_tool_name_rejects_an_interpreter():
+    """A contract written `python3 seqstat.py <file>` would name the shim
+    `python3` and put it on PATH ahead of the real one — which the shim then
+    re-resolves to itself, execing in a loop until the run times out."""
+    assert tool_name_from_contract("python3 seqstat.py <file>") is None
+    assert tool_name_from_contract("python seqstat.py") is None
+    assert tool_name_from_contract("bash seqstat.sh") is None
+    assert tool_name_from_contract("env seqstat") is None
+
+
 def test_install_script_installs_the_shim_on_path():
     """The shim lands in the sandbox's one writable-and-executable directory,
     and reaches the probe by exported PATH — nothing may be written into a
@@ -546,7 +556,32 @@ def test_install_script_installs_the_shim_on_path():
     script = build_solution_install_script("print(1)", "seqstat")
     assert "/sandbox/bin/seqstat" in script
     assert 'export PATH="/sandbox/bin:$PATH"' in script
-    assert "solution.pyc" in script
+
+
+def test_install_script_runs_the_tool_under_its_contract_name():
+    """`python3 solution.pyc` makes argparse call the tool `solution.pyc`, which
+    is a name the student cannot type. The launcher sets argv[0] first."""
+    script = build_solution_install_script("print(1)", "seqstat")
+    assert '_TOOL = "seqstat"' in script
+    assert "sys.argv[0] = _TOOL" in script
+    assert "/sandbox/bin/seqstat" in script.split("MIRA_AIDEV_LAUNCH_EOF")[-1]
+
+
+def test_install_script_launcher_keeps_argv0_through_runpy():
+    """`runpy.run_path` resets argv[0] to the path it was given, silently
+    undoing the fix; only `run_module(..., alter_sys=False)` leaves it alone."""
+    script = build_solution_install_script("print(1)", "seqstat")
+    assert "alter_sys=False" in script
+    assert "run_path" not in script
+
+
+def test_install_script_shim_calls_python_by_absolute_path():
+    """Belt-and-braces against the shadowing loop: a shim that reaches python3
+    through PATH can find itself, so the setup resolves it while PATH is still
+    the image's own."""
+    script = build_solution_install_script("print(1)", "seqstat")
+    assert "command -v python3" in script
+    assert script.index("command -v python3") < script.index('export PATH="/sandbox/bin')
 
 
 def test_install_script_puts_the_bytecode_on_pythonpath():

@@ -206,7 +206,10 @@ def _validate_ai_assisted_dev(
         raise HTTPException(
             status_code=422,
             detail="AI-assisted development exercises need an invocation contract "
-                   "starting with the tool's command name, e.g. 'seqstat <file>'.",
+                   "starting with the tool's command name, e.g. 'seqstat <file>'. "
+                   "Don't start it with an interpreter — MIRA installs the tool "
+                   "under that first word and runs it for the student, so "
+                   "'python3 seqstat.py <file>' would name the tool 'python3'.",
         )
     if require_points:
         if not points:

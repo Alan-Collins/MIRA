@@ -112,6 +112,66 @@ async def test_the_exercise_setup_script_still_runs_and_wins_the_cwd() -> None:
     assert result.stdout.split() == ["seeded", "1"]
 
 
+async def test_help_output_names_the_tool_not_the_bytecode() -> None:
+    """The failure users hit: argparse takes `prog` from argv[0], which used to
+    be the bytecode path, so an obedient persona still documented a command
+    called `solution.pyc` — and the code surface reported it faithfully."""
+    solution = (
+        "import argparse\n"
+        "p = argparse.ArgumentParser(description='Summarise a file.')\n"
+        "p.add_argument('path')\n"
+        "p.parse_args()\n"
+    )
+    result = await _probe(
+        "seqstat --help", compose_before_script(None, solution, CONTRACT)
+    )
+    assert not is_setup_failure(result), result.stderr
+    assert "usage: seqstat" in result.stdout
+    assert "solution.pyc" not in result.stdout
+
+
+async def test_a_usage_error_names_the_tool_too() -> None:
+    """argparse writes its own usage line on a bad invocation, and the student
+    meets that one long before they think to run --help."""
+    solution = (
+        "import argparse\n"
+        "p = argparse.ArgumentParser()\n"
+        "p.add_argument('path')\n"
+        "p.parse_args()\n"
+    )
+    result = await _probe(
+        "seqstat; true", compose_before_script(None, solution, CONTRACT)
+    )
+    assert not is_setup_failure(result), result.stderr
+    assert "usage: seqstat" in result.stderr
+    assert "solution.pyc" not in result.stderr
+
+
+async def test_a_traceback_shows_the_tool_and_not_the_launcher() -> None:
+    """Running the tool from inside Python puts the launcher and two runpy
+    frames above the tool's own. A probe's whole job is reading this output, so
+    the launcher trims its own plumbing back out."""
+    solution = "raise ValueError('kaboom')\n"
+    result = await _probe(
+        "seqstat; true", compose_before_script(None, solution, CONTRACT)
+    )
+    assert not is_setup_failure(result), result.stderr
+    assert "ValueError: kaboom" in result.stderr
+    assert "runpy" not in result.stderr
+    assert "_mira_launch" not in result.stderr
+
+
+async def test_the_tools_own_exit_code_survives_the_launcher() -> None:
+    """A probe that branches on the exit status must see the tool's, not the
+    launcher's."""
+    solution = "import sys\nsys.exit(3)\n"
+    result = await _probe(
+        "seqstat; echo \"exit=$?\"", compose_before_script(None, solution, CONTRACT)
+    )
+    assert not is_setup_failure(result), result.stderr
+    assert "exit=3" in result.stdout
+
+
 async def test_checks_run_against_the_installed_tool() -> None:
     """The submission path end to end: check script, markers, parsed verdicts."""
     checks = [

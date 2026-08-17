@@ -108,6 +108,18 @@ def test_contract_is_required(client: TestClient):
     assert "invocation contract" in resp.json()["detail"].lower()
 
 
+def test_contract_may_not_start_with_an_interpreter(client: TestClient):
+    """MIRA installs the tool under the contract's first token and runs it for
+    the student, so `python3 seqstat.py <file>` would shim `python3` itself. The
+    author has to hear that at save time — the alternative is an exercise whose
+    every run times out."""
+    resp = _create(client, token=_manager_token(client),
+                   invocation_contract="python3 seqstat.py <file>")
+    assert resp.status_code == 422
+    detail = resp.json()["detail"].lower()
+    assert "interpreter" in detail
+
+
 def test_decision_points_are_required(client: TestClient):
     token = _manager_token(client)
     resp = _create(client, token, decision_points=[])
