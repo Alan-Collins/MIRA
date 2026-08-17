@@ -30,6 +30,8 @@ EXERCISE_ID = 2
 COURSE_RUN_ID = 1
 OBJECTIVE_ID = 1
 BASE_TS = "2026-07-21T12:00:{:02d}+00:00"
+# Fractional-second slots inside one exercise turn's gap, for popup turns.
+POPUP_TS = "2026-07-21T12:00:{:02d}.{:d}00+00:00"
 SEED_PAST_TS = "2026-07-14T12:00:00+00:00"   # S1 prior-session misconceptions
 SEED_RECENT_TS = "2026-07-21T11:00:00+00:00"  # S2 same-conversation prior pass
 
@@ -90,6 +92,28 @@ def evidence_event_sql(
     )
 
 
+def popup_rows(cell: str) -> list[tuple[str, str, str]]:
+    """(role, content, ts) for a cell's mentor-popup turns, or [] when it has none.
+
+    Timestamps are fractional seconds inside the gap after the exercise turn the
+    popup follows, so the summarizer's timestamp splice puts the popup back where
+    it happened. Sorting is on the ISO string, and '+' < '.' in ASCII, so
+    12:00:05+00:00 (the exercise turn) precedes 12:00:05.100+00:00 (the popup)
+    and both precede 12:00:06+00:00 (the next exercise turn).
+    """
+    scenario = F.SCENARIOS[F.CELLS[cell]["scenario"]]
+    popup = scenario.get("popup")
+    if not popup:
+        return []
+    # message_rows is the greeting, then (persona, human) pairs, stamped from
+    # second 1 — so persona turn k is row 1 + 2k and carries second 2 + 2k.
+    anchor_second = 2 * popup["after_persona"] + 2
+    return [
+        (role, text, POPUP_TS.format(anchor_second, i + 1))
+        for i, (role, text) in enumerate(popup["turns"])
+    ]
+
+
 def build_seed_sql(cell: str) -> str:
     spec = F.CELLS[cell]
     scenario = F.SCENARIOS[spec["scenario"]]
@@ -107,6 +131,24 @@ def build_seed_sql(cell: str) -> str:
             f"VALUES ('{q(conv)}', '{role}', '{q(content)}', '{BASE_TS.format(i + 1)}',"
             f" {hidden});\n"
         )
+
+    popup = popup_rows(cell)
+    if popup:
+        popup_conv = f"mentor-{conv}"
+        parts.append(
+            "\n-- In-session mentor popup: a child session of the exercise conversation.\n"
+            "-- Its turns are spliced into the parent's transcript by timestamp; it is\n"
+            "-- never summarised on its own.\n"
+            "INSERT INTO sessions (conv_id, kind, user_id, parent_conv_id, created_at,"
+            " conversation_title)\n"
+            f"VALUES ('{q(popup_conv)}', 'mentor', {USER_ID}, '{q(conv)}',"
+            f" '{BASE_TS.format(0)}', 'eval {cell} popup');\n"
+        )
+        for role, content, ts in popup:
+            parts.append(
+                "INSERT INTO messages (conv_id, role, content, ts, hidden)\n"
+                f"VALUES ('{q(popup_conv)}', '{role}', '{q(content)}', '{ts}', 0);\n"
+            )
 
     if spec["overlay"] == "s1":
         parts.append("\n-- S1: two open misconceptions from a fictitious earlier session\n")

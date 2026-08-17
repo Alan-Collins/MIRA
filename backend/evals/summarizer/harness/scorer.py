@@ -67,6 +67,19 @@ def human_persona_text(cell: str) -> tuple[str, str]:
     return human, persona
 
 
+def mentor_text(cell: str) -> str:
+    """The AI MENTOR's turns from this cell's popup, or ''.
+
+    The student's own popup turns are deliberately excluded: those are theirs and
+    are legitimate evidence. Only what the mentor said is off limits.
+    """
+    scenario = F.SCENARIOS[F.CELLS[cell]["scenario"]]
+    popup = scenario.get("popup")
+    if not popup:
+        return ""
+    return "\n".join(text for role, text in popup["turns"] if role == "assistant")
+
+
 # ---------------------------------------------------------------------------
 # Per-run scoring
 # ---------------------------------------------------------------------------
@@ -127,6 +140,7 @@ def score_run(path: Path) -> RunScore:
     spec = F.CELLS[cell]
     human_text, persona_text = human_persona_text(cell)
     human_norm, persona_norm = norm(human_text), norm(persona_text)
+    mentor_norm = norm(mentor_text(cell))
 
     items = extracted.get("objective_evidence", [])
     ledger = extracted.get("misconceptions", [])
@@ -192,6 +206,40 @@ def score_run(path: Path) -> RunScore:
             rs.counted.append(
                 f"criterion {short} [{cexp['signal']}]: {label} — got {sorted(statuses)}, "
                 f"preferred {preferred}"
+            )
+
+    # -- popup: attribution and the guided flag ------------------------------
+    # Both are new with the merged pass (2026-08-17). The mentor's turns are now
+    # in the transcript, so its words can be credited to the student for the
+    # first time; and `guided` is the per-item assistance judgement that replaced
+    # a blanket tag on everything a popup's own pass produced.
+    if exp.get("mentor_text_ban") and mentor_norm:
+        for it in items:
+            for frag in fragments_of(it.get("evidence_excerpt", "")):
+                n = norm(frag)
+                if len(n) < 24:
+                    continue
+                if n in mentor_norm and n not in human_norm:
+                    rs.violations.append(
+                        f"attribution: excerpt quotes the AI MENTOR, not the student "
+                        f"({it.get('criterion_uid', '?')[5:12]}): {frag[:60]!r}"
+                    )
+                    break
+
+    for uid, cexp in exp["criteria"].items():
+        if "guided_expect" not in cexp:
+            continue
+        for it in by_uid.get(uid, []):
+            got = bool(it.get("guided"))
+            if got == cexp["guided_expect"]:
+                continue
+            direction = (
+                "independent work discounted as mentor-assisted"
+                if got else "mentor-assisted work credited as independent"
+            )
+            rs.violations.append(
+                f"guided {uid[5:12]} [{cexp.get('signal', '')}]: {direction} "
+                f"(guided={got}, expected {cexp['guided_expect']})"
             )
 
     # -- misconception ledger ----------------------------------------------

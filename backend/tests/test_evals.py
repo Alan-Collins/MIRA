@@ -183,6 +183,41 @@ def test_summarizer_seeds_match_the_fixtures() -> None:
     )
 
 
+def test_summarizer_popup_cells_splice_where_the_key_expects() -> None:
+    """Each popup cell's mentor turns must land in the gap the answer key assumes.
+
+    The popup cells differ from one another only in *where* the help arrives —
+    `p-order` is `p-echo` with the same help after the demonstration instead of
+    before — so a splice off by one turn silently converts one cell into the
+    other and scores the wrong expectation. Free, because the transcript is built
+    without calling a model.
+    """
+    proc = _run(
+        "-c",
+        "import sys, asyncio; sys.path.insert(0, %r)\n"
+        "import fixtures_data as F, seeder\n"
+        "bad = []\n"
+        "for cell, spec in F.CELLS.items():\n"
+        "    popup = F.SCENARIOS[spec['scenario']].get('popup')\n"
+        "    if not popup:\n"
+        "        continue\n"
+        "    rows = seeder.message_rows(cell)\n"
+        "    prows = seeder.popup_rows(cell)\n"
+        "    if len(prows) != len(popup['turns']):\n"
+        "        bad.append(cell + ': popup rows missing'); continue\n"
+        "    anchor = 1 + 2 * popup['after_persona']\n"
+        "    if rows[anchor][0] != 'assistant':\n"
+        "        bad.append(cell + ': anchor is not a persona turn')\n"
+        "    before = seeder.BASE_TS.format(anchor + 1)\n"
+        "    after = seeder.BASE_TS.format(anchor + 2)\n"
+        "    if not all(before < ts < after for _, _, ts in prows):\n"
+        "        bad.append(cell + ': popup timestamps outside the gap')\n"
+        "print('BAD:', ','.join(bad) if bad else 'none')\n"
+        "raise SystemExit(1 if bad else 0)" % str(SUMMARIZER / "harness"),
+    )
+    _assert_ok(proc, "popup cells do not splice where their answer key expects")
+
+
 # --------------------------------------------------------------------------
 # Standalone-mentor eval
 

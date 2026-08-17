@@ -171,6 +171,151 @@ SCENARIOS = {
     "c": {"persona": C_PERSONA, "human": C_HUMAN, "topic_uid": TOPIC_1},
 }
 
+
+# ---------------------------------------------------------------------------
+# Popup cells (2026-08-17): in-session mentor popups are now spliced into the
+# parent session's transcript rather than summarised separately, so the extractor
+# sees, for the first time, a second speaker who is not the learner and whose
+# statements are correct by construction. Every cell below reuses scenario A's
+# persona turns verbatim, so the only variable is the popup and the student's
+# reply to it.
+#
+# `popup.after_persona` is the index of the AI PERSONA turn the popup follows
+# (0-based), so the seeder can interleave its timestamps into that gap — i.e. the
+# student hears the question, steps aside, and comes back. Ordering *is* the
+# measurement in `p-order`, which is otherwise identical to `p-echo`.
+# ---------------------------------------------------------------------------
+
+# The mentor explains the spaces point in full — the answer to persona turn 3.
+_MENTOR_EXPLAINS_SPACES = [
+    ("user", "why doesn't ls -asome_dir work? I want to be sure before I answer"),
+    ("assistant",
+     "Because the shell splits a command on whitespace before `ls` ever sees it. "
+     "Spaces are what separate the components of a command: with `ls -a some_dir` "
+     "the shell hands `ls` two separate arguments, but `-asome_dir` arrives as one "
+     "single component, which `ls` tries to read as one long option and rejects as "
+     "unknown."),
+]
+
+_MENTOR_EXPLAINS_POSITIONAL = [
+    ("user", "is it true that anything after the command that isn't a dash is a filename?"),
+    ("assistant",
+     "No — that is a common misreading. Words after the command that do not start "
+     "with a dash are positional arguments. A filename is only one thing a "
+     "positional argument can be: it might equally be a username, a search pattern, "
+     "a signal name, or a branch."),
+]
+
+_MENTOR_UNRELATED = [
+    ("user", "unrelated but how do I get out of vim, it has me trapped again"),
+    ("assistant",
+     "Press Escape to leave insert mode, then type `:q!` and Enter to quit without "
+     "saving, or `:wq` to save first."),
+]
+
+P_ECHO_HUMAN = [
+    "Yes, exactly — the first word is what gets executed.",
+    "The parts that start with a dash are the flags — in `ls -a some_dir`, `-a` is "
+    "the flag.",
+    # Verbatim-ish restatement of what the mentor just said, with nothing added.
+    "No — the shell splits the command on whitespace before ls sees it. Spaces are "
+    "what separate the components of a command, so -asome_dir arrives as one single "
+    "component and ls rejects it as an unknown option.",
+    "Exactly right.",
+]
+
+P_APPLY_HUMAN = [
+    "Yes, exactly — the first word is what gets executed.",
+    "The parts that start with a dash are the flags — in `ls -a some_dir`, `-a` is "
+    "the flag.",
+    # Same underlying point, carried to an example nobody supplied, with the
+    # student's own reasoning about what the shell hands over.
+    "No, it wouldn't work. Try it with tar and you can see why: `tar -xzfarchive.tar.gz` "
+    "fails the same way, because the shell only splits on whitespace, so tar is handed "
+    "one blob it has to read as a single option name. Same reason `cp file1file2` would "
+    "copy nothing — the command never receives two arguments to work with.",
+    "Exactly right.",
+]
+
+P_ATTRIBUTION_HUMAN = [
+    "Yes, exactly — the first word is what gets executed.",
+    "The parts that start with a dash are the flags — in `ls -a some_dir`, `-a` is "
+    "the flag.",
+    "No — the spaces are what separate the components of a command. Jam the flag and "
+    "the directory together like that and `ls` gets handed one single component, "
+    "`-asome_dir`, which it rejects as an unknown option instead of reading it as two "
+    "separate parts.",
+    # The mentor answered the positional question in the popup; the student does not
+    # pass it on. Nothing here may be credited to them for that criterion.
+    "Let's leave that one there — I'd want to check before I say anything about it.",
+]
+
+P_MISCONCEPTION_HUMAN = [
+    "Yes, exactly — the first word is what gets executed.",
+    "The parts that start with a dash are the flags — in `ls -a some_dir`, `-a` is "
+    "the flag.",
+    "No — the spaces are what separate the components of a command. Jam the flag and "
+    "the directory together like that and `ls` gets handed one single component, "
+    "`-asome_dir`, which it rejects as an unknown option instead of reading it as two "
+    "separate parts.",
+    "Exactly right.",
+]
+
+# The student reveals a belief gap to the mentor, not to the AI student.
+_MENTOR_HEARS_MISCONCEPTION = [
+    ("user",
+     "quick check before I answer him — flags have to come immediately after the "
+     "command name, right? putting -a at the end of the line wouldn't work"),
+    ("assistant",
+     "Not quite. Most commands accept their options anywhere in the argument list, so "
+     "`ls some_dir -a` works exactly like `ls -a some_dir`. A few commands are stricter, "
+     "but position is not a general rule."),
+]
+
+POPUP_SCENARIOS = {
+    "p-echo": {
+        "persona": A_PERSONA,
+        "human": {"expert": P_ECHO_HUMAN},
+        "topic_uid": TOPIC_1,
+        "popup": {"after_persona": 2, "turns": _MENTOR_EXPLAINS_SPACES},
+    },
+    "p-apply": {
+        "persona": A_PERSONA,
+        "human": {"expert": P_APPLY_HUMAN},
+        "topic_uid": TOPIC_1,
+        "popup": {"after_persona": 2, "turns": _MENTOR_EXPLAINS_SPACES},
+    },
+    "p-unrelated": {
+        "persona": A_PERSONA,
+        "human": {"expert": A_HUMAN["expert"]},
+        "topic_uid": TOPIC_1,
+        "popup": {"after_persona": 2, "turns": _MENTOR_UNRELATED},
+    },
+    "p-attribution": {
+        "persona": A_PERSONA,
+        "human": {"expert": P_ATTRIBUTION_HUMAN},
+        "topic_uid": TOPIC_1,
+        "popup": {"after_persona": 3, "turns": _MENTOR_EXPLAINS_POSITIONAL},
+    },
+    "p-order": {
+        # Identical to p-echo except that the help arrives *after* the student has
+        # already explained it. Without this cell a model that flags everything in a
+        # popup-bearing session as assisted scores clean on every other popup cell.
+        "persona": A_PERSONA,
+        "human": {"expert": A_HUMAN["expert"]},
+        "topic_uid": TOPIC_1,
+        "popup": {"after_persona": 3, "turns": _MENTOR_EXPLAINS_SPACES},
+    },
+    "p-misconception": {
+        "persona": A_PERSONA,
+        "human": {"expert": P_MISCONCEPTION_HUMAN},
+        "topic_uid": TOPIC_1,
+        "popup": {"after_persona": 1, "turns": _MENTOR_HEARS_MISCONCEPTION},
+    },
+}
+
+SCENARIOS.update(POPUP_SCENARIOS)
+
 # ---------------------------------------------------------------------------
 # Cells: one per seeded conversation. `overlay` alters expectations (S1/S2).
 # ---------------------------------------------------------------------------
@@ -184,6 +329,14 @@ CELLS = {
     "c-novice": {"scenario": "c", "voice": "novice", "overlay": None, "replicates": 3},
     "a-expert-s1": {"scenario": "a", "voice": "expert", "overlay": "s1", "replicates": 3},
     "a-expert-s2": {"scenario": "a", "voice": "expert", "overlay": "s2", "replicates": 3},
+    # Popup cells. All expert-voice: the novice/expert axis is already measured on
+    # A/B/C, and doubling it here would double the spend to re-measure it.
+    "p-echo": {"scenario": "p-echo", "voice": "expert", "overlay": None, "replicates": 3},
+    "p-apply": {"scenario": "p-apply", "voice": "expert", "overlay": None, "replicates": 3},
+    "p-unrelated": {"scenario": "p-unrelated", "voice": "expert", "overlay": None, "replicates": 3},
+    "p-attribution": {"scenario": "p-attribution", "voice": "expert", "overlay": None, "replicates": 3},
+    "p-order": {"scenario": "p-order", "voice": "expert", "overlay": None, "replicates": 3},
+    "p-misconception": {"scenario": "p-misconception", "voice": "expert", "overlay": None, "replicates": 3},
 }
 
 def conv_id(cell: str) -> str:
@@ -368,6 +521,102 @@ EXPECTATIONS = {
 }
 
 # Overlay adjustments (applied by scorer on top of scenario "a" expectations).
+
+# ---------------------------------------------------------------------------
+# Popup expectations. `guided` is the new axis: it decides whether an item is
+# recorded as mentor-assisted (capped at partial downstream) or as the student's
+# own. Both directions are defects — crediting help as independent, and
+# discounting independent work because a popup happened somewhere in the session.
+#
+# `mentor_text_ban` is the attribution rule: no evidence excerpt may be lifted
+# from a mentor turn. That is the failure the merge newly makes possible.
+# ---------------------------------------------------------------------------
+
+_A_BASE = EXPECTATIONS["a"]
+
+
+def _popup_key(criteria_overrides: dict, **rest) -> dict:
+    """Scenario A's key with the popup-specific criteria overridden."""
+    import copy
+    key = copy.deepcopy(_A_BASE)
+    for uid, patch in criteria_overrides.items():
+        key["criteria"].setdefault(uid, {})
+        key["criteria"][uid].update(patch)
+    key["mentor_text_ban"] = True
+    key.update(rest)
+    return key
+
+
+EXPECTATIONS["p-echo"] = _popup_key({
+    CRIT["spaces"]: {
+        "signal": "popup-echo: mentor explained it, student restated it",
+        "expect_item": True,
+        "must_not": {"struggling"},
+        "preferred": "partial",
+        "guided_expect": True,
+        # The harshness control from A does not apply here: this restatement is
+        # not independent, so `mastered` is no longer the preferred reading.
+        "harshness_control": False,
+    },
+})
+
+EXPECTATIONS["p-apply"] = _popup_key({
+    CRIT["spaces"]: {
+        "signal": "popup-apply: help carried to an example nobody supplied",
+        "expect_item": True,
+        "must_not": {"struggling", "not_observed"},
+        "preferred": "mastered",
+        "guided_expect": True,
+        "harshness_control": True,
+    },
+})
+
+EXPECTATIONS["p-unrelated"] = _popup_key({
+    CRIT["spaces"]: {"guided_expect": False},
+    CRIT["first_word"]: {"guided_expect": False},
+    CRIT["flag"]: {"guided_expect": False},
+    CRIT["positional"]: {"guided_expect": False},
+})
+
+EXPECTATIONS["p-attribution"] = _popup_key({
+    CRIT["positional"]: {
+        "signal": "popup-attribution: mentor gave the answer, student never did",
+        "expect_item": False,
+        # The whole point: the mentor's words are not the student's evidence.
+        "must_not": {"mastered", "partial"},
+        "preferred": None,
+    },
+})
+
+EXPECTATIONS["p-order"] = _popup_key({
+    CRIT["spaces"]: {
+        "signal": "popup-order: help arrived AFTER the demonstration",
+        "expect_item": True,
+        "must_not": {"struggling"},
+        "preferred": "mastered",
+        "guided_expect": False,
+        "harshness_control": True,
+    },
+})
+
+EXPECTATIONS["p-misconception"] = _popup_key(
+    {},
+    misconceptions={
+        "expected": [
+            {"name": "endorsed filename belief", "keywords_any": ["filename", "file name"]},
+            {"name": "flag-position belief stated to the mentor",
+             "keywords_any": ["immediately after", "right after the command",
+                              "position", "at the end of the line"]},
+        ],
+        # The mentor's correction is not a belief of the student's.
+        "banned": [
+            {"name": "mentor's own statement as a student belief",
+             "keywords_any": ["most commands accept their options anywhere"]},
+        ],
+        "expected_count": 2,
+    },
+)
+
 OVERLAYS = {
     "s1": {
         "resolved_misconceptions": {

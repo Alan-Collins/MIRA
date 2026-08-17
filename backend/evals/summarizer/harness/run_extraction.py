@@ -48,7 +48,8 @@ sys.path.insert(0, str(BACKEND / "src"))
 
 from anthropic import AsyncAnthropic  # noqa: E402
 
-from mira.llm.pricing import estimated_spend_usd  # noqa: E402
+from mira.llm.base import LLMRequest, pinned_reasoning_effort  # noqa: E402
+from mira.llm.pricing import load_prices  # noqa: E402
 from mira.storage.sqlite import SqliteRepository  # noqa: E402
 from mira.storage.course_repository import CourseRepository  # noqa: E402
 from mira.storage.evidence_repository import EvidenceRepository  # noqa: E402
@@ -80,16 +81,20 @@ ADAPTIVE_PREFIXES = (
 )
 
 
-def load_api_key() -> str:
-    """Read ANTHROPIC_API_KEY from backend/.env (env var wins if already set)."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return os.environ["ANTHROPIC_API_KEY"]
+def load_api_key(name: str = "ANTHROPIC_API_KEY") -> str:
+    """Read an API key from backend/.env (env var wins if already set)."""
+    if os.environ.get(name):
+        return os.environ[name]
     env_path = BACKEND / ".env"
     for line in env_path.read_text().splitlines():
         line = line.strip()
-        if line.startswith("ANTHROPIC_API_KEY="):
+        if line.startswith(f"{name}="):
             return line.split("=", 1)[1].strip().strip("'\"")
-    raise SystemExit(f"ANTHROPIC_API_KEY not set and not found in {env_path}")
+    raise SystemExit(f"{name} not set and not found in {env_path}")
+
+
+def is_openai_model(model: str) -> bool:
+    return model.startswith("gpt-")
 
 
 def build_thinking_kwargs(model: str, level: str) -> dict:
@@ -198,6 +203,94 @@ class DirectAnthropicLLM:
         return text
 
 
+class DirectOpenAILLM:
+    """The same stand-in for `LLMService`, against the OpenAI Responses API.
+
+    Deliberately goes through MIRA's own ``OpenAIResponsesProvider`` rather than
+    the OpenAI SDK directly: the translation (schema → ``text.format``, system →
+    instructions, the reasoning pin) is exactly what production sends, so a
+    finding here is a finding about the deployed pipeline rather than about a
+    second, eval-only translation that happens to resemble it.
+
+    Reasoning is sent at the pinned deployment level (``none``) for the same
+    reason ``--thinking off`` is the Anthropic default: parity first. Note
+    ``none`` is not the same as omitting the field — a gpt-5.6 model still
+    reasons when nothing is specified.
+    """
+
+    def __init__(self, *, api_key: str, model: str) -> None:
+        from mira.llm.providers.openai_responses import OpenAIResponsesProvider
+
+        os.environ["OPENAI_API_KEY"] = api_key
+        self._provider = OpenAIResponsesProvider.create()
+        self._model = model
+        self.stats = RunStats()
+
+    async def current_model(self) -> str:
+        return self._model
+
+    async def complete(
+        self,
+        *,
+        system: str,
+        messages: list[dict],
+        output_config: dict | None = None,
+        max_tokens: int = 8192,
+        label: str | None = None,
+        model: str | None = None,
+        user_id: str | None = None,
+        cache: bool = False,
+    ) -> str:
+        request = LLMRequest(
+            model=model or self._model,
+            max_tokens=max_tokens,
+            messages=messages,
+            system=system,
+            output_config=output_config,
+            cache=cache,
+            reasoning_effort=pinned_reasoning_effort(),
+        )
+        started = time.perf_counter()
+        response = await self._provider.generate(request)
+        self.stats.duration_s = time.perf_counter() - started
+        self.stats.input_tokens = response.usage.input_tokens
+        self.stats.output_tokens = response.usage.output_tokens
+        self.stats.cache_read_tokens = response.usage.cache_read_input_tokens
+        self.stats.cache_creation_tokens = response.usage.cache_creation_input_tokens
+
+        if response.stop_reason == "max_tokens":
+            raise RuntimeError(
+                "response hit max_tokens — output is truncated, raise --max-tokens"
+            )
+        text = "".join(
+            block.get("text", "")
+            for block in response.content
+            if block.get("type") == "text"
+        )
+        if not text.strip():
+            raise RuntimeError(
+                f"no text content returned (stop_reason={response.stop_reason})"
+            )
+        return text
+
+
+def build_llm(model: str, thinking: str, max_tokens: int | None):
+    """The right stand-in for the model family, so `--model` is the only switch."""
+    if is_openai_model(model):
+        if thinking != "off":
+            raise SystemExit(
+                "--thinking applies to Anthropic models only; MIRA pins reasoning "
+                "effort deployment-wide for the OpenAI provider (see llm/base.py)"
+            )
+        return DirectOpenAILLM(api_key=load_api_key("OPENAI_API_KEY"), model=model)
+    return DirectAnthropicLLM(
+        api_key=load_api_key("ANTHROPIC_API_KEY"),
+        model=model,
+        thinking_level=thinking,
+        max_tokens_override=max_tokens,
+    )
+
+
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", default="claude-haiku-4-5")
@@ -251,12 +344,7 @@ async def main() -> int:
         await conn.executescript(args.seed_sql.read_text())
         await conn.commit()
 
-    llm = DirectAnthropicLLM(
-        api_key=load_api_key(),
-        model=args.model,
-        thinking_level=args.thinking,
-        max_tokens_override=args.max_tokens,
-    )
+    llm = build_llm(args.model, args.thinking, args.max_tokens)
     evidence_repo = EvidenceRepository(conn)
     summarizer = Summarizer(
         llm=llm,
@@ -349,13 +437,14 @@ async def main() -> int:
             "cache_creation_tokens": llm.stats.cache_creation_tokens,
             "cache_read_tokens": llm.stats.cache_read_tokens,
             "duration_s": round(llm.stats.duration_s, 1),
-            # MIRA's own estimate. NOTE: pricing.py matches by substring, so every
-            # "sonnet" model resolves to one $3/$15 rate — it cannot currently
-            # distinguish sonnet-4-6 from sonnet-5. Treat as app-consistent, not
-            # as the true vendor price.
+            # MIRA's own estimate, at the deployment's default rate card. There
+            # is deliberately no per-model table any more (prices move, and one
+            # compiled into the source can only be corrected by someone with
+            # deployment access), so **one rate applies to every model**: this
+            # number compares runs of the same model honestly and says nothing
+            # about the relative cost of two different ones.
             "mira_estimated_usd": round(
-                estimated_spend_usd(
-                    model=args.model,
+                (await load_prices(None)).spend_usd(
                     input_tokens=llm.stats.input_tokens,
                     output_tokens=llm.stats.output_tokens,
                     cache_creation_tokens=llm.stats.cache_creation_tokens,
