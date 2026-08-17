@@ -17,7 +17,11 @@ from typing import Any, Protocol, Sequence
 
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
-from .state_aggregation import CompletionSummary, completion_summary
+from .state_aggregation import (
+    CompletionSummary,
+    completion_summary,
+    ta_topic_completions,
+)
 
 
 class _Reference(Protocol):
@@ -170,6 +174,21 @@ class ExerciseCompletionResolver:
                 refs=references_from_exercise(ex),
             )
         return await self.ids_for_uids(self._targeted_uids[ex.id])
+
+    async def topic_completions(self, ex: Exercise) -> dict[str, CompletionSummary]:
+        """Assessed completion per TA topic; empty for any other kind.
+
+        Deliberately the same resolver as :meth:`summarize`, which counts what
+        this returns — the topic cards and the exercise card resolve the same
+        ticked criteria from the same cache, so neither can drift from the other.
+        """
+        return ta_topic_completions(
+            ex,
+            self.events_for(ex.id),
+            selected_criterion_ids=await self.ids_for_uids(
+                completion_uids_from_exercise(ex)
+            ),
+        )
 
     async def summarize(self, ex: Exercise) -> CompletionSummary:
         return completion_summary(

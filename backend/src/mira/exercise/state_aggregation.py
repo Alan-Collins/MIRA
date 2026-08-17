@@ -158,50 +158,167 @@ def _count_met(
         and _status_rank(event.status) >= partial_rank
     }
     total = len(criterion_ids)
-    if len(met) >= total:
-        state = "met"
-    elif met:
-        state = "partial"
-    else:
-        state = "none"
-    return CompletionSummary(state=state, met_count=len(met), total_count=total)
+    return CompletionSummary(
+        state=_state_for(len(met), total), met_count=len(met), total_count=total
+    )
+
+
+def _state_for(met: int, total: int) -> str:
+    if total > 0 and met >= total:
+        return "met"
+    return "partial" if met else "none"
+
+
+# An expected answer is *resolved* once the session reached it — either the
+# student drew it out ("addressed") or established that the AI persona could not
+# supply it ("not_known"). Anything still open is "unresolved". This mirrors the
+# pipeline's own rule for setting a topic complete, which is what keeps a full
+# topic dot and the exercise's met-count in step.
+_RESOLVED_COMPONENT_STATUSES = {"addressed", "not_known"}
+
+
+def _topic_conv_ids(
+    events: list[LearningEvidenceEvent], topic_uids: list[str]
+) -> dict[str, str]:
+    """The conversation each topic was last assessed in.
+
+    Only completion-signal evidence names its topic; ordinary objective evidence
+    carries a ``conv_id`` and nothing else. Since an office-hours session always
+    produces completion signals for the topic it is bound to, they are what maps
+    the rest of that session's evidence onto a topic — without this module
+    needing the sessions table.
+    """
+    latest: dict[str, tuple[tuple[str, int], str]] = {}
+    for event in events:
+        uid = _source(event).get("ta_topic_uid")
+        if not isinstance(uid, str) or uid not in topic_uids:
+            continue
+        if event.conv_id is None:
+            continue
+        key = _recency(event)
+        current = latest.get(uid)
+        if current is None or key > current[0]:
+            latest[uid] = (key, event.conv_id)
+    return {uid: conv for uid, (_, conv) in latest.items()}
+
+
+def _topic_component_summary(
+    conv_events: list[LearningEvidenceEvent], topic_uid: str
+) -> CompletionSummary | None:
+    """One topic's expected-answer coverage within a single session.
+
+    Keeps the newest verdict per expected answer, since incremental passes over a
+    growing session re-emit the whole set. Returns None when the session recorded
+    no component breakdown at all, leaving the caller its coarser fallback.
+    """
+    latest: dict[str, tuple[tuple[str, int], str]] = {}
+    for event in conv_events:
+        source = _source(event)
+        if source.get("ta_topic_uid") != topic_uid:
+            continue
+        component = source.get("expected_component")
+        if not isinstance(component, str) or not component:
+            continue
+        key = _recency(event)
+        current = latest.get(component)
+        if current is None or key > current[0]:
+            latest[component] = (key, event.status)
+    if not latest:
+        return None
+    met = sum(
+        1 for _, status in latest.values()
+        if status in _RESOLVED_COMPONENT_STATUSES
+    )
+    total = len(latest)
+    return CompletionSummary(state=_state_for(met, total), met_count=met, total_count=total)
+
+
+def _topic_recorded_verdict(
+    conv_events: list[LearningEvidenceEvent], topic_uid: str
+) -> CompletionSummary:
+    """Fallback for a session with no component breakdown: the topic-level verdict
+    the pipeline recorded. Met or not, with no fraction to quote."""
+    latest: tuple[tuple[str, int], str] | None = None
+    for event in conv_events:
+        source = _source(event)
+        if source.get("ta_topic_uid") != topic_uid:
+            continue
+        status = source.get("ta_topic_status")
+        if not isinstance(status, str):
+            continue
+        key = _recency(event)
+        if latest is None or key > latest[0]:
+            latest = (key, status)
+    if latest is not None and latest[1] == "complete":
+        return CompletionSummary(state="met")
+    return CompletionSummary(state="none")
+
+
+def ta_topic_completions(
+    exercise: Exercise,
+    events: list[LearningEvidenceEvent],
+    *,
+    selected_criterion_ids: set[int],
+) -> dict[str, CompletionSummary]:
+    """Assessed completion for **each** topic of an office-hours exercise.
+
+    This is the rule itself; ``completion_summary`` is a count over what this
+    returns, so the dot on a topic card and the dot on the exercise card above it
+    are the same computation and cannot drift. Every configured topic gets an
+    entry, in configuration order, whether or not the student has been there.
+
+    Precedence within a topic follows the exercise-level one: ticked completion
+    criteria replace the expected-answer definition, and are counted *within that
+    topic's own session* — an office-hours exercise is one session per topic, so
+    "did it in one attempt" is a statement about a topic, never about the
+    exercise. Otherwise the topic's expected answers are the definition.
+
+    Popup-mentor evidence is excluded here as well as in ``completion_summary``,
+    since either may be called first.
+    """
+    topic_uids = topic_uids_from_exercise(exercise)
+    if not topic_uids:
+        return {}
+    events = [event for event in events if not _is_popup(event)]
+    conv_by_topic = _topic_conv_ids(events, topic_uids)
+    events_by_conv: dict[str, list[LearningEvidenceEvent]] = {}
+    for event in events:
+        if event.conv_id is not None:
+            events_by_conv.setdefault(event.conv_id, []).append(event)
+
+    summaries: dict[str, CompletionSummary] = {}
+    for uid in topic_uids:
+        conv_id = conv_by_topic.get(uid)
+        conv_events = events_by_conv.get(conv_id, []) if conv_id else []
+        if selected_criterion_ids:
+            summaries[uid] = _count_met(conv_events, selected_criterion_ids)
+        else:
+            summaries[uid] = (
+                _topic_component_summary(conv_events, uid)
+                or _topic_recorded_verdict(conv_events, uid)
+            )
+    return summaries
 
 
 def _ta_topic_rollup(
-    exercise: Exercise, events: list[LearningEvidenceEvent]
+    exercise: Exercise,
+    events: list[LearningEvidenceEvent],
+    *,
+    selected_criterion_ids: set[int],
 ) -> CompletionSummary:
     """Completion across an office-hours exercise's topics.
 
     Office-hours sessions are per topic, so no single session can complete a
-    multi-topic exercise. Each topic contributes its own latest session's
-    verdict, exactly as ``aggregate_state`` rolls up the student-side axis.
+    multi-topic exercise: the exercise is as complete as the number of its topics
+    that are, which is what makes the card above readable as a summary of the
+    topic cards below.
     """
-    topic_uids = topic_uids_from_exercise(exercise)
-    latest_by_topic: dict[str, tuple[tuple[str, int], str]] = {}
-    for event in events:
-        source = _source(event)
-        uid = source.get("ta_topic_uid")
-        status = source.get("ta_topic_status")
-        if not isinstance(uid, str) or uid not in topic_uids:
-            continue
-        if not isinstance(status, str):
-            continue
-        key = _recency(event)
-        current = latest_by_topic.get(uid)
-        if current is None or key > current[0]:
-            latest_by_topic[uid] = (key, status)
-    met = sum(
-        1 for uid in topic_uids
-        if (entry := latest_by_topic.get(uid)) is not None and entry[1] == "complete"
+    topics = ta_topic_completions(
+        exercise, events, selected_criterion_ids=selected_criterion_ids
     )
-    total = len(topic_uids)
-    if met >= total:
-        state = "met"
-    elif met:
-        state = "partial"
-    else:
-        state = "none"
-    return CompletionSummary(state=state, met_count=met, total_count=total)
+    met = sum(1 for summary in topics.values() if summary.state == "met")
+    total = len(topics)
+    return CompletionSummary(state=_state_for(met, total), met_count=met, total_count=total)
 
 
 def _latest_outcome_status(events: list[LearningEvidenceEvent]) -> str | None:
@@ -244,7 +361,13 @@ def completion_summary(
     both already resolved from uids to ids.
 
     Precedence follows the summarizer: the criterion-linked rule runs last there
-    and wins, so it is checked first here, then the per-kind signal. The
+    and wins, so it is checked first here, then the per-kind signal. Office hours
+    is lifted above both — not as an exception to that precedence but because it
+    is applied per *topic* there (``ta_topic_completions``, which honours ticked
+    criteria within each topic's own session) and this function counts topics.
+    An office-hours exercise is one session per topic, so scoping the whole
+    exercise to a single latest attempt discarded every criterion the student had
+    proved in the topics they finished earlier. The
     targeted-criteria roll-up is MIRA's own fallback for exercises that would
     otherwise report nothing at all — it never displaces a configured definition.
 
@@ -270,11 +393,13 @@ def completion_summary(
     """
     events = [event for event in events if not _is_popup(event)]
 
+    if exercise.kind == "ta_office_hours" and topic_uids_from_exercise(exercise):
+        return _ta_topic_rollup(
+            exercise, events, selected_criterion_ids=selected_criterion_ids
+        )
+
     if selected_criterion_ids and exercise.kind != "ai_assisted_dev":
         return _count_met(_latest_attempt_events(events), selected_criterion_ids)
-
-    if exercise.kind == "ta_office_hours" and topic_uids_from_exercise(exercise):
-        return _ta_topic_rollup(exercise, events)
 
     if _has_kind_completion_definition(exercise):
         # Binary by nature (the tests passed or they didn't), and the pipeline

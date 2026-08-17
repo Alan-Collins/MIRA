@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from mira.exercise.state_aggregation import completion_summary
+from mira.exercise.state_aggregation import completion_summary, ta_topic_completions
 from mira.storage.evidence_repository import LearningEvidenceEvent
 from mira.storage.exercise_repository import Exercise
 
@@ -38,6 +38,7 @@ def _event(
     event_id: int = 1,
     topic_uid: str | None = None,
     topic_status: str | None = None,
+    component: str | None = None,
     popup: bool = False,
 ) -> LearningEvidenceEvent:
     source: dict = {"pipeline": "learning_evidence"}
@@ -46,6 +47,8 @@ def _event(
     if topic_uid is not None:
         source["ta_topic_uid"] = topic_uid
         source["ta_topic_status"] = topic_status
+    if component is not None:
+        source["expected_component"] = component
     if popup:
         source["assistance_context"] = "mentor_popup"
     return LearningEvidenceEvent(
@@ -379,6 +382,187 @@ def test_ta_ignores_topics_that_are_no_longer_configured():
 # ---------------------------------------------------------------------------
 # robustness
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Per-topic completion — the rule itself. The exercise-level roll-up above is
+# defined as a count over these, so the topic cards and the exercise card cannot
+# disagree about what "met" means.
+# ---------------------------------------------------------------------------
+
+
+def _component(uid: str, component: str, status: str, **kwargs) -> LearningEvidenceEvent:
+    """A completion_signal event as the pipeline writes one: per expected answer,
+    carrying both the component's own status and the topic-level verdict."""
+    kwargs.setdefault("conv_id", "c1")
+    topic_status = kwargs.pop("topic_status", "incomplete")
+    event = _event(topic_uid=uid, topic_status=topic_status, component=component,
+                   status=status, **kwargs)
+    object.__setattr__(event, "evidence_kind", "completion_signal")
+    return event
+
+
+def _topics(exercise, events, selected=frozenset()):
+    return ta_topic_completions(
+        exercise, events, selected_criterion_ids=set(selected)
+    )
+
+
+def test_every_configured_topic_gets_an_entry():
+    result = _topics(_ta_exercise("t1", "t2"), [])
+    assert set(result) == {"t1", "t2"}
+    assert result["t1"].state == "none"
+
+
+def test_topic_met_when_every_expected_answer_is_resolved():
+    ex = _ta_exercise("t1")
+    events = [
+        _component("t1", "a", "addressed", event_id=1),
+        # `not_known` counts as resolved: the answer was reached, and the student
+        # established the AI persona could not supply it. This is exactly the rule
+        # the pipeline applies when it sets ta_topic_status.
+        _component("t1", "b", "not_known", event_id=2),
+    ]
+    summary = _topics(ex, events)["t1"]
+    assert summary.state == "met"
+    assert (summary.met_count, summary.total_count) == (2, 2)
+
+
+def test_topic_partial_when_one_expected_answer_is_unresolved():
+    ex = _ta_exercise("t1")
+    events = [
+        _component("t1", "a", "addressed", event_id=1),
+        _component("t1", "b", "unresolved", event_id=2),
+    ]
+    summary = _topics(ex, events)["t1"]
+    assert summary.state == "partial"
+    assert (summary.met_count, summary.total_count) == (1, 2)
+
+
+def test_topic_none_when_nothing_is_resolved():
+    ex = _ta_exercise("t1")
+    summary = _topics(ex, [_component("t1", "a", "unresolved")])["t1"]
+    assert summary.state == "none"
+    assert (summary.met_count, summary.total_count) == (0, 1)
+
+
+def test_topic_reads_its_latest_session_only():
+    ex = _ta_exercise("t1")
+    events = [
+        _component("t1", "a", "addressed", conv_id="c1", event_id=1,
+                   created_at="2026-01-01T00:00:00+00:00"),
+        _component("t1", "a", "unresolved", conv_id="c2", event_id=2,
+                   created_at="2026-01-02T00:00:00+00:00"),
+    ]
+    summary = _topics(ex, events)["t1"]
+    assert (summary.met_count, summary.total_count) == (0, 1)
+
+
+def test_topic_takes_the_newest_verdict_per_component_within_a_session():
+    # Incremental passes over one growing session re-emit the whole component set.
+    ex = _ta_exercise("t1")
+    events = [
+        _component("t1", "a", "unresolved", event_id=1,
+                   created_at="2026-01-01T00:00:00+00:00"),
+        _component("t1", "a", "addressed", event_id=2,
+                   created_at="2026-01-01T00:10:00+00:00"),
+    ]
+    summary = _topics(ex, events)["t1"]
+    assert summary.state == "met"
+    assert (summary.met_count, summary.total_count) == (1, 1)
+
+
+def test_topic_falls_back_to_the_recorded_verdict_without_components():
+    # Nothing in the schema guarantees a component breakdown; the topic-level
+    # verdict still answers met/unmet, just with no fraction to show.
+    ex = _ta_exercise("t1")
+    summary = _topics(ex, [_event(topic_uid="t1", topic_status="complete")])["t1"]
+    assert summary.state == "met"
+    assert (summary.met_count, summary.total_count) == (0, 0)
+
+
+def test_topic_ignores_popup_evidence():
+    ex = _ta_exercise("t1")
+    events = [
+        _component("t1", "a", "addressed", conv_id="c1", event_id=1,
+                   created_at="2026-01-01T00:00:00+00:00"),
+        _component("t1", "a", "unresolved", conv_id="mentor-popup-1", event_id=2,
+                   created_at="2026-01-02T00:00:00+00:00", popup=True),
+    ]
+    assert _topics(ex, events)["t1"].state == "met"
+
+
+def test_exercise_rollup_counts_met_topics():
+    ex = _ta_exercise("t1", "t2")
+    events = [
+        _component("t1", "a", "addressed", topic_status="complete", event_id=1),
+        _component("t2", "b", "unresolved", event_id=2),
+    ]
+    # Each card reads the same computation: two half-empty topic dots below, and
+    # "1 of 2" on the exercise dot above.
+    assert _topics(ex, events)["t1"].state == "met"
+    assert _topics(ex, events)["t2"].state == "none"
+    parent = _summary(ex, events)
+    assert parent.state == "partial"
+    assert (parent.met_count, parent.total_count) == (1, 2)
+
+
+# ---------------------------------------------------------------------------
+# Per-topic completion when the manager ticks completion criteria
+# ---------------------------------------------------------------------------
+
+
+def test_criterion_linked_topic_counts_its_own_sessions_criteria():
+    ex = _ta_exercise("t1", "t2")
+    ex = _exercise(
+        kind="ta_office_hours",
+        ta_topics_json=ex.ta_topics_json,
+        completion_criterion_uids_json=json.dumps(["a", "b"]),
+    )
+    events = [
+        _component("t1", "x", "addressed", conv_id="c1", event_id=1),
+        _event(criterion_id=10, conv_id="c1", event_id=2),
+        _event(criterion_id=11, conv_id="c1", event_id=3),
+        _component("t2", "y", "unresolved", conv_id="c2", event_id=4),
+        _event(criterion_id=10, conv_id="c2", event_id=5),
+    ]
+    result = _topics(ex, events, selected={10, 11})
+    assert result["t1"].state == "met"
+    assert (result["t2"].met_count, result["t2"].total_count) == (1, 2)
+
+
+def test_criterion_linked_topics_do_not_discard_each_others_evidence():
+    """The bug this replaces: `_latest_attempt_events` keeps only the single most
+    recent conversation, but an office-hours exercise is one conversation *per
+    topic* — so finishing topic 2 dropped every criterion topic 1 had proved, and
+    a multi-topic exercise could not be completed at all."""
+    ex = _exercise(
+        kind="ta_office_hours",
+        ta_topics_json=json.dumps([{"uid": "t1"}, {"uid": "t2"}]),
+        completion_criterion_uids_json=json.dumps(["a"]),
+    )
+    events = [
+        _component("t1", "x", "addressed", conv_id="c1", event_id=1,
+                   created_at="2026-01-01T00:00:00+00:00"),
+        _event(criterion_id=10, conv_id="c1", event_id=2,
+               created_at="2026-01-01T00:00:00+00:00"),
+        _component("t2", "y", "addressed", conv_id="c2", event_id=3,
+                   created_at="2026-01-02T00:00:00+00:00"),
+        _event(criterion_id=10, conv_id="c2", event_id=4,
+               created_at="2026-01-02T00:00:00+00:00"),
+    ]
+    parent = _summary(ex, events, selected={10})
+    assert parent.state == "met"
+    assert (parent.met_count, parent.total_count) == (2, 2)
+
+
+def test_criterion_linked_topic_with_no_session_is_none():
+    ex = _exercise(
+        kind="ta_office_hours",
+        ta_topics_json=json.dumps([{"uid": "t1"}]),
+        completion_criterion_uids_json=json.dumps(["a"]),
+    )
+    assert _topics(ex, [], selected={10})["t1"].state == "none"
 
 
 def test_malformed_source_json_is_tolerated():

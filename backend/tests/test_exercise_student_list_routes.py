@@ -1156,3 +1156,161 @@ def test_student_list_exposes_the_latest_attempt_conversation(client: TestClient
         event_uid="ev_latest_conv",
     )
     assert _first_active(client, user)["latest_conv_id"] == "pair-1"
+
+
+# ---------------------------------------------------------------------------
+# GET /exercises/{id}/topic-progress — both axes, per topic
+#
+# The topic cards are reached by router state captured when the exercise was
+# launched, so they need a live read of their own: the student's own status
+# changes while they are in a session, and the assessed verdict lands afterwards.
+# ---------------------------------------------------------------------------
+
+
+def _append_topic_evidence(
+    client: TestClient,
+    *,
+    user_id,
+    exercise_id: int,
+    topic_uid: str,
+    component: str,
+    status: str,
+    conv_id: str,
+    event_uid: str,
+):
+    return asyncio.get_event_loop().run_until_complete(
+        client.app.state.evidence_repo.append_event(
+            event_uid=event_uid,
+            user_id=str(user_id),
+            course_run_id=None,
+            objective_id=None,
+            criterion_id=None,
+            exercise_id=exercise_id,
+            conv_id=conv_id,
+            session_id="s1",
+            status=status,
+            evidence_kind="completion_signal",
+            evidence_excerpt="x",
+            interpretation="y",
+            confidence="high",
+            source_json={
+                "pipeline": "learning_evidence",
+                "ta_topic_uid": topic_uid,
+                "ta_topic_status": "complete" if status == "addressed" else "incomplete",
+                "expected_component": component,
+            },
+        )
+    )
+
+
+def _topic_progress(client: TestClient, token: str, exercise_id: int):
+    resp = client.get(
+        f"/exercises/{exercise_id}/topic-progress",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    return resp.json()
+
+
+def test_topic_progress_lists_every_topic_in_configuration_order(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta(client, mgr, refs, title="TA", topic_uids=["a", "b", "c"])
+    user = _user_token(client)
+
+    items = _topic_progress(client, user, ex_id)
+    assert [i["topic_uid"] for i in items] == ["a", "b", "c"]
+    assert all(i["state"] == "not_started" for i in items)
+    assert all(i["completion"]["state"] == "none" for i in items)
+
+
+def test_topic_progress_reports_the_students_own_status(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta(client, mgr, refs, title="TA", topic_uids=["a", "b"])
+    user = _user_token(client)
+    client.patch(
+        f"/exercises/{ex_id}/student-state",
+        json={"topic_uid": "b", "status": "finished"},
+        headers={"Authorization": f"Bearer {user}"},
+    )
+
+    by_uid = {i["topic_uid"]: i for i in _topic_progress(client, user, ex_id)}
+    assert by_uid["a"]["state"] == "not_started"
+    assert by_uid["b"]["state"] == "finished"
+
+
+def test_topic_progress_reports_assessed_completion_per_topic(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta(client, mgr, refs, title="TA", topic_uids=["a", "b"])
+    user = _user_token(client)
+    uid = _uid(client, "regular")
+    _append_topic_evidence(
+        client, user_id=uid, exercise_id=ex_id, topic_uid="a",
+        component="one", status="addressed", conv_id="office_hours-a", event_uid="ev_a1",
+    )
+    _append_topic_evidence(
+        client, user_id=uid, exercise_id=ex_id, topic_uid="b",
+        component="one", status="addressed", conv_id="office_hours-b", event_uid="ev_b1",
+    )
+    _append_topic_evidence(
+        client, user_id=uid, exercise_id=ex_id, topic_uid="b",
+        component="two", status="unresolved", conv_id="office_hours-b", event_uid="ev_b2",
+    )
+
+    by_uid = {i["topic_uid"]: i for i in _topic_progress(client, user, ex_id)}
+    assert by_uid["a"]["completion"]["state"] == "met"
+    assert by_uid["b"]["completion"]["state"] == "partial"
+    assert by_uid["b"]["completion"]["met_count"] == 1
+    assert by_uid["b"]["completion"]["total_count"] == 2
+
+
+def test_topic_progress_agrees_with_the_exercise_card(client: TestClient):
+    """The exercise dot is a count of the topic dots: one met of two."""
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta(client, mgr, refs, title="TA", topic_uids=["a", "b"])
+    user = _user_token(client)
+    uid = _uid(client, "regular")
+    _append_topic_evidence(
+        client, user_id=uid, exercise_id=ex_id, topic_uid="a",
+        component="one", status="addressed", conv_id="office_hours-a", event_uid="ev_x1",
+    )
+
+    topics = _topic_progress(client, user, ex_id)
+    met = [i for i in topics if i["completion"]["state"] == "met"]
+    item = _first_active(client, user, kind="ta_office_hours")
+    assert len(met) == item["completion"]["met_count"] == 1
+    assert len(topics) == item["completion"]["total_count"] == 2
+
+
+def test_topic_progress_ignores_another_students_evidence(client: TestClient):
+    mgr = _manager_token(client)
+    refs = _create_course_with_objective(client, mgr)
+    ex_id = _make_ta(client, mgr, refs, title="TA", topic_uids=["a"])
+    user = _user_token(client)
+    other = _user_token(client, "other")
+    _append_topic_evidence(
+        client, user_id=_uid(client, "other"), exercise_id=ex_id, topic_uid="a",
+        component="one", status="addressed", conv_id="office_hours-o", event_uid="ev_o1",
+    )
+
+    assert _topic_progress(client, user, ex_id)[0]["completion"]["state"] == "none"
+    assert _topic_progress(client, other, ex_id)[0]["completion"]["state"] == "met"
+
+
+def test_topic_progress_is_empty_for_an_exercise_without_topics(client: TestClient):
+    mgr = _manager_token(client)
+    ex_id = _make_pair(client, mgr, title="Pair")
+    user = _user_token(client)
+    assert _topic_progress(client, user, ex_id) == []
+
+
+def test_topic_progress_404s_for_an_unknown_exercise(client: TestClient):
+    user = _user_token(client)
+    resp = client.get(
+        "/exercises/9999/topic-progress",
+        headers={"Authorization": f"Bearer {user}"},
+    )
+    assert resp.status_code == 404

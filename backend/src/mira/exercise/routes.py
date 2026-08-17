@@ -33,6 +33,7 @@ from .completion_service import (
     completion_uids_from_exercise as _completion_uids_from_exercise,
     targeted_criterion_uids as _targeted_criterion_uids,
 )
+from .state_aggregation import CompletionSummary
 from .state_aggregation import aggregate_state as _aggregate_state
 from .state_aggregation import latest_attempt_conv_id as _latest_attempt_conv_id
 from .state_aggregation import topic_uids_from_exercise as _topic_uids_from_exercise
@@ -1144,24 +1145,17 @@ async def list_active_exercises(
     return [StudentExerciseResponse.from_exercise(ex) for ex in exercises]
 
 
-@router.get("/{exercise_id}/student-view", response_model=StudentExerciseResponse)
-async def get_student_exercise_view(
-    exercise_id: int,
-    request: Request,
-    user: User = Depends(require_auth),
-) -> StudentExerciseResponse:
-    """Fetch a single exercise in the student-facing shape, for launching it.
+async def _student_visible_exercise(
+    request: Request, exercise_id: int, user: User
+) -> Exercise:
+    """One exercise, if this student may see it at all.
 
-    Backs the clickable exercise links the mentor emits in chat (a link carries
-    only the exercise id, not its kind, so the client resolves the full record
-    here before routing to the right session view). Authorization mirrors the
-    student list: a user-scoped custom exercise is visible only to its target
-    student; a shared manager exercise only while its availability window is open
-    (managers may preview outside it). A hidden/unauthorized id returns 404 rather
-    than leaking its existence.
+    A user-scoped custom exercise is visible only to its target student; a shared
+    manager exercise only while its availability window is open (managers may
+    preview outside it). A hidden/unauthorized id returns 404 rather than leaking
+    its existence.
     """
-    repo = _exercise_repo(request)
-    ex = await repo.get(exercise_id)
+    ex = await _exercise_repo(request).get(exercise_id)
     if ex is None or ex.is_test_draft:
         raise HTTPException(status_code=404, detail="Exercise not found")
     if ex.target_user_id is not None:
@@ -1177,7 +1171,74 @@ async def get_student_exercise_view(
         )
         if not visible:
             raise HTTPException(status_code=404, detail="Exercise not found")
-    return StudentExerciseResponse.from_exercise(ex)
+    return ex
+
+
+@router.get("/{exercise_id}/student-view", response_model=StudentExerciseResponse)
+async def get_student_exercise_view(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> StudentExerciseResponse:
+    """Fetch a single exercise in the student-facing shape, for launching it.
+
+    Backs the clickable exercise links the mentor emits in chat (a link carries
+    only the exercise id, not its kind, so the client resolves the full record
+    here before routing to the right session view).
+    """
+    return StudentExerciseResponse.from_exercise(
+        await _student_visible_exercise(request, exercise_id, user)
+    )
+
+
+class TopicProgressItem(BaseModel):
+    """Both completion axes for one TA topic, in the shape the topic card draws.
+
+    The same pair the exercise card carries: ``state`` is the student's own
+    claim, ``completion`` the assessed verdict. See ``state_aggregation``.
+    """
+
+    topic_uid: str
+    state: str
+    completion: CompletionSummaryResponse
+
+
+@router.get("/{exercise_id}/topic-progress", response_model=list[TopicProgressItem])
+async def get_topic_progress(
+    exercise_id: int,
+    request: Request,
+    user: User = Depends(require_auth),
+) -> list[TopicProgressItem]:
+    """Per-topic progress for the requesting student (own data only).
+
+    The topic picker is reached with a snapshot of the exercise captured when it
+    was launched, and returns to it after a session — so without a live read it
+    shows a status the student has already changed, and can never show an
+    assessed verdict, which only lands once the pipeline has run. Empty for an
+    exercise with no topics rather than an error: "no topics" is an answer.
+    """
+    ex = await _student_visible_exercise(request, exercise_id, user)
+    topic_uids = _topic_uids_from_exercise(ex)
+    if not topic_uids:
+        return []
+    state_rows = await _user_state_repo(request).list_states_for_exercise(user.id, ex.id)
+    status_by_uid = {row.topic_uid: row.status for row in state_rows if row.topic_uid}
+    completion = await ExerciseCompletionResolver.build(
+        course_repo=_course_repo(request),
+        evidence_repo=getattr(request.app.state, "evidence_repo", None),
+        user_id=str(user.id),
+    )
+    completions = await completion.topic_completions(ex)
+    return [
+        TopicProgressItem(
+            topic_uid=uid,
+            state=status_by_uid.get(uid, "not_started"),
+            completion=CompletionSummaryResponse(
+                **vars(completions.get(uid, CompletionSummary(state="none")))
+            ),
+        )
+        for uid in topic_uids
+    ]
 
 
 @router.get("/custom-report", response_model=list[CustomExerciseReportItem])
