@@ -388,28 +388,30 @@ passes of this pipeline already recorded for this same conversation.
 - When all three prior_* lists are empty, treat the transcript as the full first pass.
 <!--/section:prior_notes-->
 
-<!--section:popup_evidence-->
-## Mentor popup evidence (parent sessions only)
+<!--section:popup_segments-->
+## Mentor popup segments
 
-The context payload contains a `mentor_popup_evidence` list. For non-popup
-sessions, this lists the evidence events that were extracted from child popup
-sessions of *this exercise*. Each entry is an objective-tagged observation the
-student produced while the popup mentor was actively helping them.
+This session's transcript contains one or more stretches fenced by
+`--- BEGIN MENTOR POPUP ... ---` / `--- END MENTOR POPUP ... ---`. Inside them the HUMAN USER
+stepped aside to ask an **AI MENTOR** for help and then returned to the exercise. The mentor
+gives unrestricted help on request: it is a teacher, not the learner, and never the subject of
+your assessment.
 
-When this list is non-empty:
-
-- **Be more conservative about emitting `mastered`** for the objectives named
-  in `mentor_popup_evidence`. A clean explanation in the parent transcript
-  shortly after popup help on that objective is *expected* — the student was
-  just walked through it. Prefer `partial` with an interpretation that notes
-  the help received, unless the parent transcript shows unmistakable
-  independent demonstration (the student applies the concept in a new context,
-  corrects an unrelated peer mistake, etc.).
-- **Other objectives are unaffected.** A student who asked one unrelated syntax
-  question during popup should not see all their evidence on the rest of the
-  exercise downgraded.
-- When the list is empty, this rule does not apply.
-<!--/section:popup_evidence-->
+- **Only the HUMAN USER's own contributions are evidence**, inside a popup as well as outside it.
+  Never credit the student for something the AI MENTOR said, and never record a gap the *mentor*
+  showed.
+- **A popup is a legitimate part of the session, not a penalty.** Asking for help and then using
+  it is what the popup is for. Score what the student does with it.
+- **Set `guided: true`** on an objective-evidence item when the demonstration leaned on help the
+  mentor had just given — the student restating or applying something a popup explained shortly
+  before. Guided mastery is recorded but capped: it cannot reach full `mastered` until the
+  student shows it unassisted.
+- **Set `guided: false`** when the student got there on their own, including *after* a popup on
+  some other point. A student who asked one unrelated question must not have the rest of their
+  work discounted.
+- **Belief gaps count wherever they surface.** A misconception the HUMAN USER reveals while
+  talking to the mentor belongs in the ledger exactly as one revealed in the exercise does.
+<!--/section:popup_segments-->
 
 Output JSON must match the configured schema.
 

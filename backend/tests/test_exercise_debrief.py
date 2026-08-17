@@ -679,30 +679,28 @@ async def _seed_popup_evidence(
     parent_conv_id: str,
     objective,
     run_id: int,
-    popup_conv_id: str = "mentor-popup-1",
+    exercise_id: int,
     user_id: int = 1,
 ):
-    """A mentor-popup child session of ``parent_conv_id`` with one popup-tagged
-    evidence event (assistance_context=mentor_popup)."""
-    await sqlite_repo.ensure_session(
-        popup_conv_id, kind="mentor", parent_conv_id=parent_conv_id, user_id=user_id
-    )
+    """Popup-assisted evidence as the merged pass records it: on the exercise
+    session's own conversation, tagged per item, because the popup's turns are
+    part of that session's transcript rather than a conversation of their own."""
     await evidence_repo.append_event(
-        event_uid=f"{popup_conv_id}-ev",
+        event_uid=f"{parent_conv_id}-assisted-ev",
         user_id=user_id,
         course_run_id=run_id,
         objective_id=objective.id,
-        exercise_id=None,  # popup child sessions carry no exercise id
-        conv_id=popup_conv_id,
-        session_id="popup-s1",
+        exercise_id=exercise_id,
+        conv_id=parent_conv_id,
+        session_id="s1",
         status="partial",
         evidence_kind="student_statement",
         evidence_excerpt="student was walked through it",
-        interpretation="assisted by popup mentor",
+        interpretation="assisted by the popup mentor",
         confidence="medium",
         source_json={
             "objective_slug": objective.slug,
-            "session_kind": "mentor",
+            "session_kind": "student",
             "assistance_context": "mentor_popup",
         },
     )
@@ -740,6 +738,7 @@ async def test_debrief_marks_not_independently_completed_when_popup_used_and_unm
     await _seed_popup_evidence(
         sqlite_repo, evidence_repo,
         parent_conv_id="office_hours-1", objective=objectives["lists"], run_id=run.id,
+        exercise_id=exercise.id,
     )
 
     debrief = await build_exercise_debrief(
@@ -771,6 +770,7 @@ async def test_debrief_no_independence_marker_when_completion_met(
     await _seed_popup_evidence(
         sqlite_repo, evidence_repo,
         parent_conv_id="office_hours-1", objective=objectives["lists"], run_id=run.id,
+        exercise_id=exercise.id,
     )
 
     debrief = await build_exercise_debrief(

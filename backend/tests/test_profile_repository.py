@@ -254,3 +254,72 @@ async def test_get_full_session_summary_for_exercise_covers_the_latest_session(
     assert "New pass one" in result
     assert "New pass two" in result
     assert "Old attempt" not in result
+
+
+# ---------------------------------------------------------------------------
+# list_popup_messages_for_parent — the popup transcript, for the parent's pass
+# ---------------------------------------------------------------------------
+
+
+async def _seed_session(db, conv_id: str, *, kind: str, parent: str | None = None,
+                        archived: int = 0) -> None:
+    await db.execute(
+        "INSERT INTO sessions (conv_id, kind, parent_conv_id, user_id, archived, created_at)"
+        " VALUES (?, ?, ?, 1, ?, '2024-01-01T00:00:00')",
+        (conv_id, kind, parent, archived),
+    )
+    await db.commit()
+
+
+async def _seed_message(db, conv_id: str, *, role: str, content: str, ts: str,
+                        hidden: int = 0) -> None:
+    await db.execute(
+        "INSERT INTO messages (conv_id, role, content, ts, hidden) VALUES (?, ?, ?, ?, ?)",
+        (conv_id, role, content, ts, hidden),
+    )
+    await db.commit()
+
+
+async def test_list_popup_messages_returns_children_in_time_order(db, repo) -> None:
+    await _seed_session(db, "conv-1", kind="student")
+    await _seed_session(db, "mentor-p1", kind="mentor", parent="conv-1")
+    await _seed_session(db, "mentor-p2", kind="mentor", parent="conv-1")
+    await _seed_message(db, "mentor-p2", role="user", content="second popup",
+                        ts="2024-01-01T00:20:00")
+    await _seed_message(db, "mentor-p1", role="user", content="first popup",
+                        ts="2024-01-01T00:10:00")
+
+    rows = await repo.list_popup_messages_for_parent("conv-1")
+    assert [(r["conv_id"], r["message"].content) for r in rows] == [
+        ("mentor-p1", "first popup"),
+        ("mentor-p2", "second popup"),
+    ]
+    assert rows[0]["message"].role == "user"
+
+
+async def test_list_popup_messages_excludes_other_parents_and_archived(db, repo) -> None:
+    await _seed_session(db, "conv-1", kind="student")
+    await _seed_session(db, "conv-2", kind="student")
+    await _seed_session(db, "mentor-mine", kind="mentor", parent="conv-1")
+    await _seed_session(db, "mentor-theirs", kind="mentor", parent="conv-2")
+    await _seed_session(db, "mentor-gone", kind="mentor", parent="conv-1", archived=1)
+    await _seed_message(db, "mentor-mine", role="user", content="mine", ts="t1")
+    await _seed_message(db, "mentor-theirs", role="user", content="theirs", ts="t2")
+    await _seed_message(db, "mentor-gone", role="user", content="archived", ts="t3")
+
+    rows = await repo.list_popup_messages_for_parent("conv-1")
+    assert [r["message"].content for r in rows] == ["mine"]
+
+
+async def test_list_popup_messages_keeps_hidden_flag(db, repo) -> None:
+    await _seed_session(db, "conv-1", kind="student")
+    await _seed_session(db, "mentor-p1", kind="mentor", parent="conv-1")
+    await _seed_message(db, "mentor-p1", role="assistant", content="seed", ts="t1", hidden=1)
+
+    rows = await repo.list_popup_messages_for_parent("conv-1")
+    assert rows[0]["message"].hidden is True
+
+
+async def test_list_popup_messages_empty_without_popups(db, repo) -> None:
+    await _seed_session(db, "conv-1", kind="student")
+    assert await repo.list_popup_messages_for_parent("conv-1") == []

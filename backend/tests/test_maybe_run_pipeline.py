@@ -699,14 +699,14 @@ async def test_daily_cap_defers_without_advancing_watermark(
     assert await _pipeline_status(repo, conv_id) == "complete"
 
 
-async def test_parent_drives_child_popups_before_itself_real_repo(
+async def test_popup_is_not_summarised_separately_from_its_parent(
     repo: SqliteRepository,
 ) -> None:
-    """Against real SQLite: a parent exercise summary summarises its mentor
-    popups (found via the real parent_conv_id query) before itself."""
+    """Against real SQLite: the parent's pass is the only one that runs. The
+    popup's turns reach the extractor inside the parent's transcript, so a second
+    pass over them would double-bill and judge help with no sight of the work."""
     await repo.ensure_session("office_hours-p", kind="student", user_id=1)
     await _seed_user_turns(repo, "office_hours-p", 3)
-    # An in-session mentor popup linked to the parent, with one user turn.
     await repo.ensure_session(
         "mentor-pop", kind="mentor", parent_conv_id="office_hours-p", user_id=1
     )
@@ -717,19 +717,13 @@ async def test_parent_drives_child_popups_before_itself_real_repo(
     summarizer = RecordingSummarizer()
     await service.maybe_run_pipeline("office_hours-p", 1, summarizer)
 
-    order = [c["conv_id"] for c in summarizer.calls]
-    assert order == ["mentor-pop", "office_hours-p"]
-    # Both watermarks advanced, so neither will be re-summarised by the sweep.
-    assert await repo.get_last_summarized_message_id("mentor-pop") > 0
+    assert [c["conv_id"] for c in summarizer.calls] == ["office_hours-p"]
     assert await repo.get_last_summarized_message_id("office_hours-p") > 0
 
 
-async def test_ai_assisted_dev_drives_its_child_popups_first(
+async def test_a_popup_asked_to_summarise_itself_does_nothing(
     repo: SqliteRepository,
 ) -> None:
-    """``AiAssistedDevView`` carries the mentor modal like the other exercise
-    views, so its popups must be summarised before the parent reads their
-    evidence — the same ordering every other exercise kind gets."""
     await repo.ensure_session("aidev-p", kind="ai_assisted_dev", user_id=1)
     await _seed_user_turns(repo, "aidev-p", 3)
     await repo.ensure_session(
@@ -740,9 +734,9 @@ async def test_ai_assisted_dev_drives_its_child_popups_first(
 
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
-    await service.maybe_run_pipeline("aidev-p", 1, summarizer)
+    await service.maybe_run_pipeline("mentor-pop", 1, summarizer)
 
-    assert [c["conv_id"] for c in summarizer.calls] == ["mentor-pop", "aidev-p"]
+    assert summarizer.calls == []
 
 
 async def _pipeline_status(repo: SqliteRepository, conv_id: str) -> str | None:

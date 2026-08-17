@@ -914,8 +914,12 @@ class ChatService:
         self._pipeline_done[conv_id] = asyncio.Event()
         try:
             kind = kind_for_conv_id(conv_id)
+            # `mentor` (the in-session popup) is deliberately absent: its turns are
+            # spliced into its parent exercise session's pass, so summarising it
+            # here would both double-bill and produce a verdict drawn from help
+            # with no sight of the work it fed into.
             if kind not in (
-                "student", "pair_coder", "mentor_standalone", "mentor",
+                "student", "pair_coder", "mentor_standalone",
                 "broken_code", "predict_run", "ai_assisted_dev", "testout",
             ):
                 logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
@@ -1043,17 +1047,6 @@ class ChatService:
                     for event in existing
                 ]
 
-            # Before summarising an exercise session, summarise any in-session
-            # mentor popups it spawned so the parent input picks up their
-            # mentor_popup evidence. Without this a student who closes the popup
-            # and immediately ends the exercise could have the parent summarised
-            # before the connection-aware sweep reaches the popup (which waits out
-            # a 30s disconnect grace) — losing the popup context entirely.
-            if kind in (
-                "student", "pair_coder", "broken_code", "predict_run", "ai_assisted_dev"
-            ):
-                await self._summarize_child_popups(conv_id, summarizer)
-
             persona_name = self._personas.resolve(conv_id).name
             await self._repo.set_pipeline_status(conv_id, "running")
             try:
@@ -1162,39 +1155,6 @@ class ChatService:
             return False
         runs = await self._evidence_repo.list_hidden_test_runs(conv_id=conv_id)
         return bool(runs) and runs[-1].status == "passed"
-
-    async def _summarize_child_popups(
-        self, parent_conv_id: str, summarizer: "Summarizer"
-    ) -> None:
-        """Summarise the parent's in-session mentor popups to completion.
-
-        Runs each eligible child popup's pipeline inline (idempotent under the
-        watermark) so its ``mentor_popup`` evidence is persisted before the
-        parent summary reads it. A child problem must never block the parent, so
-        every step is defensive.
-        """
-        try:
-            children = await self._repo.list_child_popup_conv_ids(parent_conv_id)
-        except Exception:
-            logger.error(
-                "failed to list child popups for %s", parent_conv_id, exc_info=True
-            )
-            return
-        for child in children:
-            try:
-                owner = await self._repo.get_session_owner(child)
-                await self.maybe_run_pipeline(child, owner, summarizer)
-                # If our call was a no-op because another trigger (e.g. the
-                # backstop sweep) is already summarising this popup, wait for that
-                # run to finish so its evidence lands before the parent reads it.
-                done = self._pipeline_done.get(child)
-                if done is not None:
-                    await done.wait()
-            except Exception:
-                logger.error(
-                    "failed to summarise child popup %s of %s",
-                    child, parent_conv_id, exc_info=True,
-                )
 
     def clear_session_state(self, conv_id: str) -> None:
         """Drop per-conversation in-memory context.

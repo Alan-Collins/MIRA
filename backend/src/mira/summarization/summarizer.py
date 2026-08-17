@@ -190,7 +190,7 @@ EVIDENCE_SECTION_KEYS = frozenset(
         "kind_predict_run",
         "kind_ai_assisted_dev",
         "ta_completion",
-        "popup_evidence",
+        "popup_segments",
         "prior_events",
         "prior_notes",
     }
@@ -210,8 +210,8 @@ def _evidence_sections(input_json: dict) -> set[str]:
         sections.add("kind_ai_assisted_dev")
     if input_json.get("ta_topics"):
         sections.add("ta_completion")
-    if input_json.get("mentor_popup_evidence"):
-        sections.add("popup_evidence")
+    if input_json.get("has_popup_segments"):
+        sections.add("popup_segments")
     if input_json.get("prior_events"):
         sections.add("prior_events")
     if (
@@ -221,6 +221,15 @@ def _evidence_sections(input_json: dict) -> set[str]:
     ):
         sections.add("prior_notes")
     return sections
+
+# Fences around an in-session mentor popup in the rendered transcript. The
+# student stepped aside for help and came back; everything between these markers
+# happened with a helper who was not the exercise's own persona.
+_POPUP_START_MARKER = (
+    "--- BEGIN MENTOR POPUP: the HUMAN USER stepped aside to ask an AI MENTOR "
+    "for help, then returned to the exercise ---"
+)
+_POPUP_END_MARKER = "--- END MENTOR POPUP: back to the exercise ---"
 
 _DEFAULT_SCENARIO_DESCRIPTION = (
     "The HUMAN USER is the student whose learning we are tracking. "
@@ -554,7 +563,19 @@ class Summarizer:
         captured. Each dict should at minimum carry ``objective_slug``,
         ``status``, ``evidence_excerpt``, ``interpretation``,
         ``confidence``, and ``created_at``.
+
+        An in-session mentor popup is never summarised on its own: its turns are
+        spliced into its parent exercise session's pass instead. Refused here as
+        well as upstream, because this is the layer that would write the evidence
+        — a popup pass sees help with no sight of the work it fed into, and its
+        events would be filed against the parent's exercise all the same.
         """
+        if persona_name == "mentor":
+            logger.debug(
+                "summarisation skipped for popup %s; folded into its parent session",
+                conv_id,
+            )
+            return
 
         count = await self._profile_repo.count_persona_sessions(user_id, persona_name)
         session_id = f"{user_id}_{persona_name}_{count + 1}"
@@ -861,9 +882,12 @@ class Summarizer:
         if self._evidence_repo is None:
             return []
         session_kind, exercise_id = await self._get_session_metadata(conv_id, fallback_kind="")
-        if session_kind == "mentor" and exercise_id is None:
-            exercise_id = await self._resolve_exercise_via_parent(conv_id)
         exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
+        # Whether this session's transcript carried popup segments, which is what
+        # makes a `guided` item popup-assisted rather than mentor-chat-assisted.
+        has_popup_segments = bool(
+            await self._profile_repo.list_popup_messages_for_parent(conv_id)
+        )
         is_testout = session_kind == "testout"
         testout_objective = (
             await self._resolve_testout_objective(conv_id) if is_testout else None
@@ -875,19 +899,23 @@ class Summarizer:
             course_run_id = exercise.course_run_id if exercise is not None else None
             objective_by_slug = await self._objectives_for_exercise(exercise)
         events = []
-        is_popup = persona_name == "mentor"
         criterion_cache: dict[str, object] = {}
 
         def _assistance_context(guided: bool) -> dict:
             """The assistance tag that caps mastery at `partial` for assisted evidence.
 
-            Popup-mentor evidence is always assisted. For a standalone mentor session
-            it is per-item: the extractor flags `guided` when the demonstration was
-            scaffolded by the mentor in the same exchange.
+            Per item, from the extractor's own `guided` flag, in both places a
+            mentor can help: a standalone mentor chat, and an in-session popup
+            whose turns are spliced into this session's transcript. It used to be
+            per *conversation* for popups — every event from the popup's separate
+            pass was assisted by definition — which could only ever be a blanket
+            judgement, since that pass never saw the exercise the help fed into.
             """
-            if is_popup:
+            if not guided:
+                return {}
+            if has_popup_segments:
                 return {"assistance_context": "mentor_popup"}
-            if guided and session_kind == "mentor_standalone":
+            if session_kind == "mentor_standalone":
                 return {"assistance_context": "mentor_standalone"}
             return {}
 
@@ -948,15 +976,7 @@ class Summarizer:
                         "objective_slug": item.objective_slug,
                         "criterion_uid": item.criterion_uid,
                         "session_kind": session_kind,
-                        # Omitted for a popup: the pass reads the mentor chat and
-                        # never the exercise attempt, so its verdict has no
-                        # standing — and being the newest, it used to become the
-                        # card's answer (`state_aggregation._latest_outcome_status`).
-                        **(
-                            {}
-                            if is_popup
-                            else {"exercise_outcome": extracted.exercise_outcome.model_dump()}
-                        ),
+                        "exercise_outcome": extracted.exercise_outcome.model_dump(),
                         **_assistance_context(item.guided),
                         **({"assessment_mode": "test_out"} if is_testout else {}),
                     },
@@ -974,7 +994,6 @@ class Summarizer:
                 resolve_criterion_id=_resolve_criterion_id,
                 extracted=extracted,
                 session_kind=session_kind,
-                is_popup=is_popup,
                 is_testout=is_testout,
                 audit_id=audit_id,
             )
@@ -988,11 +1007,7 @@ class Summarizer:
             extracted=extracted,
             audit_id=audit_id,
         )
-        # A popup pass is sent no topics, so the normalizer has nothing to
-        # reconcile a volunteered completion block against and would persist it
-        # verbatim. Same rule as the outcome above: a popup never speaks to
-        # completion.
-        for topic in ([] if is_popup else extracted.ta_topic_completion):
+        for topic in extracted.ta_topic_completion:
             for component in topic.components:
                 # Completion signals are decoupled from mastery: no objective/criterion
                 # linkage, so the criterion-based objective roll-up ignores them (they
@@ -1020,7 +1035,6 @@ class Summarizer:
                             "ta_topic_rationale": topic.rationale,
                             "expected_component": component.component,
                             "exercise_outcome": extracted.exercise_outcome.model_dump(),
-                            **({"assistance_context": "mentor_popup"} if is_popup else {}),
                         },
                     )
                 )
@@ -1212,7 +1226,6 @@ class Summarizer:
         resolve_criterion_id,
         extracted: ExtractedLearningEvidence,
         session_kind: str,
-        is_popup: bool,
         is_testout: bool,
         audit_id: int | None,
     ) -> list:
@@ -1273,7 +1286,6 @@ class Summarizer:
                         "objective_slug": item.objective_slug,
                         "criterion_uid": item.criterion_uid,
                         "session_kind": session_kind,
-                        **({"assistance_context": "mentor_popup"} if is_popup else {}),
                         **({"assessment_mode": "test_out"} if is_testout else {}),
                     },
                 )
@@ -1420,10 +1432,6 @@ class Summarizer:
         kind, exercise_id = meta
         return (kind or fallback_kind), exercise_id
 
-    async def _resolve_exercise_via_parent(self, conv_id: str) -> int | None:
-        """For popup mentor sessions, exercise_id lives on the parent row."""
-        return await self._profile_repo.get_parent_exercise_id(conv_id)
-
     async def _resolve_testout_objective(self, conv_id: str):
         """The objective a test-out (assessor) session is assessing, or None.
 
@@ -1437,10 +1445,6 @@ class Summarizer:
             return None
         return await self._course_repo.get_objective(objective_id)
 
-    async def _load_popup_evidence_for_parent(self, parent_conv_id: str) -> list[dict]:
-        """Return popup-derived events emitted during child popup sessions of this parent."""
-        return await self._profile_repo.list_popup_evidence_for_parent(parent_conv_id)
-
     async def _build_learning_evidence_context(
         self,
         *,
@@ -1453,8 +1457,6 @@ class Summarizer:
         prior_events: list[dict] | None = None,
     ) -> dict:
         session_kind, exercise_id = await self._get_session_metadata(conv_id, fallback_kind=persona_name)
-        if session_kind == "mentor" and exercise_id is None:
-            exercise_id = await self._resolve_exercise_via_parent(conv_id)
         exercise = await self._exercise_repo.get(exercise_id) if self._exercise_repo and exercise_id else None
         # Office-hours sessions are per-topic: scope mastery to the objectives that
         # this topic targets, not the exercise-wide union, so questions targeting a
@@ -1495,9 +1497,11 @@ class Summarizer:
                 exercise,
                 primary_slugs=set(topic_refs.keys()) if topic_refs is not None else None,
             )
-        mentor_popup_evidence: list[dict] = []
-        if session_kind != "mentor":
-            mentor_popup_evidence = await self._load_popup_evidence_for_parent(conv_id)
+        # The in-session mentor popups this session spawned, spliced into the
+        # transcript below rather than summarised on their own. One pass sees the
+        # help *and* the work it fed into, which is the only way to tell a
+        # student applying what they were just told from one repeating it.
+        popup_messages = await self._profile_repo.list_popup_messages_for_parent(conv_id)
         course_materials = []
         course_run = None
         module = None
@@ -1607,7 +1611,9 @@ class Summarizer:
             "session_kind": session_kind,
             "persona_name": persona_name,
             "scenario_context": scenario_description,
-            "transcript": self._format_transcript(messages, session_kind=session_kind),
+            "transcript": self._format_transcript(
+                messages, session_kind=session_kind, popup_messages=popup_messages
+            ),
             "exercise": self._exercise_context(exercise, ta_topics=ta_topics),
             "probe_runs": [self._probe_run_context(run) for run in probe_runs],
             "decision_log": (
@@ -1636,7 +1642,9 @@ class Summarizer:
             "prior_freeform_observations": prior_freeform,
             "prior_open_threads": prior_open_threads,
             "prior_open_misconceptions": prior_open_misconceptions,
-            "mentor_popup_evidence": mentor_popup_evidence,
+            # A flag, not a payload: the popup turns are in the transcript, so the
+            # prompt needs only to know they are there and how to read them.
+            "has_popup_segments": bool(popup_messages),
         }
 
     async def _prior_open_misconceptions(
@@ -2235,17 +2243,58 @@ class Summarizer:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _format_transcript(messages: list[Message], *, session_kind: str = "") -> str:
+    def _format_transcript(
+        messages: list[Message],
+        *,
+        session_kind: str = "",
+        popup_messages: list[dict] | None = None,
+    ) -> str:
+        """The session as the extractor reads it, mentor popups included.
+
+        A popup is opened part-way through and closed again, so its turns are
+        spliced in by timestamp and fenced with markers rather than appended:
+        *when* the student got help is the whole point. Inside a popup the
+        helper is labelled distinctly from the exercise's own persona — one is
+        answering the student's questions, the other is asking them, and an
+        extractor that cannot tell them apart cannot attribute anything.
+        """
         def _label(role: str) -> str:
             return "HUMAN USER" if role == "user" else "AI PERSONA"
 
+        def _popup_label(role: str) -> str:
+            return "HUMAN USER" if role == "user" else "AI MENTOR (helping on request)"
+
         strip_code = session_kind == "ai_assisted_dev"
-        return "\n\n".join(
-            f"{_label(msg.role)}: "
-            f"{Summarizer._strip_tool_source(msg) if strip_code else msg.content}"
-            for msg in messages
-            if not msg.hidden
-        )
+
+        def _content(msg: Message) -> str:
+            return Summarizer._strip_tool_source(msg) if strip_code else msg.content
+
+        # (sort key, popup conv id or None, message). Ties keep the exercise turn
+        # first: a popup opened in response to it cannot precede it.
+        ordered: list[tuple[tuple[str, int, int], str | None, Message]] = [
+            ((msg.ts, 0, msg.id), None, msg) for msg in messages if not msg.hidden
+        ]
+        for row in popup_messages or []:
+            msg = row["message"]
+            if msg.hidden:
+                continue
+            ordered.append(((msg.ts, 1, msg.id), row["conv_id"], msg))
+        ordered.sort(key=lambda entry: entry[0])
+
+        lines: list[str] = []
+        open_popup: str | None = None
+        for _key, popup_conv, msg in ordered:
+            if popup_conv != open_popup:
+                if open_popup is not None:
+                    lines.append(_POPUP_END_MARKER)
+                if popup_conv is not None:
+                    lines.append(_POPUP_START_MARKER)
+                open_popup = popup_conv
+            label = _popup_label(msg.role) if popup_conv else _label(msg.role)
+            lines.append(f"{label}: {_content(msg)}")
+        if open_popup is not None:
+            lines.append(_POPUP_END_MARKER)
+        return "\n\n".join(lines)
 
     @staticmethod
     def _strip_tool_source(msg: Message) -> str:

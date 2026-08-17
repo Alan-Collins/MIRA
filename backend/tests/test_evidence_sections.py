@@ -30,7 +30,7 @@ def test_derived_sections_are_always_a_subset_of_keys() -> None:
     for payload in (
         {"session_kind": "mentor_standalone"},
         {"session_kind": "office_hours", "ta_topics": [{"topic": "x"}]},
-        {"mentor_popup_evidence": [{"objective_slug": "o"}]},
+        {"has_popup_segments": True},
         {"prior_events": [{"status": "partial"}]},
         {"prior_anchors": ["a"]},
     ):
@@ -58,10 +58,14 @@ def test_ta_topics_enable_ta_completion() -> None:
     ) == {"ta_completion"}
 
 
-def test_popup_evidence_enables_popup_section() -> None:
-    assert _evidence_sections(
-        {"mentor_popup_evidence": [{"objective_slug": "o"}]}
-    ) == {"popup_evidence"}
+def test_popup_segments_enable_the_popup_section() -> None:
+    """The popup's turns are in the transcript, so the flag is all the prompt
+    needs: read the fenced stretches, and flag what leaned on the help."""
+    assert _evidence_sections({"has_popup_segments": True}) == {"popup_segments"}
+
+
+def test_no_popup_section_without_segments() -> None:
+    assert _evidence_sections({"has_popup_segments": False}) == set()
 
 
 def test_prior_notes_enabled_by_any_prior_freeform_list() -> None:

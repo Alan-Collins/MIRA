@@ -1,5 +1,38 @@
 # Progress
 
+## ✅ One pass over the whole session, mentor popups included (2026-08-17)
+
+An in-session mentor popup used to be summarised as its own conversation, and its conclusions
+handed to the exercise's pass as a list of pre-digested evidence rows. Neither pass ever saw both
+sides: the popup pass judged a student's understanding from a conversation in which they were being
+helped, with no sight of the work that help fed into, and the exercise pass got the popup's verdicts
+with no way to audit them. Distinguishing a student applying what they were just told from one
+repeating it was structurally impossible.
+
+Now the popup's turns are **spliced into the parent session's transcript** by timestamp and fenced
+with `BEGIN/END MENTOR POPUP` markers, with the helper labelled `AI MENTOR (helping on request)` so
+the extractor can tell it from the exercise's own persona. *When* the student got help is the point,
+so appending would not have done. One pass, one bill, both sides visible.
+
+**Assistance is now a per-item judgement.** `assistance_context: mentor_popup` comes from the
+extractor's own `guided` flag on each evidence item, rather than being stamped on everything a
+popup's separate pass produced — which could only ever be a blanket verdict. A student who asked one
+unrelated question no longer has the rest of their work discounted. The mastery cap in
+`LearningStateService` is untouched: it still reads the same tag.
+
+That flag needed fixing first (previous commit): `guided` was in the prompt and read by the
+persistence layer, but absent from an output schema carrying `additionalProperties: false`, so no
+model could ever send it and the standalone-mentor cap had never once fired.
+
+Removed as part of the change: `_summarize_child_popups`, `mentor_popup_evidence` and its prompt
+section, `list_popup_evidence_for_parent`, `list_child_popup_conv_ids`, `get_parent_exercise_id`,
+and the popup branches in the persistence path. `run_pipeline` refuses a popup conversation outright
+— the layer that would write the evidence is the right place to say no — and the backstop sweep
+excludes `kind='mentor'`, since a popup's own watermark now never advances and it would otherwise
+occupy a slot in every sweep window forever. `not_independently_completed` reads the tag on the
+session's own events instead of joining through `parent_conv_id`, which also makes it specific to
+the objectives the help actually touched.
+
 ## ✅ TA topic cards carry the same two circles as every other card (2026-08-17)
 
 The per-question cards under a TA office hours exercise showed a word badge — Not Started / In

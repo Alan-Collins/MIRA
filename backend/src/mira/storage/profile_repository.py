@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 import aiosqlite
 
+from .base import Message
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -147,17 +149,6 @@ class ProfileRepository:
             return []
         return [s for s in slugs if isinstance(s, str)] if isinstance(slugs, list) else []
 
-    async def get_parent_exercise_id(self, conv_id: str) -> int | None:
-        """For a popup session, return the exercise_id recorded on its parent."""
-        async with self._conn.execute(
-            "SELECT s2.exercise_id"
-            " FROM sessions s1 JOIN sessions s2 ON s2.conv_id = s1.parent_conv_id"
-            " WHERE s1.conv_id = ?",
-            (conv_id,),
-        ) as cur:
-            row = await cur.fetchone()
-        return row[0] if row is not None else None
-
     async def get_session_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:
         async with self._conn.execute(
             "SELECT code_snapshot_language, code_snapshot_content FROM sessions WHERE conv_id = ?",
@@ -168,33 +159,43 @@ class ProfileRepository:
             return None
         return row[0], row[1]
 
-    async def list_popup_evidence_for_parent(self, parent_conv_id: str) -> list[dict]:
-        """Popup-derived evidence events emitted during a parent's popup sessions."""
+    async def list_popup_messages_for_parent(self, parent_conv_id: str) -> list[dict]:
+        """Every turn from this session's in-session mentor popups, oldest first.
+
+        The popup is where the student steps aside for help without leaving the
+        exercise, so its turns belong in the exercise's own extraction, spliced
+        into the transcript at the point they happened. Summarising the popup
+        separately asked a model to judge a student's understanding from a
+        conversation in which they were being helped, with no sight of the work
+        that help fed into — and asked the exercise's own pass to take that
+        verdict on trust.
+
+        Archived popups are excluded, as they are for every other reader.
+        """
         async with self._conn.execute(
             """
-            SELECT
-                json_extract(e.source_json, '$.objective_slug') AS objective_slug,
-                e.status, e.evidence_kind, e.evidence_excerpt, e.interpretation,
-                e.confidence, e.created_at, e.conv_id AS popup_conv_id
-            FROM learning_evidence_events e
-            JOIN sessions s ON s.conv_id = e.conv_id
+            SELECT m.conv_id, m.role, m.content, m.ts, m.hidden, m.id, m.content_json
+            FROM messages m
+            JOIN sessions s ON s.conv_id = m.conv_id
             WHERE s.parent_conv_id = ?
-              AND json_extract(e.source_json, '$.assistance_context') = 'mentor_popup'
-            ORDER BY e.created_at
+              AND s.kind = 'mentor'
+              AND (s.archived = 0 OR s.archived IS NULL)
+            ORDER BY m.ts, m.id
             """,
             (parent_conv_id,),
         ) as cur:
             rows = await cur.fetchall()
         return [
             {
-                "objective_slug": row[0],
-                "status": row[1],
-                "evidence_kind": row[2],
-                "evidence_excerpt": row[3],
-                "interpretation": row[4],
-                "confidence": row[5],
-                "created_at": row[6],
-                "popup_conv_id": row[7],
+                "conv_id": row[0],
+                "message": Message(
+                    role=row[1],
+                    content=row[2],
+                    ts=row[3],
+                    hidden=bool(row[4]),
+                    id=row[5],
+                    content_json=row[6],
+                ),
             }
             for row in rows
         ]

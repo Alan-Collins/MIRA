@@ -384,22 +384,22 @@ class EvidenceRepository:
     async def list_popup_assisted_parent_conv_ids(
         self, *, user_id: str, exercise_id: int
     ) -> set[str]:
-        """Parent conversation ids (topic sessions) for which mentor-popup evidence
-        exists for this user × exercise.
+        """Conversation ids (topic sessions) carrying popup-assisted evidence for
+        this user × exercise.
 
-        A popup evidence event carries ``assistance_context = 'mentor_popup'`` and
-        lives on the child popup conversation; its parent (the topic session) is
-        resolved via ``sessions.parent_conv_id``. The exercise is matched on the
-        *parent* session, since popup child sessions do not carry an exercise id.
+        A popup's turns are spliced into its parent exercise session's extraction,
+        so the evidence lives on the *parent* conversation and is tagged per item
+        with ``assistance_context = 'mentor_popup'`` when the extractor judged the
+        demonstration to have leaned on the help. It no longer needs a join
+        through ``sessions.parent_conv_id``, and it is now a statement about the
+        items the help actually touched rather than about the whole session.
         One batched query for the whole exercise (debrief hot path).
         """
         async with self._conn.execute(
-            "SELECT DISTINCT p.conv_id"
+            "SELECT DISTINCT e.conv_id"
             " FROM learning_evidence_events e"
-            " JOIN sessions s ON s.conv_id = e.conv_id"
-            " JOIN sessions p ON p.conv_id = s.parent_conv_id"
             " WHERE e.user_id = ?"
-            "   AND p.exercise_id = ?"
+            "   AND e.exercise_id = ?"
             "   AND json_extract(e.source_json, '$.assistance_context') = 'mentor_popup'",
             (user_id, exercise_id),
         ) as cur:

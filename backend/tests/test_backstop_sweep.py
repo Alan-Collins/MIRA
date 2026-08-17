@@ -86,6 +86,26 @@ async def test_list_sessions_with_unsummarised_messages_returns_lagging_sessions
     assert "office_hours-a" in conv_ids
 
 
+async def test_sweep_never_selects_an_in_session_mentor_popup(
+    repo: SqliteRepository,
+) -> None:
+    """A popup is summarised as part of its parent, so its own watermark never
+    advances. Left in the window it would be selected every interval forever,
+    occupying slots in a limit that is meant to be a window of real work."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+    await repo.ensure_session(
+        "mentor-pop", kind="mentor", parent_conv_id="office_hours-a", user_id=1
+    )
+    await _seed_messages(repo, "mentor-pop", n=3)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+
+    conv_ids = {r[0] for r in rows}
+    assert "office_hours-a" in conv_ids
+    assert "mentor-pop" not in conv_ids
+
+
 async def test_list_sessions_with_unsummarised_messages_excludes_caught_up(
     repo: SqliteRepository,
 ) -> None:

@@ -124,6 +124,12 @@ _MESSAGES = [
     Message(role="assistant", content="A function calling itself.", ts="t2"),
 ]
 
+# Real ISO timestamps, so a spliced popup can be ordered against them.
+_SPLICE_MESSAGES = [
+    Message(role="user", content="What is recursion?", ts="2024-01-01T00:00:00"),
+    Message(role="assistant", content="A function calling itself.", ts="2024-01-01T00:01:00"),
+]
+
 _EVIDENCE_RESPONSE = (
     '{"exercise_outcome":{"status":"completed","rationale":"Hidden tests passed and the task was finished."},'
     '"objective_evidence":[{"objective_slug":"recursion-base-case","status":"partial",'
@@ -1161,168 +1167,89 @@ async def test_run_pipeline_persists_anchors_and_threads_as_notes(
     assert anchors[0].course_run_id is not None
 
 
-async def test_popup_run_pipeline_uses_parent_exercise_and_tags_evidence(
-    make_summarizer, conn
-) -> None:
+async def test_popup_is_never_summarised_on_its_own(make_summarizer, conn) -> None:
+    """Refused at the summarizer, not only upstream: this is the layer that would
+    write the evidence, and it would file it against the parent's exercise."""
     await _seed_evidence_exercise(conn)
     await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-popup-1",
-        parent_conv_id="conv-1",
+        conn, conv_id="mentor-popup-1", parent_conv_id="conv-1"
     )
-    expected_objective_id = await _objective_id_for_slug(conn, "recursion-base-case")
-    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
 
     await summarizer.run_pipeline("mentor-popup-1", "alice", "mentor", _MESSAGES)
 
-    events = await EvidenceRepository(conn).list_events(conv_id="mentor-popup-1")
-    assert len(events) == 1
-    assert events[0].source_json["assistance_context"] == "mentor_popup"
-    assert events[0].objective_id == expected_objective_id
+    assert await EvidenceRepository(conn).list_events(conv_id="mentor-popup-1") == []
+    assert llm.calls == []
 
 
-async def test_popup_run_pipeline_without_parent_conv_id_does_not_crash(
-    make_summarizer, conn
-) -> None:
+async def test_orphan_popup_is_refused_too(make_summarizer, conn) -> None:
     await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-orphan",
-        parent_conv_id=None,
+        conn, conv_id="mentor-orphan-2", parent_conv_id=None
     )
-    summarizer, _ = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+    summarizer, llm = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
 
-    await summarizer.run_pipeline("mentor-orphan", "alice", "mentor", _MESSAGES)
+    await summarizer.run_pipeline("mentor-orphan-2", "alice", "mentor", _MESSAGES)
 
-    assert await EvidenceRepository(conn).list_events(conv_id="mentor-orphan") == []
-
-
-# ---------------------------------------------------------------------------
-# A popup speaks to mastery, never to completion
-#
-# The popup pass reads the mentor chat and resolves the *parent's* exercise, so
-# everything it writes is filed under that exercise. Completion is a property of
-# an exercise attempt, and a popup is not an attempt: it must therefore emit no
-# completion verdict at all, in either direction.
-# ---------------------------------------------------------------------------
+    assert await EvidenceRepository(conn).list_events(conv_id="mentor-orphan-2") == []
+    assert llm.calls == []
 
 
-async def _seed_ta_exercise_on_conv_1(conn) -> int:
-    course_repo = CourseRepository(conn)
-    run = await course_repo.create_run(
-        run_uid="run_popup_ta", template_id=None, slug="popup-ta", title="Popup TA"
-    )
-    module = await course_repo.create_module(
-        module_uid="mod_popup_ta", course_run_id=run.id, slug="m", title="M"
-    )
-    objective = await course_repo.create_objective(
-        objective_uid="o_popup_ta", course_run_id=run.id, module_id=module.id,
-        slug="loops-impl", label="Loops", status="approved",
-    )
-    criterion = await course_repo.create_criterion(
-        objective.id, position=0, label="Writes a loop"
-    )
-    exercise = await ExerciseRepository(conn).create(
-        kind="ta_office_hours", title="OH", course_run_id=run.id, module_id=module.id,
-        ta_topics_json=json.dumps([
-            {
-                "uid": "topic-a", "question": "Loops?",
-                "objective_references": [
-                    {
-                        "objective_slug": "loops-impl",
-                        "criterion_uids": [criterion.criterion_uid],
-                    }
-                ],
-                "expected_answers": ["a loop runs a block repeatedly"],
-            }
-        ]),
-        objective_ids_json='["loops-impl"]',
-    )
-    await conn.execute(
-        "UPDATE sessions SET kind='student', exercise_id=?, topic_uid='topic-a'"
-        " WHERE conv_id='conv-1'",
-        (exercise.id,),
-    )
-    await conn.commit()
-    return exercise.id
-
-
-async def test_popup_evidence_records_no_exercise_outcome(
+async def test_guided_item_in_a_session_with_popups_is_tagged_popup_assisted(
     make_summarizer, conn
 ) -> None:
-    """The verdict used to ride on every event a popup pass wrote and, being the
-    newest, became the exercise card's answer."""
+    """Assistance is now a per-item judgement by a pass that saw both sides,
+    rather than a blanket tag on every event from a popup's own pass."""
     await _seed_evidence_exercise(conn)
     await _seed_popup_child_session(
-        conn, conv_id="mentor-popup-outcome", parent_conv_id="conv-1"
+        conn, conv_id="mentor-popup-tag", parent_conv_id="conv-1"
     )
-    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
-
-    await summarizer.run_pipeline("mentor-popup-outcome", "alice", "mentor", _MESSAGES)
-
-    events = await EvidenceRepository(conn).list_events(conv_id="mentor-popup-outcome")
-    assert len(events) == 1
-    assert "exercise_outcome" not in events[0].source_json
-    # The mastery half is untouched: the assistance tag still caps this evidence.
-    assert events[0].source_json["assistance_context"] == "mentor_popup"
-
-
-async def test_popup_payload_carries_no_ta_topics(make_summarizer, conn) -> None:
-    """A popup session has no topic binding, so the topic-scoping fallback handed
-    the extractor *every* topic's expected answers to score against a mentor chat.
-    Sending none also keeps the `ta_completion` prompt section unrendered."""
-    await _seed_ta_exercise_on_conv_1(conn)
-    await _seed_popup_child_session(
-        conn, conv_id="mentor-popup-ta", parent_conv_id="conv-1"
+    await conn.execute(
+        "INSERT INTO messages (conv_id, role, content, ts) VALUES"
+        " ('mentor-popup-tag', 'assistant', 'The base case stops it.', 't1')"
     )
-    summarizer, _ = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
-
-    await summarizer.run_pipeline("mentor-popup-ta", "alice", "mentor", _MESSAGES)
-
-    logs = await PipelineAuditRepository(conn).list_logs(
-        pipeline_name="learning_evidence_extraction", conv_id="mentor-popup-ta"
-    )
-    assert len(logs) == 1
-    assert logs[0].input_json["ta_topics"] == []
-    assert logs[0].input_json["exercise"]["ta_topics"] == []
-
-
-async def test_popup_pass_persists_no_ta_topic_completion(
-    make_summarizer, conn
-) -> None:
-    """Belt and braces on the write side: with no topics in the payload the
-    normalizer has nothing to reconcile against, so a volunteered completion
-    block would otherwise be persisted verbatim."""
-    await _seed_ta_exercise_on_conv_1(conn)
-    await _seed_popup_child_session(
-        conn, conv_id="mentor-popup-ta-vol", parent_conv_id="conv-1"
-    )
+    await conn.commit()
     response = json.dumps({
-        "exercise_outcome": {"status": "completed", "rationale": "sounded fine"},
-        "objective_evidence": [],
+        "exercise_outcome": {"status": "in_progress", "rationale": "ongoing"},
+        "objective_evidence": [{
+            "objective_slug": "recursion-base-case",
+            "criterion_uid": None,
+            "status": "mastered",
+            "evidence_kind": "student_statement",
+            "evidence_excerpt": "It stops at the base case.",
+            "interpretation": "Restated what the popup mentor had just explained.",
+            "confidence": "high",
+            "guided": True,
+        }],
         "freeform_observations": [], "anchors": [], "open_threads": [],
-        "ta_topic_completion": [
-            {
-                "topic_uid": "topic-a",
-                "status": "complete",
-                "rationale": "The mentor explained loops and the student agreed.",
-                "components": [
-                    {
-                        "component": "a loop runs a block repeatedly",
-                        "status": "addressed",
-                        "evidence_excerpt": "Right, it repeats the body.",
-                        "interpretation": "The student echoed the mentor's phrasing.",
-                        "confidence": "medium",
-                    }
-                ],
-            }
-        ],
     })
     summarizer, _ = make_summarizer([response], full=True)
 
-    await summarizer.run_pipeline("mentor-popup-ta-vol", "alice", "mentor", _MESSAGES)
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
 
-    events = await EvidenceRepository(conn).list_events(conv_id="mentor-popup-ta-vol")
-    assert [e for e in events if e.evidence_kind == "completion_signal"] == []
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert [e.source_json["assistance_context"] for e in events] == ["mentor_popup"]
+
+
+async def test_unguided_item_in_a_session_with_popups_is_not_tagged(
+    make_summarizer, conn
+) -> None:
+    """A student who asked one unrelated question must not have the rest of their
+    work discounted."""
+    await _seed_evidence_exercise(conn)
+    await _seed_popup_child_session(
+        conn, conv_id="mentor-popup-untag", parent_conv_id="conv-1"
+    )
+    await conn.execute(
+        "INSERT INTO messages (conv_id, role, content, ts) VALUES"
+        " ('mentor-popup-untag', 'user', 'unrelated syntax question', 't1')"
+    )
+    await conn.commit()
+    summarizer, _ = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert "assistance_context" not in events[0].source_json
 
 
 async def test_run_pipeline_propagates_numeric_user_id_to_evidence_llm_call(
@@ -1654,143 +1581,81 @@ async def test_run_pipeline_omits_prior_events_block_when_none(
     assert '"prior_events": []' in rendered
 
 
-async def test_parent_run_pipeline_renders_popup_evidence_in_extraction_context(
+async def test_parent_pass_splices_popup_turns_into_the_transcript(
     make_summarizer, conn
 ) -> None:
+    """The whole point of folding the popup in: one pass sees the help and the
+    work it fed into, in the order they happened, and can tell the mentor from
+    the exercise's own persona."""
     await _seed_evidence_exercise(conn)
     await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-popup-context",
-        parent_conv_id="conv-1",
+        conn, conv_id="mentor-popup-splice", parent_conv_id="conv-1"
     )
-    await _append_evidence_event(
-        conn,
-        conv_id="mentor-popup-context",
-        source_json={
-            "assistance_context": "mentor_popup",
-            "objective_slug": "recursion-base-case",
-        },
+    await conn.execute(
+        "INSERT INTO messages (conv_id, role, content, ts) VALUES"
+        " ('mentor-popup-splice', 'user', 'What is a base case?', '2024-01-01T00:00:30'),"
+        " ('mentor-popup-splice', 'assistant', 'It is where recursion stops.',"
+        "  '2024-01-01T00:00:40')"
     )
+    await conn.commit()
+    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _SPLICE_MESSAGES)
+
+    # Read the transcript field itself: the prompt's own instructions quote the
+    # popup markers, so searching the whole rendered system prompt proves nothing.
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction", conv_id="conv-1"
+    )
+    transcript = logs[0].input_json["transcript"]
+    assert "AI MENTOR (helping on request): It is where recursion stops." in transcript
+    assert '"has_popup_segments": true' in llm.calls[0]["system"]
+    # Spliced by time, not appended: the popup sits between the two exercise turns.
+    before = transcript.index("What is recursion?")
+    popup = transcript.index("BEGIN MENTOR POPUP")
+    end = transcript.index("END MENTOR POPUP")
+    after = transcript.index("A function calling itself.")
+    assert before < popup < end < after
+
+
+async def test_parent_pass_without_popups_says_so(make_summarizer, conn) -> None:
+    await _seed_evidence_exercise(conn)
     summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
 
     await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
 
-    rendered = llm.calls[0]["system"]
-    assert "mentor_popup_evidence" in rendered
-    assert "recursion-base-case" in rendered
-    assert "The popup helped me see why the base case stops recursion." in rendered
-
-
-async def test_popup_run_pipeline_renders_empty_popup_evidence_context(
-    make_summarizer, conn
-) -> None:
-    await _seed_evidence_exercise(conn)
-    await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-popup-self",
-        parent_conv_id="conv-1",
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction", conv_id="conv-1"
     )
-    await _append_evidence_event(
-        conn,
-        conv_id="mentor-popup-self",
-        source_json={
-            "assistance_context": "mentor_popup",
-            "objective_slug": "recursion-base-case",
-        },
-    )
-    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
-
-    await summarizer.run_pipeline("mentor-popup-self", "alice", "mentor", _MESSAGES)
-
-    assert '"mentor_popup_evidence": []' in llm.calls[0]["system"]
+    assert "MENTOR POPUP" not in logs[0].input_json["transcript"]
+    assert '"has_popup_segments": false' in llm.calls[0]["system"]
 
 
-async def test_parent_popup_evidence_excludes_other_parent_sessions(
+async def test_popup_turns_from_another_parent_are_not_spliced_in(
     make_summarizer, conn
 ) -> None:
     await _seed_evidence_exercise(conn)
     await conn.execute(
         "INSERT INTO sessions (conv_id, kind, user_id, created_at)"
-        " VALUES ('conv-other-parent', 'pair_coder', 'alice', '2024-01-01T00:00:00')"
+        " VALUES ('conv-other', 'student', 'alice', '2024-01-01T00:00:00')"
     )
     await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-popup-other-parent",
-        parent_conv_id="conv-other-parent",
+        conn, conv_id="mentor-popup-elsewhere", parent_conv_id="conv-other"
     )
-    await _append_evidence_event(
-        conn,
-        conv_id="mentor-popup-other-parent",
-        source_json={
-            "assistance_context": "mentor_popup",
-            "objective_slug": "recursion-base-case",
-        },
-        evidence_excerpt="Evidence from another parent should stay scoped.",
+    await conn.execute(
+        "INSERT INTO messages (conv_id, role, content, ts) VALUES"
+        " ('mentor-popup-elsewhere', 'user', 'someone elses question', 't1')"
     )
+    await conn.commit()
     summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
 
     await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
 
-    rendered = llm.calls[0]["system"]
-    assert '"mentor_popup_evidence": []' in rendered
-    assert "Evidence from another parent should stay scoped." not in rendered
-
-
-async def test_parent_popup_evidence_excludes_popup_events_without_assistance_context(
-    make_summarizer, conn
-) -> None:
-    await _seed_evidence_exercise(conn)
-    await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-popup-mixed",
-        parent_conv_id="conv-1",
+    logs = await PipelineAuditRepository(conn).list_logs(
+        pipeline_name="learning_evidence_extraction", conv_id="conv-1"
     )
-    await _append_evidence_event(
-        conn,
-        conv_id="mentor-popup-mixed",
-        source_json={
-            "assistance_context": "mentor_popup",
-            "objective_slug": "recursion-base-case",
-        },
-        evidence_excerpt="Included assisted popup evidence.",
-    )
-    await _append_evidence_event(
-        conn,
-        conv_id="mentor-popup-mixed",
-        source_json={"objective_slug": "recursion-base-case"},
-        evidence_excerpt="Defensive untagged popup evidence should be excluded.",
-    )
-    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
-
-    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
-
-    rendered = llm.calls[0]["system"]
-    assert "Included assisted popup evidence." in rendered
-    assert "Defensive untagged popup evidence should be excluded." not in rendered
-
-
-async def test_parent_popup_evidence_excludes_empty_source_json(
-    make_summarizer, conn
-) -> None:
-    await _seed_evidence_exercise(conn)
-    await _seed_popup_child_session(
-        conn,
-        conv_id="mentor-popup-empty-source",
-        parent_conv_id="conv-1",
-    )
-    await _append_evidence_event(
-        conn,
-        conv_id="mentor-popup-empty-source",
-        source_json={},
-        evidence_excerpt="Empty source metadata should be excluded.",
-    )
-    summarizer, llm = make_summarizer([_EVIDENCE_RESPONSE], full=True)
-
-    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
-
-    rendered = llm.calls[0]["system"]
-    assert '"mentor_popup_evidence": []' in rendered
-    assert "Empty source metadata should be excluded." not in rendered
+    assert "someone elses question" not in logs[0].input_json["transcript"]
+    assert '"has_popup_segments": false' in llm.calls[0]["system"]
 
 
 async def test_format_transcript_produces_role_colon_content() -> None:

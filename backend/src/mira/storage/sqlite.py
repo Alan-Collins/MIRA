@@ -1026,6 +1026,11 @@ class SqliteRepository:
               AND (s.archived = 0 OR s.archived IS NULL)
               AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
               AND (s.pipeline_status IS NULL OR s.pipeline_status != 'failed')
+              -- In-session mentor popups are summarised as part of their parent
+              -- exercise session, so their own watermark never advances. Left in
+              -- the window they would be selected every interval forever, and a
+              -- busy deployment's limit is a scarce resource.
+              AND s.kind != 'mentor'
               {not_in_clause}
             ORDER BY m.max_id ASC
             LIMIT ?
@@ -1034,26 +1039,6 @@ class SqliteRepository:
         ) as cur:
             rows = await cur.fetchall()
         return [(r[0], r[1]) for r in rows]
-
-    async def list_child_popup_conv_ids(self, parent_conv_id: str) -> list[str]:
-        """Return conv_ids of non-archived mentor-popup sessions whose parent is
-        ``parent_conv_id``.
-
-        Used to summarise a student's in-session mentor popups before the parent
-        exercise session, so the parent summary always reflects what the popup
-        mentor helped with (the parent input loads ``mentor_popup`` evidence).
-        """
-        async with self._conn.execute(
-            """
-            SELECT conv_id FROM sessions
-            WHERE parent_conv_id = ?
-              AND kind = 'mentor'
-              AND (archived = 0 OR archived IS NULL)
-            """,
-            (parent_conv_id,),
-        ) as cur:
-            rows = await cur.fetchall()
-        return [r[0] for r in rows]
 
     async def count_sessions_by_kind_and_pipeline_status(self) -> list[tuple[str, str, int]]:
         """(session kind, pipeline status, count) across all non-archived sessions.
