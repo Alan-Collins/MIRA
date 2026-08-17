@@ -8,6 +8,15 @@ interface NavigatorCodePanelProps {
   historyIndex: number;
   onBack: () => void;
   onForward: () => void;
+  /**
+   * Open on the source rather than jumping to the diff when the history grows.
+   * Set where consecutive entries are separate pieces of work rather than
+   * revisions of one — an `ai_assisted_dev` probe replay, where the diff
+   * between two independent experiments says nothing. The toggle still works.
+   */
+  preferSource?: boolean;
+  /** Overrides the filename in the header, where the default would mislead. */
+  filename?: string;
 }
 
 function languageToFilename(lang: string): string {
@@ -15,7 +24,14 @@ function languageToFilename(lang: string): string {
   return 'solution.py';
 }
 
-export function NavigatorCodePanel({ history, historyIndex, onBack, onForward }: NavigatorCodePanelProps) {
+export function NavigatorCodePanel({
+  history,
+  historyIndex,
+  onBack,
+  onForward,
+  preferSource = false,
+  filename,
+}: NavigatorCodePanelProps) {
   const isMulti = history.length >= 2;
   const isLatest = historyIndex === history.length - 1;
   const current = history[historyIndex];
@@ -29,7 +45,7 @@ export function NavigatorCodePanel({ history, historyIndex, onBack, onForward }:
   if (history.length !== prevLength) {
     const isNewSnapshot = history.length > prevLength;
     setPrevLength(history.length);
-    if (!hasDiff) setViewMode('source');
+    if (!hasDiff || preferSource) setViewMode('source');
     else if (isNewSnapshot) setViewMode('diff');
   } else if (!hasDiff && viewMode !== 'source') {
     setViewMode('source');
@@ -37,7 +53,7 @@ export function NavigatorCodePanel({ history, historyIndex, onBack, onForward }:
 
   const codeState = current
     ? {
-        filename: languageToFilename(current.language),
+        filename: filename ?? languageToFilename(current.language),
         language: current.language,
         content: current.content,
         oldContent: historyIndex > 0 ? history[historyIndex - 1].content : '',

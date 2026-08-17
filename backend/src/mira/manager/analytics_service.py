@@ -17,7 +17,11 @@ from ..storage.course_repository import CourseRepository
 from ..storage.base import POPUP_MARKER_ROLE, Message
 from ..exercise.file_service import build_run_kwargs
 from ..llm.json_stream import visible_reply_text
-from ..storage.evidence_repository import EvidenceRepository, LearningEvidenceEvent
+from ..storage.evidence_repository import (
+    EvidenceRepository,
+    LearningEvidenceEvent,
+    resolve_probe_runs,
+)
 from ..storage.exercise_repository import ExerciseRepository
 from ..storage.profile_repository import ProfileRepository
 from ..storage.sqlite import SqliteRepository
@@ -660,6 +664,32 @@ class ManagerAnalyticsService:
             return None, None
         return exercise.starter_code, exercise.starter_code_language
 
+    async def _probe_runs_payload(self, kind: str, conv_id: str) -> list[dict[str, Any]]:
+        """The student's experiments, for a session review.
+
+        Only ``ai_assisted_dev`` records these, and for that kind they are most
+        of the session: the student characterises a tool they cannot read by
+        running it, so a review with the transcript alone shows almost none of
+        the work. Resolved forward, because a repeated run stores NULL rather
+        than a copy of the previous script — an unresolved chain would render
+        the second probe as an empty script.
+        """
+        if kind != "ai_assisted_dev" or self._evidence_repo is None:
+            return []
+        runs = await self._evidence_repo.list_probe_runs(conv_id=conv_id)
+        return [
+            {
+                "seq": run.seq,
+                "script": run.script,
+                "args": run.args,
+                "exit_code": run.exit_code,
+                "stdout": run.stdout,
+                "stderr": run.stderr,
+                "created_at": run.created_at,
+            }
+            for run in resolve_probe_runs(runs)
+        ]
+
     async def get_evidence(self, conv_id: str) -> dict[str, Any]:
         return await self._get_raw_evidence(conv_id)
 
@@ -716,6 +746,7 @@ class ManagerAnalyticsService:
                     starter_language=exercise.starter_code_language if exercise else None,
                 )
             ],
+            "probe_runs": await self._probe_runs_payload(session.kind, conv_id),
             "highlight_candidates": [],
             "evidence_events": [self._learning_event_payload(event) for event in evidence_events],
             "summary_text": await self._profile_repo.get_full_session_summary(conv_id),

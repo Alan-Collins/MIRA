@@ -26,6 +26,8 @@ const KIND_LABEL: Record<string, string> = {
   student: 'TA Office Hours',
   pair_coder: 'Pair Coding',
   broken_code: 'Broken Code',
+  predict_run: 'Predict & Run',
+  ai_assisted_dev: 'AI-Assisted Development',
   mentor_standalone: 'Mentor Chat',
   testout: 'Test Out',
 };

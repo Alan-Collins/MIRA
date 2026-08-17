@@ -304,6 +304,83 @@ def test_evidence_transcript_unwraps_an_aidev_reply(client: TestClient):
     assert messages[1]["content"] == "Built it — try `--help`."
 
 
+def test_evidence_carries_the_probe_runs_for_an_aidev_session(client: TestClient):
+    """Most of this exercise happens in the probe editor, not the chat: a
+    history view showing only the transcript shows almost none of the work."""
+    token = _manager_token(client)
+    repo = client.app.state.repo
+
+    async def _setup() -> None:
+        user = await client.app.state.user_repo.create_user("dave", "securepass12345", "user")
+        exercise = await client.app.state.exercise_repo.create(
+            kind="ai_assisted_dev", title="Seq stats", description="",
+        )
+        await repo.ensure_session(
+            "aidev-probes-1", kind="ai_assisted_dev", user_id=str(user.id)
+        )
+        await repo.set_session_exercise("aidev-probes-1", exercise.id)
+        await repo.append_message("aidev-probes-1", "user", "Build it.")
+        for script, out in (("seqstat a.fa", "4"), ("seqstat empty.fa", "boom")):
+            await client.app.state.evidence_repo.create_probe_run(
+                conv_id="aidev-probes-1", exercise_id=exercise.id,
+                user_id=str(user.id), script=script, exit_code=0, stdout=out,
+            )
+
+    asyncio.run(_setup())
+
+    resp = client.get(
+        "/manager/analytics/evidence/aidev-probes-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    runs = resp.json()["probe_runs"]
+    assert [r["script"] for r in runs] == ["seqstat a.fa", "seqstat empty.fa"]
+    assert [r["stdout"] for r in runs] == ["4", "boom"]
+    assert [r["seq"] for r in runs] == [1, 2]
+
+
+def test_evidence_resolves_a_repeated_probe_forward(client: TestClient):
+    """A re-run stores NULL rather than a copy. A reader wanting plain rows has
+    to have the chain filled in, or the second probe reads as an empty script."""
+    token = _manager_token(client)
+    repo = client.app.state.repo
+
+    async def _setup() -> None:
+        user = await client.app.state.user_repo.create_user("erin", "securepass12345", "user")
+        exercise = await client.app.state.exercise_repo.create(
+            kind="ai_assisted_dev", title="Seq stats", description="",
+        )
+        await repo.ensure_session(
+            "aidev-probes-2", kind="ai_assisted_dev", user_id=str(user.id)
+        )
+        await repo.set_session_exercise("aidev-probes-2", exercise.id)
+        for _ in range(2):
+            await client.app.state.evidence_repo.create_probe_run(
+                conv_id="aidev-probes-2", exercise_id=exercise.id,
+                user_id=str(user.id), script="seqstat a.fa", exit_code=0, stdout="4",
+            )
+
+    asyncio.run(_setup())
+
+    resp = client.get(
+        "/manager/analytics/evidence/aidev-probes-2",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    runs = resp.json()["probe_runs"]
+    assert [r["script"] for r in runs] == ["seqstat a.fa", "seqstat a.fa"]
+
+
+def test_evidence_has_no_probe_runs_for_other_kinds(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_evidence_fixture(client)
+    assert ids is not None
+    resp = client.get(
+        "/manager/analytics/evidence/student-complete-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.json()["probe_runs"] == []
+
+
 def test_evidence_returns_transcript_and_code_without_ws_access(client: TestClient):
     token = _manager_token(client)
     ids = _seed_evidence_fixture(client)

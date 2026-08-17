@@ -71,6 +71,41 @@ const brokenCodePayload = {
   summary_text: null,
 };
 
+const aidevPayload = {
+  conv_id: 'aidev-1',
+  user_id: '7',
+  exercise_id: 9,
+  exercise: { id: 9, title: 'Sequence stats' },
+  session_kind: 'ai_assisted_dev',
+  transcript_messages: [
+    { role: 'user', content: 'Build a tool that counts sequences.', ts: '2024-06-15T10:00:00Z' },
+    { role: 'assistant', content: 'Built it — try --help.', ts: '2024-06-15T10:01:00Z' },
+  ],
+  code_history: [],
+  probe_runs: [
+    {
+      seq: 1,
+      script: 'seqstat reads.fa',
+      args: '',
+      exit_code: 0,
+      stdout: '4 sequences\n',
+      stderr: '',
+      created_at: '2024-06-15T10:02:00Z',
+    },
+    {
+      seq: 2,
+      script: 'seqstat empty.fa',
+      args: '',
+      exit_code: 1,
+      stdout: '',
+      stderr: 'ValueError: empty sequence\n',
+      created_at: '2024-06-15T10:05:00Z',
+    },
+  ],
+  highlight_candidates: [],
+  summary_text: null,
+};
+
 describe('EvidenceModal', () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -394,6 +429,54 @@ describe('EvidenceModal', () => {
       expect.stringContaining('/manager/analytics/evidence'),
       expect.anything(),
     );
+  });
+
+  // Most of an ai_assisted_dev session happens in the probe editor: the
+  // student characterises a tool they cannot read by running it. A review
+  // showing only the transcript shows almost none of the work.
+  it('replays the probe scripts and their recorded output', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(aidevPayload) });
+
+    const { container } = render(
+      <EvidenceModal convId="aidev-1" userId="7" initialTab="transcript" onClose={vi.fn()} />,
+    );
+    // The script is syntax-highlighted into per-token elements, so read the
+    // panel rather than querying for a whole line of text.
+    const script = () => container.querySelector('.navigator-code-panel')?.textContent ?? '';
+
+    // Opens on the last probe, which is where the session got to.
+    await waitFor(() => expect(script()).toContain('seqstat empty.fa'));
+    expect(screen.getByText(/ValueError: empty sequence/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(script()).toContain('seqstat reads.fa'));
+    expect(screen.getByText(/4 sequences/)).toBeInTheDocument();
+    expect(screen.queryByText(/ValueError/)).not.toBeInTheDocument();
+  });
+
+  it('does not offer to re-run a probe', async () => {
+    // The replay sandbox has no tool installed — the AI's code is not
+    // reinstated — so a Run button could only ever print "command not found".
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(aidevPayload) });
+
+    render(
+      <EvidenceModal convId="aidev-1" userId="7" initialTab="transcript" onClose={vi.fn()} />,
+    );
+
+    expect(await screen.findByText(/Probe 2 of 2 — exit 1/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
+  });
+
+  it('still shows the transcript beside the probes', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(aidevPayload) });
+
+    render(
+      <EvidenceModal convId="aidev-1" userId="7" initialTab="transcript" onClose={vi.fn()} />,
+    );
+
+    expect(await screen.findByText('Build a tool that counts sequences.')).toBeInTheDocument();
+    expect(screen.getByText('Built it — try --help.')).toBeInTheDocument();
   });
 
   it('source="self" hides the hidden-tests tab for pair sessions', async () => {
