@@ -5,7 +5,10 @@ office-hours transcripts plus two seeded-state overlays, with a citable answer k
 model or prompt change can be scored against the same bar.
 
 **Current state:** Sonnet 4.6 on the committed prompt scores **zero violations across all
-eight cells**. Haiku 4.5 was dropped for summarization (decision, 2026-07-21) — see
+eight cells**. gpt-5.6-terra — the deployed model — was measured for the first time in run
+05, on the six popup cells the transcript merge added plus two controls: no attribution or
+`guided` failures, one suggestive misconception-suppression signal
+([reports/05-popup-merge-terra.md](reports/05-popup-merge-terra.md)). Haiku 4.5 was dropped for summarization (decision, 2026-07-21) — see
 [reports/PROMPTFIX-FINDINGS.md](reports/PROMPTFIX-FINDINGS.md), which carries the final
 scoreboard and supersedes the baseline read in `reports/MATRIX-FINDINGS.md`.
 
@@ -114,6 +117,7 @@ DB widens the payload gap above.
 | `02-promptfix-a-cells` | 20 | Attribution-rules rewrite, A cells both models | `reports/PROMPTFIX-FINDINGS.md` |
 | `03-sonnet-final-sweep` | 28 | Sonnet across all 8 cells after the quirk fixes | ” |
 | `04-s2fix` | 3 | Incremental no-re-emit fix (commit `af5ddba`) | ” |
+| `05-popup-merge-terra` | 26 | Popup merge (`7e5caa6`) on the deployed model | `reports/05-popup-merge-terra.md` |
 
 ## What did not come across from `.scratch/`
 

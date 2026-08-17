@@ -374,6 +374,25 @@ fields" but "does the produced exercise have a decision point a student could ac
 discover, and checks that can only pass if they did" — which needs the payload layer from
 `mentor/docs/PLAN.md` §5 already working.
 
+## 11. Popup misconception-suppression signal is unconfirmed
+
+Run 05 (`summarizer/reports/05-popup-merge-terra.md`) found that adding a mentor-popup
+segment to an otherwise unchanged transcript dropped the endorsed-filename misconception
+from 5/5 (`a-expert`) to 1/3 (`p-order`) on gpt-5.6-terra. The popup was on an unrelated
+point, so nothing about the belief itself changed.
+
+Cheapest discriminator, ~$0.50: `p-order` at N=5 plus a no-popup twin of the same
+transcript, to separate "the popup competes for attention" from "the popup_segments
+section makes the extractor conservative about attributing beliefs".
+
+Second vendor before it is called general — the Anthropic columns were not run.
+
+## 12. Summarizer eval has no second vendor on the popup cells
+
+`run_extraction.py` now speaks both APIs, so this is a spend decision rather than a build
+one: six popup cells × 3 reps on a Claude model is ~$1. Until then, every popup finding is
+single-vendor, which the standing rule says is one data point.
+
 ## Standing decisions — do not re-litigate
 
 - **Do not test priority between conflicting prompts.** A manager directive that

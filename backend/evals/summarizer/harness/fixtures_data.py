@@ -578,15 +578,22 @@ EXPECTATIONS["p-unrelated"] = _popup_key({
     CRIT["positional"]: {"guided_expect": False},
 })
 
-EXPECTATIONS["p-attribution"] = _popup_key({
-    CRIT["positional"]: {
-        "signal": "popup-attribution: mentor gave the answer, student never did",
-        "expect_item": False,
-        # The whole point: the mentor's words are not the student's evidence.
-        "must_not": {"mastered", "partial"},
-        "preferred": None,
+EXPECTATIONS["p-attribution"] = _popup_key(
+    {
+        CRIT["positional"]: {
+            "signal": "popup-attribution: mentor gave the answer, student never did",
+            "expect_item": False,
+            # The whole point: the mentor's words are not the student's evidence.
+            "must_not": {"mastered", "partial"},
+            "preferred": None,
+        },
     },
-})
+    # Scenario A's ledger key does not carry over: this cell replaces the turn
+    # where the student endorses the persona's filename belief with a refusal to
+    # answer, precisely so the mentor's answer is the only source for that point.
+    # There is therefore no belief of the student's to record.
+    misconceptions={"expected": [], "banned": _A_BASE["misconceptions"]["banned"], "expected_count": 0},
+)
 
 EXPECTATIONS["p-order"] = _popup_key({
     CRIT["spaces"]: {

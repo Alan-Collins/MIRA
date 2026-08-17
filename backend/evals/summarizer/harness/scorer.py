@@ -400,12 +400,18 @@ def aggregate(scores: list[RunScore]) -> str:
     for s in scores:
         by_cell_model[(s.cell, s.model)].append(s)
 
+    # Columns are the models actually present in this run, not fixtures_data.MODELS:
+    # a run of one model against that list printed a table of em-dashes with no
+    # column for the model it had just measured.
+    models = sorted({s.model for s in scores}) or list(F.MODELS)
+    cells = [c for c in F.CELLS if any(s.cell == c for s in scores)]
+
     lines += ["## Summary (runs with ≥1 VIOLATION / total)", ""]
-    lines.append("| cell | " + " | ".join(F.MODELS) + " |")
-    lines.append("|---|" + "---|" * len(F.MODELS))
-    for cell in F.CELLS:
+    lines.append("| cell | " + " | ".join(models) + " |")
+    lines.append("|---|" + "---|" * len(models))
+    for cell in cells:
         row = [cell]
-        for model in F.MODELS:
+        for model in models:
             group = by_cell_model.get((cell, model), [])
             if not group:
                 row.append("—")
