@@ -50,6 +50,25 @@ const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' 
 
 const INTERFACE_CHANGED_MARKER = '[INTERFACE CHANGED]';
 
+/**
+ * What an empty probe editor starts with.
+ *
+ * First users could not tell what language the panel took or what belonged in
+ * it — reasonably, since the language is a hardcoded constant and the panel
+ * opened blank. The seed answers both where the question is asked, and the
+ * sample invocation is the exercise's own contract rather than an invented
+ * name, so running it as-is does something real.
+ */
+function probeSeed(contract: string): string {
+  return [
+    '# Your test script. This is bash, and the tool is on the PATH.',
+    '# Neither this script nor its output is ever shown to the AI.',
+    '',
+    contract.trim(),
+    '',
+  ].join('\n');
+}
+
 type Exercise = {
   id: number;
   kind: string;
@@ -152,6 +171,8 @@ export function AiAssistedDevView({ routeState }: Props) {
   const [termLines, setTermLines] = useState<TerminalLineData[]>([]);
   const [lastRunAt, setLastRunAt] = useState<string | null>(null);
   const lastSentRef = useRef<string | null>(null);
+  const probeSeededRef = useRef(false);
+  const toolSeenRef = useRef(false);
   const [canRetry, setCanRetry] = useState(false);
   const [viewerPopupConvId, setViewerPopupConvId] = useState<string | null>(null);
 
@@ -201,7 +222,25 @@ export function AiAssistedDevView({ routeState }: Props) {
         setProbe(msg.content);
         break;
       case 'aidev_state':
-        if (msg.conv_id === convId) setAidev(msg);
+        if (msg.conv_id === convId) {
+          setAidev(msg);
+          // Seed once, and never over the top of the student's own work: the
+          // history snapshot restores a saved probe, and a student who clears
+          // the panel meant to clear it.
+          if (!probeSeededRef.current && msg.invocation_contract.trim()) {
+            probeSeededRef.current = true;
+            setProbe(prev => (prev.trim() ? prev : probeSeed(msg.invocation_contract)));
+          }
+          // The panel is collapsed by default to leave the chat room, so a
+          // student had no reason to suspect it held anything. Open it the
+          // first time there is something to see; after that the "interface
+          // changed" notice is what points them back at it, since reopening a
+          // panel they deliberately closed would be worse.
+          if (msg.tool_exists && !toolSeenRef.current) {
+            toolSeenRef.current = true;
+            setSurfaceOpen(true);
+          }
+        }
         break;
       case 'terminal_output':
         noteRunFinished();
@@ -438,6 +477,7 @@ export function AiAssistedDevView({ routeState }: Props) {
           style={{ width: `${leftPct}%` }}
         >
           <EditableCodePanel
+            title="Test script — bash"
             language={probeLanguage}
             value={probe}
             onChange={setProbe}

@@ -113,9 +113,69 @@ describe('AiAssistedDevView', () => {
     expect(sent).not.toContain('[TERMINAL OUTPUT]');
   });
 
+  // First users could not tell what language the code panel was in, or what
+  // they were meant to put in it. Both answers now live in the panel itself.
+  it('names the language on the code panel', async () => {
+    await renderView();
+    expect(screen.getByText(/test script — bash/i)).toBeInTheDocument();
+  });
+
+  it('seeds the empty probe with the contract, so there is something to run', async () => {
+    await renderView();
+    push(state({ invocation_contract: 'seqstat <file>' }));
+    const editor = screen.getByRole('textbox', { name: /code editor/i });
+    expect(editor).toHaveTextContent('seqstat <file>');
+    expect(editor).toHaveTextContent(/shown to the AI/i);
+  });
+
+  it('does not overwrite a probe restored from the session', async () => {
+    await renderView();
+    push({
+      type: 'history_snapshot',
+      conv_id: CONV_ID,
+      messages: [],
+      code_history: [{ language: 'bash', content: 'seqstat mine.fa', ts: '2024-01-01T00:00:00' }],
+    } as unknown as ServerMessage);
+    push(state({ invocation_contract: 'seqstat <file>' }));
+    const editor = screen.getByRole('textbox', { name: /code editor/i });
+    expect(editor).toHaveTextContent('seqstat mine.fa');
+    expect(editor).not.toHaveTextContent(/shown to the AI/i);
+  });
+
+  it('seeds only once, so an emptied probe stays empty', async () => {
+    // State frames arrive on every turn. A student who cleared the panel to
+    // start a fresh experiment must not find the seed back in it.
+    await renderView();
+    push(state({ invocation_contract: 'seqstat <file>' }));
+    push({ type: 'code_update', filename: 'probe.sh', language: 'bash', content: '' } as ServerMessage);
+    push(state({ invocation_contract: 'seqstat <file>', tool_exists: true }));
+    const editor = screen.getByRole('textbox', { name: /code editor/i });
+    expect(editor).not.toHaveTextContent(/shown to the AI/i);
+  });
+
+  // The panel is collapsed by default to leave the chat room, which meant a
+  // student had no reason to suspect it held anything.
+  it('opens the tool panel by itself when the tool first exists', async () => {
+    await renderView();
+    push(state({ tool_exists: false }));
+    expect(screen.queryByText(/output of/i)).not.toBeInTheDocument();
+    push(state({ tool_exists: true, help_text: 'usage: seqstat <file>' }));
+    expect(screen.getByText('usage: seqstat <file>')).toBeInTheDocument();
+  });
+
+  it('leaves the tool panel alone once the student has closed it', async () => {
+    await renderView();
+    push(state({ tool_exists: true, help_text: 'usage: seqstat <file>' }));
+    await userEvent.click(screen.getByRole('button', { name: /the tool/i }));
+    push(state({ tool_exists: true, help_text: 'usage: seqstat <file> [--min N]' }));
+    expect(screen.queryByText(/usage: seqstat/)).not.toBeInTheDocument();
+  });
+
   it('shows the captured help text when the surface is expanded', async () => {
     await renderView();
     push(state({ tool_exists: true, help_text: 'usage: seqstat <file>' }));
+    // The first tool auto-opens the panel; close and reopen it by hand.
+    await userEvent.click(screen.getByRole('button', { name: /the tool/i }));
     await userEvent.click(screen.getByRole('button', { name: /the tool/i }));
     expect(screen.getByText('usage: seqstat <file>')).toBeInTheDocument();
   });

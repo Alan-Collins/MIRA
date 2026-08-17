@@ -24,6 +24,12 @@ export interface EditableCodePanelProps {
   onForward?: () => void;
   /** Optional controls rendered at the right of the panel header (e.g. a view toggle). */
   headerActions?: ReactNode;
+  /**
+   * Panel heading. Defaults to "Code" — override where the panel holds
+   * something more specific than the exercise's own code, and where the
+   * language is not otherwise stated anywhere on screen.
+   */
+  title?: string;
 }
 
 export function EditableCodePanel({
@@ -36,6 +42,7 @@ export function EditableCodePanel({
   onBack,
   onForward,
   headerActions,
+  title,
 }: EditableCodePanelProps) {
   const showNavBar = historyLength !== undefined && historyLength >= 2;
   return (
@@ -62,7 +69,7 @@ export function EditableCodePanel({
         </div>
       )}
       <div className="panel-header">
-        <span className="panel-title">Code</span>
+        <span className="panel-title">{title ?? 'Code'}</span>
         {headerActions}
       </div>
       {readOnly && (
