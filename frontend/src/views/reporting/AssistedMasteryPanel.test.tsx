@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AssistedMasteryPanel } from './AssistedMasteryPanel';
@@ -45,7 +45,18 @@ const DATA: AssistedMastery = {
       standalone_count: 0,
       assisted_share: 0.5,
       capped_student_count: 1,
-      evidence_link: null,
+      rosters: {
+        mastery_events: [
+          { user_id: 'ana', username: 'ana', preferred_name: 'Ana', detail: 'unassisted', evidence_link: 'mira://evidence?conv_id=conv-ana&user_id=1&tab=transcript' },
+          { user_id: 'bo', username: 'bo', preferred_name: 'Bo', detail: 'mentor_popup', evidence_link: 'mira://evidence?conv_id=conv-bo&user_id=2&tab=transcript' },
+        ],
+        assisted_events: [
+          { user_id: 'bo', username: 'bo', preferred_name: 'Bo', detail: 'mentor_popup', evidence_link: 'mira://evidence?conv_id=conv-bo&user_id=2&tab=transcript' },
+        ],
+        capped_students: [
+          { user_id: 'bo', username: 'bo', preferred_name: 'Bo', detail: 'mentor_popup', evidence_link: 'mira://evidence?conv_id=conv-bo&user_id=2&tab=transcript' },
+        ],
+      },
     },
   ],
   by_student: [
@@ -66,7 +77,12 @@ const EMPTY: AssistedMastery = { capped: [], by_objective: [], by_student: [] };
 
 function renderPanel(assisted: AssistedMastery) {
   render(
-    <AssistedMasteryPanel assisted={assisted} filters={NO_REPORT_FILTERS} hideEmpty={false} />,
+    <AssistedMasteryPanel
+      assisted={assisted}
+      filters={NO_REPORT_FILTERS}
+      hideEmpty={false}
+      onOpenRoster={vi.fn()}
+    />,
   );
 }
 
@@ -110,6 +126,7 @@ describe('AssistedMasteryPanel', () => {
         assisted={DATA}
         filters={{ student: { userId: '9', username: 'ana' }, status: 'all' }}
         hideEmpty={false}
+        onOpenRoster={vi.fn()}
       />,
     );
     const capped = screen.getByRole('button', { name: /Awaiting an unassisted demonstration/ });

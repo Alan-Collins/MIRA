@@ -62,6 +62,22 @@ export type CustomExerciseItem = {
   focus: string | null;
   starter_code: string | null;
 };
+/** One student behind one count on an aggregate row.
+ *
+ *  `detail` is the secondary line the roster reads by — a mastery status for a
+ *  state roster, the interpretation for a misconception. `evidence_link` is
+ *  that student's own session, and is null when no session backs the state. */
+export type RosterEntry = {
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  detail: string | null;
+  evidence_link: string | null;
+};
+
+/** Rosters keyed by the column they belong to (`mastered`, `open`, `runs`, …). */
+export type Rosters = Record<string, RosterEntry[]>;
+
 export type ObjectiveStatusRow = {
   objective_id: number;
   objective_slug: string;
@@ -84,7 +100,7 @@ export type ObjectiveDistributionRow = {
   struggling_count?: number;
   insufficient_evidence_count?: number;
   not_observed_count?: number;
-  evidence_link: string | null;
+  rosters?: Rosters;
 };
 export type ObjectiveMisconceptionRow = {
   objective_id: number;
@@ -94,7 +110,7 @@ export type ObjectiveMisconceptionRow = {
   open_count: number;
   resolved_count: number;
   student_count: number;
-  evidence_link: string | null;
+  rosters?: Rosters;
 };
 /** Misconceptions the extractor attached to no in-scope objective, rolled up.
  *  Null when there are none. Carries no per-student breakdown, so the page
@@ -104,7 +120,7 @@ export type UnparentedMisconceptions = {
   open_count: number;
   resolved_count: number;
   student_count: number;
-  evidence_link: string | null;
+  rosters?: Rosters;
 };
 export type CompletionMasteryRow = {
   exercise_id: number;
@@ -114,7 +130,7 @@ export type CompletionMasteryRow = {
   completed_without_mastery_count: number;
   popup_session_count?: number;
   popup_user_count?: number;
-  evidence_link: string | null;
+  rosters?: Rosters;
 };
 export type HiddenTestResultRow = {
   exercise_id: number;
@@ -122,6 +138,7 @@ export type HiddenTestResultRow = {
   run_count: number;
   passed_count: number;
   passed_without_mastery_count: number;
+  rosters?: Rosters;
 };
 export type ObjectiveAnalytics = {
   status_by_student: ObjectiveStatusRow[];
@@ -175,6 +192,7 @@ export type CriterionBottleneck = {
   stalled_count: number;
   mastered_count: number;
   stall_rate: number;
+  rosters?: Rosters;
 };
 // A3: coverage gaps.
 export type CoverageGap = {
@@ -256,7 +274,7 @@ export type AssistedObjectiveRow = {
   standalone_count: number;
   assisted_share: number;
   capped_student_count: number;
-  evidence_link: string | null;
+  rosters?: Rosters;
 };
 export type AssistedStudentRow = {
   user_id: string;

@@ -1,3 +1,4 @@
+import { CountCell } from '../../components/manager/CountCell';
 import { DebugJsonModal } from '../../components/manager/DebugJsonModal';
 import { ReportSection } from '../../components/manager/ReportSection';
 import { SortableTh } from '../../components/manager/SortableTh';
@@ -13,6 +14,7 @@ import type {
   ObjectiveDistributionRow,
   ObjectiveMisconceptionRow,
   ObjectiveStatusRow,
+  RosterEntry,
 } from './types';
 
 // Sort accessors live at module scope: `useReportTable` memoises on them, so a
@@ -76,6 +78,9 @@ type Props = {
   objectiveDebugError: string | null;
   onDebug: (row: ObjectiveStatusRow) => void;
   onCloseDebug: () => void;
+  /** Open the students behind a count. Aggregate rows have no single session to
+   *  point at, so the drill-down hangs off the number rather than the row. */
+  onOpenRoster: (title: string, entries: RosterEntry[]) => void;
 };
 
 export function ObjectiveReportsPanel({
@@ -88,6 +93,7 @@ export function ObjectiveReportsPanel({
   objectiveDebugError,
   onDebug,
   onCloseDebug,
+  onOpenRoster,
 }: Props) {
   const data = objectives ?? EMPTY;
 
@@ -180,17 +186,30 @@ export function ObjectiveReportsPanel({
                 onSort={distribution.onSort}
                 numeric
               />
-              <th>Evidence</th>
             </tr>
           </thead>
           <tbody>
             {distribution.rows.map((item) => (
               <tr key={item.objective_id}>
                 <td>{displayObjectiveName(item)}</td>
-                <td className="report-cell-numeric">{item.student_count}</td>
-                <td className="report-cell-numeric">{item.mastered_count}</td>
-                <td className="report-cell-numeric">{item.misconception_count}</td>
-                <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                <CountCell
+                  value={item.student_count}
+                  roster={item.rosters?.students}
+                  title={`Students — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.mastered_count}
+                  roster={item.rosters?.mastered}
+                  title={`Mastered — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.misconception_count}
+                  roster={item.rosters?.misconception}
+                  title={`Misconception — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
               </tr>
             ))}
           </tbody>
@@ -211,33 +230,70 @@ export function ObjectiveReportsPanel({
               <SortableTh sortKey="open" label="Open" sort={misconceptions.sort} onSort={misconceptions.onSort} numeric />
               <SortableTh sortKey="resolved" label="Resolved" sort={misconceptions.sort} onSort={misconceptions.onSort} numeric />
               <SortableTh sortKey="students" label="Students" sort={misconceptions.sort} onSort={misconceptions.onSort} numeric />
-              <th>Evidence</th>
             </tr>
           </thead>
           <tbody>
             {misconceptions.rows.map((item) => (
               <tr key={item.objective_id}>
                 <td>{displayObjectiveName(item)}</td>
-                <td className="report-cell-numeric">{item.event_count}</td>
-                <td className="report-cell-numeric">{item.open_count}</td>
-                <td className="report-cell-numeric">{item.resolved_count}</td>
-                <td className="report-cell-numeric">{item.student_count}</td>
-                <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                <CountCell
+                  value={item.event_count}
+                  roster={item.rosters?.events}
+                  title={`Misconception events — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.open_count}
+                  roster={item.rosters?.open}
+                  title={`Open misconceptions — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.resolved_count}
+                  roster={item.rosters?.resolved}
+                  title={`Resolved misconceptions — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.student_count}
+                  roster={item.rosters?.students}
+                  title={`Students — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
               </tr>
             ))}
             {unparented && (
               <tr>
                 <td>Not linked to an objective</td>
-                <td className="report-cell-numeric">{unparented.event_count}</td>
-                <td className="report-cell-numeric">{unparented.open_count}</td>
-                <td className="report-cell-numeric">{unparented.resolved_count}</td>
-                <td className="report-cell-numeric">{unparented.student_count}</td>
-                <td>{renderEvidenceAnchor('Evidence', unparented.evidence_link)}</td>
+                <CountCell
+                  value={unparented.event_count}
+                  roster={unparented.rosters?.events}
+                  title="Misconception events — not linked to an objective"
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={unparented.open_count}
+                  roster={unparented.rosters?.open}
+                  title="Open misconceptions — not linked to an objective"
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={unparented.resolved_count}
+                  roster={unparented.rosters?.resolved}
+                  title="Resolved misconceptions — not linked to an objective"
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={unparented.student_count}
+                  roster={unparented.rosters?.students}
+                  title="Students — not linked to an objective"
+                  onOpen={onOpenRoster}
+                />
               </tr>
             )}
             {misconceptions.rows.length === 0 && !unparented && (
               <tr>
-                <td colSpan={6}>No misconceptions recorded.</td>
+                <td colSpan={5}>No misconceptions recorded.</td>
               </tr>
             )}
           </tbody>
@@ -300,20 +356,36 @@ export function ObjectiveReportsPanel({
                 numeric
               />
               <SortableTh sortKey="popups" label="Popup uses" sort={completion.sort} onSort={completion.onSort} numeric />
-              <th>Evidence</th>
             </tr>
           </thead>
           <tbody>
-            {completion.rows.map((item) => (
-              <tr key={item.exercise_id}>
-                <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                <td className="report-cell-numeric">{item.completed_count}</td>
-                <td className="report-cell-numeric">{item.mastered_student_count}</td>
-                <td className="report-cell-numeric">{item.completed_without_mastery_count}</td>
-                <td className="report-cell-numeric">{item.popup_session_count ?? 0}</td>
-                <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-              </tr>
-            ))}
+            {completion.rows.map((item) => {
+              const name = item.exercise_title ?? `Exercise ${item.exercise_id}`;
+              return (
+                <tr key={item.exercise_id}>
+                  <td>{name}</td>
+                  <CountCell
+                    value={item.completed_count}
+                    roster={item.rosters?.completed}
+                    title={`Completed — ${name}`}
+                    onOpen={onOpenRoster}
+                  />
+                  <CountCell
+                    value={item.mastered_student_count}
+                    roster={item.rosters?.mastered}
+                    title={`Mastered — ${name}`}
+                    onOpen={onOpenRoster}
+                  />
+                  <CountCell
+                    value={item.completed_without_mastery_count}
+                    roster={item.rosters?.without_mastery}
+                    title={`Completed without mastery — ${name}`}
+                    onOpen={onOpenRoster}
+                  />
+                  <td className="report-cell-numeric">{item.popup_session_count ?? 0}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </ReportSection>
@@ -340,14 +412,32 @@ export function ObjectiveReportsPanel({
             </tr>
           </thead>
           <tbody>
-            {hiddenTests.rows.map((item) => (
-              <tr key={item.exercise_id}>
-                <td>{item.exercise_title ?? `Exercise ${item.exercise_id}`}</td>
-                <td className="report-cell-numeric">{item.run_count}</td>
-                <td className="report-cell-numeric">{item.passed_count}</td>
-                <td className="report-cell-numeric">{item.passed_without_mastery_count}</td>
-              </tr>
-            ))}
+            {hiddenTests.rows.map((item) => {
+              const name = item.exercise_title ?? `Exercise ${item.exercise_id}`;
+              return (
+                <tr key={item.exercise_id}>
+                  <td>{name}</td>
+                  <CountCell
+                    value={item.run_count}
+                    roster={item.rosters?.runs}
+                    title={`Hidden test runs — ${name}`}
+                    onOpen={onOpenRoster}
+                  />
+                  <CountCell
+                    value={item.passed_count}
+                    roster={item.rosters?.passed}
+                    title={`Passed — ${name}`}
+                    onOpen={onOpenRoster}
+                  />
+                  <CountCell
+                    value={item.passed_without_mastery_count}
+                    roster={item.rosters?.passed_without_mastery}
+                    title={`Passed without mastery — ${name}`}
+                    onOpen={onOpenRoster}
+                  />
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </ReportSection>

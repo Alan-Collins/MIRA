@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
+import { EvidenceRosterModal } from '../components/manager/EvidenceRosterModal';
 import { SpendBreakdown, type SpendBreakdownResponse } from '../components/manager/SpendBreakdown';
 import { BatchStatus, type BatchStatsResponse } from '../components/manager/BatchStatus';
 import { SummarisationFailures } from '../components/manager/SummarisationFailures';
@@ -35,6 +36,7 @@ import type {
   ModuleOption,
   ObjectiveDebugPayload,
   ObjectiveStatusRow,
+  RosterEntry,
   ReplyDelays,
   Responsiveness,
   SystemHealth,
@@ -232,6 +234,29 @@ export function ReportingView() {
   const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
 
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
+
+  // A count cell opens the students behind the number, and choosing one hands
+  // the whole set to the evidence pager. `rosterIndex === null` means the list
+  // is showing; a number is a position within the *readable* entries, so
+  // stepping never lands on a student whose state has no session behind it.
+  const [rosterSet, setRosterSet] = useState<{ title: string; entries: RosterEntry[] } | null>(null);
+  const [rosterIndex, setRosterIndex] = useState<number | null>(null);
+  const readableRoster = useMemo(
+    () => (rosterSet?.entries ?? []).filter((entry) => entry.evidence_link),
+    [rosterSet],
+  );
+  const openRoster = useCallback((title: string, entries: RosterEntry[]) => {
+    setRosterSet({ title, entries });
+    setRosterIndex(null);
+  }, []);
+  const closeRoster = useCallback(() => {
+    setRosterSet(null);
+    setRosterIndex(null);
+  }, []);
+  const rosterEvidence =
+    rosterIndex === null
+      ? null
+      : parseEvidenceLinkHref(readableRoster[rosterIndex]?.evidence_link ?? '');
 
   const sortedByUser = useMemo(
     () => [...byUser].sort((a, b) => b.estimated_spend_usd - a.estimated_spend_usd),
@@ -549,6 +574,37 @@ export function ReportingView() {
           onClose={() => setEvidenceTarget(null)}
         />
       )}
+      {rosterSet && rosterIndex === null && (
+        <EvidenceRosterModal
+          title={rosterSet.title}
+          entries={rosterSet.entries}
+          onSelect={(fullIndex) => {
+            const chosen = rosterSet.entries[fullIndex];
+            const position = readableRoster.indexOf(chosen);
+            setRosterIndex(position >= 0 ? position : 0);
+          }}
+          onClose={closeRoster}
+        />
+      )}
+      {rosterSet && rosterIndex !== null && rosterEvidence && (
+        <EvidenceModal
+          convId={rosterEvidence.convId}
+          userId={rosterEvidence.userId}
+          initialTab={rosterEvidence.tab}
+          quote={rosterEvidence.quote}
+          onClose={closeRoster}
+          pager={{
+            position: rosterIndex + 1,
+            total: readableRoster.length,
+            label: displayUserName(readableRoster[rosterIndex]),
+            title: rosterSet.title,
+            onPrev: () => setRosterIndex((prev) => Math.max(0, (prev ?? 0) - 1)),
+            onNext: () =>
+              setRosterIndex((prev) => Math.min(readableRoster.length - 1, (prev ?? 0) + 1)),
+            onBackToList: () => setRosterIndex(null),
+          }}
+        />
+      )}
       <header>
         <h1>Reporting &amp; Statistics</h1>
         <div className="reporting-header-controls">
@@ -610,7 +666,11 @@ export function ReportingView() {
             <section className="reporting-section">
               <h2>Objective Mastery</h2>
               {masteryGrid ? (
-                <MasteryGrid grid={masteryGrid} moduleId={selectedModuleId ?? 'all'} />
+                <MasteryGrid
+                  grid={masteryGrid}
+                  moduleId={selectedModuleId ?? 'all'}
+                  onOpenRoster={openRoster}
+                />
               ) : (
                 <p>Loading…</p>
               )}
@@ -633,6 +693,7 @@ export function ReportingView() {
                   objectiveDebugError={objectiveDebugError}
                   onDebug={(row) => void loadObjectiveDebug(row)}
                   onCloseDebug={closeObjectiveDebug}
+                  onOpenRoster={openRoster}
                 />
               )}
             </section>
@@ -644,7 +705,11 @@ export function ReportingView() {
               {!authoring ? (
                 <p>Loading…</p>
               ) : (
-                <AuthoringInsightsPanel authoring={authoring} hideEmpty={hideEmpty} />
+                <AuthoringInsightsPanel
+                  authoring={authoring}
+                  hideEmpty={hideEmpty}
+                  onOpenRoster={openRoster}
+                />
               )}
             </section>
           )}
@@ -754,6 +819,7 @@ export function ReportingView() {
                   assisted={assisted}
                   filters={filters}
                   hideEmpty={hideEmpty}
+                  onOpenRoster={openRoster}
                 />
               )}
             </section>

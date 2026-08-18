@@ -11,6 +11,7 @@
  * needs one clean run to finish it.
  */
 
+import { CountCell } from '../../components/manager/CountCell';
 import { ReportSection } from '../../components/manager/ReportSection';
 import { SortableTh } from '../../components/manager/SortableTh';
 import { StatusChip } from '../../components/manager/StatusChip';
@@ -22,6 +23,7 @@ import type {
   AssistedObjectiveRow,
   AssistedStudentRow,
   CappedMasteryRow,
+  RosterEntry,
 } from './types';
 
 const HELP_LABEL: Record<string, string> = {
@@ -64,9 +66,10 @@ type Props = {
   assisted: AssistedMastery | undefined;
   filters: ReportFilters;
   hideEmpty: boolean;
+  onOpenRoster: (title: string, entries: RosterEntry[]) => void;
 };
 
-export function AssistedMasteryPanel({ assisted, filters, hideEmpty }: Props) {
+export function AssistedMasteryPanel({ assisted, filters, hideEmpty, onOpenRoster }: Props) {
   const data = assisted ?? EMPTY;
   const capped = useReportTable(data.capped, filters, cappedAccessor);
   const objectives = useReportTable(data.by_objective, filters, objectiveAccessor);
@@ -138,23 +141,36 @@ export function AssistedMasteryPanel({ assisted, filters, hideEmpty }: Props) {
               <SortableTh sortKey="assisted" label="Assisted" sort={objectives.sort} onSort={objectives.onSort} numeric />
               <SortableTh sortKey="share" label="Share" sort={objectives.sort} onSort={objectives.onSort} numeric />
               <SortableTh sortKey="capped" label="Capped students" sort={objectives.sort} onSort={objectives.onSort} numeric />
-              <th>Evidence</th>
             </tr>
           </thead>
           <tbody>
             {objectives.rows.map((item) => (
               <tr key={item.objective_id}>
                 <td>{displayObjectiveName(item)}</td>
-                <td className="report-cell-numeric">{item.mastery_event_count}</td>
-                <td className="report-cell-numeric">{item.assisted_event_count}</td>
+                <CountCell
+                  value={item.mastery_event_count}
+                  roster={item.rosters?.mastery_events}
+                  title={`Mastery evidence — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.assisted_event_count}
+                  roster={item.rosters?.assisted_events}
+                  title={`Assisted mastery evidence — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
                 <td className="report-cell-numeric">{formatPercent(item.assisted_share)}</td>
-                <td className="report-cell-numeric">{item.capped_student_count}</td>
-                <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                <CountCell
+                  value={item.capped_student_count}
+                  roster={item.rosters?.capped_students}
+                  title={`Capped students — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
               </tr>
             ))}
             {objectives.rows.length === 0 && (
               <tr>
-                <td colSpan={6}>No mastery evidence recorded yet.</td>
+                <td colSpan={5}>No mastery evidence recorded yet.</td>
               </tr>
             )}
           </tbody>

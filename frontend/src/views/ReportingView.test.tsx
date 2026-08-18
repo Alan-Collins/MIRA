@@ -22,7 +22,18 @@ vi.mock('../components/charts/HourlyActiveBar', () => ({
   HourlyActiveBar: () => <div data-testid="hourly-active" />,
 }));
 vi.mock('../components/manager/EvidenceModal', () => ({
-  EvidenceModal: ({ convId }: { convId: string }) => <div data-testid="evidence-modal">{convId}</div>,
+  EvidenceModal: ({ convId, pager }: { convId: string; pager?: { position: number; total: number; label?: string | null; onNext: () => void } }) => (
+    <div data-testid="evidence-modal">
+      {convId}
+      {pager && (
+        <>
+          <span data-testid="pager-position">{pager.position} of {pager.total}</span>
+          <span data-testid="pager-label">{pager.label}</span>
+          <button onClick={pager.onNext}>mock-next</button>
+        </>
+      )}
+    </div>
+  ),
 }));
 
 import { ReportingView } from './ReportingView';
@@ -71,7 +82,18 @@ const OVERVIEW = {
         student_count: 2,
         mastered_count: 1,
         misconception_count: 1,
-        evidence_link: null,
+        rosters: {
+          students: [
+            { user_id: 'alice', username: 'alice', preferred_name: 'Alice', detail: 'mastered', evidence_link: 'mira://evidence?conv_id=conv-a&user_id=2&tab=transcript' },
+            { user_id: 'bob', username: 'bob', preferred_name: 'Bob', detail: 'misconception', evidence_link: 'mira://evidence?conv_id=conv-b&user_id=3&tab=transcript' },
+          ],
+          mastered: [
+            { user_id: 'alice', username: 'alice', preferred_name: 'Alice', detail: 'mastered', evidence_link: 'mira://evidence?conv_id=conv-a&user_id=2&tab=transcript' },
+          ],
+          misconception: [
+            { user_id: 'bob', username: 'bob', preferred_name: 'Bob', detail: 'misconception', evidence_link: 'mira://evidence?conv_id=conv-b&user_id=3&tab=transcript' },
+          ],
+        },
       },
     ],
     misconception_frequency: [
@@ -253,6 +275,66 @@ describe('ReportingView — sidebar sections', () => {
     await renderView();
     expect(screen.queryByText('Objective Mastery Summary')).toBeNull();
     expect(screen.queryByText('Tuple mutability')).toBeNull();
+  });
+
+  describe('count-cell drill-down', () => {
+    async function openDistribution() {
+      await renderView();
+      await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
+      await openSection('Objective Mastery Distribution');
+    }
+
+    it('opens the students behind a count from the number itself', async () => {
+      await openDistribution();
+      await userEvent.click(
+        await screen.findByRole('button', { name: /2 students — Students — Tuple mutability/ }),
+      );
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Alice')).toBeInTheDocument();
+      expect(within(dialog).getByText('Bob')).toBeInTheDocument();
+    });
+
+    // The bug this replaces: one "Evidence" button per row, wired to whichever
+    // student the state query happened to yield first.
+    it('no longer offers a single evidence link on an aggregate row', async () => {
+      await openDistribution();
+      const table = (await screen.findByText('Tuple mutability')).closest('table');
+      expect(within(table as HTMLElement).queryByText('Evidence')).toBeNull();
+    });
+
+    it('reads one student\'s transcript with the rest of the set to hand', async () => {
+      await openDistribution();
+      await userEvent.click(
+        await screen.findByRole('button', { name: /2 students — Students — Tuple mutability/ }),
+      );
+      await userEvent.click(screen.getByRole('button', { name: /Alice/ }));
+
+      expect(screen.getByTestId('evidence-modal')).toHaveTextContent('conv-a');
+      expect(screen.getByTestId('pager-position')).toHaveTextContent('1 of 2');
+      expect(screen.getByTestId('pager-label')).toHaveTextContent('Alice');
+    });
+
+    it('steps to the next student in the set', async () => {
+      await openDistribution();
+      await userEvent.click(
+        await screen.findByRole('button', { name: /2 students — Students — Tuple mutability/ }),
+      );
+      await userEvent.click(screen.getByRole('button', { name: /Alice/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'mock-next' }));
+
+      expect(screen.getByTestId('evidence-modal')).toHaveTextContent('conv-b');
+      expect(screen.getByTestId('pager-label')).toHaveTextContent('Bob');
+    });
+
+    it('opens only the students in the column that was clicked', async () => {
+      await openDistribution();
+      await userEvent.click(
+        await screen.findByRole('button', { name: /1 student — Mastered — Tuple mutability/ }),
+      );
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Alice')).toBeInTheDocument();
+      expect(within(dialog).queryByText('Bob')).toBeNull();
+    });
   });
 
   // Assignments are a skeleton in MIRA and unused; the table read as an

@@ -1,5 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { nextSortState, sortRows, type SortState, type SortValue } from '../../views/reporting/tableTools';
+import type { RosterEntry, Rosters } from '../../views/reporting/types';
+import { CountCell } from './CountCell';
 import { SortableTh } from './SortableTh';
 
 export type MasteryStatusCounts = {
@@ -15,6 +17,7 @@ export type MasteryCriterionRow = {
   criterion_id: number;
   label: string;
   counts: MasteryStatusCounts;
+  rosters?: Rosters;
 };
 
 export type MasteryObjectiveRow = {
@@ -23,6 +26,7 @@ export type MasteryObjectiveRow = {
   objective_label: string | null;
   student_count: number;
   counts: MasteryStatusCounts;
+  rosters?: Rosters;
   criteria: MasteryCriterionRow[];
 };
 
@@ -58,14 +62,38 @@ const objectiveValue = (row: MasteryObjectiveRow, key: string): SortValue =>
 const criterionValue = (row: MasteryCriterionRow, key: string): SortValue =>
   key === 'objective' ? row.label : row.counts[key as keyof MasteryStatusCounts];
 
-function StatusCells({ counts }: { counts: MasteryStatusCounts }) {
+/** Every cell here is a student count, and until the rosters arrived none of
+ *  them could be opened — the richest table in Reporting was the least
+ *  clickable. The row's own name goes in the title so the dialog says which
+ *  objective or criterion the column was read against. */
+function StatusCells({
+  counts,
+  rosters,
+  rowName,
+  onOpenRoster,
+}: {
+  counts: MasteryStatusCounts;
+  rosters?: Rosters;
+  rowName: string;
+  onOpenRoster?: (title: string, entries: RosterEntry[]) => void;
+}) {
   return (
     <>
-      {STATUS_COLUMNS.map((col) => (
-        <td key={col.key} className="mastery-grid-count">
-          {counts[col.key]}
-        </td>
-      ))}
+      {STATUS_COLUMNS.map((col) =>
+        onOpenRoster ? (
+          <CountCell
+            key={col.key}
+            value={counts[col.key]}
+            roster={rosters?.[col.key]}
+            title={`${col.label} — ${rowName}`}
+            onOpen={onOpenRoster}
+          />
+        ) : (
+          <td key={col.key} className="mastery-grid-count">
+            {counts[col.key]}
+          </td>
+        ),
+      )}
     </>
   );
 }
@@ -73,11 +101,14 @@ function StatusCells({ counts }: { counts: MasteryStatusCounts }) {
 export function MasteryGrid({
   grid,
   moduleId = 'all',
+  onOpenRoster,
 }: {
   grid: MasteryGrid;
   /** The page-level module filter. The grid is already grouped by module, so
    *  the selection is applied here rather than refetched. */
   moduleId?: number | 'all';
+  /** Open the students behind a count. Omitted, the cells stay plain text. */
+  onOpenRoster?: (title: string, entries: RosterEntry[]) => void;
 }) {
   // Modules default expanded (managers want the objective rollups at a glance);
   // objectives default collapsed so criteria stay tucked away until drilled into.
@@ -173,7 +204,12 @@ export function MasteryGrid({
                             <span className="mastery-grid-objective-static">{objName}</span>
                           )}
                         </td>
-                        <StatusCells counts={objective.counts} />
+                        <StatusCells
+                          counts={objective.counts}
+                          rosters={objective.rosters}
+                          rowName={objName}
+                          onOpenRoster={onOpenRoster}
+                        />
                       </tr>
                       {objOpen &&
                         sortRows(objective.criteria, sort, criterionValue).map((criterion) => (
@@ -182,7 +218,12 @@ export function MasteryGrid({
                             className="mastery-grid-criterion-row"
                           >
                             <td className="mastery-grid-criterion-cell">– {criterion.label}</td>
-                            <StatusCells counts={criterion.counts} />
+                            <StatusCells
+                              counts={criterion.counts}
+                              rosters={criterion.rosters}
+                              rowName={criterion.label}
+                              onOpenRoster={onOpenRoster}
+                            />
                           </tr>
                         ))}
                     </Fragment>

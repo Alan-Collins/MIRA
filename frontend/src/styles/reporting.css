@@ -688,6 +688,91 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A count that opens the students it counts. Underlined rather than
+   button-shaped: a table of these should read as numbers first, and a grid of
+   buttons reads as a toolbar. */
+.report-count-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+}
+
+.report-count-button:hover,
+.report-count-button:focus-visible {
+  text-decoration-style: solid;
+}
+
+.roster-modal {
+  max-width: 560px;
+  width: 100%;
+}
+
+.roster-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.roster-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.roster-list__button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.roster-list__button:hover,
+.roster-list__button:focus-visible {
+  background: var(--surface2);
+}
+
+.roster-list__button--inert {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.roster-list__button--inert:hover {
+  background: none;
+}
+
+.roster-list__name {
+  font-weight: 600;
+}
+
+.roster-list__detail {
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: right;
+}
+
 /* Column headers stay put while a long table scrolls. `border-collapse` drops
    borders on sticky cells, so the rule is drawn with a shadow instead. */
 .report-section-body .reporting-table thead th {

@@ -1,9 +1,16 @@
+import { CountCell } from '../../components/manager/CountCell';
 import { ReportSection } from '../../components/manager/ReportSection';
 import { SortableTh } from '../../components/manager/SortableTh';
 import { displayObjectiveName } from './shared';
 import { useReportTable } from './useReportTable';
 import { NO_REPORT_FILTERS, type SortValue } from './tableTools';
-import type { AuthoringInsights, CoverageGap, CriterionBottleneck, ExerciseCriterionScore } from './types';
+import type {
+  AuthoringInsights,
+  CoverageGap,
+  CriterionBottleneck,
+  ExerciseCriterionScore,
+  RosterEntry,
+} from './types';
 
 // Authoring insights are cohort aggregates: no row carries a student or a
 // status, so the page-level filters cannot narrow them. They still sort.
@@ -79,9 +86,11 @@ function ExerciseCriteriaTable({ exercise, hideEmpty }: { exercise: ExerciseCrit
 export function AuthoringInsightsPanel({
   authoring,
   hideEmpty,
+  onOpenRoster,
 }: {
   authoring: AuthoringInsights;
   hideEmpty: boolean;
+  onOpenRoster: (title: string, entries: RosterEntry[]) => void;
 }) {
   const bottlenecks = useReportTable(authoring.criterion_bottlenecks, NO_REPORT_FILTERS, bottleneckAccessor);
   const gaps = useReportTable(authoring.coverage_gaps, NO_REPORT_FILTERS, gapAccessor);
@@ -110,9 +119,24 @@ export function AuthoringInsightsPanel({
               <tr key={item.criterion_id}>
                 <td>{item.criterion_label}</td>
                 <td>{displayObjectiveName(item)}</td>
-                <td className="report-cell-numeric">{item.student_count}</td>
-                <td className="report-cell-numeric">{item.stalled_count}</td>
-                <td className="report-cell-numeric">{item.mastered_count}</td>
+                <CountCell
+                  value={item.student_count}
+                  roster={item.rosters?.students}
+                  title={`Students — ${item.criterion_label}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.stalled_count}
+                  roster={item.rosters?.stalled}
+                  title={`Stalled — ${item.criterion_label}`}
+                  onOpen={onOpenRoster}
+                />
+                <CountCell
+                  value={item.mastered_count}
+                  roster={item.rosters?.mastered}
+                  title={`Mastered — ${item.criterion_label}`}
+                  onOpen={onOpenRoster}
+                />
                 <td className="report-cell-numeric">{Math.round(item.stall_rate * 100)}%</td>
               </tr>
             ))}
