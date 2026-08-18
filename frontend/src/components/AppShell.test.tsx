@@ -125,35 +125,14 @@ describe('AppShell — student navigation', () => {
   });
 });
 
-describe('AppShell — tour replay', () => {
-  it('shows a "Replay tour" button for a student who is not touring', async () => {
+describe('AppShell — tour launcher', () => {
+  // The tour launcher moved to the Account section landing page: it is a
+  // once-or-twice control, and the sidebar footer is for things a student
+  // reaches all the time.
+  it('shows no tour button in the sidebar footer', async () => {
     mockGetUserRole.mockReturnValue('user');
     await renderShell();
-    expect(screen.getByRole('button', { name: /replay tour/i })).toBeInTheDocument();
-  });
-
-  it('starts the tour on the current page when Replay tour is clicked', async () => {
-    // A logged-in student replaying the tour should stay on their current page
-    // (the welcome modal floats over it) rather than being bounced to login.
-    mockGetUserRole.mockReturnValue('user');
-    window.history.replaceState(null, '', '#/my-progress');
-    await renderShell('my-progress');
-    await userEvent.click(screen.getByRole('button', { name: /replay tour/i }));
-    expect(mockNavigate).toHaveBeenCalledWith('my-progress', undefined);
-    window.history.replaceState(null, '', '/');
-  });
-
-  it('hides the Replay tour button while the tour is already active', async () => {
-    mockGetUserRole.mockReturnValue('user');
-    activateTour();
-    await renderShell();
-    expect(screen.queryByRole('button', { name: /replay tour/i })).not.toBeInTheDocument();
-  });
-
-  it('does not show Replay tour for a manager', async () => {
-    mockGetUserRole.mockReturnValue('manager');
-    await renderShell('manager-home');
-    expect(screen.queryByRole('button', { name: /replay tour/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /tour/i })).not.toBeInTheDocument();
   });
 
   it('renders the student sidebar for a manager replaying the tour', async () => {
@@ -349,11 +328,11 @@ describe('AppShell — awaiting-summary button', () => {
   it('is absent when nothing is awaiting summary', async () => {
     mockPendingSummaries([]);
     await renderShell();
-    await waitFor(() => expect(screen.getByLabelText(/replay tour/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText(/log out/i)).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: /awaiting summary/i })).toBeNull();
   });
 
-  it('appears above Replay tour once sessions are queued', async () => {
+  it('appears above the other footer controls once sessions are queued', async () => {
     mockPendingSummaries([
       { conv_id: 'office_hours-1', kind: 'student', exercise_title: 'PCR', ended_at: null },
     ]);
@@ -361,9 +340,9 @@ describe('AppShell — awaiting-summary button', () => {
     const btn = await screen.findByRole('button', { name: /awaiting summary/i });
     expect(btn).toBeInTheDocument();
 
-    // Order matters: it sits above the replay-tour control.
-    const replay = screen.getByLabelText(/replay tour/i);
-    expect(btn.compareDocumentPosition(replay) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Order matters: it sits above the log-out control.
+    const logout = screen.getByLabelText(/log out/i);
+    expect(btn.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('opens the pending-summaries list when clicked', async () => {

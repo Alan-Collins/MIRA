@@ -1,4 +1,5 @@
 import { navigate } from '../lib/navigate';
+import { startTour } from '../tour/tourState';
 import { useExerciseCounts, cardClass } from '../lib/exerciseCounts';
 import type { NavSection } from '../components/appShellNav';
 import { slugify } from '../lib/slugify';
@@ -26,7 +27,11 @@ export function SectionLandingView({ section }: { section: NavSection }) {
                 className={className}
                 role="button"
                 data-tour-id={`card-${slugify(item.label)}`}
-                onClick={() => navigate(item.route, item.state)}
+                onClick={() =>
+                  item.action === 'start-tour'
+                    ? startTour()
+                    : item.route && navigate(item.route, item.state)
+                }
               >
                 <h3>{item.label}</h3>
                 <p>{item.description}</p>

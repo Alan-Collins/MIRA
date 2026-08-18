@@ -6,7 +6,7 @@ import { ManagerBanner } from './ManagerBanner';
 import { IssueNotificationBell } from './manager/IssueNotificationBell';
 import { PendingSummariesModal, type PendingSummary } from './PendingSummariesModal';
 import { EvidenceModal } from './manager/EvidenceModal';
-import { isTourActive, startTour } from '../tour/tourState';
+import { isTourActive } from '../tour/tourState';
 import { useTourHighlight } from '../tour/TourController';
 import { useIsPhone } from '../hooks/useIsPhone';
 import {
@@ -101,20 +101,13 @@ function SectionIcon({ id }: { id: string }) {
 }
 
 /** Decorative icon for a footer action button (aria-hidden; the button labels it). */
-function ActionIcon({ name }: { name: 'replay' | 'impersonate' | 'logout' | 'awaiting' }) {
+function ActionIcon({ name }: { name: 'impersonate' | 'logout' | 'awaiting' }) {
   const paths: Record<string, ReactNode> = {
     // Clock face "awaiting summary".
     awaiting: (
       <>
         <circle cx="12" cy="12" r="9" />
         <path d="M12 7v5l3 2" />
-      </>
-    ),
-    // Circular-arrow "replay".
-    replay: (
-      <>
-        <path d="M23 4v6h-6" />
-        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
       </>
     ),
     // Eye "view as user".
@@ -276,17 +269,6 @@ export function AppShell({ route, routeState, children }: AppShellProps) {
               <span className="sidebar-footer__label">
                 Awaiting summary ({pending.length})
               </span>
-            </button>
-          )}
-          {!managerMode && !isTourActive() && (
-            <button
-              className="btn-secondary sidebar-footer__btn"
-              aria-label="Replay tour"
-              title="Replay tour"
-              onClick={() => startTour()}
-            >
-              <ActionIcon name="replay" />
-              <span className="sidebar-footer__label">Replay tour</span>
             </button>
           )}
           {managerMode && <IssueNotificationBell />}

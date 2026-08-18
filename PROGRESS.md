@@ -1,5 +1,21 @@
 # Progress
 
+## ✅ Tour: no false "click here", and the launcher moves to Account (2026-08-18)
+
+Every spotlight step captioned its ring "Click here to continue", including the four that also
+show a modal (`pair-ui-code`/`-terminal`/`-chat`, `skills-intro`). There the click does nothing —
+the modal's Next advances — so the caption instructed a dead end. `TourSpotlight`'s `label` is now
+optional and the callout renders only when given one; `TourController` supplies it exactly on the
+steps whose way on *is* the ringed element (`advance.on` of `route` or `proceed`). The other steps
+keep the ring alone, which was already the legible part.
+
+The sidebar footer's "Replay tour" is gone — it said *replay* to students who had never taken it,
+and a once-or-twice control does not earn permanent nav space. It reappears as a **Take the Tour**
+card on the Account landing page, beside Settings and Help & Guides. Cards were route-only, so
+`NavItem` gains an optional `action` (`'start-tour'`) with `route` now optional, and
+`SectionLandingView` runs the action in place instead of navigating — the tour is an overlay over
+the current page, not a destination. `AppShell` loses the button and the now-unused replay icon.
+
 ## ✅ Session review shows what the student typed, not the riders (2026-08-18)
 
 The exercise review modal replayed a student's turn verbatim, so a `[CODE CHANGE]` marker and the

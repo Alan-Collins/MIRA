@@ -261,3 +261,39 @@ describe('TourController — exit control', () => {
     expect(isTourActive()).toBe(false);
   });
 });
+
+describe('TourController — spotlight callout', () => {
+  // Only a step the user advances by clicking the ringed element earns the
+  // "Click here to continue" prompt. On a step that also shows a modal, the
+  // click does nothing — the modal's CTA advances — so the prompt would be a lie.
+  it('shows the callout on a step that advances on the highlighted click', () => {
+    setTourStepId('goto-practice'); // highlight-only, advance on route
+    const { container } = render(
+      <TourController route="user-home">
+        <button data-tour-id="nav-practice">Practice</button>
+      </TourController>,
+    );
+    expect(container.querySelector('.tour-callout')).toHaveTextContent(/click here to continue/i);
+  });
+
+  it('shows the callout on a Proceed step (the chip it rings is the way on)', () => {
+    setTourStepId('why-chatbot'); // highlight = tour-proceed, advance on proceed
+    const { container } = render(
+      <TourController route="tour-chatbot">
+        <div>app</div>
+      </TourController>,
+    );
+    expect(container.querySelector('.tour-callout')).toHaveTextContent(/click here to continue/i);
+  });
+
+  it('omits the callout on a step whose modal is the way on', () => {
+    setTourStepId('pair-ui-code'); // highlight + modal, advance on modal-close
+    const { container } = render(
+      <TourController route="tour-pair-coding">
+        <div data-tour-id="pair-code">editor</div>
+      </TourController>,
+    );
+    expect(container.querySelector('.tour-ring')).not.toBeNull();
+    expect(container.querySelector('.tour-callout')).toBeNull();
+  });
+});

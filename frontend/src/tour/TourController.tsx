@@ -108,7 +108,20 @@ export function TourController({ route, children }: TourControllerProps) {
       {/* Highlight steps cut a hole; modal steps get a full blocker beneath the
           modal. Playback steps get neither — the tour session view is inert by
           construction and owns its own (clickable) Pause / Skip controls. */}
-      {(step.highlight || step.modal) && <TourSpotlight highlight={step.highlight} />}
+      {(step.highlight || step.modal) && (
+        <TourSpotlight
+          highlight={step.highlight}
+          // Only prompt for a click where the click is the way on: a `route`
+          // step waits on the ringed nav item/card, a `proceed` step on the
+          // ringed chip. On a step that also shows a modal, the CTA advances and
+          // clicking the ringed element does nothing — so it gets the ring alone.
+          label={
+            step.advance.on === 'route' || step.advance.on === 'proceed'
+              ? 'Click here to continue'
+              : undefined
+          }
+        />
+      )}
       {step.modal && (
         <TourModal
           title={step.modal.title}

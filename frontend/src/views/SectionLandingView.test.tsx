@@ -94,3 +94,27 @@ describe('SectionLandingView — My Progress (no availability logic)', () => {
     expect(mockNavigate).toHaveBeenCalledWith('objectives', undefined);
   });
 });
+
+describe('SectionLandingView — Account (tour card)', () => {
+  // The tour launcher lives here rather than in the sidebar footer: it is used
+  // once or twice, not on every visit.
+  it('offers a "Take the Tour" card', async () => {
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderLanding('account');
+    expect(screen.getByText('Take the Tour')).toBeInTheDocument();
+    expect(screen.getByText(/guided walkthrough/i)).toBeInTheDocument();
+  });
+
+  it('starts the tour in place when the card is clicked (no route change)', async () => {
+    sessionStorage.clear();
+    mockFetch.mockReturnValue(new Promise(() => {}));
+    await renderLanding('account');
+    await userEvent.click(screen.getByText('Take the Tour').closest('[role="button"]')!);
+    const { getTourStepId } = await import('../tour/tourState');
+    const { TOUR_FIRST_STEP_ID } = await import('../tour/steps');
+    expect(getTourStepId()).toBe(TOUR_FIRST_STEP_ID);
+    // startTour re-navigates to wherever the user already is, not to a card route.
+    expect(mockNavigate).toHaveBeenCalledWith('user-home', undefined);
+    sessionStorage.clear();
+  });
+});

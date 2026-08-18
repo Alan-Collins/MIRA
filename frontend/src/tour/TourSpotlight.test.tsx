@@ -28,7 +28,7 @@ describe('TourSpotlight — callout placement', () => {
     document.body.appendChild(target);
     stubRect(target, { top: 100, left: 200, width: 120, height: 40 });
 
-    const { container } = render(<TourSpotlight highlight="thing" />);
+    const { container } = render(<TourSpotlight highlight="thing" label="Click here to continue" />);
     const callout = container.querySelector('.tour-callout') as HTMLElement;
     expect(parseFloat(callout.style.top)).toBeGreaterThan(140);
     target.remove();
@@ -44,9 +44,25 @@ describe('TourSpotlight — callout placement', () => {
     document.body.appendChild(target);
     stubRect(target, { top: 760, left: 600, width: 120, height: 34 });
 
-    const { container } = render(<TourSpotlight highlight="thing" />);
+    const { container } = render(<TourSpotlight highlight="thing" label="Click here to continue" />);
     const callout = container.querySelector('.tour-callout') as HTMLElement;
     expect(parseFloat(callout.style.top)).toBeLessThan(760);
+    target.remove();
+  });
+});
+
+describe('TourSpotlight — callout presence', () => {
+  // A step whose click does not advance the tour (the modal's Next does) passes
+  // no label: the ring alone marks the element, with no instruction to click it.
+  it('renders no callout when given no label', () => {
+    const target = document.createElement('button');
+    target.setAttribute('data-tour-id', 'thing');
+    document.body.appendChild(target);
+    stubRect(target, { top: 100, left: 200, width: 120, height: 40 });
+
+    const { container } = render(<TourSpotlight highlight="thing" />);
+    expect(container.querySelector('.tour-ring')).not.toBeNull();
+    expect(container.querySelector('.tour-callout')).toBeNull();
     target.remove();
   });
 });

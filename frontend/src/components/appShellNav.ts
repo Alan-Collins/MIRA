@@ -4,13 +4,20 @@ import type { ExerciseKind } from '../lib/exerciseCounts';
 /** A single tool within a section — becomes a card on the section landing page. */
 export interface NavItem {
   label: string;
-  route: AppRoute;
+  /** Route the card opens. Omitted on an action card (see `action`). */
+  route?: AppRoute;
   /** Route state passed to navigate(), e.g. { kind } for exercise-list links. */
   state?: unknown;
   /** Card description restored on the section landing page. */
   description: string;
   /** When set, the card greys out if no exercises of this kind are available. */
   availabilityKind?: ExerciseKind;
+  /**
+   * An in-place action instead of navigation: the card runs it and the user
+   * stays put. The tour uses this — it is an overlay over the current page, not
+   * a route — so it can sit in the section config beside the real destinations.
+   */
+  action?: 'start-tour';
 }
 
 /**
@@ -42,7 +49,7 @@ export function sectionNavLabel(section: NavSection): string {
 
 /** Route the sidebar entry navigates to. */
 export function sectionTargetRoute(section: NavSection): AppRoute {
-  return isDirectSection(section) ? section.items[0].route : section.landingRoute;
+  return isDirectSection(section) ? (section.items[0].route ?? section.landingRoute) : section.landingRoute;
 }
 
 /** Route state the sidebar entry navigates with. */
@@ -155,6 +162,11 @@ export const STUDENT_SECTIONS: NavSection[] = [
         label: 'Help & Guides',
         route: 'help',
         description: 'Learn what MIRA is, how each tool works, and how to get the most out of it.',
+      },
+      {
+        label: 'Take the Tour',
+        action: 'start-tour',
+        description: 'Take a guided walkthrough of MIRA and the exercises it offers.',
       },
     ],
   },

@@ -10,7 +10,11 @@ interface Rect {
 interface TourSpotlightProps {
   /** `data-tour-id` of the element to cut a hole around. Omitted = full blocker. */
   highlight?: string;
-  /** Small text shown next to the highlighted element. */
+  /**
+   * Small text shown next to the highlighted element. Omitted on steps where
+   * clicking the target does nothing — the ring alone marks it, and a modal's
+   * CTA is what advances — so the tour never prompts a click it will ignore.
+   */
   label?: string;
 }
 
@@ -37,7 +41,7 @@ function findTarget(highlight: string | undefined): Element | null {
  * element outside the target or the tour's own UI — so navigation stays linear
  * even where layout-based hit-testing can't be relied on.
  */
-export function TourSpotlight({ highlight, label = 'Click here to continue' }: TourSpotlightProps) {
+export function TourSpotlight({ highlight, label }: TourSpotlightProps) {
   const [target, setTarget] = useState<Element | null>(() => findTarget(highlight));
   const [rect, setRect] = useState<Rect | null>(null);
   const calloutRef = useRef<HTMLDivElement>(null);
@@ -200,13 +204,15 @@ export function TourSpotlight({ highlight, label = 'Click here to continue' }: T
           height: holeBottom - holeTop,
         }}
       />
-      <div
-        ref={calloutRef}
-        className="tour-callout"
-        style={{ top: calloutTop, left: calloutLeft, maxWidth: `calc(100vw - ${2 * EDGE}px)` }}
-      >
-        {label}
-      </div>
+      {label && (
+        <div
+          ref={calloutRef}
+          className="tour-callout"
+          style={{ top: calloutTop, left: calloutLeft, maxWidth: `calc(100vw - ${2 * EDGE}px)` }}
+        >
+          {label}
+        </div>
+      )}
     </div>
   );
 }
