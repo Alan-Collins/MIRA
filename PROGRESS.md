@@ -1,5 +1,43 @@
 # Progress
 
+## ✅ Two reporting-page bugs, and the schema drift behind one of them (2026-08-18)
+
+**The per-student filter emptied every table.** The dropdown sent the numeric `users.id`; the
+objective-analytics rows carry the *username* in their `user_id` field, because
+`analytics_service` resolves the id to `user.username` before building the row. The comparison
+never matched. Other reporting payloads do put the numeric id there, so neither convention alone
+is enough — `ReportFilters` now carries the selected student under both names and a row matches
+on either. The dropdown also labelled students by username while the tables label them by
+`preferred_name`, which read as two different people; both now use `displayUserName`. The
+`ReportingView` fixture was rewritten to the production convention (`user_id: 'alice'`), which is
+what let the bug live behind 23 passing tests.
+
+**Debug payloads now open in a dialog.** Both raw-JSON dumps rendered inline at the foot of the
+surface that launched them, so on any table tall enough to fill the viewport the payload landed
+several screens under the click and the button read as inert. `DebugJsonModal` is the shared
+chrome — title, the row it was opened from, a scrolling body, copy, Escape/backdrop close — and
+callers with their own view (the candidate audit debug's JSON/Markdown toggle) pass `body` and
+`copyText`. The objective debug now also opens on click rather than on arrival, and checks
+`resp.ok` before `resp.json()`: this endpoint's 500 carries a plain-text body, so the parse threw
+and the failure was swallowed whole.
+
+**Eight columns were missing from every pre-existing database.** Found while chasing the debug
+button, which 500s on `student_objective_states.pending_unassisted`. `schema.sql` is applied with
+`CREATE TABLE IF NOT EXISTS`, so a table an earlier release created never picks up a column added
+to the file afterwards; four hand-rolled `_add_missing_*_columns` methods covered some tables and
+nothing covered the rest. Audited against a three-week-old UAT snapshot: `pending_unassisted` on
+both state tables, `sessions.sweep_settled_message_id`,
+`user_exercise_state.review_flag_cleared_event_id`, `objective_mastery_criteria.verb`,
+`objective_extraction_candidates.seed_origin_json`, `exercises.completion_criterion_uids_json`
+and `.prediction_items_json`. The state-table one breaks *every write of a student's mastery* on
+an upgraded deployment, silently. Now driven from one `_EVOLVED_COLUMNS` table so the next added
+column has a single place to go.
+
+📋 **Still open: `course_modules.section_id`.** `INTEGER NOT NULL` with a foreign key and no
+default, so `ADD COLUMN` cannot place it on a table that already has rows. It needs a data
+migration that invents a section per course run and adopts the existing modules into it — a
+product decision (what the section is called, how modules order within it), not a mechanical one.
+
 ## ✅ One pass over the whole session, mentor popups included (2026-08-17)
 
 An in-session mentor popup used to be summarised as its own conversation, and its conclusions
