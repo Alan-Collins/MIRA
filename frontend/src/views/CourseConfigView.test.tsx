@@ -1880,10 +1880,9 @@ describe('CourseConfigView', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /view audit debug/i }));
 
-    // Panel opens; the prompt is never shown.
-    const heading = await screen.findByRole('heading', { name: /audit debug/i });
-    const panel = heading.closest('.candidate-debug') as HTMLElement;
-    expect(panel).toBeTruthy();
+    // Opens as a dialog over the page, not inline under a long candidate list;
+    // the prompt is never shown.
+    const panel = await screen.findByRole('dialog', { name: /audit debug/i });
     expect(within(panel).queryByText(/SENSITIVE PROMPT TEXT/)).toBeNull();
 
     // JSON is pretty-printed (indented, multi-line), not a single compact line.
@@ -1895,9 +1894,9 @@ describe('CourseConfigView', () => {
     expect(within(panel).getByRole('heading', { name: /extracted objectives/i })).toBeInTheDocument();
     expect(panel.querySelector('pre')).toBeNull();
 
-    // Close button dismisses the panel.
-    await userEvent.click(within(panel).getByRole('button', { name: /close audit debug/i }));
-    expect(screen.queryByRole('heading', { name: /audit debug/i })).toBeNull();
+    // Close button dismisses the dialog.
+    await userEvent.click(within(panel).getByRole('button', { name: /^close$/i }));
+    expect(screen.queryByRole('dialog', { name: /audit debug/i })).toBeNull();
   });
 
   it('surfaces the server detail message when approve returns 409', async () => {

@@ -42,7 +42,9 @@ const OVERVIEW = {
         objective_id: 21,
         objective_slug: 'tuple-mutability',
         objective_label: 'Tuple mutability',
-        user_id: '2',
+        // `user_id` carries the *username* here, matching what
+        // analytics_service.py actually emits for these rows.
+        user_id: 'alice',
         username: 'alice',
         preferred_name: 'Alice',
         current_status: 'misconception',
@@ -53,7 +55,7 @@ const OVERVIEW = {
         objective_id: 21,
         objective_slug: 'tuple-mutability',
         objective_label: 'Tuple mutability',
-        user_id: '3',
+        user_id: 'bob',
         username: 'bob',
         preferred_name: 'Bob',
         current_status: 'mastered',
@@ -181,6 +183,12 @@ function route(url: string) {
   if (url.includes('/modules')) return json([]);
   if (url === '/manager/users') return json(USERS);
   if (url.startsWith('/manager/analytics/overview')) return json(OVERVIEW);
+  if (url.startsWith('/manager/analytics/debug/objectives/'))
+    return json({
+      objective: { id: 21, slug: 'tuple-mutability' },
+      state: { user_id: 2, current_status: 'misconception' },
+      evidence_events: [],
+    });
   if (url === '/manager/analytics/mastery-grid') return json({ modules: [] });
   if (url.startsWith('/manager/analytics/authoring-insights')) return json(AUTHORING);
   if (url.includes('/exercise-history')) return json(EXERCISE_HISTORY);
@@ -429,6 +437,51 @@ describe('ReportingView — reading the reports', () => {
     const table = within(screen.getByRole('table'));
     expect(table.getByText('mastered')).toHaveClass('status-chip--mastered');
     expect(table.getByText('misconception')).toHaveClass('status-chip--misconception');
+  });
+
+  it('opens the objective debug payload in a dialog, not below the table', async () => {
+    // Inline, the dump landed several screens under a full-height table and the
+    // button read as inert. The dialog is the fix, so it is what is asserted.
+    await openObjectiveReports();
+    await openSection('Status by Student');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Debug' })[0]);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Objective Debug' });
+    expect(within(dialog).getByTestId('debug-json').textContent).toContain('"current_status"');
+    // Named the way the table names the row, not by internal ids.
+    expect(within(dialog).getByText('Tuple mutability · Alice')).toBeInTheDocument();
+  });
+
+  it('closes the debug dialog again', async () => {
+    await openObjectiveReports();
+    await openSection('Status by Student');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Debug' })[0]);
+    await screen.findByRole('dialog', { name: 'Objective Debug' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Objective Debug' })).not.toBeInTheDocument();
+  });
+
+  it('reports a failed debug fetch in the dialog rather than silently doing nothing', async () => {
+    // A 500 from this endpoint has a plain-text body, so `resp.json()` throws.
+    // Swallowing that is what made a broken migration look like a dead button.
+    mockFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/manager/analytics/debug/objectives/')) {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: () => Promise.reject(new Error('not json')),
+        } as unknown as Response);
+      }
+      return route(url);
+    });
+
+    await openObjectiveReports();
+    await openSection('Status by Student');
+    await userEvent.click(screen.getAllByRole('button', { name: 'Debug' })[0]);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Objective Debug' });
+    expect(within(dialog).getByText(/Failed to load objective debug/)).toBeInTheDocument();
   });
 
   it('hides the student and status filters where no row carries them', async () => {

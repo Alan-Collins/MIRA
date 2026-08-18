@@ -34,7 +34,7 @@ import type {
   UserRecord,
   UserStat,
 } from './reporting/types';
-import { authHeaders, displayUserName, formatDate } from './reporting/shared';
+import { authHeaders, displayObjectiveName, displayUserName, formatDate } from './reporting/shared';
 import { shiftHourBucketsToTimeZone, tzAbbrev } from '../lib/datetime';
 
 type CourseRunSummary = {
@@ -141,7 +141,10 @@ export function ReportingView() {
 
   const [masteryGrid, setMasteryGrid] = useState<MasteryGridData | null>(null);
   const [objectiveDebug, setObjectiveDebug] = useState<ObjectiveDebugPayload | null>(null);
+  // Non-null means the debug dialog is open, for this row.
   const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
+  const [objectiveDebugLoading, setObjectiveDebugLoading] = useState(false);
+  const [objectiveDebugError, setObjectiveDebugError] = useState<string | null>(null);
 
   // Exercise history (A8).
   const [historyExerciseId, setHistoryExerciseId] = useState<number | null>(null);
@@ -318,18 +321,33 @@ export function ReportingView() {
   }
 
   async function loadObjectiveDebug(row: ObjectiveStatusRow) {
-    const key = `${row.objective_id}-${row.user_id}`;
-    setObjectiveDebugKey(key);
+    // Open the dialog first: the fetch is a round trip, and a button that does
+    // nothing until it lands is the complaint this whole surface exists to fix.
+    setObjectiveDebugKey(`${displayObjectiveName(row)} · ${displayUserName(row)}`);
+    setObjectiveDebugLoading(true);
+    setObjectiveDebugError(null);
+    setObjectiveDebug(null);
     try {
       const resp = await fetch(
         `/manager/analytics/debug/objectives/${row.objective_id}?user_id=${encodeURIComponent(row.user_id)}`,
         { headers: authHeaders() },
       );
+      // A 500 from this endpoint carries a plain-text body, so `resp.json()`
+      // throws on it. Checking `ok` first turns that into a stated failure
+      // rather than an exception the catch below reports as the same thing.
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       setObjectiveDebug((await resp.json()) as ObjectiveDebugPayload);
     } catch {
-      setError('Failed to load objective debug details');
-      setObjectiveDebug(null);
+      setObjectiveDebugError('Failed to load objective debug details');
+    } finally {
+      setObjectiveDebugLoading(false);
     }
+  }
+
+  function closeObjectiveDebug() {
+    setObjectiveDebugKey(null);
+    setObjectiveDebug(null);
+    setObjectiveDebugError(null);
   }
 
   async function handleUserClick(stat: UserStat) {
@@ -488,7 +506,10 @@ export function ReportingView() {
                   hideEmpty={hideEmpty}
                   objectiveDebug={objectiveDebug}
                   objectiveDebugKey={objectiveDebugKey}
+                  objectiveDebugLoading={objectiveDebugLoading}
+                  objectiveDebugError={objectiveDebugError}
                   onDebug={(row) => void loadObjectiveDebug(row)}
+                  onCloseDebug={closeObjectiveDebug}
                 />
               )}
             </section>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
+import { DebugJsonModal } from '../components/manager/DebugJsonModal';
 import { ModuleReviewPanel } from '../components/manager/ModuleReviewPanel';
 import { Tooltip } from '../components/Tooltip';
 import { TargetingIndicator } from '../components/TargetingIndicator';
@@ -3755,18 +3756,29 @@ export function CourseConfigView() {
                           <button type="button" className="btn-secondary btn-sm" onClick={() => viewCandidateDebug(candidate)}>View audit debug</button>
                         </div>
                         {candidateDebug?.candidate.id === candidate.id && (
-                          <div className="candidate-debug">
-                            <button
-                              type="button"
-                              className="candidate-debug__close"
-                              aria-label="Close audit debug"
-                              onClick={() => setCandidateDebug(null)}
-                            >
-                              ×
-                            </button>
-                            <h3>Audit debug</h3>
-                            <span>Status: {candidateDebug.audit_log?.status ?? candidate.status}</span>
-                            <span>Validation: {candidateDebug.audit_log?.validation_error ?? 'none'}</span>
+                          <DebugJsonModal
+                            title="Audit debug"
+                            subtitle={`${candidate.slug} · status ${candidateDebug.audit_log?.status ?? candidate.status} · validation ${candidateDebug.audit_log?.validation_error ?? 'none'}`}
+                            payload={candidateDebug.audit_log?.parsed_output_json ?? null}
+                            copyText={prettyDebugJson(candidateDebug.audit_log)}
+                            onClose={() => setCandidateDebug(null)}
+                            body={
+                              debugView === 'json' ? (
+                                <pre className="profile-text debug-json__body">
+                                  {prettyDebugJson(candidateDebug.audit_log)}
+                                </pre>
+                              ) : (
+                                <div
+                                  className="candidate-debug__markdown"
+                                  dangerouslySetInnerHTML={{
+                                    __html: renderMarkdown(
+                                      buildExtractionMarkdown(candidateDebug.audit_log?.parsed_output_json),
+                                    ),
+                                  }}
+                                />
+                              )
+                            }
+                          >
                             <div className="candidate-debug__toggle" role="group" aria-label="Output view">
                               <button
                                 type="button"
@@ -3783,19 +3795,7 @@ export function CourseConfigView() {
                                 Markdown
                               </button>
                             </div>
-                            {debugView === 'json' ? (
-                              <pre>{prettyDebugJson(candidateDebug.audit_log)}</pre>
-                            ) : (
-                              <div
-                                className="candidate-debug__markdown"
-                                dangerouslySetInnerHTML={{
-                                  __html: renderMarkdown(
-                                    buildExtractionMarkdown(candidateDebug.audit_log?.parsed_output_json),
-                                  ),
-                                }}
-                              />
-                            )}
-                          </div>
+                          </DebugJsonModal>
                         )}
                       </div>
                     ))}

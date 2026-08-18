@@ -1,3 +1,4 @@
+import { DebugJsonModal } from '../../components/manager/DebugJsonModal';
 import { ReportSection } from '../../components/manager/ReportSection';
 import { SortableTh } from '../../components/manager/SortableTh';
 import { StatusChip, TrendChip } from '../../components/manager/StatusChip';
@@ -76,8 +77,12 @@ type Props = {
   filters: ReportFilters;
   hideEmpty: boolean;
   objectiveDebug: ObjectiveDebugPayload | null;
+  /** The row the open debug dialog belongs to; `null` when none is open. */
   objectiveDebugKey: string | null;
+  objectiveDebugLoading: boolean;
+  objectiveDebugError: string | null;
   onDebug: (row: ObjectiveStatusRow) => void;
+  onCloseDebug: () => void;
 };
 
 export function ObjectiveReportsPanel({
@@ -86,7 +91,10 @@ export function ObjectiveReportsPanel({
   hideEmpty,
   objectiveDebug,
   objectiveDebugKey,
+  objectiveDebugLoading,
+  objectiveDebugError,
   onDebug,
+  onCloseDebug,
 }: Props) {
   const data = objectives ?? EMPTY;
 
@@ -100,6 +108,16 @@ export function ObjectiveReportsPanel({
 
   return (
     <>
+      {objectiveDebugKey && (
+        <DebugJsonModal
+          title="Objective Debug"
+          subtitle={objectiveDebugKey}
+          payload={objectiveDebug}
+          loading={objectiveDebugLoading}
+          error={objectiveDebugError}
+          onClose={onCloseDebug}
+        />
+      )}
       <ReportSection
         id="status-by-student"
         title="Status by Student"
@@ -145,13 +163,6 @@ export function ObjectiveReportsPanel({
           </tbody>
         </table>
 
-        {objectiveDebug && (
-          <div className="custom-exercise-detail" aria-live="polite">
-            <h4>Objective Debug</h4>
-            {objectiveDebugKey && <p>Selected row: {objectiveDebugKey}</p>}
-            <pre className="profile-text">{JSON.stringify(objectiveDebug, null, 2)}</pre>
-          </div>
-        )}
       </ReportSection>
 
       <ReportSection
