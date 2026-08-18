@@ -11,6 +11,9 @@ import { MasteryGrid, type MasteryGrid as MasteryGridData } from '../components/
 import { OverviewPanel } from './reporting/OverviewPanel';
 import { ObjectiveReportsPanel } from './reporting/ObjectiveReportsPanel';
 import { AuthoringInsightsPanel } from './reporting/AuthoringInsightsPanel';
+import { AssistedMasteryPanel } from './reporting/AssistedMasteryPanel';
+import { EngagementPanel } from './reporting/EngagementPanel';
+import { SystemHealthPanel } from './reporting/SystemHealthPanel';
 import { NO_REPORT_FILTERS, type ReportFilters, type SortValue } from './reporting/tableTools';
 import { useReportTable } from './reporting/useReportTable';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
@@ -18,7 +21,9 @@ import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
 import type {
   AnalyticsOverview,
+  AssistedMastery,
   AuthoringInsights,
+  Engagement,
   CustomExerciseItem,
   DetailTab,
   HourlyStat,
@@ -30,6 +35,9 @@ import type {
   ModuleOption,
   ObjectiveDebugPayload,
   ObjectiveStatusRow,
+  ReplyDelays,
+  Responsiveness,
+  SystemHealth,
   UserDetailResponse,
   UserRecord,
   UserStat,
@@ -50,19 +58,49 @@ type SectionId =
   | 'overview'
   | 'objective-mastery'
   | 'objective-reports'
+  | 'assisted-mastery'
   | 'authoring-insights'
   | 'exercise-history'
+  | 'engagement'
+  | 'system-health'
   | 'spend-usage'
   | 'custom-exercises';
 
-const SECTIONS: { id: SectionId; label: string }[] = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'objective-mastery', label: 'Objective mastery' },
-  { id: 'objective-reports', label: 'Objective reports' },
-  { id: 'authoring-insights', label: 'Authoring insights' },
-  { id: 'exercise-history', label: 'Exercise history' },
-  { id: 'spend-usage', label: 'Spend & usage' },
-  { id: 'custom-exercises', label: 'Custom exercises' },
+// Grouped rather than one flat list of ten. The groups are also what forced the
+// split of Spend & usage: it had accumulated batch turnaround and summarisation
+// failures, which are operational questions that only landed there because
+// batching happens to be a cost feature.
+const SECTION_GROUPS: { label: string; sections: { id: SectionId; label: string }[] }[] = [
+  {
+    label: 'Learning',
+    sections: [
+      { id: 'overview', label: 'Overview' },
+      { id: 'objective-mastery', label: 'Objective mastery' },
+      { id: 'objective-reports', label: 'Objective reports' },
+      { id: 'assisted-mastery', label: 'Assisted mastery' },
+    ],
+  },
+  {
+    label: 'Students',
+    sections: [
+      { id: 'exercise-history', label: 'Exercise history' },
+      { id: 'engagement', label: 'Engagement' },
+    ],
+  },
+  {
+    label: 'Authoring',
+    sections: [
+      { id: 'authoring-insights', label: 'Authoring insights' },
+      { id: 'custom-exercises', label: 'Custom exercises' },
+    ],
+  },
+  {
+    label: 'Operations',
+    sections: [
+      { id: 'system-health', label: 'System health' },
+      { id: 'spend-usage', label: 'Spend & usage' },
+    ],
+  },
 ];
 
 const ROLLUP_LABEL: Record<string, string> = {
@@ -74,9 +112,21 @@ const ROLLUP_LABEL: Record<string, string> = {
 
 // Sections whose rows carry a student and a mastery status, and can therefore
 // be narrowed by the page-level student/status filters.
-const STUDENT_FILTERABLE: SectionId[] = ['objective-reports', 'exercise-history'];
+const STUDENT_FILTERABLE: SectionId[] = [
+  'objective-reports',
+  'exercise-history',
+  'assisted-mastery',
+  'engagement',
+];
 // Sections built out of collapsible tables, where "hide empty" has something to hide.
-const COLLAPSIBLE_SECTIONS: SectionId[] = ['overview', 'objective-reports', 'authoring-insights'];
+const COLLAPSIBLE_SECTIONS: SectionId[] = [
+  'overview',
+  'objective-reports',
+  'authoring-insights',
+  'assisted-mastery',
+  'engagement',
+  'system-health',
+];
 
 const historyAccessor = (row: ManagerExerciseHistoryItem, key: string): SortValue => {
   if (key === 'student') return displayUserName(row);
@@ -140,6 +190,14 @@ export function ReportingView() {
   const [authoringKey, setAuthoringKey] = useState<string | null>(null);
 
   const [masteryGrid, setMasteryGrid] = useState<MasteryGridData | null>(null);
+  const [assisted, setAssisted] = useState<AssistedMastery | null>(null);
+  const [assistedKey, setAssistedKey] = useState<string | null>(null);
+  const [engagement, setEngagement] = useState<Engagement | null>(null);
+  const [engagementKey, setEngagementKey] = useState<string | null>(null);
+  const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
+  const [replyDelays, setReplyDelays] = useState<ReplyDelays | null>(null);
+  const [responsiveness, setResponsiveness] = useState<Responsiveness | null>(null);
+  const [healthLoaded, setHealthLoaded] = useState(false);
   const [objectiveDebug, setObjectiveDebug] = useState<ObjectiveDebugPayload | null>(null);
   // Non-null means the debug dialog is open, for this row.
   const [objectiveDebugKey, setObjectiveDebugKey] = useState<string | null>(null);
@@ -218,6 +276,71 @@ export function ReportingView() {
     };
   }, [activeSection, selectedModuleId, needsOverview, moduleKey, overviewKey]);
 
+  // Assisted mastery and engagement, both module-scoped like the overview.
+  useEffect(() => {
+    if (selectedModuleId === undefined || activeSection !== 'assisted-mastery') return;
+    if (assistedKey === moduleKey) return;
+    let cancelled = false;
+    const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
+    fetch(`/manager/analytics/assisted-mastery${query}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: AssistedMastery) => {
+        if (cancelled) return;
+        setAssisted(data);
+        setAssistedKey(moduleKey);
+      })
+      .catch(() => !cancelled && setError('Failed to load assisted mastery'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, selectedModuleId, moduleKey, assistedKey]);
+
+  useEffect(() => {
+    if (selectedModuleId === undefined || activeSection !== 'engagement') return;
+    if (engagementKey === moduleKey) return;
+    let cancelled = false;
+    const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
+    fetch(`/manager/analytics/engagement${query}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: Engagement) => {
+        if (cancelled) return;
+        setEngagement(data);
+        setEngagementKey(moduleKey);
+      })
+      .catch(() => !cancelled && setError('Failed to load engagement'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, selectedModuleId, moduleKey, engagementKey]);
+
+  // System health is deployment-wide, so it ignores the module filter and is
+  // fetched once. Batch stats and hourly activity live here too now, but they
+  // are loaded by the spend effect below, which both sections share.
+  useEffect(() => {
+    if (activeSection !== 'system-health' || healthLoaded) return;
+    let cancelled = false;
+    Promise.all([
+      fetch('/manager/analytics/system-health', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/analytics/reply-delays', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/analytics/responsiveness', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/stats/batch', { headers: authHeaders() }).then((r) => r.json()),
+      fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
+    ])
+      .then(([health, delays, latency, batch, hourly]) => {
+        if (cancelled) return;
+        setSystemHealth(health);
+        setReplyDelays(delays);
+        setResponsiveness(latency);
+        setBatchStats(batch);
+        setHourlyActive(Array.isArray(hourly) ? hourly : []);
+        setHealthLoaded(true);
+      })
+      .catch(() => !cancelled && setError('Failed to load system health'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, healthLoaded]);
+
   // Mastery grid (module-grouped on the server, so unscoped).
   useEffect(() => {
     if (activeSection !== 'objective-mastery' || masteryGrid !== null) return;
@@ -257,17 +380,13 @@ export function ReportingView() {
     let cancelled = false;
     Promise.all([
       fetch('/manager/stats/summary', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/stats/hourly-active', { headers: authHeaders() }).then((r) => r.json()),
       fetch('/manager/stats/spend-breakdown', { headers: authHeaders() }).then((r) => r.json()),
-      fetch('/manager/stats/batch', { headers: authHeaders() }).then((r) => r.json()),
     ])
-      .then(([summary, hourlyData, breakdownData, batchData]) => {
+      .then(([summary, breakdownData]) => {
         if (cancelled) return;
-        setBatchStats(batchData ?? null);
         setByKind(summary.by_kind ?? []);
         setByUser(summary.by_user ?? []);
         setManagerActivities(summary.manager_activities ?? null);
-        setHourlyActive(Array.isArray(hourlyData) ? hourlyData : []);
         setSpendBreakdown(breakdownData ?? null);
         setSpendLoaded(true);
       })
@@ -455,18 +574,23 @@ export function ReportingView() {
 
       <div className="settings-layout" onClick={handleEvidenceClick}>
         <nav className="settings-sidebar" aria-label="Reporting sections">
-          <ul className="settings-sidebar-nav">
-            {SECTIONS.map((section) => (
-              <li key={section.id}>
-                <button
-                  className={`settings-sidebar-item${activeSection === section.id ? ' active' : ''}`}
-                  onClick={() => setActiveSection(section.id)}
-                >
-                  {section.label}
-                </button>
-              </li>
-            ))}
-          </ul>
+          {SECTION_GROUPS.map((group) => (
+            <div className="settings-sidebar-group" key={group.label}>
+              <h2 className="settings-sidebar-group-label">{group.label}</h2>
+              <ul className="settings-sidebar-nav">
+                {group.sections.map((section) => (
+                  <li key={section.id}>
+                    <button
+                      className={`settings-sidebar-item${activeSection === section.id ? ' active' : ''}`}
+                      onClick={() => setActiveSection(section.id)}
+                    >
+                      {section.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </nav>
 
         <main className="settings-main">
@@ -621,18 +745,50 @@ export function ReportingView() {
             </section>
           )}
 
-          {activeSection === 'spend-usage' && (
-            <>
-              {hourlyActive.some((item) => item.unique_users > 0) && (
-                <section className="reporting-section">
-                  <h2 className="reporting-section-title">Active Users by Hour ({tzAbbrev(courseTimeZone)})</h2>
-                  <HourlyActiveBar data={shiftHourBucketsToTimeZone(hourlyActive, courseTimeZone)} />
-                </section>
+          {activeSection === 'assisted-mastery' && (
+            <section className="reporting-section">
+              <h2>Assisted Mastery</h2>
+              {!assisted ? (
+                <p>Loading…</p>
+              ) : (
+                <AssistedMasteryPanel
+                  assisted={assisted}
+                  filters={filters}
+                  hideEmpty={hideEmpty}
+                />
               )}
+            </section>
+          )}
 
+          {activeSection === 'engagement' && (
+            <section className="reporting-section">
+              <h2>Engagement</h2>
+              {!engagement ? (
+                <p>Loading…</p>
+              ) : (
+                <EngagementPanel
+                  engagement={engagement}
+                  filters={filters}
+                  hideEmpty={hideEmpty}
+                />
+              )}
+            </section>
+          )}
+
+          {activeSection === 'system-health' && (
+            <>
               <section className="reporting-section">
-                <h2>Spend Breakdown — Semester to Date</h2>
-                <SpendBreakdown breakdown={spendBreakdown} />
+                <h2>System Health</h2>
+                {!healthLoaded ? (
+                  <p>Loading…</p>
+                ) : (
+                  <SystemHealthPanel
+                    responsiveness={responsiveness ?? undefined}
+                    replyDelays={replyDelays ?? undefined}
+                    health={systemHealth ?? undefined}
+                    hideEmpty={hideEmpty}
+                  />
+                )}
               </section>
 
               {batchStats && (
@@ -645,6 +801,23 @@ export function ReportingView() {
               {/* Renders nothing unless a session is actually parked. */}
               <SummarisationFailures />
 
+              {hourlyActive.some((item) => item.unique_users > 0) && (
+                <section className="reporting-section">
+                  <h2 className="reporting-section-title">
+                    Active Users by Hour ({tzAbbrev(courseTimeZone)})
+                  </h2>
+                  <HourlyActiveBar data={shiftHourBucketsToTimeZone(hourlyActive, courseTimeZone)} />
+                </section>
+              )}
+            </>
+          )}
+
+          {activeSection === 'spend-usage' && (
+            <>
+              <section className="reporting-section">
+                <h2>Spend Breakdown — Semester to Date</h2>
+                <SpendBreakdown breakdown={spendBreakdown} />
+              </section>
 
               <section className="reporting-section">
                 <h2>Class Spend Trend</h2>

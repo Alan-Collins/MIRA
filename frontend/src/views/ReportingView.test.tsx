@@ -183,6 +183,18 @@ function route(url: string) {
   if (url.includes('/modules')) return json([]);
   if (url === '/manager/users') return json(USERS);
   if (url.startsWith('/manager/analytics/overview')) return json(OVERVIEW);
+  if (url.startsWith('/manager/analytics/assisted-mastery'))
+    return json({ capped: [], by_objective: [], by_student: [] });
+  if (url.startsWith('/manager/analytics/engagement'))
+    return json({ at: '2026-08-18T12:00:00Z', funnel: [], repeat_attempts: [], abandoned: [] });
+  if (url === '/manager/analytics/system-health')
+    return json({ pipelines: [], failures: [], retry_burden: [] });
+  if (url === '/manager/analytics/reply-delays')
+    return json({
+      total: 0, within_cache_window: 0, within_cache_window_pct: null,
+      cache_window_seconds: 300, bins: [], by_kind: [],
+    });
+  if (url === '/manager/analytics/responsiveness') return json({ measurements: [], events: [] });
   if (url.startsWith('/manager/analytics/debug/objectives/'))
     return json({
       objective: { id: 21, slug: 'tuple-mutability' },
@@ -482,6 +494,41 @@ describe('ReportingView — reading the reports', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Objective Debug' });
     expect(within(dialog).getByText(/Failed to load objective debug/)).toBeInTheDocument();
+  });
+
+  it('groups the sidebar rather than listing ten sections flat', async () => {
+    await renderView();
+    for (const group of ['Learning', 'Students', 'Authoring', 'Operations']) {
+      expect(screen.getByRole('heading', { name: group })).toBeInTheDocument();
+    }
+  });
+
+  it('moves batch turnaround and parked failures out of Spend & usage', async () => {
+    // They only ever sat there because batching is a cost feature; both are
+    // operational questions, and Spend is left doing one job.
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));
+    await screen.findByText('Spend Breakdown — Semester to Date');
+    expect(screen.queryByText('Deferred (Batch) Work')).not.toBeInTheDocument();
+  });
+
+  it('shows system health on its own section', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'System health' }));
+    expect(await screen.findByRole('button', { name: /Responsiveness/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Reply delays/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pipeline health/ })).toBeInTheDocument();
+  });
+
+  it('opens the assisted mastery and engagement sections', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Assisted mastery' }));
+    expect(
+      await screen.findByRole('button', { name: /Awaiting an unassisted demonstration/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Engagement' }));
+    expect(await screen.findByRole('button', { name: /Exercise funnel/ })).toBeInTheDocument();
   });
 
   it('hides the student and status filters where no row carries them', async () => {

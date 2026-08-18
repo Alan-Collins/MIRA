@@ -226,3 +226,163 @@ export type ModuleOption = {
   starts_at: string | null;
   ends_at: string | null;
 };
+
+// ── Assisted mastery ────────────────────────────────────────────────────────
+// Mastery a student only reached with a mentor's help. `assistance_context`
+// distinguishes an in-session popup from a separate mentor chat; the cap that
+// produced these rows treats them identically, so the report must not.
+export type CappedMasteryRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  current_status: string;
+  trend: string;
+  assistance_context: string | null;
+  updated_at: string | null;
+  evidence_link: string | null;
+};
+export type AssistedObjectiveRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  mastery_event_count: number;
+  assisted_event_count: number;
+  popup_count: number;
+  standalone_count: number;
+  assisted_share: number;
+  capped_student_count: number;
+  evidence_link: string | null;
+};
+export type AssistedStudentRow = {
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  assisted_event_count: number;
+  popup_count: number;
+  standalone_count: number;
+  capped_objective_count: number;
+  mastered_objective_count: number;
+};
+export type AssistedMastery = {
+  capped: CappedMasteryRow[];
+  by_objective: AssistedObjectiveRow[];
+  by_student: AssistedStudentRow[];
+};
+
+// ── Engagement ──────────────────────────────────────────────────────────────
+export type FunnelRow = {
+  exercise_id: number;
+  exercise_title: string | null;
+  exercise_slug: string | null;
+  kind: string;
+  module_id: number | null;
+  visible: boolean;
+  visibility_reason: string;
+  eligible_count: number;
+  started_count: number;
+  in_progress_count: number;
+  finished_count: number;
+  never_started_count: number;
+  never_ran_count: number;
+  session_count: number;
+  median_minutes: number | null;
+  median_turns: number | null;
+};
+export type RepeatAttemptRow = {
+  exercise_id: number;
+  exercise_title: string | null;
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  attempt_count: number;
+  current_status: string | null;
+  evidence_link: string | null;
+};
+export type AbandonedRow = {
+  conv_id: string;
+  exercise_id: number;
+  exercise_title: string | null;
+  kind: string;
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  turns: number;
+  ran_code: boolean;
+  created_at: string;
+  last_message_at: string | null;
+  current_status: string | null;
+  evidence_link: string | null;
+};
+export type Engagement = {
+  at: string;
+  funnel: FunnelRow[];
+  repeat_attempts: RepeatAttemptRow[];
+  abandoned: AbandonedRow[];
+};
+
+// ── System health ───────────────────────────────────────────────────────────
+export type PipelineHealthRow = {
+  pipeline_name: string;
+  total: number;
+  failed: number;
+  failure_rate: number;
+  timed_count: number;
+  median_ms: number | null;
+  max_ms: number | null;
+};
+export type PipelineFailureRow = { error: string; count: number };
+export type RetryBurdenRow = {
+  attempts: number;
+  pipeline_status: string | null;
+  session_count: number;
+};
+export type SystemHealth = {
+  pipelines: PipelineHealthRow[];
+  failures: PipelineFailureRow[];
+  retry_burden: RetryBurdenRow[];
+};
+
+// ── Reply delays ────────────────────────────────────────────────────────────
+export type ReplyDelayBin = { label: string; upper_seconds: number | null; count: number };
+export type ReplyDelayKind = {
+  kind: string;
+  total: number;
+  within_cache_window: number;
+  bins: { label: string; count: number }[];
+};
+export type ReplyDelays = {
+  total: number;
+  within_cache_window: number;
+  within_cache_window_pct: number | null;
+  cache_window_seconds: number;
+  bins: ReplyDelayBin[];
+  by_kind: ReplyDelayKind[];
+};
+
+// ── Responsiveness counters ─────────────────────────────────────────────────
+// Pre-bucketed: `mean_ms` and `max_ms` are exact, the bins give the shape, and
+// there is deliberately no percentile — the raw values were never stored.
+export type LatencyBin = { label: string; upper_ms: number | null; count: number };
+export type LatencyRow = {
+  metric: string;
+  date: string;
+  dimension: string;
+  count: number;
+  total_ms: number;
+  max_ms: number;
+  mean_ms: number | null;
+  bins: LatencyBin[];
+};
+export type LatencyEventRow = {
+  metric: string;
+  date: string;
+  dimension: string;
+  count: number;
+};
+export type Responsiveness = {
+  measurements: LatencyRow[];
+  events: LatencyEventRow[];
+};
