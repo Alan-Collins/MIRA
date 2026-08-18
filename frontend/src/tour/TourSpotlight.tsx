@@ -172,8 +172,8 @@ export function TourSpotlight({ highlight, label }: TourSpotlightProps) {
   // would otherwise push the callout off the edge, unread.
   const viewH = typeof window !== 'undefined' ? window.innerHeight : holeBottom + calloutHeight;
   const belowTop = holeBottom + 8;
-  const calloutTop =
-    belowTop + calloutHeight + EDGE <= viewH ? belowTop : holeTop - calloutHeight - 8;
+  const fitsBelow = belowTop + calloutHeight + EDGE <= viewH;
+  const calloutTop = fitsBelow ? belowTop : holeTop - calloutHeight - 8;
 
   return (
     <div className="tour-spotlight" data-tour-ui="" aria-hidden="true">
@@ -210,7 +210,10 @@ export function TourSpotlight({ highlight, label }: TourSpotlightProps) {
           className="tour-callout"
           style={{ top: calloutTop, left: calloutLeft, maxWidth: `calc(100vw - ${2 * EDGE}px)` }}
         >
-          {label}
+          {/* The chip is inert (pointer-events: none in tour.css), so the arrow is
+              what makes "click here" true: it resolves "here" to the ringed
+              element, whichever side of it the chip ended up on. */}
+          {fitsBelow ? '↑' : '↓'} {label}
         </div>
       )}
     </div>

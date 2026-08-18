@@ -66,3 +66,31 @@ describe('TourSpotlight — callout presence', () => {
     target.remove();
   });
 });
+
+describe('TourSpotlight — callout points at the ring', () => {
+  // The chip is inert (pointer-events: none), so "here" must be readable as the
+  // ringed element rather than as the chip itself: the arrow says which way.
+  it('points up when the callout sits below the target', () => {
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    const target = document.createElement('button');
+    target.setAttribute('data-tour-id', 'thing');
+    document.body.appendChild(target);
+    stubRect(target, { top: 100, left: 200, width: 120, height: 40 });
+
+    const { container } = render(<TourSpotlight highlight="thing" label="Click here to continue" />);
+    expect(container.querySelector('.tour-callout')!.textContent).toBe('↑ Click here to continue');
+    target.remove();
+  });
+
+  it('points down when the callout has flipped above the target', () => {
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    const target = document.createElement('button');
+    target.setAttribute('data-tour-id', 'thing');
+    document.body.appendChild(target);
+    stubRect(target, { top: 760, left: 600, width: 120, height: 34 });
+
+    const { container } = render(<TourSpotlight highlight="thing" label="Click here to continue" />);
+    expect(container.querySelector('.tour-callout')!.textContent).toBe('↓ Click here to continue');
+    target.remove();
+  });
+});

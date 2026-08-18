@@ -9,6 +9,11 @@ optional and the callout renders only when given one; `TourController` supplies 
 steps whose way on *is* the ringed element (`advance.on` of `route` or `proceed`). The other steps
 keep the ring alone, which was already the legible part.
 
+The surviving callouts now open with a direction arrow — `↑` when the chip sits below the ringed
+element, `↓` when it has flipped above a bottom-pinned one. The chip is `pointer-events: none` (so
+trackpad scroll passes through the tour layer) and has no handler, so clicking the word "here"
+does nothing; the arrow is what resolves "here" to the ring rather than to the chip itself.
+
 The sidebar footer's "Replay tour" is gone — it said *replay* to students who had never taken it,
 and a once-or-twice control does not earn permanent nav space. It reappears as a **Take the Tour**
 card on the Account landing page, beside Settings and Help & Guides. Cards were route-only, so
