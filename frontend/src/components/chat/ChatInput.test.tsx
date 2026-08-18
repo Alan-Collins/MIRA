@@ -105,3 +105,53 @@ describe('ChatInput', () => {
     expect(counter).toHaveClass('char-counter--limit');
   });
 });
+
+describe('ChatInput — capacity dial', () => {
+  it('shows a dial for the typed message from the start', () => {
+    render(<ChatInput onSend={vi.fn()} />);
+    const dial = screen.getByRole('progressbar');
+    expect(dial).toHaveAttribute('aria-valuenow', '0');
+    expect(dial).toHaveAttribute('aria-valuemax', '2000');
+  });
+
+  it('tracks what has been typed', () => {
+    render(<ChatInput onSend={vi.fn()} />);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'x'.repeat(600) } });
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '600');
+  });
+
+  it('describes the message budget in words', () => {
+    render(<ChatInput onSend={vi.fn()} />);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'x'.repeat(600) } });
+    expect(screen.getByRole('progressbar')).toHaveAttribute(
+      'aria-valuetext',
+      'Message uses 600 characters out of a maximum of 2,000',
+    );
+  });
+});
+
+describe('ChatInput — a refused send keeps the text', () => {
+  it('keeps the typed text when onSend reports the message was not sent', async () => {
+    const user = userEvent.setup();
+    render(<ChatInput onSend={() => false} />);
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    await user.type(textarea, 'my careful question{Enter}');
+    expect(textarea.value).toBe('my careful question');
+  });
+
+  it('clears the textarea when onSend reports success', async () => {
+    const user = userEvent.setup();
+    render(<ChatInput onSend={() => true} />);
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    await user.type(textarea, 'went fine{Enter}');
+    expect(textarea.value).toBe('');
+  });
+
+  it('still clears for a handler that returns nothing', async () => {
+    const user = userEvent.setup();
+    render(<ChatInput onSend={vi.fn()} />);
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    await user.type(textarea, 'legacy handler{Enter}');
+    expect(textarea.value).toBe('');
+  });
+});

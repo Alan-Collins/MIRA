@@ -20,7 +20,15 @@ export interface JoinMessage {
 export interface ClientChatMessage {
   type: 'chat_message';
   conv_id: string;
+  // Only what the student typed. The editor buffer and pending run output ride
+  // along as their own fields, each with its own budget, and the server composes
+  // the three into the stored message. They used to be composed here, which put
+  // one 2,000-char cap across all three — so a short question about a long file
+  // was refused for a chat limit the student had not come near.
   content: string;
+  code?: string | null;
+  code_language?: Language | null;
+  terminal_output?: string | null;
   // A resend after a retryable failure. Retries bypass the server-side rate
   // limiter (resend-spam is gated by the ChatPanel button cooldown instead).
   is_retry?: boolean;

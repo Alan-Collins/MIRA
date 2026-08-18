@@ -969,3 +969,52 @@ describe('OfficeHoursView — phone layout', () => {
     expect(container.querySelector('.chat-panel')!.classList.contains('hidden')).toBe(true);
   });
 });
+
+describe('OfficeHoursView — run output carries its own budget', () => {
+  beforeEach(() => { mockSend.mockClear(); });
+
+  it('sends pending output as its own field, leaving the chat body as typed', async () => {
+    const user = userEvent.setup();
+    await renderOfficeHoursView();
+    injectMessage({ type: 'terminal_output', lines: [{ stream: 'stdout', text: 'boom' }] });
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'why did that happen?{Enter}');
+
+    const chat = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chat).toHaveLength(1);
+    expect(chat[0][0].content).toBe('why did that happen?');
+    expect(chat[0][0].terminal_output).toBe('boom');
+  });
+
+  it('clips oversized output to its own budget, keeping both ends', async () => {
+    const user = userEvent.setup();
+    await renderOfficeHoursView();
+    injectMessage({
+      type: 'terminal_output',
+      lines: [{ stream: 'stdout', text: 'HEAD' + 'x'.repeat(6000) + 'TAIL' }],
+    });
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'explain{Enter}');
+
+    const output: string = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message')[0][0]
+      .terminal_output;
+    expect(output.length).toBeLessThanOrEqual(2000);
+    expect(output.startsWith('HEAD')).toBe(true);
+    expect(output.endsWith('TAIL')).toBe(true);
+    expect(output).toContain('characters omitted');
+  });
+
+  it('sends no output field when nothing has been run', async () => {
+    const user = userEvent.setup();
+    await renderOfficeHoursView();
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'just asking{Enter}');
+
+    const chat = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chat[0][0].terminal_output).toBeUndefined();
+    expect(chat[0][0].content).toBe('just asking');
+  });
+});

@@ -11,7 +11,7 @@ const RETRY_COOLDOWN_MS = 5000;
 interface ChatPanelProps {
   convId: string;
   entries: ChatEntry[];
-  onSend: (text: string) => void;
+  onSend: (text: string) => void | boolean;
   solo?: boolean;
   onMessageClick?: (ts: string) => void;
   selectedTs?: string;

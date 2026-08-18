@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ResizeHandle } from '../components/ResizeHandle';
-import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
+import type { ClientChatMessage, CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { useLeaveOnBack } from '../hooks/useLeaveOnBack';
@@ -9,6 +9,7 @@ import { snapshotIndexForMessage } from '../lib/codeSnapshots';
 import { getUsername } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { SPEND_LIMIT_MESSAGE, TOO_FAST_MESSAGE } from '../lib/limitMessages';
+import { MAX_CHAT_CODE_CHARS, clipTerminalOutputDetailed, codeTooLongNotice, outputClippedNotice } from '../lib/messageLimits';
 import { TopBar } from '../components/TopBar';
 import { KindIntroButton } from '../components/KindIntroButton';
 import { EditableCodePanel } from '../components/code/EditableCodePanel';
@@ -43,11 +44,6 @@ type Props = {
 };
 
 const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
-
-function formatTerminalOutput(lines: TerminalLineData[]): string {
-  const text = lines.map(l => l.text).join('\n').slice(-1500);
-  return `[TERMINAL OUTPUT]\n\`\`\`\n${text}\n\`\`\``;
-}
 
 function extractCodeChangeText(content: string): string {
   const body = content.slice('[CODE CHANGE]\n'.length);
@@ -113,7 +109,7 @@ export function PairCodingView({ routeState }: Props) {
   const lastSentCodeRef = useRef<string>('');
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
   // Last content sent, for the daily-limit Retry button.
-  const lastSentRef = useRef<string | null>(null);
+  const lastSentRef = useRef<ClientChatMessage | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker } = history;
@@ -250,11 +246,20 @@ export function PairCodingView({ routeState }: Props) {
     prevStatus.current = status;
   }, [status, appendSystem]);
 
-  const handleSend = (text: string) => {
+  // The typed text, the editor buffer and any pending run output travel as
+  // separate fields with separate budgets; the server composes them. Returns
+  // false to leave the student's text in the box when the turn cannot be sent.
+  const handleSend = (text: string): boolean => {
     const isDriver = modeRef.current !== 'navigator';
-    let content = text;
-    if (isDriver && codeValue.trim() && codeValue !== lastSentCodeRef.current) {
-      content = `[CODE CHANGE]\n${text}\n\n\`\`\`${codeLanguage}\n${codeValue}\n\`\`\``;
+    const attachCode = isDriver && Boolean(codeValue.trim()) && codeValue !== lastSentCodeRef.current;
+    if (attachCode && codeValue.length > MAX_CHAT_CODE_CHARS) {
+      appendSystem(codeTooLongNotice(codeValue.length));
+      return false;
+    }
+    const payload: ClientChatMessage = { type: 'chat_message', conv_id: convId, content: text };
+    if (attachCode) {
+      payload.code = codeValue;
+      payload.code_language = codeLanguage;
       lastSentCodeRef.current = codeValue;
       const snap: CodeSnapshot = { language: codeLanguage, content: codeValue, ts: new Date().toISOString() };
       setHistoryState(prev => ({
@@ -263,13 +268,20 @@ export function PairCodingView({ routeState }: Props) {
       }));
     }
     if (pendingTerminalRef.current.length > 0) {
-      content = `${formatTerminalOutput(pendingTerminalRef.current)}\n\n${content}`;
+      const output = clipTerminalOutputDetailed(
+        pendingTerminalRef.current.map(l => l.text).join('\n'),
+      );
+      payload.terminal_output = output.text;
       pendingTerminalRef.current = [];
+      // Say so in the student's own chat: otherwise the persona is the only
+      // party that knows the output it is reasoning about was cut.
+      if (output.omitted > 0) appendSystem(outputClippedNotice(output.omitted));
     }
     setCanRetry(false);
-    lastSentRef.current = content;
+    lastSentRef.current = payload;
     history.appendUser(text);
-    send({ type: 'chat_message', conv_id: convId, content });
+    send(payload);
+    return true;
   };
 
   // Resend the last message verbatim after a daily-limit rejection (the bubble
@@ -277,7 +289,7 @@ export function PairCodingView({ routeState }: Props) {
   const handleRetry = () => {
     if (lastSentRef.current === null) return;
     setCanRetry(false);
-    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current, is_retry: true });
+    send({ ...lastSentRef.current, is_retry: true });
   };
 
   const handleRunCode = () => {
@@ -472,6 +484,7 @@ export function PairCodingView({ routeState }: Props) {
               historyLength={isDriver ? historyState.snapshots.length : undefined}
               onBack={isDriver ? handleHistoryBack : undefined}
               onForward={isDriver ? handleHistoryForward : undefined}
+              shareBudget={isDriver ? MAX_CHAT_CODE_CHARS : undefined}
             />
           )}
           <ResizeHandle

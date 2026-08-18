@@ -213,3 +213,42 @@ describe('EditableCodePanel', () => {
     expect(getByText('Viewing past code — editing disabled')).toBeInTheDocument();
   });
 });
+
+describe('EditableCodePanel — share budget dial', () => {
+  it('shows no dial when the panel is not told a budget', () => {
+    const { queryByRole } = render(
+      <EditableCodePanel language="python" value="x = 1" onChange={() => {}} />
+    );
+    expect(queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
+  it('shows how much of the share budget the buffer uses', () => {
+    const { getByRole } = render(
+      <EditableCodePanel
+        language="python"
+        value={'x'.repeat(1200)}
+        onChange={() => {}}
+        shareBudget={3000}
+      />
+    );
+    const dial = getByRole('progressbar');
+    expect(dial).toHaveAttribute('aria-valuenow', '1200');
+    expect(dial).toHaveAttribute('aria-valuemax', '3000');
+    expect(dial).toHaveAttribute(
+      'aria-valuetext',
+      'Code uses 1,200 characters out of a maximum of 3,000',
+    );
+  });
+
+  it('keeps counting past the budget so the student can see how far over they are', () => {
+    const { getByRole } = render(
+      <EditableCodePanel
+        language="python"
+        value={'x'.repeat(3412)}
+        onChange={() => {}}
+        shareBudget={3000}
+      />
+    );
+    expect(getByRole('progressbar')).toHaveAttribute('aria-valuenow', '3412');
+  });
+});

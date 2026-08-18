@@ -1,5 +1,46 @@
 # Progress
 
+## ✅ Chat, code and run output get their own character budgets (2026-08-18)
+
+A student reported being refused a message for exceeding 2,000 characters when they had typed a
+short one. The chat textarea has always had `maxLength={2000}`, so they *could not* have typed
+over it: every rejection of that message was caused by something else in the same field. The
+client composed one string out of three things — pending `[TERMINAL OUTPUT]`, the whole
+`[CODE CHANGE]` editor buffer, and the typed text — and `ClientChatMessage.content` capped the
+sum. With run output already tail-clipped at 1,500, about **440 characters** were left for the
+prose *plus* the entire code buffer. The editor accepts 32,000 and `run_code` accepts 32,000, so
+the code a student could run was 16× the code they could ask about.
+
+The three now travel as their own fields (`content` 2,000, `code` 3,000, `terminal_output` an
+8,000 frame guard) and `compose_chat_content` assembles them server-side. The stored wire format
+is byte-identical, so transcripts, `split_code_change`, the display strip and the aidev rider
+stripping all keep reading what they read before — and a stale client that still sends composed
+content still works, since composing with no attachments returns the text unchanged.
+
+Run output is **clipped, not refused** — there is nothing a student can do about a run that
+already happened. It keeps 40% from the head and 60% from the tail with `… [N characters
+omitted] …` between: tail-only loses what a long dump started with, head-only loses the traceback,
+which is the usual reason for sharing output at all. The marker is not decoration — without it the
+persona reasons about a clipped run as though it were the whole one — and the student is told the
+same thing in their own chat, so the persona is not the only party who knows.
+
+Two further defects fixed on the way. `ChatInput` cleared the box and the view appended the user
+bubble *before* the server could reject, so a refused turn left the student watching their message
+appear, fail, and vanish with nothing to edit; `onSend` may now return `false` to keep the text.
+And code over its budget is refused client-side with the real number ("Your code is 3,412
+characters; up to 3,000 can be shared in a message") rather than by a server error quoting a limit
+the student never approached. Code is refused rather than truncated deliberately: a persona
+reviewing a solution whose bottom half is missing is worse than not reviewing it.
+
+`CapacityRing` is the new visible half — a 16px SVG dial, always present and neutral while there
+is room, tucked beside the chat counter and in the code panel header (`shareBudget`). It steps
+`--text-muted` → `--warning` → `--danger` at 60% and 90% rather than sweeping blue→red: the sweep
+passes through purple and muddy grey, `--accent` is orange in one of the five themes, and a stepped
+ramp survives being the only signal for someone who cannot separate the hues. It carries
+`role="progressbar"` with an `aria-valuetext` matching its tooltip, so it is not purely visual.
+Terminal output gets no dial on purpose — it truncates rather than refusing, so a gauge going red
+would demand an action nobody can take.
+
 ## ✅ Tour: no false "click here", and the launcher moves to Account (2026-08-18)
 
 Every spotlight step captioned its ring "Click here to continue", including the four that also

@@ -116,3 +116,53 @@ describe('AssessorView — phone layout', () => {
     expect(screen.queryByRole('button', { name: 'Code' })).not.toBeInTheDocument();
   });
 });
+
+describe('AssessorView — chat attachments carry their own budgets', () => {
+  it('sends the code as its own field, leaving the chat body as typed', async () => {
+    const user = userEvent.setup();
+    render(<AssessorView convId="testout-1" objectiveLabel="File IO" language="python" />);
+    inject({ type: 'code_update', filename: 'q.py', language: 'python', content: 'answer = 42' });
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'here is my approach{Enter}');
+
+    const chat = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chat).toHaveLength(1);
+    expect(chat[0][0].content).toBe('here is my approach');
+    expect(chat[0][0].code).toBe('answer = 42');
+    expect(chat[0][0].code_language).toBe('python');
+  });
+
+  it('sends pending run output as its own field', async () => {
+    const user = userEvent.setup();
+    render(<AssessorView convId="testout-1" objectiveLabel="File IO" language="python" />);
+    inject({ type: 'terminal_output', lines: [{ stream: 'stdout', text: 'it printed this' }] });
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'see the output{Enter}');
+
+    const chat = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chat[0][0].terminal_output).toBe('it printed this');
+    expect(chat[0][0].content).toBe('see the output');
+  });
+
+  it('refuses the turn and keeps the text when the code is over budget', async () => {
+    const user = userEvent.setup();
+    render(<AssessorView convId="testout-1" objectiveLabel="File IO" language="python" />);
+    inject({ type: 'code_update', filename: 'q.py', language: 'python', content: 'z'.repeat(3412) });
+    mockSend.mockClear();
+
+    const input = screen.getByPlaceholderText(/message/i);
+    await user.type(input, 'ready for review{Enter}');
+
+    expect(mockSend.mock.calls.filter((c) => c[0].type === 'chat_message')).toHaveLength(0);
+    expect((input as HTMLTextAreaElement).value).toBe('ready for review');
+    expect(screen.getByText(/3,412 characters/)).toBeInTheDocument();
+  });
+
+  it('shows a dial for the code share budget on coding objectives', () => {
+    render(<AssessorView convId="testout-1" objectiveLabel="File IO" language="python" />);
+    const dials = screen.getAllByRole('progressbar');
+    expect(dials.some((d) => d.getAttribute('aria-valuemax') === '3000')).toBe(true);
+  });
+});

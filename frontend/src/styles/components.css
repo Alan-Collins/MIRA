@@ -585,3 +585,39 @@
   stroke-linecap: round;
   opacity: 0.6;
 }
+
+/* Capacity dial — how much of a per-turn character budget is spent. Neutral
+   while there is room; the colour is a warning, not decoration, so it only
+   departs from the muted tone when the budget is genuinely running out. */
+.capacity-ring {
+  display: block;
+  flex: none;
+}
+
+.capacity-ring-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 2.5;
+}
+
+.capacity-ring-arc {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 120ms ease-out, stroke 120ms ease-out;
+}
+
+.capacity-ring--warn .capacity-ring-arc {
+  stroke: var(--warning);
+}
+
+.capacity-ring--limit .capacity-ring-arc {
+  stroke: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .capacity-ring-arc {
+    transition: none;
+  }
+}

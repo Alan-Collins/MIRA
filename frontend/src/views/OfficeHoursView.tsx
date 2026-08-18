@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ResizeHandle } from '../components/ResizeHandle';
-import type { CodeSnapshot, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
+import type { ClientChatMessage, CodeSnapshot, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { useLeaveOnBack } from '../hooks/useLeaveOnBack';
@@ -24,6 +24,7 @@ import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
+import { clipTerminalOutputDetailed, outputClippedNotice } from '../lib/messageLimits';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -106,7 +107,7 @@ export function OfficeHoursView({ routeState }: Props) {
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
   // Last content actually sent (incl. any terminal-output prefix) so the daily-limit
   // Retry button can resend it verbatim without re-appending the bubble.
-  const lastSentRef = useRef<string | null>(null);
+  const lastSentRef = useRef<ClientChatMessage | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker } = history;
@@ -240,16 +241,24 @@ export function OfficeHoursView({ routeState }: Props) {
     setSelectedMsgTs(ts);
   }, [historyState.snapshots]);
 
+  // Pending run output travels as its own field with its own budget, so it no
+  // longer eats into what the student is allowed to type; the server composes it.
   const handleSend = (text: string) => {
-    let content = text;
+    const payload: ClientChatMessage = { type: 'chat_message', conv_id: convId, content: text };
     if (pendingTerminalRef.current.length > 0) {
-      content = `[TERMINAL OUTPUT]\n\`\`\`\n${pendingTerminalRef.current.map(l => l.text).join('\n').slice(-1500)}\n\`\`\`\n\n${text}`;
+      const output = clipTerminalOutputDetailed(
+        pendingTerminalRef.current.map(l => l.text).join('\n'),
+      );
+      payload.terminal_output = output.text;
       pendingTerminalRef.current = [];
+      // Say so in the student's own chat: otherwise the persona is the only
+      // party that knows the output it is reasoning about was cut.
+      if (output.omitted > 0) history.appendSystem(outputClippedNotice(output.omitted));
     }
     setCanRetry(false);
-    lastSentRef.current = content;
+    lastSentRef.current = payload;
     history.appendUser(text);
-    send({ type: 'chat_message', conv_id: convId, content });
+    send(payload);
   };
 
   // Resend the last message verbatim after a daily-limit rejection — the bubble
@@ -258,7 +267,7 @@ export function OfficeHoursView({ routeState }: Props) {
   const handleRetry = () => {
     if (lastSentRef.current === null) return;
     setCanRetry(false);
-    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current, is_retry: true });
+    send({ ...lastSentRef.current, is_retry: true });
   };
 
   const handleClearChat = async () => {

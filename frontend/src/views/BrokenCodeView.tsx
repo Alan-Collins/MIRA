@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ResizeHandle } from '../components/ResizeHandle';
-import type { CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
+import type { ClientChatMessage, CodeSnapshot, Language, ServerMessage, TerminalLine as TerminalLineData } from '../lib/protocol';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { useLeaveOnBack } from '../hooks/useLeaveOnBack';
@@ -25,6 +25,7 @@ import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
 import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { useRunGate } from '../hooks/useRunGate';
+import { MAX_CHAT_CODE_CHARS, clipTerminalOutputDetailed, codeTooLongNotice, outputClippedNotice } from '../lib/messageLimits';
 
 const WS_URL = import.meta.env.VITE_WS_URL ?? `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 
@@ -43,11 +44,6 @@ type Props = {
 const DIAGNOSIS_MARKER = '[DIAGNOSIS]';
 const isCodeChangeMessage = (content: string) => content.startsWith('[CODE CHANGE]');
 const isDiagnosisMessage = (content: string) => content.startsWith(DIAGNOSIS_MARKER);
-
-function formatTerminalOutput(lines: TerminalLineData[]): string {
-  const text = lines.map(l => l.text).join('\n').slice(-1500);
-  return `[TERMINAL OUTPUT]\n\`\`\`\n${text}\n\`\`\``;
-}
 
 function extractCodeChangeText(content: string): string {
   const body = content.slice('[CODE CHANGE]\n'.length);
@@ -186,7 +182,7 @@ export function BrokenCodeView({ routeState }: Props) {
   const pendingCodeIndexRef = useRef<number | null>(null);
   const pendingTerminalRef = useRef<TerminalLineData[]>([]);
   // Last content sent, for the daily-limit Retry button.
-  const lastSentRef = useRef<string | null>(null);
+  const lastSentRef = useRef<ClientChatMessage | null>(null);
   const [canRetry, setCanRetry] = useState(false);
 
   const { seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker } = history;
@@ -338,10 +334,19 @@ export function BrokenCodeView({ routeState }: Props) {
     prevStatus.current = status;
   }, [status, appendSystem]);
 
-  const handleSend = (text: string) => {
-    let content = text;
-    if (editorUnlocked && codeValue.trim() && codeValue !== lastSentCodeRef.current) {
-      content = `[CODE CHANGE]\n${text}\n\n\`\`\`${codeLanguage}\n${codeValue}\n\`\`\``;
+  // Text, editor buffer and pending run output travel as separate fields with
+  // separate budgets; the server composes them. Returns false to leave the
+  // student's text in the box when the turn cannot be sent.
+  const handleSend = (text: string): boolean => {
+    const attachCode = editorUnlocked && Boolean(codeValue.trim()) && codeValue !== lastSentCodeRef.current;
+    if (attachCode && codeValue.length > MAX_CHAT_CODE_CHARS) {
+      appendSystem(codeTooLongNotice(codeValue.length));
+      return false;
+    }
+    const payload: ClientChatMessage = { type: 'chat_message', conv_id: convId, content: text };
+    if (attachCode) {
+      payload.code = codeValue;
+      payload.code_language = codeLanguage;
       lastSentCodeRef.current = codeValue;
       const snap: CodeSnapshot = { language: codeLanguage, content: codeValue, ts: new Date().toISOString() };
       setHistoryState(prev => ({
@@ -350,14 +355,21 @@ export function BrokenCodeView({ routeState }: Props) {
       }));
     }
     if (pendingTerminalRef.current.length > 0) {
-      content = `${formatTerminalOutput(pendingTerminalRef.current)}\n\n${content}`;
+      const output = clipTerminalOutputDetailed(
+        pendingTerminalRef.current.map(l => l.text).join('\n'),
+      );
+      payload.terminal_output = output.text;
       pendingTerminalRef.current = [];
+      // Say so in the student's own chat: otherwise the persona is the only
+      // party that knows the output it is reasoning about was cut.
+      if (output.omitted > 0) appendSystem(outputClippedNotice(output.omitted));
     }
     setCanRetry(false);
     setSelectedMsgTs(null);
-    lastSentRef.current = content;
+    lastSentRef.current = payload;
     history.appendUser(text);
-    send({ type: 'chat_message', conv_id: convId, content });
+    send(payload);
+    return true;
   };
 
   // Resend the last message verbatim after a daily-limit rejection (bubble is
@@ -365,18 +377,19 @@ export function BrokenCodeView({ routeState }: Props) {
   const handleRetry = () => {
     if (lastSentRef.current === null) return;
     setCanRetry(false);
-    send({ type: 'chat_message', conv_id: convId, content: lastSentRef.current, is_retry: true });
+    send({ ...lastSentRef.current, is_retry: true });
   };
 
   const handleSubmitDiagnosis = (intent: string, bug: string, fix: string) => {
     const content = formatDiagnosis(intent, bug, fix);
+    const payload: ClientChatMessage = { type: 'chat_message', conv_id: convId, content };
     // Show the answers without the [DIAGNOSIS] marker; send the marked form so
     // the coach still detects the diagnosis. Editor stays locked until the coach
     // unlocks it via the editor_unlocked message.
     setCanRetry(false);
-    lastSentRef.current = content;
+    lastSentRef.current = payload;
     history.appendUser(extractDiagnosisText(content));
-    send({ type: 'chat_message', conv_id: convId, content });
+    send(payload);
   };
 
   const handleRunCode = () => {
@@ -543,6 +556,7 @@ export function BrokenCodeView({ routeState }: Props) {
             historyLength={historyState.snapshots.length}
             onBack={handleHistoryBack}
             onForward={handleHistoryForward}
+            shareBudget={MAX_CHAT_CODE_CHARS}
           />
           <ResizeHandle
             direction="vertical"

@@ -3,6 +3,7 @@ import CodeMirror from '@uiw/react-codemirror';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { langExtension, miraTheme } from './codeSetup';
+import { CapacityRing } from '../CapacityRing';
 import type { Language } from '../../lib/protocol';
 
 // Reject transactions that would exceed 32000 chars
@@ -25,6 +26,13 @@ export interface EditableCodePanelProps {
   /** Optional controls rendered at the right of the panel header (e.g. a view toggle). */
   headerActions?: ReactNode;
   /**
+   * How many characters of this buffer can ride along with a chat turn. Set it
+   * where the code is shared with a persona, so the ceiling is visible while
+   * there is still room to act on it rather than only at the moment of sending.
+   * The editor itself still accepts (and runs) far more than this.
+   */
+  shareBudget?: number;
+  /**
    * Panel heading. Defaults to "Code" — override where the panel holds
    * something more specific than the exercise's own code, and where the
    * language is not otherwise stated anywhere on screen.
@@ -42,6 +50,7 @@ export function EditableCodePanel({
   onBack,
   onForward,
   headerActions,
+  shareBudget,
   title,
 }: EditableCodePanelProps) {
   const showNavBar = historyLength !== undefined && historyLength >= 2;
@@ -70,6 +79,9 @@ export function EditableCodePanel({
       )}
       <div className="panel-header">
         <span className="panel-title">{title ?? 'Code'}</span>
+        {shareBudget !== undefined && (
+          <CapacityRing label="Code" used={value.length} limit={shareBudget} />
+        )}
         {headerActions}
       </div>
       {readOnly && (

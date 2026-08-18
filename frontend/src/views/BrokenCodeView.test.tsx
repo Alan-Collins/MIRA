@@ -474,3 +474,73 @@ describe('BrokenCodeView — Files panel', () => {
     expect(await screen.findByText('readings.csv')).toBeInTheDocument();
   });
 });
+
+describe('BrokenCodeView — chat attachments carry their own budgets', () => {
+  function unlockEditor() {
+    act(() => {
+      capturedOnMessage(makeHistorySnapshot('broken-code-test-id', []));
+      capturedOnMessage({ type: 'editor_unlocked', conv_id: 'broken-code-test-id' });
+    });
+  }
+
+  it('sends the edited code as its own field, leaving the chat body as typed', async () => {
+    const user = userEvent.setup();
+    renderView();
+    unlockEditor();
+    act(() => {
+      capturedOnMessage({
+        type: 'code_update', filename: 'q.py', language: 'python', content: 'fixed = True',
+      });
+    });
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'is this the fix?{Enter}');
+
+    const chat = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chat).toHaveLength(1);
+    expect(chat[0][0].content).toBe('is this the fix?');
+    expect(chat[0][0].code).toBe('fixed = True');
+    expect(chat[0][0].code_language).toBe('python');
+  });
+
+  it('sends pending run output as its own field, clipped to its own budget', async () => {
+    const user = userEvent.setup();
+    renderView();
+    unlockEditor();
+    act(() => {
+      capturedOnMessage({
+        type: 'terminal_output',
+        lines: [{ stream: 'stdout', text: 'HEAD' + 'x'.repeat(6000) + 'TAIL' }],
+      });
+    });
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'what does that mean?{Enter}');
+
+    const chat = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
+    expect(chat[0][0].content).toBe('what does that mean?');
+    const output: string = chat[0][0].terminal_output;
+    expect(output.length).toBeLessThanOrEqual(2000);
+    expect(output.startsWith('HEAD')).toBe(true);
+    expect(output.endsWith('TAIL')).toBe(true);
+  });
+
+  it('refuses the turn and keeps the text when the code is over budget', async () => {
+    const user = userEvent.setup();
+    renderView();
+    unlockEditor();
+    act(() => {
+      capturedOnMessage({
+        type: 'code_update', filename: 'q.py', language: 'python', content: 'z'.repeat(3412),
+      });
+    });
+    mockSend.mockClear();
+
+    const input = screen.getByPlaceholderText(/message/i);
+    await user.type(input, 'take a look{Enter}');
+
+    expect(mockSend.mock.calls.filter((c) => c[0].type === 'chat_message')).toHaveLength(0);
+    expect((input as HTMLTextAreaElement).value).toBe('take a look');
+    expect(screen.getByText(/3,412 characters/)).toBeInTheDocument();
+  });
+});

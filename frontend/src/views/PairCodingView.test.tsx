@@ -242,7 +242,7 @@ describe('PairCodingView — combined code + chat send', () => {
     vi.resetModules();
   });
 
-  it('sends chat_message with code block bundled when code is present', async () => {
+  it('sends the code as its own field when code is present', async () => {
     const user = userEvent.setup();
     await renderView();
     injectMessage(makeCodeUpdate({ content: 'x = 1', language: 'python' }));
@@ -253,13 +253,30 @@ describe('PairCodingView — combined code + chat send', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    const content: string = chatCalls[0][0].content;
-    expect(content).toContain('[CODE CHANGE]');
-    expect(content).toContain('I changed the variable');
-    expect(content).toContain('x = 1');
+    // The chat body is what the student typed and nothing else — the code has
+    // its own budget and is composed in by the server.
+    expect(chatCalls[0][0].content).toBe('I changed the variable');
+    expect(chatCalls[0][0].code).toBe('x = 1');
+    expect(chatCalls[0][0].code_language).toBe('python');
   });
 
-  it('sends plain chat_message when no code is present', async () => {
+  it('refuses the turn, keeps the text and says the size when code is over budget', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeCodeUpdate({ content: 'z'.repeat(3412), language: 'python' }));
+    mockSend.mockClear();
+
+    const chatInput = screen.getByPlaceholderText(/message/i);
+    await user.type(chatInput, 'does this look right?{Enter}');
+
+    expect(mockSend.mock.calls.filter((c) => c[0].type === 'chat_message')).toHaveLength(0);
+    // The text survives so it can be sent once the code is trimmed.
+    expect((chatInput as HTMLTextAreaElement).value).toBe('does this look right?');
+    expect(screen.getByText(/3,412 characters/)).toBeInTheDocument();
+    expect(screen.getByText(/3,000/)).toBeInTheDocument();
+  });
+
+  it('sends no code field when no code is present', async () => {
     const user = userEvent.setup();
     await renderView();
     mockSend.mockClear();
@@ -269,7 +286,7 @@ describe('PairCodingView — combined code + chat send', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    expect(chatCalls[0][0].content).not.toContain('[CODE CHANGE]');
+    expect(chatCalls[0][0].code).toBeUndefined();
     expect(chatCalls[0][0].content).toBe('Hello');
   });
 });
@@ -881,8 +898,7 @@ describe('PairCodingView — skip unchanged code', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    expect(chatCalls[0][0].content).toContain('[CODE CHANGE]');
-    expect(chatCalls[0][0].content).toContain('x = 1');
+    expect(chatCalls[0][0].code).toBe('x = 1');
   });
 
   it('omits code when code unchanged since last send', async () => {
@@ -900,7 +916,7 @@ describe('PairCodingView — skip unchanged code', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    expect(chatCalls[0][0].content).not.toContain('[CODE CHANGE]');
+    expect(chatCalls[0][0].code).toBeUndefined();
     expect(chatCalls[0][0].content).toBe('second message');
   });
 
@@ -931,8 +947,7 @@ describe('PairCodingView — skip unchanged code', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    expect(chatCalls[0][0].content).toContain('[CODE CHANGE]');
-    expect(chatCalls[0][0].content).toContain('x = 1');
+    expect(chatCalls[0][0].code).toBe('x = 1');
     vi.unstubAllGlobals();
   });
 });
@@ -1074,10 +1089,8 @@ describe('PairCodingView — terminal output prepend', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    const content: string = chatCalls[0][0].content;
-    expect(content).toContain('[TERMINAL OUTPUT]');
-    expect(content).toContain('hello output');
-    expect(content).toContain('why did this print?');
+    expect(chatCalls[0][0].terminal_output).toContain('hello output');
+    expect(chatCalls[0][0].content).toBe('why did this print?');
   });
 
   it('shows only user text in chat history (not terminal output tag)', async () => {
@@ -1103,7 +1116,7 @@ describe('PairCodingView — terminal output prepend', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    expect(chatCalls[0][0].content).not.toContain('[TERMINAL OUTPUT]');
+    expect(chatCalls[0][0].terminal_output).toBeUndefined();
     expect(chatCalls[0][0].content).toBe('just a question');
   });
 
@@ -1121,27 +1134,47 @@ describe('PairCodingView — terminal output prepend', () => {
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
     expect(chatCalls.length).toBe(1);
-    expect(chatCalls[0][0].content).not.toContain('[TERMINAL OUTPUT]');
+    expect(chatCalls[0][0].terminal_output).toBeUndefined();
     expect(chatCalls[0][0].content).toBe('second question');
   });
 
-  it('truncates terminal output text exceeding 1500 chars', async () => {
+  it('clips terminal output to its own budget, keeping both ends', async () => {
     const user = userEvent.setup();
     await renderView();
-    const longText = 'x'.repeat(2000);
-    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: longText }]));
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'HEAD' + 'x'.repeat(6000) + 'TAIL' }]));
     mockSend.mockClear();
 
     const chatInput = screen.getByPlaceholderText(/message/i);
     await user.type(chatInput, 'truncate test{Enter}');
 
     const chatCalls = mockSend.mock.calls.filter((c) => c[0].type === 'chat_message');
-    const content: string = chatCalls[0][0].content;
-    // The wrapper markup is: '[TERMINAL OUTPUT]\n```\n' + text + '\n```'
-    // Extract text between the backtick fences
-    const match = content.match(/\[TERMINAL OUTPUT\]\n```\n([\s\S]*?)\n```/);
-    expect(match).not.toBeNull();
-    expect(match![1].length).toBeLessThanOrEqual(1500);
+    const output: string = chatCalls[0][0].terminal_output;
+    expect(output.length).toBeLessThanOrEqual(2000);
+    expect(output.startsWith('HEAD')).toBe(true);
+    expect(output.endsWith('TAIL')).toBe(true);
+    expect(output).toContain('characters omitted');
+  });
+
+  it('tells the student in chat when a run was too long to share whole', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'x'.repeat(6000) }]));
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'what happened?{Enter}');
+
+    expect(screen.getByText(/left out of what was shared/i)).toBeInTheDocument();
+  });
+
+  it('says nothing when the whole run fitted', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage(makeTerminalOutput([{ stream: 'stdout', text: 'short output' }]));
+    mockSend.mockClear();
+
+    await user.type(screen.getByPlaceholderText(/message/i), 'what happened?{Enter}');
+
+    expect(screen.queryByText(/left out of what was shared/i)).not.toBeInTheDocument();
   });
 });
 
