@@ -60,15 +60,6 @@ const MOCK_EXERCISE = {
   updated_at: '2026-01-01T00:00:00Z',
 };
 
-/**
- * Let the view's mount-time async state (the About/intro lookups) land before
- * interacting. React 19 re-applies `dangerouslySetInnerHTML` on every render, so
- * a re-render mid-click swaps the message node out from under the click.
- */
-async function settle() {
-  await act(async () => {});
-}
-
 function renderView() {
   return render(
     <BrokenCodeView
@@ -351,7 +342,6 @@ describe('BrokenCodeView — message click to code snapshot', () => {
 
     // Editor defaults to the latest snapshot (2 of 2).
     await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
-    await settle();
 
     await user.click(screen.getByText('first version'));
     await waitFor(() => expect(screen.getByText('1 / 2')).toBeInTheDocument());
@@ -383,7 +373,6 @@ describe('BrokenCodeView — message click to code snapshot', () => {
 
     // The replayed code_update repeats the latest edit — it must not duplicate it.
     await waitFor(() => expect(screen.getByText('2 / 2')).toBeInTheDocument());
-    await settle();
 
     // Clicking the coach's opening message rewinds the editor to the starter code.
     await user.click(screen.getByText('Read the code first.'));

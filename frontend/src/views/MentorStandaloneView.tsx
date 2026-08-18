@@ -329,14 +329,17 @@ export function MentorStandaloneView({ initialConvId }: Props = {}) {
   // Launch an exercise the mentor linked (chat link or the exercise_created
   // banner). On a 404 (deleted / not owned) surface a plain notice rather than
   // navigating nowhere.
-  const handleExerciseLaunch = (exerciseId: number) => {
+  // Stable identity so the memoized message bubbles are not re-rendered by every
+  // keystroke and streamed chunk in this view.
+  const appendSystem = history.appendSystem;
+  const handleExerciseLaunch = useCallback((exerciseId: number) => {
     void (async () => {
       const launched = await launchExerciseFromLink(exerciseId);
       if (!launched) {
-        history.appendSystem("That exercise isn't available anymore.");
+        appendSystem("That exercise isn't available anymore.");
       }
     })();
-  };
+  }, [appendSystem]);
 
   const handleSend = (text: string) => {
     if (!activeConvId) return;

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { highlightCode } from '../../lib/markdown';
 
 interface SourceViewProps {
@@ -5,7 +6,14 @@ interface SourceViewProps {
   language: string;
 }
 
-export function SourceView({ content, language }: SourceViewProps) {
+/**
+ * Read-only, syntax-highlighted snippet. Memoized on its two plain-string props:
+ * React 19 re-applies `dangerouslySetInnerHTML` whenever the prop object changes
+ * identity, so without this every render of the parent view re-highlighted the
+ * snippet and rebuilt every line — in `PredictRunView` that is once per streamed
+ * chunk of the coach's reply.
+ */
+export const SourceView = memo(function SourceView({ content, language }: SourceViewProps) {
   if (!content) {
     return <div className="code-empty">No code loaded.</div>;
   }
@@ -26,4 +34,4 @@ export function SourceView({ content, language }: SourceViewProps) {
       </tbody>
     </table>
   );
-}
+});

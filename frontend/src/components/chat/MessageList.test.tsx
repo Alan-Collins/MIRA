@@ -424,3 +424,46 @@ describe('MessageList — live region and typing indicator', () => {
     expect(screen.getByLabelText(/waiting for reply/i)).toBeInTheDocument();
   });
 });
+
+describe('MessageList — a streaming reply leaves the other bubbles alone', () => {
+  const at = (id: string, text: string, ts: string): ChatEntry => ({
+    kind: 'chat', id, role: 'peer', senderName: 'TA', text, ts,
+  });
+
+  function bodies(container: HTMLElement) {
+    return Array.from(container.querySelectorAll('.msg-bubble')).map(b => b.firstElementChild);
+  }
+
+  it('rebuilds only the bubble whose text grew', () => {
+    const earlier = [
+      at('1', 'first answer', '2024-01-01T12:00:00.000Z'),
+      at('2', 'second answer', '2024-01-01T12:00:01.000Z'),
+    ];
+    const { container, rerender } = render(
+      <MessageList entries={[...earlier, at('3', 'str', '2024-01-01T12:00:02.000Z')]} />,
+    );
+    const before = bodies(container);
+
+    rerender(<MessageList entries={[...earlier, at('3', 'stream', '2024-01-01T12:00:02.000Z')]} />);
+
+    const after = bodies(container);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[2]).not.toBe(before[2]);
+  });
+
+  it('touches nothing at all when the list re-renders with the same entries', () => {
+    const entries = [
+      at('1', 'first answer', '2024-01-01T12:00:00.000Z'),
+      at('2', 'second answer', '2024-01-01T12:00:01.000Z'),
+    ];
+    const { container, rerender } = render(<MessageList entries={entries} />);
+    const before = bodies(container);
+
+    rerender(<MessageList entries={[...entries]} />);
+
+    // Identity, not deep equality: a rebuilt node looks the same but is a
+    // different node, which is exactly the bug.
+    bodies(container).forEach((node, i) => expect(node).toBe(before[i]));
+  });
+});

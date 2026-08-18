@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { computeDiff } from '../../lib/diff';
 import { highlightCode } from '../../lib/markdown';
 
@@ -21,7 +22,9 @@ function displayLineNumbers(ops: DiffOps): string[] {
   });
 }
 
-export function DiffView({ oldContent, newContent, language }: DiffViewProps) {
+/** Memoized for the same reason as `SourceView`: its props are plain strings, and
+ * re-rendering rewrites every highlighted line's DOM. */
+export const DiffView = memo(function DiffView({ oldContent, newContent, language }: DiffViewProps) {
   if (!oldContent && !newContent) {
     return <div className="code-empty">No diff available.</div>;
   }
@@ -49,4 +52,4 @@ export function DiffView({ oldContent, newContent, language }: DiffViewProps) {
       </tbody>
     </table>
   );
-}
+});

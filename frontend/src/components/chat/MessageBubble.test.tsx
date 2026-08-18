@@ -175,3 +175,44 @@ describe('MessageBubble', () => {
     expect(onExerciseLaunch).not.toHaveBeenCalled();
   });
 });
+
+describe('MessageBubble — DOM stability across re-renders', () => {
+  it('keeps the rendered markdown nodes in place when an unrelated prop changes', () => {
+    const { container, rerender } = render(
+      <MessageBubble role="peer" senderName="TA" text="the answer" ts={TS} selected={false} />,
+    );
+    const body = container.querySelector('.msg-bubble')!.firstElementChild;
+
+    rerender(
+      <MessageBubble role="peer" senderName="TA" text="the answer" ts={TS} selected={true} />,
+    );
+
+    // React 19 re-applies dangerouslySetInnerHTML whenever the prop *object*
+    // changes identity, which would tear the bubble's DOM down and rebuild it —
+    // collapsing any selection in it and dropping clicks mid-gesture.
+    expect(container.querySelector('.msg-bubble')!.firstElementChild).toBe(body);
+    expect(body!.isConnected).toBe(true);
+  });
+
+  it('rebuilds the body when the text itself changes', () => {
+    const { container, rerender } = render(
+      <MessageBubble role="peer" senderName="TA" text="the ans" ts={TS} />,
+    );
+    const body = container.querySelector('.msg-bubble')!.firstElementChild;
+
+    rerender(<MessageBubble role="peer" senderName="TA" text="the answer" ts={TS} />);
+
+    expect(container.querySelector('.msg-bubble')!.firstElementChild).not.toBe(body);
+    expect(container.querySelector('.msg-bubble')).toHaveTextContent('the answer');
+  });
+
+  it('passes the message ts to onClick, so the list can hand it a stable callback', async () => {
+    const user = userEvent.setup();
+    const onClick = vi.fn();
+    render(<MessageBubble role="peer" senderName="TA" text="hi" ts={TS} onClick={onClick} />);
+
+    await user.click(screen.getByText('TA'));
+
+    expect(onClick).toHaveBeenCalledWith(TS);
+  });
+});

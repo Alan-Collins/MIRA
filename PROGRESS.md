@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Chat and code panels stop rebuilding their DOM on every render (2026-08-18)
+
+Found while wiring the About window: two `BrokenCodeView` message-click tests began failing
+because the message node was replaced between the query and the click. The extra render was mine;
+the rebuilding was not.
+
+**Mechanism.** React 19's DOM update loop compares each prop *value* with `===`
+(`react-dom-client.development.js:21122-21128`) and `setProp`'s `dangerouslySetInnerHTML` branch
+then assigns `innerHTML` unconditionally — it never compares the HTML string, which older React
+did. An inline `{ __html: renderMarkdown(text) }` is a new object every render, so every render
+rebuilt the subtree. Measured with a MutationObserver over a 4-message list: **one streaming delta
+on the last message rebuilt all four bubbles**, and so did a re-render where nothing changed at
+all. In a live session that is every message's DOM, on every chunk of a reply — collapsing a text
+selection in an earlier message and dropping clicks mid-gesture.
+
+**Fix.** Memoize the object on the text (`MessageBubble`), and wrap `MessageBubble`, `SourceView`
+and `DiffView` in `memo` so an unrelated parent render does no work at all. For the memo to bite,
+`MessageList` now passes `onMessageClick` straight down (bubbles call `onClick(ts)`) instead of
+minting an inline arrow per message, and `MentorStandaloneView.handleExerciseLaunch` is
+`useCallback`-wrapped. After: the streaming delta rebuilds **1** bubble, the no-op render **0**.
+
+`SourceView` is the same story in `PredictRunView` — it re-highlighted the whole snippet and
+rewrote every line on each streamed chunk.
+
+The `settle()` workaround added to the two `BrokenCodeView` tests earlier today is gone: they pass
+without it now, which is the race being fixed rather than waited out. New regression tests assert
+node *identity* across re-renders (deep equality passes on a rebuilt node — it looks the same).
+The gotcha is written up in `frontend/CLAUDE.md`.
+
+Frontend suite 2115 green, `tsc -b` clean.
+
 ## ✅ The exercise brief opens itself on a student's first entry (2026-08-18)
 
 The manager-authored description was reachable only through the **About** button, so students

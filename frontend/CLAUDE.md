@@ -74,6 +74,27 @@ Tests live alongside source files as `<module>.test.ts(x)`. Shared utilities are
 - Cover error/negative cases alongside the happy path
 - Run with: `cd frontend && PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH" npm test`
 
+## `dangerouslySetInnerHTML` must carry a memoized object
+
+React 19 decides whether a DOM prop changed by comparing the prop *value* with `===`, and for
+`dangerouslySetInnerHTML` that value is the `{ __html }` object — it never compares the HTML
+string. A fresh object literal is therefore always "changed", and React assigns
+`element.innerHTML` again, tearing down and rebuilding the subtree even when the markup is
+byte-identical. That collapses any text selection inside it and drops clicks that land mid-render.
+
+So anything rendered into a view that re-renders (chat, code panels) must memoize the object:
+
+```tsx
+const body = useMemo(() => ({ __html: renderMarkdown(text) }), [text]);
+<div dangerouslySetInnerHTML={body} />
+```
+
+`MessageBubble`, `SourceView` and `DiffView` are also wrapped in `memo` so an unrelated render of
+the parent does no work at all — which is why their callback props must keep a stable identity
+(`useCallback` in the view, and the list passes `onMessageClick` straight down rather than an
+inline `() => onMessageClick(e.ts)`). Cold surfaces — modals, tooltips, review panels — render
+once and don't need either.
+
 ## Type checking
 
 **Every frontend change must end with a clean `npx tsc -b`.** Vitest strips types rather than
