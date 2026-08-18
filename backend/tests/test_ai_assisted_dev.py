@@ -498,6 +498,23 @@ async def test_terminal_output_never_reaches_the_persona(aidev_session):
     assert "Why did that happen?" in sent
 
 
+async def test_attachment_fields_never_reach_the_persona(aidev_session):
+    """The parts now arrive as their own fields rather than pre-composed into the
+    message. The rule is unchanged: neither is composed in for this kind."""
+    service, _ = aidev_session
+    await service.on_chat_message(
+        conv_id="aidev-abc",
+        content="Does it handle blanks?",
+        code="seqstat blank.fa  # PROBE_MARKER",
+        code_language="bash",
+        terminal_output="TRACEBACK_MARKER",
+    )
+    sent = json.dumps(service._llm.complete.call_args.kwargs["messages"])
+    assert "PROBE_MARKER" not in sent
+    assert "TRACEBACK_MARKER" not in sent
+    assert "Does it handle blanks?" in sent
+
+
 async def test_pasted_output_still_reaches_the_persona(aidev_session):
     """Stripping the automatic rider must not stop a student quoting output
     themselves — that is the intended, deliberate channel."""

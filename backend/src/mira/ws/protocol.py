@@ -11,6 +11,20 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, TypeAdapter
 
+from mira.code_change import (
+    MAX_CHAT_CODE_CHARS,
+    MAX_CHAT_CONTENT_CHARS,
+    MAX_TERMINAL_ATTACHMENT_CHARS,
+    MAX_TERMINAL_FRAME_CHARS,
+)
+
+__all__ = [
+    "MAX_CHAT_CODE_CHARS",
+    "MAX_CHAT_CONTENT_CHARS",
+    "MAX_TERMINAL_ATTACHMENT_CHARS",
+    "MAX_TERMINAL_FRAME_CHARS",
+]
+
 Language = Literal["python", "bash", "none"]
 Stream = Literal["stdout", "stderr", "stdin", "info"]
 
@@ -37,7 +51,20 @@ class JoinMessage(BaseModel):
 class ClientChatMessage(BaseModel):
     type: Literal["chat_message"] = "chat_message"
     conv_id: str
-    content: Annotated[str, Field(max_length=2000)]
+    # Only what the student typed. The editor buffer and the pending run output
+    # ride along as their own fields below, each with its own budget, and the
+    # server composes the three into the stored message (``compose_chat_content``).
+    # They used to arrive pre-composed in this one field, which meant a 2,000-char
+    # cap on *everything* — so a short question about a 600-line file was refused
+    # for being "over 2,000 characters for chat".
+    content: Annotated[str, Field(max_length=MAX_CHAT_CONTENT_CHARS)]
+    # The student's current editor contents, sent only when they changed since the
+    # last turn. ``code_language`` must accompany it or the code is dropped.
+    code: Annotated[str | None, Field(max_length=MAX_CHAT_CODE_CHARS)] = None
+    code_language: Language | None = None
+    # Output from runs the student has not yet talked about. Clipped, not refused
+    # — see MAX_TERMINAL_FRAME_CHARS.
+    terminal_output: Annotated[str | None, Field(max_length=MAX_TERMINAL_FRAME_CHARS)] = None
     # A resend of the last message after a retryable failure. Retries bypass the
     # inter-message rate limiter (the client gates resend-spam with a button cooldown).
     is_retry: bool = False

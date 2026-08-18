@@ -32,6 +32,11 @@ logger = logging.getLogger(__name__)
 
 _TOO_LONG_MESSAGES: dict[tuple[str, str], str] = {
     ("chat_message", "content"): "Message too long (maximum 2,000 characters for chat).",
+    ("chat_message", "code"): (
+        "Code too long to share (maximum 3,000 characters). "
+        "Trim the editor, or ask about one part of it."
+    ),
+    ("chat_message", "terminal_output"): "Terminal output too long (maximum 8,000 characters).",
     ("run_code", "content"): "Code too long (maximum 32,000 characters).",
     ("run_code", "args"): "Args too long (maximum 500 characters).",
 }
@@ -99,6 +104,9 @@ class WSHandler:
             await self._chat.on_chat_message(
                 conv_id=msg.conv_id,
                 content=msg.content,
+                code=msg.code,
+                code_language=msg.code_language,
+                terminal_output=msg.terminal_output,
                 user=user,
             )
             return None

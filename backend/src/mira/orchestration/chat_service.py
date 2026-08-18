@@ -18,7 +18,7 @@ from pydantic import BaseModel
 
 from ..auth.models import UserRef
 from ..ai_assisted_dev import checks_counts, checks_marker
-from ..code_change import extract_code_change, split_code_change
+from ..code_change import compose_chat_content, extract_code_change, split_code_change
 from ..execution.aidev_checks import (
     build_check_script,
     decode_checks,
@@ -737,6 +737,9 @@ class ChatService:
         *,
         conv_id: str,
         content: str,
+        code: str | None = None,
+        code_language: str | None = None,
+        terminal_output: str | None = None,
         user: UserRef | None = None,
     ) -> None:
         if not await self._require_owner(conv_id, user):
@@ -766,6 +769,17 @@ class ChatService:
             # and survives. Stripped server-side as well as client-side so a
             # stale or hand-rolled client cannot reopen the channel.
             content = split_code_change(content)[0]
+            code = code_language = terminal_output = None
+        # The three parts arrive separately so each can carry its own budget, and
+        # become one message here — the stored wire format is unchanged, so
+        # transcripts, the display strip and ``extract_code_change`` below all
+        # keep reading what they always read.
+        content = compose_chat_content(
+            content,
+            code=code,
+            language=code_language,
+            terminal_output=terminal_output,
+        )
         user_message = await self._repo.append_message(conv_id, "user", content)
         # A [CODE CHANGE] message rides the student's edited code along with the
         # chat turn. Persist it as the current snapshot so tools like
@@ -773,9 +787,9 @@ class ChatService:
         # the code (the editor already holds it client-side).
         edited = extract_code_change(content)
         if edited is not None:
-            language, code = edited
-            self._code_state[conv_id] = (language, code)
-            await self._repo.save_code_snapshot(conv_id, language, code)
+            snap_language, snap_code = edited
+            self._code_state[conv_id] = (snap_language, snap_code)
+            await self._repo.save_code_snapshot(conv_id, snap_language, snap_code)
         await self._record_progress(conv_id, user_id, "in_progress")
         if prediction_uid is not None:
             # The prediction now exists, so the server unlocks Run for this item.

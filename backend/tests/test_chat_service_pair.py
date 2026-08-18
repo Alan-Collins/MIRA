@@ -1179,3 +1179,72 @@ def test_broken_code_system_omits_block_when_no_hidden_tests():
     service._session_exercise["bc-abc"] = ex
     system = service._render_broken_code_system("bc-abc")
     assert "These are the exercise's private hidden tests" not in system
+
+
+# ---------------------------------------------------------------------------
+# Chat attachments — the server composes code and run output into the message
+# ---------------------------------------------------------------------------
+
+
+async def test_chat_attachments_compose_into_the_stored_message():
+    ex = _make_exercise(starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply="sure")
+    service._conns.register("pair-att", ws)
+    await service.on_join(conv_id="pair-att", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+
+    await service.on_chat_message(
+        conv_id="pair-att",
+        content="does this look right?",
+        code="x = 1",
+        code_language="python",
+        terminal_output="NameError: x",
+    )
+
+    stored = [m for m in await service._repo.list_messages("pair-att") if m.role == "user"]
+    body = stored[-1].content
+    assert body.startswith("[TERMINAL OUTPUT]\n")
+    assert "[CODE CHANGE]\ndoes this look right?" in body
+    assert "```python\nx = 1\n```" in body
+    assert "NameError: x" in body
+
+
+async def test_chat_attachment_code_is_saved_as_the_session_snapshot():
+    ex = _make_exercise(starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply="sure")
+    service._conns.register("pair-snap", ws)
+    await service.on_join(conv_id="pair-snap", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+
+    await service.on_chat_message(
+        conv_id="pair-snap", content="here", code="y = 2", code_language="python"
+    )
+
+    assert service._code_state["pair-snap"] == ("python", "y = 2")
+
+
+async def test_chat_message_without_attachments_is_stored_verbatim():
+    ex = _make_exercise(starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply="sure")
+    service._conns.register("pair-plain", ws)
+    await service.on_join(conv_id="pair-plain", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+
+    await service.on_chat_message(conv_id="pair-plain", content="just a question")
+
+    stored = [m for m in await service._repo.list_messages("pair-plain") if m.role == "user"]
+    assert stored[-1].content == "just a question"
+
+
+async def test_oversized_terminal_attachment_is_clipped_not_refused():
+    ex = _make_exercise(starter_code=None)
+    service, ws, _ = _make_service(ex, llm_reply="sure")
+    service._conns.register("pair-clip", ws)
+    await service.on_join(conv_id="pair-clip", is_popup=False, parent_conv_id=None, user=None, ws=ws, exercise_id=1)
+
+    await service.on_chat_message(
+        conv_id="pair-clip", content="what happened?", terminal_output="START" + "n" * 6000 + "END"
+    )
+
+    stored = [m for m in await service._repo.list_messages("pair-clip") if m.role == "user"]
+    body = stored[-1].content
+    assert "characters omitted" in body
+    assert "START" in body and "END" in body
+    assert len(body) < 2500

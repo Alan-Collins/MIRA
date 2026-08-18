@@ -10,6 +10,10 @@ from mira.ws.handler import WSHandler
 
 from mira.ws.protocol import (
     CLIENT_MESSAGE,
+    MAX_CHAT_CODE_CHARS,
+    MAX_CHAT_CONTENT_CHARS,
+    MAX_TERMINAL_ATTACHMENT_CHARS,
+    MAX_TERMINAL_FRAME_CHARS,
     SERVER_MESSAGE,
     ChatChunk,
     ChatCleared,
@@ -180,3 +184,83 @@ async def test_handler_sends_system_message_on_oversized_chat() -> None:
     assert ws.sent, "expected a system frame"
     assert ws.sent[0]["type"] == "system"
     assert "2,000" in ws.sent[0]["content"]
+
+
+# ---------------------------------------------------------------------------
+# Chat attachments: code and terminal output carry their own budgets
+# ---------------------------------------------------------------------------
+
+
+def test_chat_message_attachments_round_trip() -> None:
+    model = ClientChatMessage(
+        conv_id="pair-a",
+        content="what do you think?",
+        code="x = 1",
+        code_language="python",
+        terminal_output="Traceback…",
+    )
+    assert CLIENT_MESSAGE.validate_python(model.model_dump()) == model
+
+
+def test_chat_message_attachments_default_to_none() -> None:
+    msg = ClientChatMessage(conv_id="pair-a", content="hi")
+    assert msg.code is None
+    assert msg.code_language is None
+    assert msg.terminal_output is None
+
+
+def test_chat_code_attachment_max_length_accepted() -> None:
+    msg = ClientChatMessage(
+        conv_id="pair-a", content="hi", code="x" * MAX_CHAT_CODE_CHARS, code_language="python"
+    )
+    assert len(msg.code or "") == MAX_CHAT_CODE_CHARS
+
+
+def test_chat_code_attachment_too_long_rejected() -> None:
+    with pytest.raises(ValidationError):
+        ClientChatMessage(
+            conv_id="pair-a",
+            content="hi",
+            code="x" * (MAX_CHAT_CODE_CHARS + 1),
+            code_language="python",
+        )
+
+
+def test_full_length_chat_body_and_code_attachment_coexist() -> None:
+    """The regression that started this: a full message plus code is legal now."""
+    msg = ClientChatMessage(
+        conv_id="pair-a",
+        content="x" * MAX_CHAT_CONTENT_CHARS,
+        code="y" * MAX_CHAT_CODE_CHARS,
+        code_language="python",
+        terminal_output="z" * MAX_TERMINAL_ATTACHMENT_CHARS,
+    )
+    assert len(msg.content) == MAX_CHAT_CONTENT_CHARS
+
+
+def test_chat_terminal_attachment_beyond_frame_guard_rejected() -> None:
+    with pytest.raises(ValidationError):
+        ClientChatMessage(
+            conv_id="pair-a", content="hi", terminal_output="z" * (MAX_TERMINAL_FRAME_CHARS + 1)
+        )
+
+
+def test_chat_code_language_rejects_unknown_language() -> None:
+    with pytest.raises(ValidationError):
+        ClientChatMessage(conv_id="pair-a", content="hi", code="x", code_language="ruby")
+
+
+async def test_handler_oversized_code_attachment_names_the_code_limit() -> None:
+    handler = WSHandler(chat_service=MagicMock(), conn_manager=MagicMock())
+    ws = _MinimalWS()
+    raw = {
+        "type": "chat_message",
+        "conv_id": "pair-u",
+        "content": "hi",
+        "code": "x" * (MAX_CHAT_CODE_CHARS + 1),
+        "code_language": "python",
+    }
+    await handler.dispatch(ws, raw)
+    assert ws.sent[0]["type"] == "system"
+    assert "3,000" in ws.sent[0]["content"]
+    assert "code" in ws.sent[0]["content"].lower()
