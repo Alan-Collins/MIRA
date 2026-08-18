@@ -39,7 +39,13 @@ export type UserDetailResponse = {
   sessions: SessionDetail[];
 };
 export type HourlyStat = { hour: number; unique_users: number };
-export type UserRecord = { id: number; username: string; role: string };
+export type UserRecord = {
+  id: number;
+  username: string;
+  role: string;
+  /** Set from `GET /manager/users`; what the reporting tables display. */
+  preferred_name?: string | null;
+};
 export type DetailTab = 'overview' | 'sessions' | 'tokens' | 'trend';
 export type CustomExerciseItem = {
   exercise_id: number;

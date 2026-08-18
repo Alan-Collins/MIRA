@@ -52,29 +52,51 @@ export function sortRows<T>(
   });
 }
 
+/** The student a page-level filter is narrowed to, under both of its names.
+ *
+ * Both are carried because the reporting payloads disagree about what belongs
+ * in a row's `user_id`: the objective analytics put the **username** there
+ * (`analytics_service.py` resolves the numeric id to `user.username` before
+ * building the row), while other payloads put the numeric `users.id`. A filter
+ * that knew only one convention matched nothing at all in the other's tables. */
+export type StudentFilter = { userId: string; username: string };
+
 /** Page-level filters, applied across every table in a reporting section. */
 export type ReportFilters = {
-  /** A `users.id` as a string, or `'all'`. */
-  userId: string;
+  /** The selected student, or `null` for all of them. */
+  student: StudentFilter | null;
   /** A mastery status, or `'all'`. */
   status: string;
 };
 
-export const NO_REPORT_FILTERS: ReportFilters = { userId: 'all', status: 'all' };
+export const NO_REPORT_FILTERS: ReportFilters = { student: null, status: 'all' };
 
 export function filtersActive(filters: ReportFilters): boolean {
-  return filters.userId !== 'all' || filters.status !== 'all';
+  return filters.student !== null || filters.status !== 'all';
 }
 
-/** The two fields a page-level filter can read, both optional by design. */
-export type FilterableRow = { user_id?: string | null; current_status?: string | null };
+/** The fields a page-level filter can read, all optional by design. */
+export type FilterableRow = {
+  user_id?: string | null;
+  username?: string | null;
+  current_status?: string | null;
+};
+
+/** Does this row name the selected student, under either naming convention?
+ *
+ * A row carrying no student field at all matches: aggregate tables (per
+ * objective, per exercise) have no student column, and emptying those would
+ * report a gap in the data that does not exist. */
+function namesStudent(row: FilterableRow, student: StudentFilter): boolean {
+  const keys = [row.user_id, row.username].filter((v) => v != null).map(String);
+  if (keys.length === 0) return true;
+  return keys.some((key) => key === student.userId || key === student.username);
+}
 
 /** Narrow per-student rows to the selected student and/or status.
  *
- * A row missing the field a filter names is left alone rather than dropped:
- * the same helper runs over aggregate tables (per objective, per exercise)
- * that have no student or status column, and emptying those would report a
- * gap in the data that does not exist.
+ * A row missing the field a filter names is left alone rather than dropped —
+ * see `namesStudent` for why.
  *
  * Constrained to `object`, deliberately not to `FilterableRow`. Every property
  * of `FilterableRow` is optional, which makes it a *weak type*: `T extends
@@ -84,7 +106,7 @@ export function filterRows<T extends object>(rows: T[], filters: ReportFilters):
   if (!filtersActive(filters)) return rows;
   return rows.filter((candidate) => {
     const row = candidate as FilterableRow;
-    if (filters.userId !== 'all' && row.user_id != null && String(row.user_id) !== filters.userId) {
+    if (filters.student !== null && !namesStudent(row, filters.student)) {
       return false;
     }
     if (filters.status !== 'all' && row.current_status != null && row.current_status !== filters.status) {

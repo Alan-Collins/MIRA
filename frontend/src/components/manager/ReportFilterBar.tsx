@@ -1,5 +1,21 @@
-import { MASTERY_STATUSES, humanizeStatus, type ReportFilters } from '../../views/reporting/tableTools';
+import {
+  MASTERY_STATUSES,
+  humanizeStatus,
+  type ReportFilters,
+  type StudentFilter,
+} from '../../views/reporting/tableTools';
+import { displayUserName } from '../../views/reporting/shared';
 import type { UserRecord } from '../../views/reporting/types';
+
+/** Resolve a `<select>` value back to the student it names.
+ *
+ * The option value is the numeric `users.id` — stable, and unique in a way a
+ * display name is not — but the filter has to travel with the username too,
+ * because half the reporting payloads identify a row's student by that. */
+function studentFor(students: UserRecord[], value: string): StudentFilter | null {
+  const user = students.find((candidate) => String(candidate.id) === value);
+  return user ? { userId: String(user.id), username: user.username } : null;
+}
 
 type Props = {
   users: UserRecord[];
@@ -33,13 +49,13 @@ export function ReportFilterBar({
           <label htmlFor="reporting-student-filter">Student</label>
           <select
             id="reporting-student-filter"
-            value={filters.userId}
-            onChange={(e) => onChange({ ...filters, userId: e.target.value })}
+            value={filters.student?.userId ?? 'all'}
+            onChange={(e) => onChange({ ...filters, student: studentFor(students, e.target.value) })}
           >
             <option value="all">All students</option>
             {students.map((user) => (
               <option key={user.id} value={String(user.id)}>
-                {user.username}
+                {displayUserName(user)}
               </option>
             ))}
           </select>

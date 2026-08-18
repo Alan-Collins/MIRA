@@ -80,34 +80,59 @@ describe('sortRows', () => {
 });
 
 describe('filterRows', () => {
-  const rows = [
+  const NICK = { userId: '8', username: 'nick' };
+
+  // The analytics overview puts the *username* in `user_id` (see
+  // `_objective_identity` callers in analytics_service.py), while other
+  // payloads put the numeric users.id there. A filter that understood only one
+  // convention silently emptied every table it was applied to.
+  const byUsername = [
+    { user_id: 'ana', current_status: 'mastered' },
+    { user_id: 'nick', current_status: 'partial' },
+    { user_id: 'nick', current_status: 'mastered' },
+  ];
+  const byNumericId = [
     { user_id: '2', current_status: 'mastered' },
     { user_id: '8', current_status: 'partial' },
     { user_id: '8', current_status: 'mastered' },
   ];
 
   it('keeps everything when no filter is set', () => {
-    expect(filterRows(rows, NO_REPORT_FILTERS)).toEqual(rows);
+    expect(filterRows(byUsername, NO_REPORT_FILTERS)).toEqual(byUsername);
   });
 
-  it('narrows to one student', () => {
-    expect(filterRows(rows, { userId: '8', status: 'all' })).toHaveLength(2);
+  it('narrows to one student when rows key them by username', () => {
+    expect(filterRows(byUsername, { student: NICK, status: 'all' })).toHaveLength(2);
+  });
+
+  it('narrows to one student when rows key them by numeric id', () => {
+    expect(filterRows(byNumericId, { student: NICK, status: 'all' })).toHaveLength(2);
+  });
+
+  it('reads a separate username column when user_id is absent', () => {
+    const rows = [{ username: 'nick' }, { username: 'ana' }];
+    expect(filterRows(rows, { student: NICK, status: 'all' })).toEqual([{ username: 'nick' }]);
   });
 
   it('narrows to one status', () => {
-    expect(filterRows(rows, { userId: 'all', status: 'mastered' })).toHaveLength(2);
+    expect(filterRows(byUsername, { student: null, status: 'mastered' })).toHaveLength(2);
   });
 
   it('applies both filters together', () => {
-    const result = filterRows(rows, { userId: '8', status: 'mastered' });
-    expect(result).toEqual([{ user_id: '8', current_status: 'mastered' }]);
+    const result = filterRows(byUsername, { student: NICK, status: 'mastered' });
+    expect(result).toEqual([{ user_id: 'nick', current_status: 'mastered' }]);
   });
 
   it('leaves rows that carry neither field untouched', () => {
     // Aggregate tables (per-objective, per-exercise) have no student or status
     // column; a filter that cannot speak to them must not silently empty them.
     const aggregates = [{ exercise_id: 1 }, { exercise_id: 2 }];
-    expect(filterRows(aggregates, { userId: '8', status: 'mastered' })).toHaveLength(2);
+    expect(filterRows(aggregates, { student: NICK, status: 'mastered' })).toHaveLength(2);
+  });
+
+  it('drops rows naming a different student under either convention', () => {
+    const rows = [{ user_id: '8' }, { user_id: 'nick' }, { username: 'nick' }];
+    expect(filterRows(rows, { student: { userId: '3', username: 'ana' }, status: 'all' })).toHaveLength(0);
   });
 });
 
@@ -117,8 +142,8 @@ describe('filtersActive', () => {
   });
 
   it('is true once either dimension is set', () => {
-    expect(filtersActive({ userId: '8', status: 'all' })).toBe(true);
-    expect(filtersActive({ userId: 'all', status: 'partial' })).toBe(true);
+    expect(filtersActive({ student: { userId: '8', username: 'nick' }, status: 'all' })).toBe(true);
+    expect(filtersActive({ student: null, status: 'partial' })).toBe(true);
   });
 });
 
