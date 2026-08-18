@@ -1992,12 +1992,26 @@ def test_debug_summary_omits_misconception_sections_when_there_are_none() -> Non
     assert "## Resolved Misconceptions" not in summary
 
 
-def test_debug_summary_omits_ta_topic_completion_outside_office_hours() -> None:
-    """`ta_topic_completion` is only ever populated for `ta_office_hours`; every
-    other kind was printing an empty heading for a mechanism it cannot have."""
-    summary = Summarizer.render_markdown_debug_summary(extracted=_extracted(), session_id="s1")
+@pytest.mark.parametrize("persona_name", [None, "pair_coder", "predict_run", "mentor_standalone"])
+def test_debug_summary_omits_ta_topic_completion_outside_office_hours(persona_name) -> None:
+    """Topic completion is an office-hours mechanism; every other kind was printing
+    an empty heading for something its sessions cannot have."""
+    summary = Summarizer.render_markdown_debug_summary(
+        extracted=_extracted(), session_id="s1", persona_name=persona_name
+    )
 
     assert "## TA Topic Completion" not in summary
+
+
+def test_debug_summary_keeps_an_empty_ta_section_for_office_hours() -> None:
+    """In an office-hours summary the absence is the finding — the topic's expected
+    answers went unevaluated — so the heading stays and says so."""
+    summary = Summarizer.render_markdown_debug_summary(
+        extracted=_extracted(), session_id="s1", persona_name="student"
+    )
+
+    assert "## TA Topic Completion" in summary
+    assert summary.rstrip().endswith("- None.")
 
 
 def test_debug_summary_keeps_ta_topic_completion_when_populated() -> None:
@@ -2031,3 +2045,39 @@ def test_debug_summary_keeps_ta_topic_completion_when_populated() -> None:
     assert "## TA Topic Completion" in summary
     assert "`t1`: complete" in summary
     assert "addressed: `int`s are whole numbers." in summary
+
+
+def test_debug_summary_never_drops_populated_ta_completion() -> None:
+    """The kind gate suppresses an empty heading, not content. `_normalize_ta_topic_completion`
+    leaves topics untouched when the exercise configures none, so a stray entry on a
+    non-office-hours session must still be visible rather than silently discarded."""
+    from mira.summarization.summarizer import (
+        ExtractedTaTopicCompletion,
+        ExtractedTaTopicComponentCompletion,
+    )
+
+    summary = Summarizer.render_markdown_debug_summary(
+        extracted=_extracted(
+            ta_topic_completion=[
+                ExtractedTaTopicCompletion(
+                    topic_uid="stray",
+                    status="complete",
+                    rationale="Emitted where no topics are configured.",
+                    components=[
+                        ExtractedTaTopicComponentCompletion(
+                            component="something",
+                            status="addressed",
+                            evidence_excerpt="x",
+                            interpretation="y",
+                            confidence="low",
+                        )
+                    ],
+                )
+            ]
+        ),
+        session_id="s1",
+        persona_name="pair_coder",
+    )
+
+    assert "## TA Topic Completion" in summary
+    assert "`stray`: complete" in summary

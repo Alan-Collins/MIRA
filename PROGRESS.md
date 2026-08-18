@@ -22,14 +22,19 @@ an event can be traced to; under a page filter it is hidden outright, since it c
 per-student breakdown and unchanged counts beside filtered rows would read as belonging to the
 selected student.
 
-**TA Topic Completion is no longer a default heading.** The extractor is asked for
-`ta_topic_completion` only when the exercise has `ta_topics` (`_evidence_sections` gates the
-`ta_completion` prompt section on it), so every non-office-hours summary was printing an empty
-heading for a mechanism its kind cannot have. Rendered only when populated.
+**TA Topic Completion is office-hours only.** The extractor is asked for `ta_topic_completion`
+only when the exercise has `ta_topics` (`_evidence_sections` gates the `ta_completion` prompt
+section on it), so every non-office-hours summary was printing an empty heading for a mechanism
+its kind cannot have. `render_markdown_debug_summary` now takes `persona_name` and gates the
+section on `_OFFICE_HOURS_PERSONA` (`"student"` — the session persona; the *exercise* kind is
+`ta_office_hours`). Office-hours summaries keep the heading even when empty, because there the
+absence is the finding: the topic's expected answers went unevaluated. The gate suppresses an
+empty heading, never content — `_normalize_ta_topic_completion` returns early when the exercise
+configures no topics, so a stray entry on another kind still renders rather than being discarded.
 
 Existing stored summaries are unaffected — `summary_text` is written once at summarisation time.
 
-Backend 3308 green, frontend 2116 green, `tsc -b` clean.
+Backend 3313 green, frontend 2116 green, `tsc -b` clean.
 
 
 ## ✅ The pair-coder driver stops asking students to share their code (2026-08-18)

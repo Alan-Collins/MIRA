@@ -101,6 +101,11 @@ class EvidenceCall:
             model=payload["model"],
         )
 
+# Office-hours sessions run under the `student` persona (the AI plays the confused
+# student); the *exercise* kind is `ta_office_hours`. Named because the summary
+# renderer gates the topic-completion section on it.
+_OFFICE_HOURS_PERSONA = "student"
+
 _SCENARIO_DESCRIPTIONS: dict[str, str] = {
     "student": (
         "The HUMAN USER is playing the role of a teaching assistant or explainer. "
@@ -602,6 +607,7 @@ class Summarizer:
             extracted=extracted,
             session_id=session_id,
             events=events,
+            persona_name=persona_name,
         )
         await self._profile_repo.save_session_summary(
             conv_id=conv_id,
@@ -816,6 +822,7 @@ class Summarizer:
             extracted=extracted,
             session_id=call.session_id,
             events=events,
+            persona_name=call.persona_name,
         )
         await self._profile_repo.save_session_summary(
             conv_id=call.conv_id,
@@ -1383,6 +1390,7 @@ class Summarizer:
         extracted: ExtractedLearningEvidence,
         session_id: str,
         events: list | None = None,
+        persona_name: str | None = None,
     ) -> str:
         lines = [
             f"# Learning Evidence Debug Summary: {session_id}",
@@ -1443,17 +1451,25 @@ class Summarizer:
         ):
             lines.extend(["", f"## {title}"])
             lines.extend(f"- {value}" for value in values) if values else lines.append("- None.")
-        # Office-hours only: the extractor is asked for `ta_topic_completion` solely
+        # Office-hours only. The extractor is asked for `ta_topic_completion` solely
         # when the exercise has `ta_topics` (`_evidence_sections`), so every other
-        # kind printed an empty heading for a mechanism it cannot have.
-        if extracted.ta_topic_completion:
+        # kind printed an empty heading for a mechanism its sessions cannot have.
+        # In an office-hours summary the heading stays even when empty, because
+        # there the absence is the finding: the topic's expected answers went
+        # unevaluated. The `or` keeps the gate from ever discarding content —
+        # `_normalize_ta_topic_completion` returns early when the exercise
+        # configures no topics, so a stray entry survives to here unfiltered.
+        if persona_name == _OFFICE_HOURS_PERSONA or extracted.ta_topic_completion:
             lines.extend(["", "## TA Topic Completion"])
+        if extracted.ta_topic_completion:
             for topic in extracted.ta_topic_completion:
                 lines.append(f"- `{topic.topic_uid}`: {topic.status} — {topic.rationale}")
                 for component in topic.components:
                     lines.append(
                         f"  - {component.status}: {component.component}"
                     )
+        elif persona_name == _OFFICE_HOURS_PERSONA:
+            lines.append("- None.")
         return "\n".join(lines)
 
     async def _get_session_metadata(
