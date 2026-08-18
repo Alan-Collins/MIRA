@@ -25,6 +25,41 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
+# Columns added to `schema.sql` after the table they belong to already shipped.
+#
+# `schema.sql` is applied with `CREATE TABLE IF NOT EXISTS`, so a table an
+# earlier release created is never revisited and a column added to the file
+# afterwards exists only on databases built from scratch. The gap is silent —
+# the deployment starts cleanly and then raises `no such column` the first time
+# the new code reads the row, which for a state table means every write of a
+# student's mastery fails.
+#
+# Adding a column to `schema.sql` therefore means adding it here too. Each
+# declaration must carry a default (or be nullable): that is what lets one
+# `ADD COLUMN` backfill existing rows instead of needing a table rebuild.
+_EVOLVED_COLUMNS: dict[str, dict[str, str]] = {
+    "course_modules": {
+        "language": "TEXT",
+        "runner_image_id": "INTEGER REFERENCES runner_images(id)",
+    },
+    "exercises": {
+        "completion_criterion_uids_json": "TEXT NOT NULL DEFAULT '[]'",
+        "prediction_items_json": "TEXT NOT NULL DEFAULT '[]'",
+    },
+    "objective_extraction_candidates": {"seed_origin_json": "TEXT"},
+    "objective_mastery_criteria": {"verb": "TEXT NOT NULL DEFAULT 'literal'"},
+    "sessions": {"sweep_settled_message_id": "INTEGER NOT NULL DEFAULT 0"},
+    "student_criterion_states": {
+        "pending_unassisted": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "student_objective_states": {
+        "pending_unassisted": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "user_exercise_state": {
+        "review_flag_cleared_event_id": "INTEGER NOT NULL DEFAULT 0",
+    },
+}
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -56,6 +91,7 @@ class SqliteRepository:
         await self._add_missing_runner_image_build_columns()
         await self._add_missing_exercise_authoring_columns()
         await self._add_missing_session_pipeline_columns()
+        await self._add_missing_evolved_columns()
         await self._create_exercise_slug_index()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
@@ -317,6 +353,31 @@ class SqliteRepository:
                 added = True
         if added:
             await self._db.commit()
+
+    async def _add_missing_evolved_columns(self) -> None:
+        """Bring every table in ``_EVOLVED_COLUMNS`` up to the current schema.
+
+        The per-table predecessors of this method (batch jobs, runner images,
+        exercise authoring, session pipeline) each hand-rolled the same three
+        steps, which is how eight columns across seven tables came to be missed:
+        adding one to ``schema.sql`` looks complete on a fresh database. Driving
+        it from one table gives the next added column a single place to go.
+        """
+        for table, wanted in _EVOLVED_COLUMNS.items():
+            async with self._db.execute(f"PRAGMA table_info({table})") as cur:
+                existing = {row[1] for row in await cur.fetchall()}
+            if not existing:  # table absent entirely; schema.sql handles it
+                continue
+            added = False
+            for column, decl in wanted.items():
+                if column not in existing:
+                    await self._db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {column} {decl}"
+                    )
+                    logger.info("migrated: added %s.%s", table, column)
+                    added = True
+            if added:
+                await self._db.commit()
 
     async def _seed_system_config(self) -> None:
         from .config_repository import CONFIG_DEFAULTS
