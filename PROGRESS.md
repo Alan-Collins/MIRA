@@ -1,5 +1,23 @@
 # Progress
 
+## ✅ Session review shows what the student typed, not the riders (2026-08-18)
+
+The exercise review modal replayed a student's turn verbatim, so a `[CODE CHANGE]` marker and the
+whole fenced snapshot it rides on sat in the chat body — beside a code pane already showing that
+exact snapshot, and burying the one line of prose the student actually wrote. `[TERMINAL OUTPUT]`
+was already stripped there; the code half never was.
+
+Fixed where the payload is built (`analytics_service._display_content`) rather than in the modal,
+by swapping the terminal-only regex for `split_code_change(...)[0]` — the same helper the live
+views and the mentor tools parse riders with, so one rule now covers both halves for every
+consumer of the evidence payload, manager route and student `/me` route alike. Kind gating would
+have been noise: the riders are client-authored and only ever exist in the kinds that have a code
+panel.
+
+Falling out of it: a code change sent with no commentary reduces to an empty string, so
+`EvidenceModal` drops blank turns the way the live views already do. Code history is untouched —
+it is extracted from the raw stored messages, not from the display text.
+
 ## ✅ Four new manager reports, and the counters behind one (2026-08-18)
 
 **Assisted mastery** reports a signal MIRA has always computed and never shown. The extractor

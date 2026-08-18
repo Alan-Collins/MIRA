@@ -140,6 +140,35 @@ describe('EvidenceModal', () => {
     expect(screen.getByRole('tab', { name: 'Session Summary' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('drops a transcript turn whose only content was the code rider', async () => {
+    // The server strips the rider; a code change sent with no commentary is
+    // then an empty turn, and an empty bubble is noise beside the code pane.
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        ...payload,
+        transcript_messages: [
+          { role: 'user', content: 'I am stuck on loop tracing', ts: '2024-06-15T10:00:00Z' },
+          { role: 'user', content: '   ', ts: '2024-06-15T10:00:30Z' },
+          { role: 'assistant', content: 'Try tracing the loop.', ts: '2024-06-15T10:01:00Z' },
+        ],
+      }),
+    });
+
+    render(
+      <EvidenceModal
+        convId="conv-1"
+        userId="7"
+        initialTab="transcript"
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('I am stuck on loop tracing')).toBeInTheDocument();
+    const transcript = screen.getByLabelText('Transcript');
+    expect(transcript.querySelectorAll('.msg-row')).toHaveLength(2);
+  });
+
   it('renders transcript and summary tabs from one payload', async () => {
     const user = userEvent.setup();
     mockFetch.mockResolvedValue({

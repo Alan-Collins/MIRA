@@ -541,6 +541,37 @@ def test_evidence_prepends_buggy_starter_for_broken_code(client: TestClient):
     assert data["code_history"][0]["ts"] == data["transcript_messages"][0]["ts"]
 
 
+def test_evidence_transcript_strips_code_change_and_terminal_riders(client: TestClient):
+    """The transcript body is prose only: the code fence a ``[CODE CHANGE]`` rides
+    on, and any ``[TERMINAL OUTPUT]`` block, are already in the replay panes."""
+    token = _manager_token(client)
+    _seed_broken_code_evidence(client)
+    repo = client.app.state.repo
+
+    asyncio.run(repo.append_message(
+        "broken-evidence-1",
+        "user",
+        "[TERMINAL OUTPUT]\n```\nTraceback: boom\n```\n\n"
+        "[CODE CHANGE]\nthis run still fails\n\n```python\nx = 1\n```",
+    ))
+
+    resp = client.get(
+        "/manager/analytics/evidence/broken-evidence-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    bodies = [m["content"] for m in resp.json()["transcript_messages"]]
+
+    assert bodies == [
+        "Read the code first.",
+        "fixed it",
+        "this run still fails",
+    ]
+    assert not any("[CODE CHANGE]" in body for body in bodies)
+    assert not any("```" in body for body in bodies)
+    assert not any("Traceback: boom" in body for body in bodies)
+
+
 def test_evidence_run_code_runs_prepended_starter_for_broken_code(client: TestClient):
     token = _manager_token(client)
     _seed_broken_code_evidence(client)

@@ -17,6 +17,7 @@ from ..storage.course_repository import CourseRepository
 from ..storage.base import POPUP_MARKER_ROLE, Message
 from ..exercise.file_service import build_run_kwargs
 from ..ai_assisted_dev import decision_timeline, tool_versions
+from ..code_change import split_code_change
 from ..llm.json_stream import visible_reply_text
 from ..storage.evidence_repository import (
     EvidenceRepository,
@@ -39,7 +40,6 @@ MASTERY_STATUS_KEYS = (
     "not_observed",
 )
 _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
-_TERMINAL_OUTPUT_RE = re.compile(r'\[TERMINAL OUTPUT\]\n```\n.*?```\n\n?', re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -142,11 +142,18 @@ def _assistance_context(event: LearningEvidenceEvent | None) -> str | None:
 
 def _display_content(kind: str, msg: Message) -> str:
     """As ``chat_service._display_content``: a JSON persona turn shows only its
-    ``response_message``, whatever session kind produced it."""
+    ``response_message``, whatever session kind produced it.
+
+    A student turn is reduced to what they actually typed. The ``[TERMINAL
+    OUTPUT]`` block and the fenced code a ``[CODE CHANGE]`` rides on are
+    client-authored riders for the persona's benefit, and every view that shows
+    this transcript sits beside the code and terminal replay panes that already
+    show them — repeating them in the chat body only buries the prose.
+    """
     if msg.role == "assistant":
         return visible_reply_text(msg.content)
     if msg.role == "user":
-        return _TERMINAL_OUTPUT_RE.sub("", msg.content)
+        return split_code_change(msg.content)[0]
     return msg.content
 
 
