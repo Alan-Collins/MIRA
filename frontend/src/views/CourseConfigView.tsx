@@ -718,13 +718,14 @@ function buildExtractionMarkdown(parsed: unknown): string {
 function buildFindingMarkdown(finding: ReconciliationFinding): string {
   const badge = RECONCILIATION_BADGE_TEXT[finding.kind] ?? finding.kind;
   const lines = [`**${badge}**`, ''];
+  // Each fact is its own paragraph: a single newline is a soft wrap in standard
+  // markdown, so consecutive lines would render as one run-on line.
   if (finding.instructor_label) {
-    lines.push(`**Instructor objective:** ${finding.instructor_label}`);
+    lines.push(`**Instructor objective:** ${finding.instructor_label}`, '');
   }
   if (finding.unified_slug) {
-    lines.push(`**Placed under:** \`${finding.unified_slug}\``);
+    lines.push(`**Placed under:** \`${finding.unified_slug}\``, '');
   }
-  if (finding.instructor_label || finding.unified_slug) lines.push('');
   if (finding.note) lines.push(finding.note);
   return lines.join('\n');
 }

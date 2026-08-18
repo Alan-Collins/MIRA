@@ -1,5 +1,29 @@
 # Progress
 
+## ✅ Single line breaks are soft wraps again (2026-08-18)
+
+`renderMarkdown` ran `marked` with `breaks: true`, so every newline became a `<br>`. Line
+wrapping therefore depended on how the *source* happened to be wrapped: our hand-wrapped help
+pages broke at ~95 columns regardless of the reader's window, while model output — which wraps
+only at paragraphs — flowed normally. Two adjacent blocks of text on the same page wrapped by
+different rules.
+
+`breaks: false` restores standard markdown: a single newline is a soft wrap, a blank line starts
+a paragraph, and an explicit hard break (two trailing spaces or a trailing backslash) still
+works. This affects every markdown surface — chat bubbles, help pages, kind intros, exercise
+descriptions, tour modals, review findings.
+
+One call site was relying on the old behaviour: `buildFindingMarkdown` (the reconciliation badge
+tooltip in `CourseConfigView`) put "Instructor objective" and "Placed under" on consecutive
+lines, which would now run together. They are separate paragraphs now, which the existing
+`.reconciliation-tooltip p` rule already styles with a 6px gap. `buildExtractionMarkdown` and the tour bodies were
+checked and need nothing: they already separate blocks with blank lines or use list items.
+
+Tests: the `converts newlines to <br>` test in `markdown.test.ts` is replaced by five —
+single newline flows into one paragraph, blank line starts a new one, both hard-break forms
+still emit `<br>`, and a list still interrupts a paragraph after a single newline (which the
+tour's finale body depends on). Full suite 2083 green, `tsc -b` clean.
+
 ## ✅ One circle vocabulary, half again as large (2026-08-18)
 
 The completion circles were 14px — too small to judge without leaning in — and My Skills spoke

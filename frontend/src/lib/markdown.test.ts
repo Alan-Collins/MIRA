@@ -18,9 +18,33 @@ describe('renderMarkdown', () => {
     expect(result).toContain('hello');
   });
 
-  it('converts newlines to <br> when breaks:true is set', () => {
+  it('ignores a single line break, flowing the lines into one paragraph', () => {
     const result = renderMarkdown('line1\nline2');
+    expect(result).not.toContain('<br>');
+    expect(result).toBe('<p>line1\nline2</p>\n');
+  });
+
+  it('starts a new paragraph on a blank line', () => {
+    const result = renderMarkdown('para1\n\npara2');
+    expect(result).toContain('<p>para1</p>');
+    expect(result).toContain('<p>para2</p>');
+  });
+
+  it('still honours an explicit hard break (two trailing spaces)', () => {
+    const result = renderMarkdown('line1  \nline2');
     expect(result).toContain('<br>');
+  });
+
+  it('still honours an explicit hard break (trailing backslash)', () => {
+    const result = renderMarkdown('line1\\\nline2');
+    expect(result).toContain('<br>');
+  });
+
+  it('lets a list interrupt a paragraph after a single newline', () => {
+    const result = renderMarkdown('Workflow:\n- one\n- two');
+    expect(result).toContain('<ul>');
+    expect(result).toContain('<li>one</li>');
+    expect(result).toContain('<li>two</li>');
   });
 
   it('renders fenced code blocks as <pre><code>', () => {

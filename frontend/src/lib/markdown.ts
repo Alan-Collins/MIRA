@@ -8,7 +8,11 @@ import { slugify } from './slugify';
 hljs.registerLanguage('python', python);
 hljs.registerLanguage('bash', bash);
 
-marked.setOptions({ breaks: true, gfm: true });
+// Standard-markdown line handling: a single newline is a soft wrap, not a hard break.
+// `breaks: true` made wrapping depend on how the author happened to wrap the source, so
+// hand-wrapped prose and model output rendered with different line breaks side by side.
+// An explicit hard break (two trailing spaces, or a trailing backslash) still works.
+marked.setOptions({ breaks: false, gfm: true });
 
 // Slugified heading ids so in-page anchor links (`[…](#some-heading)`) resolve to a
 // real element. `marked` stopped emitting these by default, so we add them back.
