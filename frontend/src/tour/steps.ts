@@ -398,6 +398,18 @@ export function finaleBody(hasToken: boolean): string {
 }
 
 /** The route a stored step id resumes at (for App's mid-tour reload resume). */
+/**
+ * Whether `stepId` comes after `anchorId` in the tour. A session view asks this about its own
+ * playback step to decide whether its scripted scene should mount already finished: every step
+ * past the playback shows the conversation as the visitor left it, which is what a step *back*
+ * onto one of those steps must restore.
+ */
+export function isStepAfter(stepId: string | null, anchorId: string): boolean {
+  const at = TOUR_STEPS.findIndex((s) => s.id === stepId);
+  const anchor = TOUR_STEPS.findIndex((s) => s.id === anchorId);
+  return at >= 0 && anchor >= 0 && at > anchor;
+}
+
 export function routeForStep(stepId: string | null): AppRoute {
   return TOUR_STEPS.find((s) => s.id === stepId)?.route ?? 'user-home';
 }

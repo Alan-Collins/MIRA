@@ -4,7 +4,8 @@ import { parseHash } from '../lib/routeUrl';
 import { TOUR_FIRST_STEP_ID, WHY_MIRA_FIRST_STEP_ID } from './steps';
 
 /**
- * Tour mode is a sessionStorage flag storing the current step id. It mirrors the
+ * Tour mode is a sessionStorage flag storing the current step id (and the step the
+ * tour was entered at, which bounds the Back control). It mirrors the
  * `mira:impersonating` precedent and deliberately never reads or writes
  * `mira:token`/`mira:role`/`mira:username`, so a logged-in student can replay the
  * tour without disturbing their auth state.
@@ -15,19 +16,34 @@ export function isTourActive(): boolean {
   return sessionStorage.getItem(TOUR_KEY) !== null;
 }
 
-export function getTourStepId(): string | null {
+function readState(): { stepId?: string; startId?: string } {
   const raw = sessionStorage.getItem(TOUR_KEY);
-  if (!raw) return null;
+  if (!raw) return {};
   try {
-    const parsed = JSON.parse(raw) as { stepId?: string };
-    return parsed.stepId ?? null;
+    return JSON.parse(raw) as { stepId?: string; startId?: string };
   } catch {
-    return null;
+    return {};
   }
 }
 
+export function getTourStepId(): string | null {
+  return readState().stepId ?? null;
+}
+
+/**
+ * The step this visitor's tour began at — `welcome-tour` for "Take a tour",
+ * `why-intro` for the Why-MIRA prologue. Back stops here rather than reversing
+ * into prologue steps a "Take a tour" visitor deliberately skipped. Null when
+ * unknown (no tour, or one resumed from a session that predates this field), in
+ * which case Back is bounded only by the start of the step table.
+ */
+export function getTourStartId(): string | null {
+  return readState().startId ?? null;
+}
+
+/** Move to a step, preserving the recorded entry step. */
 export function setTourStepId(id: string): void {
-  sessionStorage.setItem(TOUR_KEY, JSON.stringify({ stepId: id }));
+  sessionStorage.setItem(TOUR_KEY, JSON.stringify({ ...readState(), stepId: id }));
 }
 
 /**
@@ -50,7 +66,7 @@ export function startWhyMira(): void {
 }
 
 function startAt(stepId: string): void {
-  setTourStepId(stepId);
+  sessionStorage.setItem(TOUR_KEY, JSON.stringify({ stepId, startId: stepId }));
   const current = parseHash(window.location.hash);
   navigate(current?.route ?? 'user-home', current?.state);
 }

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   isTourActive,
   getTourStepId,
+  getTourStartId,
   setTourStepId,
   startTour,
   startWhyMira,
@@ -70,6 +71,28 @@ describe('tourState', () => {
     expect(getTourStepId()).toBe('goto-practice');
     expect(isTourActive()).toBe(true);
     expect(routes).toEqual([]);
+  });
+
+  // The entry step bounds the Back control: a visitor who entered at "Take a
+  // tour" must not be walked backwards into the Why-MIRA prologue they skipped.
+  it('records the entry step, and keeps it as the step id moves on', () => {
+    startTour();
+    expect(getTourStartId()).toBe(TOUR_FIRST_STEP_ID);
+    setTourStepId('goto-practice');
+    expect(getTourStartId()).toBe(TOUR_FIRST_STEP_ID);
+    expect(getTourStepId()).toBe('goto-practice');
+  });
+
+  it('records the prologue entry step when the tour starts at Why MIRA', () => {
+    startWhyMira();
+    expect(getTourStartId()).toBe(WHY_MIRA_FIRST_STEP_ID);
+  });
+
+  it('has no entry step before the tour starts, or after it ends', () => {
+    expect(getTourStartId()).toBeNull();
+    startTour();
+    endTour();
+    expect(getTourStartId()).toBeNull();
   });
 
   it('endTour clears the flag and routes to login when no token is present', () => {

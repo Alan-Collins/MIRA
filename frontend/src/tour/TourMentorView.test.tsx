@@ -10,8 +10,16 @@ import { TOUR_CONVERSATIONS } from './demoData';
 // The view reads `advance` from the TourController context. Mock the module so we can spy on it
 // without mounting the whole controller (modal, spotlight, sessionStorage step machine).
 const mockAdvance = vi.fn();
+let mockStepId = 'mentor-playback';
 vi.mock('./TourController', () => ({
-  useTour: () => ({ advance: mockAdvance, exitTour: vi.fn() }),
+  useTour: () => ({
+    advance: mockAdvance,
+    exitTour: vi.fn(),
+    stepId: mockStepId,
+    back: vi.fn(),
+    canGoBack: true,
+    runId: 0,
+  }),
 }));
 
 // navigate() is a fire-and-forget event dispatch — capture it instead of wiring the real router.
@@ -28,6 +36,7 @@ let tourStyle: HTMLStyleElement;
 beforeEach(() => {
   vi.useFakeTimers();
   mockAdvance.mockClear();
+  mockStepId = 'mentor-playback';
   vi.mocked(navigate).mockClear();
   tourStyle = document.createElement('style');
   tourStyle.textContent = '.tour-chat .chat-input-row { pointer-events: none; }';
@@ -190,5 +199,18 @@ describe('TourMentorView — phone layout', () => {
     const body = container.querySelector('.mentor-standalone-body')!;
     expect(body.classList.contains('phone-show-history')).toBe(true);
     expect(body.classList.contains('phone-show-chat')).toBe(false);
+  });
+});
+
+describe('TourMentorView — a scene the tour has already played', () => {
+  // Reachable by stepping back from the finale onto "leave the mentor": the
+  // conversation is shown finished rather than replayed from the top, and its
+  // completion must not hand the tour forward to the finale again.
+  it('mounts complete on the step after the playback, without advancing the tour', () => {
+    mockStepId = 'leave-mentor';
+    render(<TourMentorView />);
+    expect(document.body.textContent).toContain(CREATE_EXERCISE_NOTICE);
+    expect(mockAdvance).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();
   });
 });

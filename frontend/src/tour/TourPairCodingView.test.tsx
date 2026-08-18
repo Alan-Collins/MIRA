@@ -6,8 +6,16 @@ import { RUN_HIDDEN_TESTS_NOTICE } from './scripts';
 // so we can spy on advance and drive the playback gate without mounting the whole controller.
 const mockAdvance = vi.fn();
 let mockStepId = 'exercise-playback';
+let mockRunId = 0;
 vi.mock('./TourController', () => ({
-  useTour: () => ({ advance: mockAdvance, exitTour: vi.fn(), stepId: mockStepId }),
+  useTour: () => ({
+    advance: mockAdvance,
+    exitTour: vi.fn(),
+    stepId: mockStepId,
+    back: vi.fn(),
+    canGoBack: true,
+    runId: mockRunId,
+  }),
 }));
 
 // navigate() is a fire-and-forget event dispatch — capture it instead of wiring the real router.
@@ -24,6 +32,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   mockAdvance.mockClear();
   mockStepId = 'exercise-playback';
+  mockRunId = 0;
   tourStyle = document.createElement('style');
   tourStyle.textContent = '.tour-chat .chat-input-row { pointer-events: none; }';
   document.head.appendChild(tourStyle);
@@ -300,5 +309,49 @@ describe('TourPairCodingView — phone layout', () => {
     expect(isHidden('pair-code')).toBe(false);
     expect(isHidden('pair-chat')).toBe(true);
     expect(isHidden('pair-terminal')).toBe(true);
+  });
+});
+
+describe('TourPairCodingView — the tour stepping back', () => {
+  // Back bumps the run id. The view must rebuild every panel from the top, because
+  // a finished script cannot advance the tour a second time — a visitor stepping
+  // back onto the playback step would otherwise face a dead, complete transcript.
+  it('replays the script from the first beat when the run id changes', () => {
+    const { rerender } = render(<TourPairCodingView />);
+    skipToEnd();
+    expect(mockAdvance).toHaveBeenCalledTimes(1);
+    expect(editorText()).toContain('== "N"'); // the final scripted edit landed
+
+    mockRunId = 1;
+    act(() => { rerender(<TourPairCodingView />); });
+
+    // Editor and terminal are back to their pristine state…
+    expect(editorText()).not.toContain('== "N"');
+    expect(document.querySelector('.terminal-line')).toBeNull();
+    // …and the transcript can run to the end again, handing the tour on afresh.
+    skipToEnd();
+    expect(mockAdvance).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('TourPairCodingView — a scene the tour has already played', () => {
+  // Stepping back from the assessment modal onto "leave the exercise" remounts this
+  // view. It must come back as the visitor left it — solution written, tests run,
+  // conversation complete — and must not re-fire the hand-off that already ran.
+  it('mounts complete on the step after the playback, without advancing the tour', () => {
+    mockStepId = 'leave-exercise';
+    render(<TourPairCodingView />);
+    expect(editorText()).toContain('== "N"');
+    expect(document.body.textContent).toContain(RUN_HIDDEN_TESTS_NOTICE);
+    expect(mockAdvance).not.toHaveBeenCalled();
+    // Nothing left to play, so the transport is gone.
+    expect(screen.queryByRole('button', { name: 'Skip to end' })).toBeNull();
+  });
+
+  it('still mounts pristine on the steps before the playback', () => {
+    mockStepId = 'pair-ui-code';
+    render(<TourPairCodingView />);
+    expect(editorText()).not.toContain('== "N"');
+    expect(document.body.textContent).not.toContain(RUN_HIDDEN_TESTS_NOTICE);
   });
 });

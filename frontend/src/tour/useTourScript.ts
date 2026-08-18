@@ -183,6 +183,21 @@ export interface UseTourScriptOptions {
    */
   start?: boolean;
   /**
+   * Bumped by the tour's Back control. A change rewinds this player to a pristine run — timers
+   * cleared, sinks reset, `done`/`onDone` re-armed — and, if the gate is open, applies the first
+   * beat again (auto-playing on from there when `autoPlay` is set). Without it a script that has
+   * already finished can never fire `onDone` a second time, so stepping back onto a playback step
+   * would strand the tour on a completed player with no way forward.
+   */
+  runId?: number;
+  /**
+   * Mount (or rewind to) the finished scene: every beat applied at once, `done` set, and `onDone`
+   * deliberately *not* fired. Set by a view rendering on a tour step that comes after its own
+   * playback step — reachable by stepping back — where the visitor should meet the conversation as
+   * they left it, complete, without the completion handing the tour forward a second time.
+   */
+  settled?: boolean;
+  /**
    * When `true`, begin animated playback automatically as soon as the gate opens (right after the
    * first beat is applied) rather than holding paused. The visitor can still pause and step. Both
    * tour conversation views set this so the transcript plays on arrival — user testing found the
@@ -198,6 +213,7 @@ export function useTourScript(
 ): TourScriptController {
   const start = options.start ?? true;
   const autoPlay = options.autoPlay ?? false;
+  const settled = options.settled ?? false;
 
   // Keep the latest sinks reachable from tick closures (which fire from effects/handlers, never
   // render) without recompiling the timeline.
@@ -214,6 +230,10 @@ export function useTourScript(
   const cursorRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const doneFiredRef = useRef(false);
+  // The gate and the settled flag are read from refs by the mount/rewind effects, so that changing
+  // either mid-run never re-triggers them: reopening the gate is the `start` effect's own job.
+  const settledRef = useRef(settled);
+  settledRef.current = settled;
 
   const [cursor, setCursorState] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -279,15 +299,14 @@ export function useTourScript(
   // Apply the first beat, then hold paused, once the gate opens. Guarded on the persistent cursor
   // ref so StrictMode's mount → unmount → remount effect probe can't re-apply (and thus duplicate)
   // the first turn.
-  useEffect(() => {
-    if (!start) return;
+  const begin = () => {
     if (ticks.length === 0) {
       // Nothing to play: `done` already initialised true — just fire onDone once.
       if (!doneFiredRef.current) {
         doneFiredRef.current = true;
         sinksRef.current.onDone?.();
       }
-      return clearPending;
+      return;
     }
     if (cursorRef.current === 0) {
       applyRange(0, firstBoundary);
@@ -300,10 +319,49 @@ export function useTourScript(
       setPlaying(true);
       scheduleNext();
     }
+  };
+
+  // Jump straight to the end state, with onDone pre-armed so completion here is silent.
+  const settle = () => {
+    applyRange(cursorRef.current, ticks.length);
+    clearPending();
+    setPlaying(false);
+    setDone(true);
+    setCursor(ticks.length);
+    doneFiredRef.current = true;
+  };
+
+  useEffect(() => {
+    if (settledRef.current) {
+      settle();
+      return clearPending;
+    }
+    if (!start) return;
+    begin();
     return clearPending;
     // Playback is driven imperatively via refs; the gate is a one-way latch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [start]);
+
+  // Rewind when the tour steps back. The gate is read from a ref so reopening it is the `start`
+  // effect's job alone: a Back that also closes the gate (stepping off a playback step) leaves the
+  // player pristine, ready to run from beat 0 when the visitor arrives at the step again.
+  const startRef = useRef(start);
+  startRef.current = start;
+  const runIdRef = useRef(options.runId);
+  useEffect(() => {
+    if (options.runId === runIdRef.current) return; // mount, or an unrelated re-render
+    runIdRef.current = options.runId;
+    clearPending();
+    setPlaying(false);
+    setDone(ticks.length === 0);
+    doneFiredRef.current = false;
+    setCursor(0);
+    sinksRef.current.reset();
+    if (settledRef.current) settle();
+    else if (startRef.current) begin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options.runId]);
 
   const play = () => {
     if (done || cursorRef.current >= ticks.length) return;

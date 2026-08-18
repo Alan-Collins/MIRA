@@ -269,3 +269,127 @@ describe('useTourScript — stepped playback', () => {
     expect(streamed).toBe('one two three four five six');
   });
 });
+
+describe('useTourScript — rewind on runId', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('replays from the first beat when runId changes mid-script', () => {
+    const sinks = makeSinks();
+    const events = convo();
+    const { result, rerender } = renderHook(
+      ({ runId }) => useTourScript(events, sinks, { runId }),
+      { initialProps: { runId: 0 } },
+    );
+    act(() => result.current.stepForward()); // onto beat 1
+    expect(sinks.appendUser).toHaveBeenCalledTimes(1);
+    expect(result.current.atStart).toBe(false);
+
+    rerender({ runId: 1 });
+    expect(sinks.reset).toHaveBeenCalled();
+    expect(result.current.atStart).toBe(true);
+    expect(result.current.done).toBe(false);
+    // Beat 0 is back on screen (streamed a second time), and nothing past it.
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three four five six'.repeat(2));
+    expect(sinks.appendUser).toHaveBeenCalledTimes(1);
+  });
+
+  // The hazard the tour's step-Back has to survive: a finished script fires onDone
+  // exactly once per run, so without a rewind, stepping back onto a playback step
+  // would strand the tour with a completed player that can never advance again.
+  it('makes a finished script playable (and completable) again', () => {
+    const sinks = makeSinks();
+    const events = convo();
+    const { result, rerender } = renderHook(
+      ({ runId }) => useTourScript(events, sinks, { runId }),
+      { initialProps: { runId: 0 } },
+    );
+    act(() => result.current.skipToEnd());
+    expect(result.current.done).toBe(true);
+    expect(sinks.onDone).toHaveBeenCalledTimes(1);
+
+    rerender({ runId: 1 });
+    expect(result.current.done).toBe(false);
+    expect(result.current.atStart).toBe(true);
+
+    act(() => result.current.skipToEnd());
+    expect(result.current.done).toBe(true);
+    expect(sinks.onDone).toHaveBeenCalledTimes(2);
+  });
+
+  it('rewinds to pristine (no beats applied) while the start gate is shut', () => {
+    const sinks = makeSinks();
+    const events = convo();
+    const { result, rerender } = renderHook(
+      ({ runId, start }) => useTourScript(events, sinks, { runId, start }),
+      { initialProps: { runId: 0, start: true } },
+    );
+    act(() => result.current.skipToEnd());
+    vi.mocked(sinks.appendPeerDelta).mockClear();
+
+    // Stepping back off the playback step shuts the gate and bumps the run.
+    rerender({ runId: 1, start: false });
+    expect(sinks.reset).toHaveBeenCalled();
+    expect(sinks.appendPeerDelta).not.toHaveBeenCalled();
+
+    // Re-entering the step opens the gate again and starts from beat 0.
+    rerender({ runId: 1, start: true });
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three four five six');
+  });
+
+  it('replays with auto-play when the script had it', () => {
+    const sinks = makeSinks();
+    const events = convo();
+    const { result, rerender } = renderHook(
+      ({ runId }) => useTourScript(events, sinks, { runId, autoPlay: true }),
+      { initialProps: { runId: 0 } },
+    );
+    act(() => result.current.skipToEnd());
+
+    rerender({ runId: 1 });
+    expect(result.current.playing).toBe(true);
+    act(() => { vi.advanceTimersByTime(20000); });
+    expect(result.current.done).toBe(true);
+  });
+});
+
+describe('useTourScript — settled (a scene the tour has already played)', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  // A view remounted on a step *after* its playback (the tour's "leave the session"
+  // step, reached by stepping back) must show the conversation as the visitor left
+  // it — complete — without re-running the hand-off that moved the tour on.
+  it('applies the whole script at once and never fires onDone', () => {
+    const sinks = makeSinks();
+    const { result } = renderHook(() =>
+      useTourScript(convo(), sinks, { start: false, settled: true }),
+    );
+    const streamed = vi.mocked(sinks.appendPeerDelta).mock.calls.map((c) => c[1]).join('');
+    expect(streamed).toBe('one two three four five sixseven eight nine');
+    expect(sinks.appendUser).toHaveBeenCalledTimes(1);
+    expect(result.current.done).toBe(true);
+    expect(sinks.onDone).not.toHaveBeenCalled();
+  });
+
+  it('restores the finished scene on a rewind rather than emptying it', () => {
+    const sinks = makeSinks();
+    const events = convo();
+    const { result, rerender } = renderHook(
+      ({ runId, settled }) => useTourScript(events, sinks, { start: !settled, settled, runId }),
+      { initialProps: { runId: 0, settled: false } },
+    );
+    act(() => result.current.skipToEnd());
+    expect(sinks.onDone).toHaveBeenCalledTimes(1);
+    vi.mocked(sinks.appendUser).mockClear();
+
+    // Stepping back onto a step that shows the same view, past its playback.
+    rerender({ runId: 1, settled: true });
+    expect(sinks.reset).toHaveBeenCalled();
+    expect(sinks.appendUser).toHaveBeenCalledTimes(1); // rebuilt, not left empty
+    expect(result.current.done).toBe(true);
+    expect(sinks.onDone).toHaveBeenCalledTimes(1); // and no second hand-off
+  });
+});

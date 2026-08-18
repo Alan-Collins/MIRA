@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { TourController } from './TourController';
-import { getTourStepId, isTourActive, setTourStepId } from './tourState';
+import { TourController, useTour } from './TourController';
+import { getTourStepId, isTourActive, setTourStepId, startTour } from './tourState';
 import { TOUR_STEPS } from './steps';
 
 // navigate() is a fire-and-forget event dispatch; capture the calls instead.
@@ -295,5 +295,95 @@ describe('TourController — spotlight callout', () => {
     );
     expect(container.querySelector('.tour-ring')).not.toBeNull();
     expect(container.querySelector('.tour-callout')).toBeNull();
+  });
+});
+
+describe('TourController — Back', () => {
+  it('offers Back in the modal and returns to the previous step', () => {
+    setTourStepId('welcome-tour');
+    setTourStepId('welcome-dashboard');
+    render(
+      <TourController route="user-home">
+        <div>app</div>
+      </TourController>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^back$/i }));
+    expect(getTourStepId()).toBe('welcome-tour');
+  });
+
+  // The entry step is where this visitor's tour began: "Take a tour" skips the
+  // Why-MIRA prologue, so Back must not walk them into steps they never saw.
+  it('offers no Back on the step the tour was entered at', () => {
+    startTour();
+    render(
+      <TourController route="user-home">
+        <div>app</div>
+      </TourController>,
+    );
+    expect(screen.queryByRole('button', { name: /^back$/i })).toBeNull();
+  });
+
+  it('offers Back as a chip on a highlight step, beside Exit tour', () => {
+    setTourStepId('welcome-dashboard');
+    setTourStepId('goto-practice');
+    render(
+      <TourController route="user-home">
+        <button data-tour-id="nav-practice">Practice</button>
+      </TourController>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^back$/i }));
+    expect(getTourStepId()).toBe('welcome-dashboard');
+  });
+
+  // Stepping back onto a route-advance step lands the tour on a step whose
+  // advance route is the route the app is *still* showing. Without a guard the
+  // route watcher reads that as "the user just clicked" and bounces forward.
+  it('returns to the anchor route of a route-advance step without bouncing forward', () => {
+    setTourStepId('goto-practice');
+    setTourStepId('practice-intro');
+    const { rerender } = render(
+      <TourController route="practice">
+        <div>app</div>
+      </TourController>,
+    );
+    nav.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: /^back$/i }));
+    expect(getTourStepId()).toBe('goto-practice');
+    // It asks to go back to that step's own page, and stays put in the meantime.
+    expect(nav).toHaveBeenCalledWith('user-home');
+    expect(getTourStepId()).toBe('goto-practice');
+
+    // The app arriving at the anchor route re-arms the forward advance.
+    rerender(
+      <TourController route="user-home">
+        <div>app</div>
+      </TourController>,
+    );
+    expect(getTourStepId()).toBe('goto-practice');
+    rerender(
+      <TourController route="practice">
+        <div>app</div>
+      </TourController>,
+    );
+    expect(getTourStepId()).toBe('practice-intro');
+  });
+
+  it('bumps the run id so a session view replays its script from the top', () => {
+    setTourStepId('pair-ui-chat');
+    setTourStepId('exercise-playback');
+    const seen: number[] = [];
+    function Probe() {
+      seen.push(useTour().runId);
+      return null;
+    }
+    render(
+      <TourController route="tour-pair-coding">
+        <Probe />
+      </TourController>,
+    );
+    const before = seen[seen.length - 1];
+    fireEvent.click(screen.getByRole('button', { name: /^back$/i }));
+    expect(seen[seen.length - 1]).toBeGreaterThan(before);
   });
 });

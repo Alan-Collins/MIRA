@@ -9,6 +9,7 @@ import { navigate } from '../lib/navigate';
 import { useTour } from './TourController';
 import { useTourScript } from './useTourScript';
 import { TourPlaybackBar } from './TourPlaybackBar';
+import { isStepAfter } from './steps';
 import { MENTOR_SCRIPT } from './scripts';
 import { TOUR_CONVERSATIONS } from './demoData';
 
@@ -32,7 +33,7 @@ const noop = () => {};
  * Skip) it calls `advance()` to move the tour on to the "leave the mentor" highlight step.
  */
 export function TourMentorView(): ReactElement {
-  const { advance } = useTour();
+  const { advance, stepId, runId } = useTour();
   const history = useChatHistory({ peerLabel: 'Mentor' });
   const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem, clear } = history;
 
@@ -45,7 +46,16 @@ export function TourMentorView(): ReactElement {
     appendSystem: (text) => appendSystem(text, undefined, true),
     reset: clear,
     onDone: advance,
-  }, { autoPlay: true });
+    // The script plays on the `mentor-playback` step and is shown complete on the one after it
+    // (`leave-mentor`, reachable by stepping back from the finale). Gating on the step rather than
+    // on mount is what stops a stepped-back visitor re-watching the whole conversation and being
+    // handed forward again by its completion.
+  }, {
+    start: stepId === 'mentor-playback',
+    settled: isStepAfter(stepId, 'mentor-playback'),
+    autoPlay: true,
+    runId,
+  });
 
   // On phones the conversation list and the chat stack into one panel switched by
   // a top toggle (as in the real MentorStandaloneView). Default to the chat, where

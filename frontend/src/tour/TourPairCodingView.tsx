@@ -12,6 +12,7 @@ import { navigate } from '../lib/navigate';
 import { useTour } from './TourController';
 import { useTourScript } from './useTourScript';
 import { TourPlaybackBar } from './TourPlaybackBar';
+import { isStepAfter } from './steps';
 import { PAIR_CODING_SCRIPT, PAIR_STARTER_CODE } from './scripts';
 
 /**
@@ -26,7 +27,7 @@ import { PAIR_CODING_SCRIPT, PAIR_STARTER_CODE } from './scripts';
  * "leave the exercise" highlight step.
  */
 export function TourPairCodingView(): ReactElement {
-  const { advance, stepId } = useTour();
+  const { advance, stepId, runId } = useTour();
   const history = useChatHistory({ peerLabel: 'Pair Coder' });
   const [code, setCode] = useState(PAIR_STARTER_CODE);
   const [termLines, setTermLines] = useState<TerminalLine[]>([]);
@@ -59,6 +60,10 @@ export function TourPairCodingView(): ReactElement {
   // Hold the scripted conversation until the dedicated playback step so it never
   // runs behind those still-open modals.
   const active = stepId === 'exercise-playback';
+  // The tour can come *back* to the step after the playback (the "leave the exercise" highlight),
+  // remounting this view. Mount it as the visitor left it — solution written, tests run, chat
+  // complete — rather than as a pristine exercise the step's copy no longer describes.
+  const settled = isStepAfter(stepId, 'exercise-playback');
 
   // On phones the three panels stack into one, switched by a top toggle (as in
   // the real PairCodingView). Auto-select the panel the current step describes so
@@ -135,7 +140,7 @@ export function TourPairCodingView(): ReactElement {
       reset,
       onDone: advance,
     },
-    { start: active, autoPlay: true },
+    { start: active, settled, autoPlay: true, runId },
   );
 
   const codeToggle = hasDiff ? (

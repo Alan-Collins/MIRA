@@ -7,7 +7,14 @@ import { WHY_MIRA_USER_PROMPT } from './whyMiraScript';
 const mockAdvance = vi.fn();
 let mockStepId = 'why-chatbot';
 vi.mock('./TourController', () => ({
-  useTour: () => ({ stepId: mockStepId, advance: mockAdvance, exitTour: vi.fn() }),
+  useTour: () => ({
+    stepId: mockStepId,
+    advance: mockAdvance,
+    exitTour: vi.fn(),
+    back: vi.fn(),
+    canGoBack: true,
+    runId: 0,
+  }),
 }));
 
 import { TourChatbotView } from './TourChatbotView';
@@ -102,5 +109,15 @@ describe('TourChatbotView', () => {
     expect(document.body.textContent).not.toMatch(/MIRA/);
     // The input bar is decorative only — there is no real editable field.
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+});
+
+describe('TourChatbotView — a scene the tour has already played', () => {
+  // The reflection modals sit over this scene. Stepping back onto one must restore
+  // the wall of text they are talking about, not an empty transcript.
+  it('mounts showing the finished answer on the reflection steps', () => {
+    mockStepId = 'why-reflection';
+    render(<TourChatbotView />);
+    expect(document.body.textContent).toContain('count_mismatches');
   });
 });

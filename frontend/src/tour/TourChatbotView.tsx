@@ -3,6 +3,7 @@ import { MessageList } from '../components/chat/MessageList';
 import { useChatHistory } from '../hooks/useChatHistory';
 import { useTour } from './TourController';
 import { useTourScript } from './useTourScript';
+import { isStepAfter } from './steps';
 import { WHY_MIRA_SCRIPT, WHY_MIRA_ASSISTANT_NAME } from './whyMiraScript';
 
 /**
@@ -21,7 +22,7 @@ import { WHY_MIRA_SCRIPT, WHY_MIRA_ASSISTANT_NAME } from './whyMiraScript';
  * so the landing answer doesn't yank the view off the prompt above it.
  */
 export function TourChatbotView(): ReactElement {
-  const { stepId } = useTour();
+  const { stepId, runId } = useTour();
   const { entries, appendUser, appendPeerDelta, endPeerStream, appendSystem, clear } =
     useChatHistory({ peerLabel: WHY_MIRA_ASSISTANT_NAME });
 
@@ -30,7 +31,10 @@ export function TourChatbotView(): ReactElement {
   const player = useTourScript(
     WHY_MIRA_SCRIPT,
     { appendUser, appendPeerDelta, endPeerStream, appendSystem, reset: clear },
-    { start: active },
+    // Every other step on this route (the two reflection modals, and the floating welcome modal
+    // the prologue chains into) sits over the finished scene, so a rewind restores the answer
+    // rather than emptying the transcript the modal is talking about.
+    { start: active, settled: isStepAfter(stepId, 'why-chatbot'), runId },
   );
 
   // Auto-play whenever the step is live and the script hasn't finished. play()

@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -10,7 +11,7 @@ import { useBackdropClose } from '../hooks/useBackdropClose';
 import { renderMarkdown } from '../lib/markdown';
 import { navigate, type AppRoute } from '../lib/navigate';
 import { getToken } from '../lib/auth';
-import { endTour, getTourStepId, setTourStepId } from './tourState';
+import { endTour, getTourStartId, getTourStepId, setTourStepId } from './tourState';
 import { TOUR_STEPS, finaleBody, type TourStep } from './steps';
 import { TourSpotlight } from './TourSpotlight';
 
@@ -25,6 +26,16 @@ interface TourContextValue {
   highlight: string | null;
   /** Move to the next step (or finish the tour if this was the last). */
   advance: () => void;
+  /** Return to the previous step; a no-op at the step the tour was entered at. */
+  back: () => void;
+  /** Whether there is a previous step to return to (false at the entry step). */
+  canGoBack: boolean;
+  /**
+   * Bumped on every Back. A tour session view feeds it to `useTourScript`, which rewinds that
+   * script to its first beat — so returning to a playback step replays it instead of meeting a
+   * finished player that can never advance the tour again.
+   */
+  runId: number;
   /** Abandon the tour immediately. */
   exitTour: () => void;
 }
@@ -52,6 +63,16 @@ function stepById(id: string | null): TourStep | undefined {
   return TOUR_STEPS.find((s) => s.id === id);
 }
 
+/**
+ * The index Back may not step before: the step this visitor entered at, so "Take a tour" cannot
+ * reverse into the Why-MIRA prologue it skipped. Falls back to the start of the table when the
+ * entry step is unknown (a tour resumed from a session predating the field).
+ */
+function floorIndex(): number {
+  const idx = TOUR_STEPS.findIndex((s) => s.id === getTourStartId());
+  return idx >= 0 ? idx : 0;
+}
+
 interface TourControllerProps {
   /** The app's current resolved route, watched to drive route-conditioned steps. */
   route: AppRoute;
@@ -67,9 +88,17 @@ interface TourControllerProps {
  */
 export function TourController({ route, children }: TourControllerProps) {
   const [stepId, setStepId] = useState<string | null>(() => getTourStepId());
+  const [runId, setRunId] = useState(0);
   const step = stepById(stepId);
+  // Set by Back, cleared once the app has arrived at the restored step's own route. While set, the
+  // route watcher may not read the current route as a forward hand-off: stepping back onto a
+  // route-advance step lands on a step whose advance route is the page still on screen, which
+  // would otherwise bounce the visitor straight forward again.
+  const goingBackRef = useRef(false);
 
   const advance = useCallback(() => {
+    // Any pending back-suppression is stale the moment the visitor moves forward.
+    goingBackRef.current = false;
     const idx = TOUR_STEPS.findIndex((s) => s.id === stepId);
     const next = idx >= 0 ? TOUR_STEPS[idx + 1] : undefined;
     if (!next) {
@@ -80,6 +109,19 @@ export function TourController({ route, children }: TourControllerProps) {
     setStepId(next.id);
   }, [stepId]);
 
+  const idx = TOUR_STEPS.findIndex((s) => s.id === stepId);
+  const canGoBack = idx > floorIndex();
+
+  const back = useCallback(() => {
+    const i = TOUR_STEPS.findIndex((s) => s.id === stepId);
+    if (i <= floorIndex()) return;
+    const prev = TOUR_STEPS[i - 1];
+    goingBackRef.current = true;
+    setRunId((n) => n + 1);
+    setTourStepId(prev.id);
+    setStepId(prev.id);
+  }, [stepId]);
+
   const exitTour = useCallback(() => {
     endTour();
   }, []);
@@ -88,8 +130,11 @@ export function TourController({ route, children }: TourControllerProps) {
   useEffect(() => {
     if (!step) return;
     if (step.floating) return; // floating steps render wherever the user is
-    if (route === step.route) return; // already where this step lives
-    if (step.advance.on === 'route' && route === step.advance.route) {
+    if (route === step.route) {
+      goingBackRef.current = false; // arrived: forward hand-offs are live again
+      return; // already where this step lives
+    }
+    if (!goingBackRef.current && step.advance.on === 'route' && route === step.advance.route) {
       advance();
       return;
     }
@@ -103,7 +148,9 @@ export function TourController({ route, children }: TourControllerProps) {
     step.modal && step.id === 'finale' ? finaleBody(getToken() !== null) : step.modal?.body;
 
   return (
-    <TourContext.Provider value={{ stepId, highlight: step.highlight ?? null, advance, exitTour }}>
+    <TourContext.Provider
+      value={{ stepId, highlight: step.highlight ?? null, advance, back, canGoBack, runId, exitTour }}
+    >
       {children}
       {/* Highlight steps cut a hole; modal steps get a full blocker beneath the
           modal. Playback steps get neither — the tour session view is inert by
@@ -128,6 +175,7 @@ export function TourController({ route, children }: TourControllerProps) {
           body={modalBody ?? ''}
           cta={step.modal.cta ?? 'Next'}
           onClose={advance}
+          onBack={canGoBack ? back : undefined}
           onExit={exitTour}
           secondaryCta={step.modal.secondaryCta}
         />
@@ -142,6 +190,11 @@ export function TourController({ route, children }: TourControllerProps) {
           <button type="button" className="tour-exit-chip" onClick={exitTour}>
             Exit tour
           </button>
+          {canGoBack && (
+            <button type="button" className="tour-back-chip" onClick={back}>
+              Back
+            </button>
+          )}
           {step.advance.on === 'proceed' && (
             <button
               type="button"
@@ -163,6 +216,8 @@ interface TourModalProps {
   body: string;
   cta: string;
   onClose: () => void;
+  /** Return to the previous step; omitted at the step the tour was entered at. */
+  onBack?: () => void;
   onExit: () => void;
   /**
    * Optional label override for the in-modal exit button (e.g. the prologue's
@@ -171,7 +226,7 @@ interface TourModalProps {
   secondaryCta?: string;
 }
 
-function TourModal({ title, body, cta, onClose, onExit, secondaryCta }: TourModalProps) {
+function TourModal({ title, body, cta, onClose, onBack, onExit, secondaryCta }: TourModalProps) {
   const backdrop = useBackdropClose(onClose);
   // Space or Enter advances the modal, so a visitor can page through the tour from the keyboard
   // (user testing asked for this). Capture-phase + preventDefault/stopPropagation so it fires
@@ -205,6 +260,11 @@ function TourModal({ title, body, cta, onClose, onExit, secondaryCta }: TourModa
           <button type="button" className="btn-secondary tour-modal-exit" onClick={onExit}>
             {secondaryCta ?? 'Exit tour'}
           </button>
+          {onBack && (
+            <button type="button" className="btn-secondary" onClick={onBack}>
+              Back
+            </button>
+          )}
           <button className="btn-primary" onClick={onClose}>
             {cta}
           </button>

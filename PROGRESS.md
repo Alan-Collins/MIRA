@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ The tour can go back a step (2026-08-18)
+
+The tour was one-way: a visitor who clicked past a modal, or landed on a highlight step without
+having read the one before it, could only exit and start over. There is now a **Back** control —
+in the modal beside Next, and as a chip beside Exit tour on highlight/playback steps — that
+returns to the previous step and restores the state that step was showing.
+
+Three things had to hold for that to be true rather than merely navigational:
+
+**It must not bounce forward again.** Stepping back onto a `route` step lands on a step whose
+advance route is the page still on screen, which the route watcher reads as "the user just
+clicked". A `goingBack` ref suppresses that reading until the app has actually arrived at the
+restored step's own anchor route (and is cleared by any forward `advance`, so it can never go
+stale).
+
+**A finished script must be playable again.** `onDone` — the hand-off that moves the tour past a
+playback step — fires once per run, so stepping back onto `exercise-playback` would otherwise meet
+a completed player that can never advance the tour again: a dead end with no way out but Exit.
+`useTourScript` takes a `runId`, bumped on every Back, that rewinds the player to a pristine run
+(timers cleared, sinks reset, `done`/`onDone` re-armed) and replays from beat 0.
+
+**A scene the tour has already played must come back complete.** The steps *after* a playback
+(`leave-exercise`, `leave-mentor`, the two Why-MIRA reflection modals) talk about a conversation
+that has happened; remounting their view pristine would leave the modal describing an empty
+screen, and re-running it would hand the tour forward unbidden. A `settled` option applies the
+whole script at once with `onDone` pre-armed silent, and each view asks `isStepAfter(stepId,
+<its playback step>)` so the rule follows the step table rather than a hand-kept list. Falling out
+of it: `TourMentorView` now gates playback on its step (`mentor-playback`) the way the pair view
+always has — it used to play on mount, which is what made stepping back to `leave-mentor` replay
+the whole mentor conversation and then jump forward to the finale.
+
+Back stops at the step the tour was *entered* at, so a "Take the Tour" visitor cannot reverse into
+the Why-MIRA prologue they skipped; `mira:tour` now records that entry step alongside the current
+one.
+
 ## ✅ Chat, code and run output get their own character budgets (2026-08-18)
 
 A student reported being refused a message for exceeding 2,000 characters when they had typed a

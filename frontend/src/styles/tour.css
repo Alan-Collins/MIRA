@@ -139,6 +139,24 @@
   border-color: var(--border-hi);
 }
 
+/* Back sits between Exit and (where present) Proceed, and shares the exit chip's
+   quiet treatment: it is an escape hatch, not the way forward. */
+.tour-back-chip {
+  background: var(--surface2);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  padding: 8px 16px;
+  cursor: pointer;
+}
+
+.tour-back-chip:hover {
+  color: var(--text);
+  border-color: var(--border-hi);
+}
+
 /* The hand-off control on a `proceed` step. Styled as the primary of the pair
    (the spotlight ring lands on it), so it reads as the way forward while Exit
    stays the quiet alternative beside it. */

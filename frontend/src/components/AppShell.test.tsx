@@ -289,7 +289,15 @@ describe('AppShell — tour nav drawer on phone', () => {
     const { TourContext } = await import('../tour/TourController');
     return render(
       <TourContext.Provider
-        value={{ stepId: 'x', highlight, advance: vi.fn(), exitTour: vi.fn() }}
+        value={{
+          stepId: 'x',
+          highlight,
+          advance: vi.fn(),
+          back: vi.fn(),
+          canGoBack: true,
+          runId: 0,
+          exitTour: vi.fn(),
+        }}
       >
         <AppShell route="user-home" routeState={undefined}>
           <div>content</div>
