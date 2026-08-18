@@ -1,6 +1,6 @@
 **Top bar**
 
-- **About** - Instructions your course instructor provided about the exercise.
+- **About** - Instructions your course instructor provided about the exercise. They open by themselves the first time you enter the exercise; this button brings them back.
 - **Run** - Runs the code in the code panel.
 - **Start Again** — archive this conversation and begin a fresh one.
 - **Leave Session** - Step away or finish. You'll be asked which: "I'm finished" hands the transcript to the summarizer, "Still in progress" leaves the session to come back to.

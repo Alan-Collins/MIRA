@@ -34,6 +34,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
+import { useExerciseAbout } from '../hooks/useExerciseAbout';
 import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
@@ -113,13 +114,22 @@ export function AiAssistedDevView({ routeState }: Props) {
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
-  const [showDescriptionModal, setShowDescriptionModal] = useState(false);
   const [aidev, setAidev] = useState<AidevState>(EMPTY_STATE);
   // Collapsed by default so the chat has room; the "interface changed"
   // breadcrumb is what pulls the student back to it.
   const [surfaceOpen, setSurfaceOpen] = useState(false);
 
   const description = routeState?.exercise?.description ?? null;
+  // The About window opens itself on a student's first entry to this exercise —
+  // the description is usually the brief, and it was too easy to start without it.
+  // It queues behind the kind intro (and any entry modal), which is why the `?`
+  // button reports whether it is up or still deciding.
+  const [kindIntroBusy, setKindIntroBusy] = useState(true);
+  const about = useExerciseAbout(
+    routeState?.exerciseId ?? routeState?.exercise?.id ?? null,
+    description,
+    kindIntroBusy || showResetModal,
+  );
 
   const [leftPct, setLeftPct] = useState(() =>
     Number(localStorage.getItem('mira_layout_left_pct')) || 52
@@ -436,10 +446,10 @@ export function AiAssistedDevView({ routeState }: Props) {
           </div>
         </div>
       )}
-      {showDescriptionModal && description && (
+      {about.open && description && (
         <ExerciseDescriptionModal
           description={description}
-          onClose={() => setShowDescriptionModal(false)}
+          onClose={about.close}
         />
       )}
       <TopBar
@@ -452,7 +462,7 @@ export function AiAssistedDevView({ routeState }: Props) {
       >
         {description && (
           <Tooltip text="View a description of this exercise." placement="below">
-            <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+            <button className="btn-secondary" onClick={about.show}>About</button>
           </Tooltip>
         )}
         <Tooltip text="Archive your current chat and start a fresh session for this exercise." placement="below">
@@ -476,7 +486,7 @@ export function AiAssistedDevView({ routeState }: Props) {
           >Run</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
-        <KindIntroButton kind="ai_assisted_dev" suppressed={showResetModal || isTest} />
+        <KindIntroButton kind="ai_assisted_dev" suppressed={showResetModal || isTest} onBusyChange={setKindIntroBusy} />
       </TopBar>
       {isPhone && (
         <div className="phone-panel-bar">

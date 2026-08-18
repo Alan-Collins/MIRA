@@ -23,7 +23,8 @@
   is coding).
 - **Chat** — discuss the problem, ask questions, and (as driver) send messages to ask your
   partner what they think of your changes (message is required to send those changes).
-- **About** — re-opens the exercise description and instructions.
+- **About** — re-opens the exercise description and instructions (they open by themselves the
+  first time you enter the exercise).
 - **Start Again** — archives the current chat and begins a fresh session (your old session is
   saved).
 - **Ask Mentor** — opens a side chat with your mentor if you get stuck (see

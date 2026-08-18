@@ -18,6 +18,7 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
+import { useExerciseAbout } from '../hooks/useExerciseAbout';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { Tooltip } from '../components/Tooltip';
@@ -59,9 +60,18 @@ export function PairCodingView({ routeState }: Props) {
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const modeRef = useRef<string | null>(routeState?.mode ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
-  const [showDescriptionModal, setShowDescriptionModal] = useState(false);
 
   const description = routeState?.exercise?.description ?? null;
+  // The About window opens itself on a student's first entry to this exercise —
+  // the description is usually the brief, and it was too easy to start without it.
+  // It queues behind the kind intro (and any entry modal), which is why the `?`
+  // button reports whether it is up or still deciding.
+  const [kindIntroBusy, setKindIntroBusy] = useState(true);
+  const about = useExerciseAbout(
+    routeState?.exerciseId ?? routeState?.exercise?.id ?? null,
+    description,
+    kindIntroBusy || showResetModal,
+  );
 
   const [leftPct, setLeftPct] = useState(() =>
     Number(localStorage.getItem('mira_layout_left_pct')) || 52
@@ -422,10 +432,10 @@ export function PairCodingView({ routeState }: Props) {
           </div>
         </div>
       )}
-      {showDescriptionModal && description && (
+      {about.open && description && (
         <ExerciseDescriptionModal
           description={description}
-          onClose={() => setShowDescriptionModal(false)}
+          onClose={about.close}
         />
       )}
       <TopBar
@@ -438,7 +448,7 @@ export function PairCodingView({ routeState }: Props) {
       >
         {description && (
           <Tooltip text="View a description of this exercise." placement="below">
-            <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+            <button className="btn-secondary" onClick={about.show}>About</button>
           </Tooltip>
         )}
         <Tooltip text="Archive your current chat and start a fresh session for this exercise." placement="below">
@@ -451,7 +461,7 @@ export function PairCodingView({ routeState }: Props) {
         </Tooltip>
         <button className="btn-primary" onClick={handleRunCode} disabled={runInFlight}>Run</button>
         <div style={{ flex: 1 }} />
-        <KindIntroButton kind="pair_coding" suppressed={showResetModal || isTest} />
+        <KindIntroButton kind="pair_coding" suppressed={showResetModal || isTest} onBusyChange={setKindIntroBusy} />
       </TopBar>
       {isPhone && (
         <div className="phone-panel-bar">

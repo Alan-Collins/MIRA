@@ -15,6 +15,7 @@ import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
+import { useExerciseAbout } from '../hooks/useExerciseAbout';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
@@ -59,9 +60,18 @@ export function OfficeHoursView({ routeState }: Props) {
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
   const topicIndexRef = useRef<number | null>(routeState?.topicIndex ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
-  const [showDescriptionModal, setShowDescriptionModal] = useState(false);
 
   const description = routeState?.exercise?.description ?? null;
+  // The About window opens itself on a student's first entry to this exercise —
+  // the description is usually the brief, and it was too easy to start without it.
+  // It queues behind the kind intro (and any entry modal), which is why the `?`
+  // button reports whether it is up or still deciding.
+  const [kindIntroBusy, setKindIntroBusy] = useState(true);
+  const about = useExerciseAbout(
+    routeState?.exerciseId ?? routeState?.exercise?.id ?? null,
+    description,
+    kindIntroBusy || showResetModal,
+  );
 
   const [leftPct, setLeftPct] = useState(() =>
     Number(localStorage.getItem('mira_layout_left_pct')) || 52
@@ -361,10 +371,10 @@ export function OfficeHoursView({ routeState }: Props) {
           </div>
         </div>
       )}
-      {showDescriptionModal && description && (
+      {about.open && description && (
         <ExerciseDescriptionModal
           description={description}
-          onClose={() => setShowDescriptionModal(false)}
+          onClose={about.close}
         />
       )}
       <TopBar
@@ -377,7 +387,7 @@ export function OfficeHoursView({ routeState }: Props) {
       >
         {description && (
           <Tooltip text="View a description of this exercise." placement="below">
-            <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+            <button className="btn-secondary" onClick={about.show}>About</button>
           </Tooltip>
         )}
         <Tooltip text="Archive your current chat and start a fresh session for this exercise." placement="below">
@@ -389,7 +399,7 @@ export function OfficeHoursView({ routeState }: Props) {
           >Start Again</button>
         </Tooltip>
         <div style={{ flex: 1 }} />
-        <KindIntroButton kind="ta_office_hours" suppressed={showResetModal || isTest} />
+        <KindIntroButton kind="ta_office_hours" suppressed={showResetModal || isTest} onBusyChange={setKindIntroBusy} />
       </TopBar>
       {isPhone && (
         <div className="phone-panel-bar">

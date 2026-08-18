@@ -181,6 +181,15 @@ which starts at its first `##` section rather than restating the introduction.
 of "How to do well" are the tabs that earn the window: they are what a student reopens
 mid-session, and neither reads well as a page in another part of the app.
 
+The exercise's own **About** window (the manager-authored description) is the third surface, and
+it now opens itself too — once per *exercise*, on the student's first entry, flagged under
+`exercise-about:<id>`. In most exercises the description is the brief, so waiting for the student
+to find the button meant many started without it. It queues behind the kind intro and any entry
+modal (`useExerciseAbout`'s `suppressed`, fed by `KindIntroButton`'s `onBusyChange`), so the two
+windows never land at once; the About button reopens it. Unlike the kind intro it is *not* held
+back during a manager's test-drive or impersonation — whoever opens the exercise gets the brief —
+but an impersonated session files no flag, so the student still meets it themselves.
+
 First-session state lives in `user_ui_state` under `kind-intro:<kind>`, not localStorage, and is
 recorded when the window **opens** so a reload does not re-nag. The auto-show is held back for a
 manager test-driving a draft (`isTest`), during impersonation (the flag would be written against

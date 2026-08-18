@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PredictRunState, ServerMessage } from '../lib/protocol';
 import { makeHistorySnapshot } from '../test/fixtures';
@@ -25,6 +25,10 @@ vi.mock('../lib/auth', () => ({
   getToken: () => 'test-token',
   getUsername: () => 'testuser',
   getUserRole: () => 'user',
+  // Real enough for the ui-state lookups behind the intro/About windows: it goes
+  // through the stubbed global fetch, so a test that leaves fetch unconfigured
+  // gets a rejected lookup and neither window opens.
+  authedFetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
 }));
 
 const mockFetch = vi.fn();
@@ -212,5 +216,72 @@ describe('PredictRunView — the reveal opens a discussion rather than ending th
     });
     expect(screen.getByText(/it prints 4/)).toBeInTheDocument();
     expect(screen.queryByText(/finished with this snippet/i)).not.toBeInTheDocument();
+  });
+});
+
+
+describe('PredictRunView — About opens itself on a first visit', () => {
+  function respondWithUiState(state: Record<string, string>) {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).startsWith('/me/ui-state/')) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ state }) });
+    });
+  }
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    sessionStorage.clear();
+  });
+
+  it('shows the description unprompted once the kind intro has been met', async () => {
+    respondWithUiState({ 'kind-intro:predict_run': 'seen' });
+    renderView();
+
+    const dialog = await screen.findByRole('dialog', { name: 'Exercise' });
+    expect(dialog).toHaveTextContent('Predict each snippet.');
+  });
+
+  it('records the exercise against the student so a later visit stays shut', async () => {
+    respondWithUiState({ 'kind-intro:predict_run': 'seen' });
+    renderView();
+    await screen.findByRole('dialog', { name: 'Exercise' });
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find((c) => String(c[0]).startsWith('/me/ui-state/'));
+      expect(put?.[0]).toBe('/me/ui-state/exercise-about%3A7');
+    });
+  });
+
+  it('stays shut on a later visit to the same exercise', async () => {
+    respondWithUiState({ 'kind-intro:predict_run': 'seen', 'exercise-about:7': 'seen' });
+    renderView();
+
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('button', { name: 'About' })).toBeInTheDocument();
+  });
+
+  it('waits for the kind intro: only the intro is up on a first-ever session', async () => {
+    respondWithUiState({});
+    renderView();
+
+    const intro = await screen.findByRole('dialog');
+    expect(intro).toHaveAccessibleName(/predict/i);
+    expect(screen.queryByRole('dialog', { name: 'Exercise' })).toBeNull();
+  });
+
+  it('opens the About window once the kind intro is dismissed', async () => {
+    respondWithUiState({});
+    const user = userEvent.setup();
+    renderView();
+    await screen.findByRole('dialog');
+
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Exercise' });
+    expect(dialog).toHaveTextContent('Predict each snippet.');
   });
 });

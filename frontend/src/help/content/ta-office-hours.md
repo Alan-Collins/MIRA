@@ -16,7 +16,8 @@
   AI to provide code examples. Start with a simple code example that illustrates the problem
   and then build on it to help explain the topic they asked about.
 - **Terminal** — shows output from any code that was run as part of the scenario.
-- **About** — re-opens the exercise description and instructions.
+- **About** — re-opens the exercise description and instructions (they open by themselves the
+  first time you enter the exercise).
 - **Start Again** — archives the current chat and begins a fresh session (your old session is
   saved).
 - **Ask Mentor** — opens a side chat with your mentor if you get stuck (see

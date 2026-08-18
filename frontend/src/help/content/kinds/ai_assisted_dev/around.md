@@ -1,6 +1,6 @@
 **Top bar**
 
-- **About** - The description of the tool the AI needs to build. Only you have this.
+- **About** - The description of the tool the AI needs to build. Only you have this. It opens by itself the first time you enter the exercise; this button brings it back.
 - **Run** - Runs the script in the code panel. Unlimited.
 - **Start Again** — archive this conversation and begin a fresh one.
 - **Leave Session** - Step away or finish. You'll be asked which: "I'm finished" hands the transcript to the summarizer, "Still in progress" leaves the session to come back to.

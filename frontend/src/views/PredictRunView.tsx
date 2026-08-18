@@ -17,6 +17,7 @@ import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
 import { useIsPhone } from '../hooks/useIsPhone';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
+import { useExerciseAbout } from '../hooks/useExerciseAbout';
 import { KindIntroButton } from '../components/KindIntroButton';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { MentorModal } from '../components/mentor/MentorModal';
@@ -89,10 +90,19 @@ export function PredictRunView({ routeState }: Props) {
   const loadState: 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
-  const [showDescriptionModal, setShowDescriptionModal] = useState(false);
   const [prState, setPrState] = useState<PredictRunState | null>(null);
 
   const description = routeState?.exercise?.description ?? null;
+  // The About window opens itself on a student's first entry to this exercise —
+  // the description is usually the brief, and it was too easy to start without it.
+  // It queues behind the kind intro (and any entry modal), which is why the `?`
+  // button reports whether it is up or still deciding.
+  const [kindIntroBusy, setKindIntroBusy] = useState(true);
+  const about = useExerciseAbout(
+    routeState?.exerciseId ?? routeState?.exercise?.id ?? null,
+    description,
+    kindIntroBusy,
+  );
 
   const [leftPct, setLeftPct] = useState(() =>
     Number(localStorage.getItem('mira_layout_left_pct')) || 52
@@ -341,10 +351,10 @@ export function PredictRunView({ routeState }: Props) {
           onClose={() => setMentorOpen(false)}
         />
       )}
-      {showDescriptionModal && description && (
+      {about.open && description && (
         <ExerciseDescriptionModal
           description={description}
-          onClose={() => setShowDescriptionModal(false)}
+          onClose={about.close}
         />
       )}
       <TopBar
@@ -357,7 +367,7 @@ export function PredictRunView({ routeState }: Props) {
       >
         {description && (
           <Tooltip text="View a description of this exercise." placement="below">
-            <button className="btn-secondary" onClick={() => setShowDescriptionModal(true)}>About</button>
+            <button className="btn-secondary" onClick={about.show}>About</button>
           </Tooltip>
         )}
         <Tooltip text="Archive your current session and start fresh for this exercise." placement="below">
@@ -372,7 +382,7 @@ export function PredictRunView({ routeState }: Props) {
           <button className="btn-primary" onClick={handleRunCode} disabled={runInFlight}>Run</button>
         )}
         <div style={{ flex: 1 }} />
-        <KindIntroButton kind="predict_run" suppressed={isTest} />
+        <KindIntroButton kind="predict_run" suppressed={isTest} onBusyChange={setKindIntroBusy} />
       </TopBar>
       {isPhone && (
         <div className="phone-panel-bar">

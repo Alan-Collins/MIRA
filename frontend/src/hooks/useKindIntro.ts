@@ -21,9 +21,16 @@ const IMPERSONATING_KEY = 'mira:impersonating';
  * The flag is recorded when the window *opens*, not when it is dismissed, so a
  * reload before dismissal does not re-nag. A failed lookup stays shut rather
  * than showing something it cannot then record.
+ *
+ * `busy` is "this window is on screen, or might still put itself there" — what
+ * a second entry overlay (the exercise's About window) waits on so the two
+ * cannot land at once. It starts true, since the lookup has not run yet.
  */
 export function useKindIntro(kind: ExerciseKind, suppressed = false) {
   const [open, setOpen] = useState(false);
+  // Whether the auto-show decision is still outstanding. Every path out of the
+  // effect clears it, including the ones that never reach the network.
+  const [deciding, setDeciding] = useState(true);
   // null until the lookup lands. Guards both the auto-show (once per mount) and
   // a redundant write when the `?` button is used.
   const seen = useRef<boolean | null>(null);
@@ -35,11 +42,17 @@ export function useKindIntro(kind: ExerciseKind, suppressed = false) {
   }, [kind]);
 
   useEffect(() => {
-    if (suppressed || seen.current !== null) return;
-    if (isTourActive()) return;
-    if (sessionStorage.getItem(IMPERSONATING_KEY)) return;
+    if (suppressed || seen.current !== null) {
+      setDeciding(false);
+      return;
+    }
+    if (isTourActive() || sessionStorage.getItem(IMPERSONATING_KEY)) {
+      setDeciding(false);
+      return;
+    }
 
     let cancelled = false;
+    setDeciding(true);
     (async () => {
       try {
         const state = await fetchUiState();
@@ -53,6 +66,8 @@ export function useKindIntro(kind: ExerciseKind, suppressed = false) {
       } catch {
         // Leave it shut: showing an intro we cannot mark as seen would nag
         // every session.
+      } finally {
+        if (!cancelled) setDeciding(false);
       }
     })();
     return () => {
@@ -61,6 +76,7 @@ export function useKindIntro(kind: ExerciseKind, suppressed = false) {
   }, [kind, suppressed, markSeen]);
 
   const show = useCallback(() => {
+    setDeciding(false);
     // Opening it by hand counts as having met it — otherwise a student who
     // reaches for `?` before the lookup lands is shown it again next session.
     markSeen();
@@ -69,5 +85,5 @@ export function useKindIntro(kind: ExerciseKind, suppressed = false) {
 
   const close = useCallback(() => setOpen(false), []);
 
-  return { open, show, close };
+  return { open, busy: open || deciding, show, close };
 }

@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ The exercise brief opens itself on a student's first entry (2026-08-18)
+
+The manager-authored description was reachable only through the **About** button, so students
+routinely started an exercise without the instructions they needed to do it. It now opens itself,
+once per *exercise*, on a student's first entry — the About button is how they get it back.
+
+- `useExerciseAbout` (new, mirrors `useKindIntro`): looks the student up in `user_ui_state` under
+  `exercise-about:<id>`, opens the window, and records the flag **when it opens**, so a reload
+  before dismissal does not re-nag and a failed lookup stays shut rather than nagging every
+  session. Keyed by exercise, not kind: the description is *this* exercise's brief.
+- Ordering with the kind intro: the intro comes first (it is about the kind), and the About window
+  queues behind it. `useKindIntro` now reports `busy` — "on screen, or might still put itself
+  there" — which `KindIntroButton` hands to the view via `onBusyChange`; the view feeds that plus
+  its own entry modal into `useExerciseAbout`'s `suppressed`. Suppression is re-checked *after* the
+  lookup too, so a modal that goes up mid-flight cannot get an About window over it; nothing is
+  recorded in that case and the next un-suppressed render tries again.
+- It is *not* held back during a manager's test-drive or impersonation — whoever opens the
+  exercise gets the brief — but an impersonated session files no flag, so the student still meets
+  it themselves.
+- Wired into all five exercise views (predict-run, broken-code, office-hours, pair-coding,
+  ai-assisted-dev); each drops its own `showDescriptionModal` state.
+- Help updated: the five `around.md` "Getting around" tabs and the two long-form pages now say the
+  instructions open by themselves the first time.
+
+Two `BrokenCodeView` snapshot-click tests needed a settle step before clicking: React 19 re-applies
+`dangerouslySetInnerHTML` on every render, so the extra mount-time state update swapped the message
+node out mid-click. Worth knowing more generally — *any* re-render of a chat view rebuilds every
+message bubble's DOM.
+
+Tests: 12 new hook tests, 4 for the busy signal, 5 view-level integration tests in
+`PredictRunView.test.tsx`. Frontend suite 2104 green, `tsc -b` clean.
+
 ## ✅ Beat-separation fix confirmed against the UAT transcripts (2026-08-18)
 
 Replayed the two turns where the old prompts bundled a question with a move-on cue, under the old

@@ -12,6 +12,15 @@ export function kindIntroKey(kind: ExerciseKind): string {
   return `kind-intro:${kind}`;
 }
 
+/**
+ * Flag key for "this student has met the About window for exercise <id>".
+ * Keyed by exercise rather than by kind: the description is the brief for this
+ * one exercise, so meeting it once says nothing about the next.
+ */
+export function exerciseAboutKey(exerciseId: number): string {
+  return `exercise-about:${exerciseId}`;
+}
+
 /** The whole flag map for the current user. Rejects on a failed request. */
 export async function fetchUiState(): Promise<Record<string, string>> {
   const resp = await authedFetch('/me/ui-state');

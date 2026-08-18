@@ -102,3 +102,43 @@ describe('KindIntroButton', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 });
+
+describe('KindIntroButton — busy reporting', () => {
+  it('reports busy until the lookup lands, stays busy while open, and clears on close', async () => {
+    respondWith({});
+    const user = userEvent.setup();
+    const onBusyChange = vi.fn();
+    render(<KindIntroButton kind="pair_coding" onBusyChange={onBusyChange} />);
+
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    await screen.findByRole('dialog');
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it('clears busy when it decides to stay shut', async () => {
+    respondWith({ 'kind-intro:pair_coding': 'seen' });
+    const onBusyChange = vi.fn();
+    render(<KindIntroButton kind="pair_coding" onBusyChange={onBusyChange} />);
+
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it('clears busy while suppressed, so nothing downstream waits on an intro that is off', async () => {
+    respondWith({});
+    const onBusyChange = vi.fn();
+    render(<KindIntroButton kind="pair_coding" suppressed onBusyChange={onBusyChange} />);
+
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it('clears busy when the lookup fails', async () => {
+    mockFetch.mockReturnValue(Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) }));
+    const onBusyChange = vi.fn();
+    render(<KindIntroButton kind="pair_coding" onBusyChange={onBusyChange} />);
+
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+  });
+});
