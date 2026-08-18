@@ -1,5 +1,57 @@
 # Progress
 
+## ✅ Four new manager reports, and the counters behind one (2026-08-18)
+
+**Assisted mastery** reports a signal MIRA has always computed and never shown. The extractor
+marks an item `guided`; the summarizer turns that into `assistance_context` (`mentor_popup` where
+the session's transcript carried spliced popup segments, `mentor_standalone` in those chats); and
+`LearningStateService` caps such a `mastered` item at `partial` with `pending_unassisted` set. The
+capped list leads, because it is the only actionable table here — one row is one student who has
+shown the concept once, with help. `ASSISTED_CONTEXTS` is now public so the report cannot drift
+from the rule that produced it.
+
+**Engagement** answers "never started" with a visibility-aware denominator: the students who can
+see the exercise at `at`, through the same `is_window_visible` gate the student routes use. A
+closed window therefore has *no* eligible students rather than the whole cohort, which would read
+as a gap that does not exist. Abandonment flags whether a session ever ran anything —
+`[TERMINAL OUTPUT]` in the transcript, a probe run, or a hidden-test run, since ai_assisted_dev
+strips the first by design.
+
+**System health** is new and partly a move. Pipeline duration is reported over *timed rows only*:
+the batch path stamps the submission, not the execution, so those rows record 0 — in the UAT
+database 21 of 30, matching its 21 batch jobs exactly. Averaging them in reports ~1s for work that
+takes several. Failures grouped by error text are the half worth having, and there is a live
+example in that data. **Reply delays** bins what the response-delays CSV already computed and puts
+the share inside the prompt-cache window in the section heading (93.9% on current UAT data); the
+CSV stays as the escape hatch.
+
+**Latency is pre-bucketed** rather than one row per call — cheap, and it never grows. The trade is
+that edges and dimensions freeze at write time, so `count`/`total_ms`/`max_ms` ride along in each
+row to keep an exact mean and worst case when the bins alone could not. No percentiles are shown
+anywhere: the raw values are gone, and a p90 interpolated inside a bar is a number that never
+happened.
+
+Instrumenting it turned out nearly free, which corrected an earlier recommendation. Queue wait was
+never gated on `collect_metrics` — it happens before any container exists — and the run duration
+was *already computed on every run* and then discarded
+(`duration_ms=duration_ms if collect_metrics else None`). `RunResult` gains an always-on `exec_ms`;
+`collect_metrics` stays gated because what it actually buys is `peak_mem_mb` and the OOM flag.
+Queue wait, sandbox overhead, busy rejections, timeouts and OOM kills are now recorded on every
+run including students'.
+
+**Reorganised:** Spend & usage had become a catch-all holding money, batch turnaround, parked
+summarisation failures and hourly activity — the last three only because batching happens to be a
+cost feature. They move to System health; Spend keeps money. The sidebar is grouped
+(Learning / Students / Authoring / Operations) rather than ten entries flat.
+
+📋 **Worth knowing, not acted on.** `_aidev_submissions`, `_aidev_last_run` and `_aidev_first_run`
+are in-memory dicts, so aidev submission verdicts are not persisted and a restart hands a student
+their budget back. `_aidev_first_run` in particular is described in its own comment as "the honest
+measure of the student's own verification" and is rendered to the debrief panel and then dropped.
+Separately, 10 legacy evidence events written ~8h before the popup merge are attached to a *popup*
+conv_id, where every current caller expects a parent; inert today because the result is only tested
+against real topic sessions.
+
 ## ✅ Two reporting-page bugs, and the schema drift behind one of them (2026-08-18)
 
 **The per-student filter emptied every table.** The dropdown sent the numeric `users.id`; the
