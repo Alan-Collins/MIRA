@@ -1,5 +1,23 @@
 # Progress
 
+## ✅ The pair-coder driver stops asking students to share their code (2026-08-18)
+
+The driver persona kept telling students to "share your command" or "paste what you have". Nothing
+in the app requires that: `PairCodingView.handleSend` attaches the editor buffer as a
+`[CODE CHANGE]` block whenever it differs from the last one sent, and drains any pending run output
+into a `[TERMINAL OUTPUT]` block, so a student who has already typed a message has already sent
+both. The request sent them hunting for a control that does not exist.
+
+The cause was the prompt's own note — "Ask the student to let you know once they have made changes
+- you only see updates to code when a message is sent." True about the *timing*, silent about the
+attachment, so the persona filled the gap with a sharing step. Replaced with a note that names both
+riders, forbids asking for code outright, and keeps the one real limitation: edits made *between*
+messages are invisible, so ask for a message, not for the code.
+
+Driver template only — the navigator persona never carried the line, and navigator mode attaches no
+code (`isDriver` guard) by design.
+
+
 ## ✅ Chat and code panels stop rebuilding their DOM on every render (2026-08-18)
 
 Found while wiring the About window: two `BrokenCodeView` message-click tests began failing
