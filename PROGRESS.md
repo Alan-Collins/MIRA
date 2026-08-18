@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ Beat-separation fix confirmed against the UAT transcripts (2026-08-18)
+
+Replayed the two turns where the old prompts bundled a question with a move-on cue, under the old
+(`HEAD~1`) and new prompt text, against the same model and provider the UAT sessions ran on
+(`gpt-5.6-terra` / `openai_responses`) so the prompt was the only variable. Production parity from
+the real code: `_to_llm_history` rebuilds the message list from the stored rows (tool cycles
+included), system prompts assembled through the same `prompt_context` helpers the handlers use.
+
+| case | arm | bundled | asked a question | confirms fix |
+|---|---|---|---|---|
+| `predict_run/matched` | old | 3/3 | 3/3 | — |
+| `predict_run/matched` | new | **0/3** | 3/3 | — |
+| `broken_code/wrap_up` | old | 5/6 | 6/6 | 6/6 |
+| `broken_code/wrap_up` | new | **0/6** | 6/6 | 6/6 |
+
+The question survived in all 18 samples — the fix removed the exit cue without costing the
+consolidation question, which was the thing worth protecting.
+
+**The eval caught a regression the prompt edit had introduced.** Banning completion language from
+`broken_code`'s question beat also banned "the tests" — so the new arm replied with the bare
+question and nothing else, leaving a student who had just fixed the bug with no word that it
+worked. Confirming the fix is feedback they earned; saying they're finished is an exit, and only
+the exit has to wait. The prompt now draws that line explicitly and the eval gained a
+`confirms_fix` column; post-fix, 3/3 confirm the fix *and* ask the question *and* give no exit cue.
+
+The harness is a one-off in `.scratch/beat_check/` (README there), deliberately **not** in the
+eval suite: it measures a prompt change, not a model, so it does not belong in a model-comparison
+dataset, and it depends on the untracked UAT DB.
+
+Still open, unchanged: the `broken_code` completion signal (coach-called tool + panel, the
+`unlock_editor` pattern), keyed on the coach's judgement rather than hidden tests passing.
+
+Tests: `tests/test_beat_separation_prompts.py` updated for the new wording (8 green). Full backend
+suite 3300 green.
+
 ## ✅ One beat per message: coaching questions stop cancelling themselves (2026-08-18)
 
 The `predict_run` and `broken_code` coaches routinely asked a consolidation question and, in the

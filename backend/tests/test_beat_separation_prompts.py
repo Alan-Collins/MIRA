@@ -111,8 +111,11 @@ def test_broken_code_wrap_up_is_two_beats() -> None:
     branch = text[start : text.index("## Conduct")]
     lowered = _flat(branch)
     assert "two messages" in lowered
-    # The question beat must be explicitly stripped of completion language.
-    assert "do not mention completion" in lowered
+    # The question beat is stripped of completion language...
+    assert "do not mention completion or finishing the exercise" in lowered
+    # ...but not of the confirmation that their fix worked, which is feedback
+    # they earned rather than an exit cue.
+    assert "confirm their fix works" in lowered
 
 
 def test_broken_code_does_not_bundle_question_and_completion() -> None:
