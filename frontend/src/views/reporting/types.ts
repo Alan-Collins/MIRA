@@ -96,6 +96,16 @@ export type ObjectiveMisconceptionRow = {
   student_count: number;
   evidence_link: string | null;
 };
+/** Misconceptions the extractor attached to no in-scope objective, rolled up.
+ *  Null when there are none. Carries no per-student breakdown, so the page
+ *  filters cannot narrow it — see `ObjectiveReportsPanel`. */
+export type UnparentedMisconceptions = {
+  event_count: number;
+  open_count: number;
+  resolved_count: number;
+  student_count: number;
+  evidence_link: string | null;
+};
 export type CompletionMasteryRow = {
   exercise_id: number;
   exercise_title: string | null;
@@ -125,6 +135,7 @@ export type ObjectiveAnalytics = {
   status_by_student: ObjectiveStatusRow[];
   mastery_distribution: ObjectiveDistributionRow[];
   misconception_frequency: ObjectiveMisconceptionRow[];
+  unparented_misconceptions?: UnparentedMisconceptions | null;
   exercise_completion_vs_mastery: CompletionMasteryRow[];
   hidden_test_results: HiddenTestResultRow[];
   regression_cases: ObjectiveStatusRow[];

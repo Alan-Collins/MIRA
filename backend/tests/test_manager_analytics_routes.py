@@ -1095,6 +1095,85 @@ def test_misconception_frequency_splits_open_vs_resolved(client: TestClient):
     assert misconception["resolved_count"] == 1
 
 
+def test_unparented_misconceptions_are_counted_separately(client: TestClient):
+    """A misconception the extractor could not attach to an in-scope objective is
+    stored with a NULL `objective_id`. `misconception_frequency` walks events by
+    objective, so those were counted nowhere — a real belief gap invisible to the
+    only table that reports belief gaps."""
+    token = _manager_token(client)
+    ids = _seed_structured_objective_fixture(client)
+
+    async def _add_unparented() -> None:
+        repo = client.app.state.repo
+        evidence_repo = EvidenceRepository(repo._conn)
+        for uid, user_id, resolves in (
+            ("ev-free-open", ids["alice_id"], None),
+            ("ev-free-resolved", ids["bob_id"], None),
+        ):
+            await evidence_repo.append_event(
+                event_uid=uid,
+                user_id=str(user_id),
+                course_run_id=ids["run_id"],
+                objective_id=None,
+                exercise_id=ids["exercise_id"],
+                conv_id="pair-structured-a2",
+                session_id="free-session",
+                status="misconception",
+                evidence_kind="student_statement",
+                evidence_excerpt="2>&1 >file sends stderr to the file",
+                interpretation=f"Believed redirection order does not matter ({uid}).",
+                confidence="high",
+                source_json={"message_index": 9},
+            )
+        await evidence_repo.append_event(
+            event_uid="ev-free-resolver",
+            user_id=str(ids["bob_id"]),
+            course_run_id=ids["run_id"],
+            objective_id=None,
+            exercise_id=ids["exercise_id"],
+            conv_id="pair-structured-a2",
+            session_id="free-session",
+            status="misconception_resolved",
+            evidence_kind="student_statement",
+            evidence_excerpt="Order matters — the dup happens left to right.",
+            interpretation="Corrected the redirection-order belief.",
+            confidence="high",
+            source_json={"message_index": 11},
+            resolves_event_uid="ev-free-resolved",
+        )
+
+    asyncio.run(_add_unparented())
+
+    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+    objectives = resp.json()["objectives"]
+
+    # The objective-linked table is untouched by the free-floating pair.
+    assert [row["objective_slug"] for row in objectives["misconception_frequency"]] == [
+        "tuple-mutability"
+    ]
+    assert objectives["misconception_frequency"][0]["event_count"] == 1
+
+    unparented = objectives["unparented_misconceptions"]
+    assert unparented["event_count"] == 2
+    assert unparented["open_count"] == 1
+    assert unparented["resolved_count"] == 1
+    assert unparented["student_count"] == 2
+    assert unparented["evidence_link"] == (
+        f"mira://evidence?conv_id=pair-structured-a2&user_id={ids['bob_id']}&tab=transcript"
+    )
+
+
+def test_unparented_misconceptions_is_null_when_there_are_none(client: TestClient):
+    token = _manager_token(client)
+    _seed_structured_objective_fixture(client)
+
+    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+
+    assert resp.status_code == 200
+    assert resp.json()["objectives"]["unparented_misconceptions"] is None
+
+
 def test_overview_module_filter_scopes_objective_sections_including_hidden_tests(client: TestClient):
     """The module filter must scope the objective-analytics block (hidden tests,
     completion-vs-mastery, status) the same way it scopes the rest of the overview."""

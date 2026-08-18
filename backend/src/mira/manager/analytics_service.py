@@ -1603,6 +1603,7 @@ class ManagerAnalyticsService:
                 "status_by_student": [],
                 "mastery_distribution": [],
                 "misconception_frequency": [],
+                "unparented_misconceptions": None,
                 "regression_cases": [],
                 "exercise_completion_vs_mastery": [],
                 "hidden_test_results": [],
@@ -1712,6 +1713,39 @@ class ManagerAnalyticsService:
                 }
             )
 
+        # Misconceptions the extractor could attach to no in-scope objective are
+        # stored with a NULL `objective_id` (`_persist_misconceptions`), so the
+        # per-objective walk above cannot see them at all. They are still real
+        # belief gaps, and were being reported nowhere; rolled up into one
+        # unattributed bucket rather than invented onto an objective. Under a
+        # module filter they are scoped by their exercise, the only module they
+        # can be traced to.
+        unparented_events = [
+            event
+            for event in events
+            if event.objective_id is None
+            and event.status == "misconception"
+            and (
+                module_id is None
+                or (event.exercise_id is not None and event.exercise_id in exercises)
+            )
+        ]
+        unparented_misconceptions = None
+        if unparented_events:
+            open_count = sum(
+                1 for event in unparented_events if event.event_uid not in resolved_uids
+            )
+            unparented_misconceptions = {
+                "event_count": len(unparented_events),
+                "open_count": open_count,
+                "resolved_count": len(unparented_events) - open_count,
+                "student_count": len({event.user_id for event in unparented_events}),
+                "evidence_events": [
+                    self._learning_event_payload(event) for event in unparented_events
+                ],
+                "evidence_link": self._event_link(unparented_events[-1]),
+            }
+
         exercise_completion = self._objective_exercise_completion_vs_mastery(
             events=events,
             exercises=exercises,
@@ -1740,6 +1774,7 @@ class ManagerAnalyticsService:
             "status_by_student": status_by_student,
             "mastery_distribution": sorted(distribution.values(), key=lambda item: item["objective_slug"]),
             "misconception_frequency": misconception_frequency,
+            "unparented_misconceptions": unparented_misconceptions,
             "regression_cases": regression_cases,
             "exercise_completion_vs_mastery": exercise_completion,
             "hidden_test_results": hidden_results,

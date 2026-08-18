@@ -1404,6 +1404,38 @@ class Summarizer:
             ])
         if not extracted.objective_evidence:
             lines.append("- None.")
+        # The misconception ledger is a separate list on the same extraction result,
+        # and the one reporting counts from — omitting it here left a manager who
+        # clicked through from a misconception tally at a summary that never
+        # mentioned it. Paired to persisted events by interpretation rather than by
+        # position: `_persist_misconceptions` drops items already recorded for this
+        # conversation, so the two lists need not be the same length.
+        misconception_uids = {
+            (event.interpretation or "").strip(): event.event_uid
+            for event in events or []
+            if getattr(event, "status", None) == "misconception"
+            and getattr(event, "event_uid", None)
+        }
+        if extracted.misconceptions:
+            lines.extend(["", "## Misconceptions"])
+            for item in extracted.misconceptions:
+                slug = f"`{item.objective_slug}`" if item.objective_slug else "_(not linked to an objective)_"
+                uid = misconception_uids.get(item.interpretation.strip())
+                suffix = f" ({uid})" if uid else ""
+                lines.extend([
+                    f"- {slug}{suffix}",
+                    f"  - Evidence: {item.evidence_excerpt}",
+                    f"  - Interpretation: {item.interpretation}",
+                    f"  - Confidence: {item.confidence}",
+                ])
+        if extracted.resolved_misconceptions:
+            lines.extend(["", "## Resolved Misconceptions"])
+            for resolution in extracted.resolved_misconceptions:
+                lines.extend([
+                    f"- Resolves `{resolution.misconception_id}`",
+                    f"  - Evidence: {resolution.evidence_excerpt}",
+                    f"  - Interpretation: {resolution.interpretation}",
+                ])
         for title, values in (
             ("Freeform Observations", extracted.freeform_observations),
             ("Anchors", extracted.anchors),
@@ -1411,16 +1443,17 @@ class Summarizer:
         ):
             lines.extend(["", f"## {title}"])
             lines.extend(f"- {value}" for value in values) if values else lines.append("- None.")
-        lines.extend(["", "## TA Topic Completion"])
+        # Office-hours only: the extractor is asked for `ta_topic_completion` solely
+        # when the exercise has `ta_topics` (`_evidence_sections`), so every other
+        # kind printed an empty heading for a mechanism it cannot have.
         if extracted.ta_topic_completion:
+            lines.extend(["", "## TA Topic Completion"])
             for topic in extracted.ta_topic_completion:
                 lines.append(f"- `{topic.topic_uid}`: {topic.status} — {topic.rationale}")
                 for component in topic.components:
                     lines.append(
                         f"  - {component.status}: {component.component}"
                     )
-        else:
-            lines.append("- None.")
         return "\n".join(lines)
 
     async def _get_session_metadata(

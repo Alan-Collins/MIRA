@@ -4,7 +4,7 @@ import { SortableTh } from '../../components/manager/SortableTh';
 import { StatusChip, TrendChip } from '../../components/manager/StatusChip';
 import { displayObjectiveName, displayUserName, renderEvidenceAnchor } from './shared';
 import { useReportTable } from './useReportTable';
-import type { ReportFilters, SortValue } from './tableTools';
+import { filtersActive, type ReportFilters, type SortValue } from './tableTools';
 import type {
   AssignmentGapRow,
   CompletionMasteryRow,
@@ -65,6 +65,7 @@ const EMPTY: ObjectiveAnalytics = {
   status_by_student: [],
   mastery_distribution: [],
   misconception_frequency: [],
+  unparented_misconceptions: null,
   exercise_completion_vs_mastery: [],
   hidden_test_results: [],
   regression_cases: [],
@@ -101,6 +102,10 @@ export function ObjectiveReportsPanel({
   const status = useReportTable(data.status_by_student, filters, statusAccessor);
   const distribution = useReportTable(data.mastery_distribution, filters, distributionAccessor);
   const misconceptions = useReportTable(data.misconception_frequency, filters, misconceptionAccessor);
+  // The unattributed bucket has no student or status of its own, so a page filter
+  // cannot narrow it — showing an unchanged pair of counts next to filtered rows
+  // would read as "these belong to the student you selected". Hidden instead.
+  const unparented = filtersActive(filters) ? null : data.unparented_misconceptions ?? null;
   const regressions = useReportTable(data.regression_cases, filters, statusAccessor);
   const completion = useReportTable(data.exercise_completion_vs_mastery, filters, completionAccessor);
   const hiddenTests = useReportTable(data.hidden_test_results, filters, hiddenTestAccessor);
@@ -198,7 +203,7 @@ export function ObjectiveReportsPanel({
       <ReportSection
         id="misconception-frequency"
         title="Misconception Frequency"
-        count={misconceptions.count}
+        count={misconceptions.count + (unparented ? 1 : 0)}
         hideWhenEmpty={hideEmpty}
       >
         <table className="reporting-table">
@@ -223,7 +228,17 @@ export function ObjectiveReportsPanel({
                 <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
               </tr>
             ))}
-            {misconceptions.rows.length === 0 && (
+            {unparented && (
+              <tr>
+                <td>Not linked to an objective</td>
+                <td className="report-cell-numeric">{unparented.event_count}</td>
+                <td className="report-cell-numeric">{unparented.open_count}</td>
+                <td className="report-cell-numeric">{unparented.resolved_count}</td>
+                <td className="report-cell-numeric">{unparented.student_count}</td>
+                <td>{renderEvidenceAnchor('Evidence', unparented.evidence_link)}</td>
+              </tr>
+            )}
+            {misconceptions.rows.length === 0 && !unparented && (
               <tr>
                 <td colSpan={6}>No misconceptions recorded.</td>
               </tr>

@@ -1889,3 +1889,145 @@ async def test_guided_evidence_is_tagged_as_assisted(make_summarizer, conn) -> N
     events = await EvidenceRepository(conn).list_events(conv_id="mentor-standalone-1")
     assert len(events) == 1
     assert events[0].source_json["assistance_context"] == "mentor_standalone"
+
+
+# ---------------------------------------------------------------------------
+# render_markdown_debug_summary
+# ---------------------------------------------------------------------------
+
+
+def _extracted(**overrides):
+    """An `ExtractedLearningEvidence` with only the required fields filled."""
+    from mira.summarization.summarizer import (
+        ExtractedExerciseOutcome,
+        ExtractedLearningEvidence,
+    )
+
+    return ExtractedLearningEvidence(
+        exercise_outcome=ExtractedExerciseOutcome(status="completed", rationale="Done."),
+        objective_evidence=[],
+        **overrides,
+    )
+
+
+def test_debug_summary_renders_misconceptions() -> None:
+    """The misconception ledger is what reporting counts from, so a manager who
+    opens the evidence behind a misconception must find it in the summary."""
+    from mira.summarization.summarizer import ExtractedMisconception
+
+    summary = Summarizer.render_markdown_debug_summary(
+        extracted=_extracted(
+            misconceptions=[
+                ExtractedMisconception(
+                    objective_slug="file-permissions",
+                    evidence_kind="student_statement",
+                    evidence_excerpt="chmod -x the_script.sh",
+                    interpretation="Believed `-x` grants execute permission.",
+                    confidence="high",
+                )
+            ]
+        ),
+        session_id="s1",
+    )
+
+    assert "## Misconceptions" in summary
+    assert "`file-permissions`" in summary
+    assert "chmod -x the_script.sh" in summary
+    assert "Believed `-x` grants execute permission." in summary
+    assert "Confidence: high" in summary
+
+
+def test_debug_summary_marks_a_misconception_with_no_objective() -> None:
+    """A free-floating misconception fits no in-scope objective; it still has to
+    be visible, and visibly unattached rather than silently attributed."""
+    from mira.summarization.summarizer import ExtractedMisconception
+
+    summary = Summarizer.render_markdown_debug_summary(
+        extracted=_extracted(
+            misconceptions=[
+                ExtractedMisconception(
+                    objective_slug=None,
+                    evidence_kind="student_statement",
+                    evidence_excerpt="2>&1 >file sends stderr to the file",
+                    interpretation="Believed redirection order does not matter.",
+                    confidence="medium",
+                )
+            ]
+        ),
+        session_id="s1",
+    )
+
+    assert "## Misconceptions" in summary
+    assert "not linked to an objective" in summary
+    assert "Believed redirection order does not matter." in summary
+
+
+def test_debug_summary_renders_resolved_misconceptions() -> None:
+    from mira.summarization.summarizer import ExtractedMisconceptionResolution
+
+    summary = Summarizer.render_markdown_debug_summary(
+        extracted=_extracted(
+            resolved_misconceptions=[
+                ExtractedMisconceptionResolution(
+                    misconception_id="ev_abc123",
+                    evidence_excerpt="I was wrong, +x is the one that adds it.",
+                    interpretation="Student corrected the earlier belief.",
+                )
+            ]
+        ),
+        session_id="s1",
+    )
+
+    assert "## Resolved Misconceptions" in summary
+    assert "ev_abc123" in summary
+    assert "Student corrected the earlier belief." in summary
+
+
+def test_debug_summary_omits_misconception_sections_when_there_are_none() -> None:
+    """Most sessions produce no misconceptions; an empty ledger says nothing a
+    manager needs, and every empty heading dilutes the ones that carry content."""
+    summary = Summarizer.render_markdown_debug_summary(extracted=_extracted(), session_id="s1")
+
+    assert "## Misconceptions" not in summary
+    assert "## Resolved Misconceptions" not in summary
+
+
+def test_debug_summary_omits_ta_topic_completion_outside_office_hours() -> None:
+    """`ta_topic_completion` is only ever populated for `ta_office_hours`; every
+    other kind was printing an empty heading for a mechanism it cannot have."""
+    summary = Summarizer.render_markdown_debug_summary(extracted=_extracted(), session_id="s1")
+
+    assert "## TA Topic Completion" not in summary
+
+
+def test_debug_summary_keeps_ta_topic_completion_when_populated() -> None:
+    from mira.summarization.summarizer import (
+        ExtractedTaTopicCompletion,
+        ExtractedTaTopicComponentCompletion,
+    )
+
+    summary = Summarizer.render_markdown_debug_summary(
+        extracted=_extracted(
+            ta_topic_completion=[
+                ExtractedTaTopicCompletion(
+                    topic_uid="t1",
+                    status="complete",
+                    rationale="Every expected answer was addressed.",
+                    components=[
+                        ExtractedTaTopicComponentCompletion(
+                            component="`int`s are whole numbers.",
+                            status="addressed",
+                            evidence_excerpt="ints have no decimal part",
+                            interpretation="Covered.",
+                            confidence="high",
+                        )
+                    ],
+                )
+            ]
+        ),
+        session_id="s1",
+    )
+
+    assert "## TA Topic Completion" in summary
+    assert "`t1`: complete" in summary
+    assert "addressed: `int`s are whole numbers." in summary

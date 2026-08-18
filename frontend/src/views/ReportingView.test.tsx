@@ -77,6 +77,13 @@ const OVERVIEW = {
     misconception_frequency: [
       { objective_id: 21, objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', event_count: 3, open_count: 2, resolved_count: 1, student_count: 1, evidence_link: null },
     ],
+    unparented_misconceptions: {
+      event_count: 2,
+      open_count: 1,
+      resolved_count: 1,
+      student_count: 2,
+      evidence_link: null,
+    },
     regression_cases: [],
     exercise_completion_vs_mastery: [
       { exercise_id: 30, exercise_title: 'Tuple Sorter', completed_count: 2, mastered_student_count: 1, completed_without_mastery_count: 1, popup_session_count: 0, evidence_link: null },
@@ -282,6 +289,22 @@ describe('ReportingView — sidebar sections', () => {
     await openSection('Misconception Frequency');
     expect(screen.getByRole('columnheader', { name: /Open/ })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: /Resolved/ })).toBeInTheDocument();
+  });
+
+  it('shows unparented misconceptions as their own row (not attributed to an objective)', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
+    await screen.findByText('Misconception Frequency');
+    await openSection('Misconception Frequency');
+
+    const row = screen.getByText('Not linked to an objective').closest('tr');
+    expect(row).not.toBeNull();
+    // Counts belong to the bucket, not to the objective row above it:
+    // events / open / resolved / students.
+    const cells = within(row as HTMLElement).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells.slice(0, 5)).toEqual(['Not linked to an objective', '2', '1', '1', '2']);
+    // The section count includes the bucket: one objective row plus this one.
+    expect(screen.getByRole('button', { name: /Misconception Frequency/ })).toHaveTextContent('2');
   });
 
   it('renders the authoring insights (A1-A3)', async () => {
