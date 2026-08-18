@@ -1,5 +1,56 @@
 # Progress
 
+## ✅ One beat per message: coaching questions stop cancelling themselves (2026-08-18)
+
+The `predict_run` and `broken_code` coaches routinely asked a consolidation question and, in the
+*same* message, told the student to move on — "What made that the answer? Press Next when you're
+ready", "Where else would this bite you? The exercise is complete." That reads as "answer this /
+also you're done", and students took the second half: they pressed Next without answering. The
+summariser then had no `explains / justifies` evidence to score, so the criterion capped at
+`partial` with an open thread saying the learner never explained it. Being dinged for obeying the
+coach is the unfair part.
+
+An audit of the UAT DB (`.scratch/UAT/db/mira.sqlite`) found 9 bundled messages — 7 of 95
+`predict_run` coach messages, 2 of 12 `broken_code`. Every predict_run instance opens with "That
+matched": **all of them are the matched-prediction branch, none the missed branch.** The missed
+branch already had the right shape (question, then the advance cue only after the student answers)
+because it was never given a "then tell them to press Next" clause. So this was one sentence in one
+branch, not a model tendency.
+
+Both prompts now carry a **One beat per message** section: a message that asks a question ends on
+that question; closing an item is a separate message sent after they answer.
+
+`predict_run` also stops narrating the Next button entirely. `PredictRunView.tsx:439` already
+renders "Snippet N revealed — talk it through with your coach for as long as you like. Move on when
+you're done" with the button beneath it, so the coach was duplicating a panel on screen *and*
+contradicting its "as long as you like". The panel owns the mechanics; the coach closes in its own
+words. Exception kept for a student stuck on *how* to proceed.
+
+The **final snippet** was the branch that actually cost credit: with no Next button to pace it, the
+coach collapsed everything into one sign-off that explained the mechanism itself and asked nothing
+(`predict-run-JXNL…` msg 107 → `sort` scored `partial`, "the learner did not independently explain
+…"). Items 1–5 of that same session used the two-beat shape and all scored `mastered`. It now runs
+the same two beats as every other item.
+
+Consolidation questions are asked by default and framed as transfer, not audit, with one narrow
+skip: when the prediction already stated the reasoning the question would ask for, name it instead
+of making them repeat themselves.
+
+`broken_code`'s wrap-up is now explicitly two messages — question first with completion language
+banned from it, close only after they answer — plus "ask once, don't chase them" if they move on
+anyway.
+
+Summariser deliberately untouched: capping an explain criterion with no explain evidence is correct
+scoring. The unfairness was the coach destroying the chance to answer, not the rule.
+
+Next: a `broken_code` completion signal (a coach-called tool + panel, the `unlock_editor` pattern)
+so the coach need not announce completion at all. It must be keyed on the coach's judgement, **not**
+on hidden tests passing — a pass-keyed panel would short-circuit the same explain-why beat this
+change protects, and would leak a correctness signal the coach holds privately mid-debugging.
+
+Tests: `tests/test_beat_separation_prompts.py`, 8 new, wrap-insensitive. Full backend suite 3300
+green.
+
 ## ✅ Single line breaks are soft wraps again (2026-08-18)
 
 `renderMarkdown` ran `marked` with `breaks: true`, so every newline became a `<br>`. Line
