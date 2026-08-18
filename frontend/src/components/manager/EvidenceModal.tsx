@@ -103,11 +103,31 @@ interface HiddenTestRunsPayload {
   runs: HiddenTestRunPayload[];
 }
 
+/** Where this transcript sits in the set the modal was opened from.
+ *
+ *  A count cell ("7 mastered") stands for seven students, and reading the
+ *  evidence behind the number means reading several of them. The modal stays
+ *  dumb — the owner advances its own target and re-renders — so the existing
+ *  identity-key reset does the refetch with no extra machinery. */
+export interface EvidencePager {
+  /** 1-based, for display. */
+  position: number;
+  total: number;
+  /** Who this one is, shown beside the position. */
+  label?: string | null;
+  /** What the set is — the roster's own title, and the way back to it. */
+  title?: string | null;
+  onPrev: () => void;
+  onNext: () => void;
+  onBackToList?: () => void;
+}
+
 interface EvidenceModalProps {
   convId: string;
   userId: string;
   initialTab: EvidenceTab;
   quote?: string;
+  pager?: EvidencePager;
   onClose: () => void;
   // 'manager' (default) reads the manager analytics endpoints; 'self' reads the
   // student's own-session endpoints so a student can review their own transcript.
@@ -249,7 +269,7 @@ function EvidenceChatTranscript({
   );
 }
 
-export function EvidenceModal({ convId, userId, initialTab, quote, onClose, source = 'manager' }: EvidenceModalProps) {
+export function EvidenceModal({ convId, userId, initialTab, quote, pager, onClose, source = 'manager' }: EvidenceModalProps) {
   const urls = useMemo(() => evidenceUrls(convId, source), [convId, source]);
   const [activeTab, setActiveTab] = useState<EvidenceModalTab>(initialTab);
   const [payload, setPayload] = useState<EvidencePayload | null>(null);
@@ -525,6 +545,40 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose, sour
               {payload?.exercise ? <> - {payload.exercise.title}</> : null}
             </p>
           </div>
+          {pager && (
+            <div className="evidence-pager">
+              {pager.title && pager.onBackToList && (
+                <button
+                  className="btn-secondary btn-small evidence-pager__set"
+                  onClick={pager.onBackToList}
+                >
+                  ← {pager.title}
+                </button>
+              )}
+              <button
+                className="btn-icon"
+                aria-label="Previous student"
+                onClick={pager.onPrev}
+                disabled={pager.position <= 1}
+              >
+                ‹
+              </button>
+              <span className="evidence-pager__position">
+                <span className="evidence-pager__count">
+                  {pager.position} of {pager.total}
+                </span>
+                {pager.label && <span className="evidence-pager__label">{pager.label}</span>}
+              </span>
+              <button
+                className="btn-icon"
+                aria-label="Next student"
+                onClick={pager.onNext}
+                disabled={pager.position >= pager.total}
+              >
+                ›
+              </button>
+            </div>
+          )}
           <button className="btn-icon" aria-label="Close evidence" onClick={onClose}>×</button>
         </div>
 

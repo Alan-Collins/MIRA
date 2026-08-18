@@ -1159,9 +1159,17 @@ def test_unparented_misconceptions_are_counted_separately(client: TestClient):
     assert unparented["open_count"] == 1
     assert unparented["resolved_count"] == 1
     assert unparented["student_count"] == 2
-    assert unparented["evidence_link"] == (
-        f"mira://evidence?conv_id=pair-structured-a2&user_id={ids['bob_id']}&tab=transcript"
-    )
+    # The bucket used to ship one link standing for every event in it. Each
+    # count now carries its own students, so "1 open" opens that one.
+    rosters = unparented["rosters"]
+    assert len(rosters["events"]) == 2
+    assert len(rosters["open"]) == 1
+    assert len(rosters["resolved"]) == 1
+    assert all(entry["evidence_link"] for entry in rosters["events"])
+    # One entry per student, each pointing at that student's own transcript —
+    # which is what the single row-level link could not do.
+    assert len(rosters["students"]) == unparented["student_count"]
+    assert len({entry["user_id"] for entry in rosters["students"]}) == 2
 
 
 def test_unparented_misconceptions_is_null_when_there_are_none(client: TestClient):

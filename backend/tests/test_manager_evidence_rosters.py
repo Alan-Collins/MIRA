@@ -1,0 +1,302 @@
+"""Aggregate reporting rows carry the students behind each count.
+
+A tally over many students used to ship one ``evidence_link``, picked by row
+order out of the state query and never revisited — so "Evidence" on a row
+reading "12 students, 7 mastered" opened one arbitrary transcript. Counts are
+claims about a named set, so each count now ships that set, and the UI hangs
+the drill-down off the number rather than the row.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from .conftest import seed_users
+from mira.manager.analytics_service import ManagerAnalyticsService
+from mira.storage.course_repository import CourseRepository
+from mira.storage.evidence_repository import EvidenceRepository
+from mira.storage.exercise_repository import ExerciseRepository
+from mira.storage.profile_repository import ProfileRepository
+from mira.storage.sqlite import SqliteRepository
+
+
+@pytest.fixture
+async def sqlite_repo(tmp_path: Path):
+    repo = SqliteRepository(tmp_path / "test.sqlite")
+    await repo.connect()
+    await seed_users(repo._conn, (1, "alice"), (2, "bob"), (3, "carol"))
+    try:
+        yield repo
+    finally:
+        await repo.close()
+
+
+@pytest.fixture
+def evidence_repo(sqlite_repo: SqliteRepository) -> EvidenceRepository:
+    return EvidenceRepository(sqlite_repo._conn)
+
+
+@pytest.fixture
+def course_repo(sqlite_repo: SqliteRepository) -> CourseRepository:
+    return CourseRepository(sqlite_repo._conn)
+
+
+@pytest.fixture
+def service(
+    sqlite_repo: SqliteRepository,
+    evidence_repo: EvidenceRepository,
+    course_repo: CourseRepository,
+) -> ManagerAnalyticsService:
+    return ManagerAnalyticsService(
+        repo=sqlite_repo,
+        profile_repo=ProfileRepository(sqlite_repo._conn),
+        evidence_repo=evidence_repo,
+        course_repo=course_repo,
+    )
+
+
+@pytest.fixture
+async def seeded(
+    sqlite_repo: SqliteRepository,
+    course_repo: CourseRepository,
+    evidence_repo: EvidenceRepository,
+):
+    """Three students on one objective: alice mastered, bob has a misconception,
+    carol is partial. Each has a session and an event, so each has a transcript."""
+    run = await course_repo.create_run(run_uid="run-1", template_id=None, slug="cs1", title="CS1")
+    module = await course_repo.create_module(
+        module_uid="m1", course_run_id=run.id, slug="mod-1", title="Module 1", position=0
+    )
+    objective = await course_repo.create_objective(
+        objective_uid="obj-a", course_run_id=run.id, module_id=module.id,
+        slug="tuple-mutability", label="Tuple mutability",
+    )
+    criterion = await course_repo.create_criterion(
+        objective.id, position=0, label="explains immutability"
+    )
+
+    events = {}
+    for user_id, status in (("1", "mastered"), ("2", "misconception"), ("3", "partial")):
+        conv_id = f"conv-{user_id}"
+        await sqlite_repo.ensure_session(conv_id, kind="student", user_id=user_id)
+        event = await evidence_repo.append_event(
+            event_uid=f"ev-{user_id}",
+            user_id=user_id,
+            course_run_id=run.id,
+            objective_id=objective.id,
+            exercise_id=None,
+            conv_id=conv_id,
+            session_id=None,
+            status=status,
+            evidence_kind="explanation",
+            evidence_excerpt=f"excerpt {user_id}",
+            interpretation=f"interpretation {user_id}",
+            confidence="high",
+        )
+        events[user_id] = event
+        await evidence_repo.upsert_objective_state(
+            user_id=user_id,
+            course_run_id=run.id,
+            objective_id=objective.id,
+            current_status=status,
+            trend="stable",
+            latest_evidence_event_id=event.id,
+        )
+        await evidence_repo.upsert_criterion_state(
+            user_id=user_id,
+            course_run_id=run.id,
+            objective_id=objective.id,
+            criterion_id=criterion.id,
+            current_status=status,
+            trend="stable",
+            latest_evidence_event_id=event.id,
+        )
+    return {"run": run, "objective": objective, "criterion": criterion, "events": events}
+
+
+def _names(roster) -> list[str]:
+    return sorted(entry["username"] for entry in roster)
+
+
+async def test_distribution_row_lists_the_students_behind_each_count(service, seeded):
+    overview = await service.get_overview()
+    row = overview["objectives"]["mastery_distribution"][0]
+
+    assert row["student_count"] == 3
+    assert row["mastered_count"] == 1
+    assert row["misconception_count"] == 1
+
+    rosters = row["rosters"]
+    assert _names(rosters["students"]) == ["alice", "bob", "carol"]
+    assert _names(rosters["mastered"]) == ["alice"]
+    assert _names(rosters["misconception"]) == ["bob"]
+    assert _names(rosters["partial"]) == ["carol"]
+
+
+async def test_every_roster_entry_carries_its_own_evidence_link(service, seeded):
+    overview = await service.get_overview()
+    row = overview["objectives"]["mastery_distribution"][0]
+
+    entry = row["rosters"]["mastered"][0]
+    assert entry["username"] == "alice"
+    assert entry["evidence_link"] == "mira://evidence?conv_id=conv-1&user_id=1&tab=transcript"
+    # The status is what makes a roster readable once it is more than a name list.
+    assert entry["detail"] == "mastered"
+
+
+async def test_the_row_no_longer_ships_one_arbitrary_evidence_link(service, seeded):
+    """The bug this replaces: `setdefault` froze the link to whichever student
+    the state query happened to yield first, then never revisited it."""
+    overview = await service.get_overview()
+    row = overview["objectives"]["mastery_distribution"][0]
+    assert "evidence_link" not in row
+
+
+async def test_misconception_frequency_lists_events_open_and_students(service, seeded):
+    overview = await service.get_overview()
+    row = overview["objectives"]["misconception_frequency"][0]
+
+    rosters = row["rosters"]
+    assert _names(rosters["students"]) == ["bob"]
+    assert _names(rosters["events"]) == ["bob"]
+    assert _names(rosters["open"]) == ["bob"]
+    assert rosters["resolved"] == []
+    assert "evidence_link" not in row
+
+
+async def test_mastery_grid_cells_carry_their_students(service, seeded):
+    grid = await service.get_mastery_grid()
+    objective = grid["modules"][0]["objectives"][0]
+
+    assert objective["counts"]["mastered"] == 1
+    assert _names(objective["rosters"]["mastered"]) == ["alice"]
+    assert _names(objective["rosters"]["misconception"]) == ["bob"]
+
+    criterion = objective["criteria"][0]
+    assert _names(criterion["rosters"]["partial"]) == ["carol"]
+
+
+async def test_criterion_bottlenecks_carry_stalled_and_mastered_students(service, seeded):
+    authoring = await service.get_authoring_insights()
+    row = authoring["criterion_bottlenecks"][0]
+
+    assert row["stalled_count"] == 2
+    assert _names(row["rosters"]["stalled"]) == ["bob", "carol"]
+    assert _names(row["rosters"]["mastered"]) == ["alice"]
+    assert _names(row["rosters"]["students"]) == ["alice", "bob", "carol"]
+
+
+async def test_rosters_are_named_for_display_not_by_raw_id(service, seeded):
+    """Every other reporting table shows a preferred name or username; a roster
+    that showed `3` would be the only place a manager meets a raw row id."""
+    overview = await service.get_overview()
+    entry = overview["objectives"]["mastery_distribution"][0]["rosters"]["students"][0]
+    assert set(entry) >= {"user_id", "username", "preferred_name", "detail", "evidence_link"}
+
+
+
+@pytest.fixture
+async def seeded_exercise(
+    sqlite_repo: SqliteRepository,
+    course_repo: CourseRepository,
+    evidence_repo: EvidenceRepository,
+    seeded,
+):
+    """The same three students against an exercise targeting the objective.
+
+    Alice and bob both completed it; only alice mastered. Both ran the hidden
+    tests and passed. Carol's mastery evidence came with a popup's help, which
+    is what the assisted-share row counts."""
+    run, objective = seeded["run"], seeded["objective"]
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    exercise = await exercise_repo.create(
+        kind="python",
+        title="Tuple Sorter",
+        course_run_id=run.id,
+        objective_ids_json=json.dumps([objective.slug]),
+    )
+
+    for user_id in ("1", "2"):
+        await evidence_repo.append_event(
+            event_uid=f"ev-complete-{user_id}",
+            user_id=user_id,
+            course_run_id=run.id,
+            objective_id=objective.id,
+            exercise_id=exercise.id,
+            conv_id=f"conv-{user_id}",
+            session_id=None,
+            status="mastered" if user_id == "1" else "partial",
+            evidence_kind="task_completion",
+            evidence_excerpt="finished",
+            interpretation="finished the exercise",
+            confidence="high",
+            source_json={"exercise_outcome": {"status": "completed"}},
+        )
+        await evidence_repo.create_hidden_test_run(
+            run_uid=f"htr-{user_id}",
+            conv_id=f"conv-{user_id}",
+            exercise_id=exercise.id,
+            user_id=user_id,
+            code_snapshot="print(1)",
+            test_code="assert True",
+            exit_code=0,
+            status="passed",
+        )
+
+    # Carol's mastery leaned on a popup — the assisted share this objective carries.
+    await evidence_repo.append_event(
+        event_uid="ev-carol-assisted",
+        user_id="3",
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=exercise.id,
+        conv_id="conv-3",
+        session_id=None,
+        status="mastered",
+        evidence_kind="explanation",
+        evidence_excerpt="restated it",
+        interpretation="restated the explanation just given",
+        confidence="medium",
+        source_json={"assistance_context": "mentor_popup"},
+    )
+    return {**seeded, "exercise": exercise}
+
+
+async def test_completion_vs_mastery_carries_who_completed_and_who_mastered(
+    service, seeded_exercise
+):
+    overview = await service.get_overview()
+    row = overview["objectives"]["exercise_completion_vs_mastery"][0]
+
+    assert row["completed_count"] == 2
+    rosters = row["rosters"]
+    assert _names(rosters["completed"]) == ["alice", "bob"]
+    assert _names(rosters["mastered"]) == ["alice"]
+    assert _names(rosters["without_mastery"]) == ["bob"]
+    assert "evidence_link" not in row
+
+
+async def test_hidden_test_runs_carry_the_students_who_made_them(service, seeded_exercise):
+    overview = await service.get_overview()
+    row = overview["objectives"]["hidden_test_results"][0]
+
+    assert row["passed_count"] == 2
+    assert row["passed_without_mastery_count"] == 1
+    rosters = row["rosters"]
+    assert _names(rosters["runs"]) == ["alice", "bob"]
+    assert _names(rosters["passed"]) == ["alice", "bob"]
+    # The alarm column: passed the tests without the criteria agreeing.
+    assert _names(rosters["passed_without_mastery"]) == ["bob"]
+
+
+async def test_assisted_share_by_objective_carries_its_events(service, seeded_exercise):
+    assisted = await service.get_assisted_mastery()
+    row = assisted["by_objective"][0]
+
+    rosters = row["rosters"]
+    assert _names(rosters["mastery_events"]) == ["alice", "alice", "carol"]
+    assert _names(rosters["assisted_events"]) == ["carol"]
+    assert "evidence_link" not in row

@@ -174,6 +174,76 @@ describe('EvidenceModal', () => {
     expect(screen.getByRole('tab', { name: 'Session Summary' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  // Opened from a count cell, the modal is one of a set: the students behind
+  // "7 mastered". Paging is what makes the roster readable — closing and
+  // reopening per student is the behaviour this replaces.
+  describe('roster pager', () => {
+    function renderPaged(overrides: Partial<{ position: number; total: number }> = {}) {
+      const onPrev = vi.fn();
+      const onNext = vi.fn();
+      const onBackToList = vi.fn();
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(payload) });
+      render(
+        <EvidenceModal
+          convId="conv-1"
+          userId="7"
+          initialTab="transcript"
+          onClose={vi.fn()}
+          pager={{
+            position: overrides.position ?? 2,
+            total: overrides.total ?? 5,
+            label: 'Alice',
+            title: 'Mastered — Tuple mutability',
+            onPrev,
+            onNext,
+            onBackToList,
+          }}
+        />,
+      );
+      return { onPrev, onNext, onBackToList };
+    }
+
+    it('shows where in the set this transcript sits', async () => {
+      renderPaged();
+      expect(await screen.findByText('2 of 5')).toBeInTheDocument();
+      expect(screen.getByText('Alice')).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: /Mastered — Tuple mutability/ }),
+      ).toBeInTheDocument();
+    });
+
+    it('steps through the set without closing', async () => {
+      const { onPrev, onNext } = renderPaged();
+      await userEvent.click(await screen.findByRole('button', { name: 'Previous student' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Next student' }));
+      expect(onPrev).toHaveBeenCalledTimes(1);
+      expect(onNext).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops at both ends of the set', async () => {
+      renderPaged({ position: 1, total: 1 });
+      expect(await screen.findByRole('button', { name: 'Previous student' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Next student' })).toBeDisabled();
+    });
+
+    it('goes back to the roster it was opened from', async () => {
+      const { onBackToList } = renderPaged();
+      await userEvent.click(
+        await screen.findByRole('button', { name: /Mastered — Tuple mutability/ }),
+      );
+      expect(onBackToList).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no pager when the modal was opened from a single link', async () => {
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(payload) });
+      render(
+        <EvidenceModal convId="conv-1" userId="7" initialTab="transcript" onClose={vi.fn()} />,
+      );
+      await screen.findByRole('tab', { name: 'Transcript' });
+      expect(screen.queryByRole('button', { name: 'Next student' })).toBeNull();
+    });
+  });
+
   it('drops a transcript turn whose only content was the code rider', async () => {
     // The server strips the rider; a code change sent with no commentary is
     // then an empty turn, and an empty bubble is noise beside the code pane.
