@@ -22,6 +22,17 @@ interface EvidenceCodeSnapshot extends CodeSnapshot {
   args?: string;
 }
 
+/** One snippet a `predict_run` student opened, with the reveal they were shown.
+ *  `output` is null for a snippet they reached but never ran. */
+interface EvidencePredictRunItem {
+  item_uid: string;
+  language: string;
+  code: string;
+  question: string;
+  ts: string;
+  output: string | null;
+}
+
 /** One experiment from an `ai_assisted_dev` session, with what it printed. */
 interface EvidenceProbeRun {
   seq: number;
@@ -42,6 +53,7 @@ interface EvidencePayload {
   transcript_messages: EvidenceTranscriptMessage[];
   code_history?: EvidenceCodeSnapshot[];
   probe_runs?: EvidenceProbeRun[];
+  predict_run_items?: EvidencePredictRunItem[];
   /** Manager-scoped only — see `get_evidence(privileged=)` on the backend. */
   tool_versions?: EvidenceToolVersion[];
   decision_timeline?: EvidenceDecisionTurn[];
@@ -291,9 +303,13 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose, sour
         if (!cancelled) {
           setPayload(data);
           // Open on the last entry — where the session got to. For
-          // ai_assisted_dev the replay is the probe runs, and `code_history`
-          // is empty, so the count has to come from whichever the pane shows.
-          const replayLength = data.probe_runs?.length || data.code_history?.length || 1;
+          // ai_assisted_dev the replay is the probe runs and for predict_run the
+          // snippets, with `code_history` empty in both, so the count has to
+          // come from whichever the pane shows.
+          const replayLength = data.probe_runs?.length
+            || data.predict_run_items?.length
+            || data.code_history?.length
+            || 1;
           setCodeIndex(Math.max(0, replayLength - 1));
         }
       })
@@ -363,23 +379,48 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose, sour
   // run's own timestamp so clicking a message still rewinds to the right one.
   const probeRuns = useMemo(() => payload?.probe_runs ?? [], [payload]);
   const isProbeReplay = payload?.session_kind === 'ai_assisted_dev' && probeRuns.length > 0;
+
+  // A predict_run session replays the same way for the opposite reason: the code
+  // is the exercise's, not the student's, so there are no snapshots to show. The
+  // pane walks the snippets the student opened, each with the reveal they were
+  // shown at the time — the transcript alone would have the coach reconciling a
+  // prediction against output the reader cannot see.
+  const predictItems = useMemo(() => payload?.predict_run_items ?? [], [payload]);
+  const isPredictReplay = payload?.session_kind === 'predict_run' && predictItems.length > 0;
+
   const codeHistory = useMemo<EvidenceCodeSnapshot[]>(
-    () => (isProbeReplay
-      ? probeRuns.map((run) => ({
-        language: 'bash' as const,
-        content: run.script,
-        ts: run.created_at,
-        args: run.args,
-      }))
-      : payload?.code_history ?? []),
-    [isProbeReplay, probeRuns, payload],
+    () => {
+      if (isProbeReplay) {
+        return probeRuns.map((run) => ({
+          language: 'bash' as const,
+          content: run.script,
+          ts: run.created_at,
+          args: run.args,
+        }));
+      }
+      if (isPredictReplay) {
+        return predictItems.map((item) => ({
+          language: item.language === 'bash' ? 'bash' as const : 'python' as const,
+          content: item.code,
+          ts: item.ts,
+        }));
+      }
+      return payload?.code_history ?? [];
+    },
+    [isProbeReplay, probeRuns, isPredictReplay, predictItems, payload],
   );
   const canReplayCode = payload?.session_kind === 'student'
     || payload?.session_kind === 'pair_coder'
     || payload?.session_kind === 'broken_code'
-    || isProbeReplay;
+    || isProbeReplay
+    || isPredictReplay;
+  // Neither replay offers a Run button: re-running would print something other
+  // than what the student saw — the aidev sandbox never installs the AI's tool,
+  // and a predict_run snippet's whole point can be the traceback it produced.
+  const isRecordedReplay = isProbeReplay || isPredictReplay;
   const selectedSnapshot = codeHistory[codeIndex];
   const selectedProbe = isProbeReplay ? probeRuns[codeIndex] : undefined;
+  const selectedPredictItem = isPredictReplay ? predictItems[codeIndex] : undefined;
   // The recorded output, not a fresh run: the replay sandbox never installs the
   // AI's tool, so re-running a probe could only print "command not found".
   const probeLines = useMemo<TerminalLineData[]>(() => {
@@ -391,6 +432,19 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose, sour
         ? [{ stream: 'stderr' as const, text: selectedProbe.stderr }] : []),
     ];
   }, [selectedProbe]);
+
+  // The reveal as recorded. The stored breadcrumb flattened stdout and stderr
+  // into one blob, so the split is not recoverable — the command line above it
+  // is, and it is what made the output legible as a run in the first place.
+  const predictLines = useMemo<TerminalLineData[]>(() => {
+    if (!selectedPredictItem || selectedPredictItem.output === null) return [];
+    const interpreter = selectedPredictItem.language === 'bash' ? 'bash' : 'python3';
+    const filename = selectedPredictItem.language === 'bash' ? 'snippet.sh' : 'snippet.py';
+    return [
+      { stream: 'stdin' as const, text: `${interpreter} ${filename}` },
+      { stream: 'stdout' as const, text: selectedPredictItem.output },
+    ];
+  }, [selectedPredictItem]);
 
   const handleMessageClick = useCallback((ts: string) => {
     const idx = snapshotIndexForMessage(codeHistory, ts);
@@ -501,11 +555,13 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose, sour
                     <span>
                       {selectedProbe
                         ? `Probe ${selectedProbe.seq} of ${probeRuns.length} — exit ${selectedProbe.exit_code}`
+                        : selectedPredictItem
+                        ? `Snippet ${codeIndex + 1} of ${predictItems.length}${selectedPredictItem.question ? ` — ${selectedPredictItem.question}` : ''}`
                         : selectedSnapshot
                         ? `${selectedSnapshot.language}${selectedSnapshot.args ? ` ${selectedSnapshot.args}` : ''}`
                         : 'No code snapshots'}
                     </span>
-                    {!isProbeReplay && (
+                    {!isRecordedReplay && (
                       <button
                         className="btn-secondary"
                         onClick={handleRunSnapshot}
@@ -520,16 +576,25 @@ export function EvidenceModal({ convId, userId, initialTab, quote, onClose, sour
                     historyIndex={codeHistory.length > 0 ? codeIndex : 0}
                     onBack={handleHistoryBack}
                     onForward={handleHistoryForward}
-                    preferSource={isProbeReplay}
+                    preferSource={isRecordedReplay}
                     // Never "solution.sh" here: the one thing this exercise
                     // withholds is the solution, and the panel holds the
-                    // student's own probe.
-                    filename={isProbeReplay ? 'probe.sh' : undefined}
+                    // student's own probe. A predict_run snippet is not the
+                    // student's work either — it is the thing they predicted.
+                    filename={
+                      isProbeReplay
+                        ? 'probe.sh'
+                        : isPredictReplay
+                        ? (selectedPredictItem?.language === 'bash' ? 'snippet.sh' : 'snippet.py')
+                        : undefined
+                    }
                   />
                   {runError && <p className="alert alert--error">{runError}</p>}
                   <TerminalPanel
-                    lines={isProbeReplay ? probeLines : termLines}
-                    lastRunAt={isProbeReplay ? null : lastRunAt}
+                    lines={
+                      isProbeReplay ? probeLines : isPredictReplay ? predictLines : termLines
+                    }
+                    lastRunAt={isRecordedReplay ? null : lastRunAt}
                   />
                 </section>
                 <EvidenceChatTranscript

@@ -17,8 +17,9 @@ from ..storage.course_repository import CourseRepository
 from ..storage.base import POPUP_MARKER_ROLE, Message
 from ..exercise.file_service import build_run_kwargs
 from ..ai_assisted_dev import decision_timeline, tool_versions
-from ..code_change import split_code_change
 from ..llm.json_stream import visible_reply_text
+from ..predict_run import prediction_item_uid, run_output_item_uid, advance_item_uid
+from ..transcript_view import student_visible_text
 from ..storage.evidence_repository import (
     EvidenceRepository,
     LearningEvidenceEvent,
@@ -144,17 +145,74 @@ def _display_content(kind: str, msg: Message) -> str:
     """As ``chat_service._display_content``: a JSON persona turn shows only its
     ``response_message``, whatever session kind produced it.
 
-    A student turn is reduced to what they actually typed. The ``[TERMINAL
-    OUTPUT]`` block and the fenced code a ``[CODE CHANGE]`` rides on are
-    client-authored riders for the persona's benefit, and every view that shows
-    this transcript sits beside the code and terminal replay panes that already
-    show them — repeating them in the chat body only buries the prose.
+    A student turn is reduced to what the student actually saw of it — see
+    ``transcript_view.student_visible_text``. It returns ``""`` for a turn that
+    was wiring end to end, and the caller drops those.
     """
     if msg.role == "assistant":
         return visible_reply_text(msg.content)
     if msg.role == "user":
-        return split_code_change(msg.content)[0]
+        return student_visible_text(msg.content)
     return msg.content
+
+
+def _predict_run_items(
+    kind: str, messages: list[Message], prediction_items_json: str | None
+) -> list[dict[str, Any]]:
+    """The snippets a predict-run student actually opened, with what they printed.
+
+    A predict-run review has no code snapshots to replay — the code is the
+    exercise's, not the student's — so the pane is driven from the authored
+    snippets instead, narrowed to the ones the transcript shows the student
+    reaching and paired with the reveal that was recorded for each.
+
+    The output is replayed rather than re-run: it is what the student saw, and a
+    snippet whose whole point is a traceback would otherwise print something
+    else here. A snippet reached but never run carries ``output=None``.
+    """
+    if kind != "predict_run":
+        return []
+    try:
+        items = json.loads(prediction_items_json or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(items, list):
+        return []
+
+    # First mention wins for the ts: the turn that opened the snippet is what a
+    # click in the transcript should rewind to.
+    opened_at: dict[str, str] = {}
+    outputs: dict[str, str] = {}
+    for message in messages:
+        uid = (
+            prediction_item_uid(message.content)
+            or run_output_item_uid(message.content)
+            or advance_item_uid(message.content)
+        )
+        if uid is None:
+            continue
+        opened_at.setdefault(uid, message.ts)
+        run_uid = run_output_item_uid(message.content)
+        if run_uid is not None and run_uid not in outputs:
+            _, _, body = message.content.partition("\n")
+            outputs[run_uid] = body
+
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("item_uid") or "")
+        if uid not in opened_at:
+            continue
+        out.append({
+            "item_uid": uid,
+            "language": item.get("language") or "python",
+            "code": str(item.get("code") or ""),
+            "question": str(item.get("question") or ""),
+            "ts": opened_at[uid],
+            "output": outputs.get(uid),
+        })
+    return out
 
 
 def _code_history_from_messages(
@@ -1280,13 +1338,19 @@ class ManagerAnalyticsService:
                 else None
             ),
             "session_kind": session.kind,
+            # A turn the student never saw any of — a reveal, a Next breadcrumb —
+            # reduces to nothing and is dropped rather than sent as a blank row.
             "transcript_messages": [
-                {
-                    "role": msg.role,
-                    "content": _display_content(session.kind, msg),
-                    "ts": msg.ts,
-                }
-                for msg in visible_messages
+                message
+                for message in (
+                    {
+                        "role": msg.role,
+                        "content": _display_content(session.kind, msg),
+                        "ts": msg.ts,
+                    }
+                    for msg in visible_messages
+                )
+                if message["content"].strip()
             ],
             "code_history": [
                 {
@@ -1305,6 +1369,11 @@ class ManagerAnalyticsService:
                 )
             ],
             "probe_runs": await self._probe_runs_payload(session.kind, conv_id),
+            "predict_run_items": _predict_run_items(
+                session.kind,
+                visible_messages,
+                exercise.prediction_items_json if exercise is not None else None,
+            ),
             # Manager-only, and empty for every other kind and every student
             # caller. See get_evidence.
             "tool_versions": (

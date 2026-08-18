@@ -519,6 +519,115 @@ def _seed_broken_code_evidence(client: TestClient) -> int:
     return asyncio.run(_setup())
 
 
+def _seed_predict_run_evidence(client: TestClient) -> int:
+    """Seed a predict-run session that got through one snippet and into a second:
+    predict, reveal, coach, Next, predict. Returns the exercise id."""
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    exercise_repo = client.app.state.exercise_repo
+
+    async def _setup() -> int:
+        dave = await user_repo.create_user("dave", "securepass12345", "user")
+        exercise = await exercise_repo.create(
+            kind="predict_run",
+            title="Trace the output",
+            description="Predict before you run.",
+            topics="tracing",
+            prediction_items_json=json.dumps([
+                {
+                    "item_uid": "aaa1",
+                    "language": "python",
+                    "code": "print(2 + 2)",
+                    "question": "What does this print?",
+                },
+                {
+                    "item_uid": "bbb2",
+                    "language": "bash",
+                    "code": "echo hi",
+                    "question": "And this one?",
+                },
+                {
+                    "item_uid": "ccc3",
+                    "language": "python",
+                    "code": "print('never reached')",
+                    "question": "Never got here",
+                },
+            ]),
+        )
+        await repo.ensure_session("predict-evidence-1", kind="predict_run", user_id=str(dave.id))
+        await repo.set_session_exercise("predict-evidence-1", exercise.id)
+        await repo.append_message("predict-evidence-1", "user", "[PREDICTION item-aaa1] it prints 4")
+        await repo.append_message("predict-evidence-1", "user", "[RUN OUTPUT item-aaa1]\n4")
+        await repo.append_message("predict-evidence-1", "assistant", "Right — and why?")
+        await repo.append_message(
+            "predict-evidence-1",
+            "user",
+            "[NEXT item-aaa1] The student has finished with this snippet and "
+            "moved on to the next one.",
+        )
+        await repo.append_message("predict-evidence-1", "user", "[PREDICTION item-bbb2] prints hi")
+        return exercise.id
+
+    return asyncio.run(_setup())
+
+
+def test_evidence_transcript_shows_only_what_the_predict_run_student_saw(client: TestClient):
+    token = _manager_token(client)
+    _seed_predict_run_evidence(client)
+
+    resp = client.get(
+        "/manager/analytics/evidence/predict-evidence-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    messages = resp.json()["transcript_messages"]
+
+    # The prediction keeps the student's words without its marker; the reveal and
+    # the Next breadcrumb were never chat turns for the student and are gone.
+    assert [m["content"] for m in messages] == [
+        "it prints 4",
+        "Right — and why?",
+        "prints hi",
+    ]
+
+
+def test_evidence_replays_predict_run_snippets_with_their_recorded_output(client: TestClient):
+    token = _manager_token(client)
+    _seed_predict_run_evidence(client)
+
+    resp = client.get(
+        "/manager/analytics/evidence/predict-evidence-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    items = resp.json()["predict_run_items"]
+
+    # Only the snippets the student reached — the third was never opened.
+    assert [item["item_uid"] for item in items] == ["aaa1", "bbb2"]
+    assert items[0]["language"] == "python"
+    assert items[0]["code"] == "print(2 + 2)"
+    assert items[0]["question"] == "What does this print?"
+    assert items[0]["output"] == "4"
+    # Reached but never run: the pane shows the snippet with an empty terminal.
+    assert items[1]["code"] == "echo hi"
+    assert items[1]["output"] is None
+    # Each snippet is stamped with the turn that opened it, so clicking a
+    # message in the transcript rewinds the pane to the right snippet.
+    assert items[0]["ts"] == resp.json()["transcript_messages"][0]["ts"]
+
+
+def test_evidence_omits_predict_run_items_for_other_kinds(client: TestClient):
+    token = _manager_token(client)
+    _seed_broken_code_evidence(client)
+
+    resp = client.get(
+        "/manager/analytics/evidence/broken-evidence-1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["predict_run_items"] == []
+
+
 def test_evidence_prepends_buggy_starter_for_broken_code(client: TestClient):
     token = _manager_token(client)
     _seed_broken_code_evidence(client)

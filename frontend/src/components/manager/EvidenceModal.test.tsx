@@ -106,6 +106,40 @@ const aidevPayload = {
   summary_text: null,
 };
 
+const predictRunPayload = {
+  conv_id: 'predict-1',
+  user_id: '7',
+  exercise_id: 12,
+  exercise: { id: 12, title: 'Trace the output' },
+  session_kind: 'predict_run',
+  transcript_messages: [
+    { role: 'user', content: 'it prints 4', ts: '2024-06-15T10:00:00Z' },
+    { role: 'assistant', content: 'Right — and why?', ts: '2024-06-15T10:01:00Z' },
+    { role: 'user', content: 'prints hi', ts: '2024-06-15T10:02:00Z' },
+  ],
+  code_history: [],
+  predict_run_items: [
+    {
+      item_uid: 'aaa1',
+      language: 'python',
+      code: 'print(2 + 2)',
+      question: 'What does this print?',
+      ts: '2024-06-15T10:00:00Z',
+      output: '4',
+    },
+    {
+      item_uid: 'bbb2',
+      language: 'bash',
+      code: 'echo hi',
+      question: 'And this one?',
+      ts: '2024-06-15T10:02:00Z',
+      output: null,
+    },
+  ],
+  highlight_candidates: [],
+  summary_text: null,
+};
+
 describe('EvidenceModal', () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -167,6 +201,52 @@ describe('EvidenceModal', () => {
     expect(await screen.findByText('I am stuck on loop tracing')).toBeInTheDocument();
     const transcript = screen.getByLabelText('Transcript');
     expect(transcript.querySelectorAll('.msg-row')).toHaveLength(2);
+  });
+
+  it('replays a predict_run session against its snippets and recorded output', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(predictRunPayload),
+    });
+
+    render(
+      <EvidenceModal
+        convId="predict-1"
+        userId="7"
+        initialTab="transcript"
+        onClose={vi.fn()}
+      />,
+    );
+
+    // Opens on the last snippet the student reached.
+    expect(await screen.findByText('Snippet 2 of 2 — And this one?')).toBeInTheDocument();
+    // Never run, so the terminal is empty rather than showing the previous run.
+    expect(screen.queryByText('4')).not.toBeInTheDocument();
+    // The reveal is replayed, not re-run — no Run button to press.
+    expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
+  });
+
+  it('rewinds the snippet pane to the item a clicked transcript turn belongs to', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(predictRunPayload),
+    });
+
+    render(
+      <EvidenceModal
+        convId="predict-1"
+        userId="7"
+        initialTab="transcript"
+        onClose={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByText('it prints 4'));
+
+    expect(screen.getByText('Snippet 1 of 2 — What does this print?')).toBeInTheDocument();
+    // That snippet's recorded reveal is what the student saw at the time.
+    expect(screen.getByText(/^4$/)).toBeInTheDocument();
   });
 
   it('renders transcript and summary tabs from one payload', async () => {

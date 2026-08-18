@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Session review shows only what the student saw (2026-08-18)
+
+Extends the rider strip to every marker that reaches a review transcript. The audit found most are
+already safe — `[CHECKS n/m]`, `[EDITOR UNLOCKED]` and `[SHARED EXERCISE]` are stored
+`hidden=True`, and `[INTERFACE CHANGED]` is broadcast and never stored — so `_get_raw_evidence`
+drops them already. Four leaked: predict_run's `[PREDICTION item-N]` prefix, `[RUN OUTPUT item-N]`
+and `[NEXT item-N]`, and broken_code's `[DIAGNOSIS]`.
+
+The rule now lives in one place, `transcript_view.student_visible_text`, rather than as a strip
+per marker at the point of use. Each live view had its own filter and they had drifted — predict_run
+drops a `[CODE CHANGE]` whole, broken_code extracts its text — which is exactly how the review
+came to show wiring nobody had noticed. An empty return means the whole turn was wiring, and the
+payload drops it rather than shipping a blank row.
+
+**predict_run now has a replay pane**, which is what made the reveal decision tractable: the review
+had no pane at all for that kind, so dropping `[RUN OUTPUT item-N]` to match the live chat would
+have left the coach reconciling a prediction against output the reader could not see. The pane is
+driven from the *exercise's* authored snippets (`prediction_items_json`), narrowed to the ones the
+transcript shows the student reaching, each paired with the reveal recorded at the time. The output
+is replayed, never re-run — a snippet whose whole point is its traceback would print something else
+now. Same reason the aidev probe replay is recorded-only, and it reuses that path.
+
+One fidelity limit worth knowing: `_format_run_output` flattened stdout and stderr into one blob
+before storing, so the replay cannot colour them separately. The command line above the output is
+reconstructed from the snippet's language.
+
 ## ✅ The tour can go back a step (2026-08-18)
 
 The tour was one-way: a visitor who clicked past a modal, or landed on a highlight step without
