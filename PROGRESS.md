@@ -1,5 +1,25 @@
 # Progress
 
+## ✅ Submit for checking is gated on the check run in flight (2026-08-18)
+
+`ai_assisted_dev`'s Submit button had no in-flight state: the checks are a sandbox run of the
+hidden check script, seconds of nothing on screen, so an impatient second click spent a second
+submission on the build already being checked. Run has had this gate since the shared per-user
+timer split, so the wiring was reusable as-is — `useInFlightGate(RUN_BACKSTOP_MS)`, the same
+backstop as a run because the checks obey the same per-exercise run timeout.
+
+`handleSubmit` opens the gate and refuses a re-entrant click; `aidev_state` closes it, which
+covers every path out of `on_aidev_submit` — the verdict *and* each early refusal, all of which
+end in `_broadcast_aidev_state`. `system` and `rate_limited` close it too, for the answers the
+client cannot predict; a gate that never opens is worse than one that opens early.
+
+The button reads **Checking…** while it runs, on top of the `btn-primary:disabled` greying. Grey
+alone says "you can't", not "it's working" — and this is the one control in the view whose delay
+has nothing else on screen to explain it.
+
+Tests: two in `AiAssistedDevView.test.tsx` (second click sends no second `aidev_submit` and the
+label flips; a `system` notice re-enables). Full frontend suite 2063 passing, `tsc -b` clean.
+
 ## ✅ Session review shows only what the student saw (2026-08-18)
 
 Extends the rider strip to every marker that reaches a review transcript. The audit found most are

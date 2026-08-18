@@ -42,7 +42,7 @@ import { MentorModal } from '../components/mentor/MentorModal';
 import { PopupTranscriptModal } from '../components/mentor/PopupTranscriptModal';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
 import { useFilesPanelHeight } from '../hooks/useFilesPanelHeight';
-import { useRunGate, useInFlightGate, TURN_BACKSTOP_MS } from '../hooks/useRunGate';
+import { useRunGate, useInFlightGate, RUN_BACKSTOP_MS, TURN_BACKSTOP_MS } from '../hooks/useRunGate';
 import { AidevSurfacePanel } from '../components/aidev/AidevSurfacePanel';
 import { AidevCheckPanel } from '../components/aidev/AidevCheckPanel';
 
@@ -143,6 +143,15 @@ export function AiAssistedDevView({ routeState }: Props) {
     noteStarted: noteTurnStarted,
     noteFinished: noteTurnFinished,
   } = useInFlightGate(TURN_BACKSTOP_MS);
+  // Submitting is a sandbox run of the hidden checks, so it takes about as long
+  // as Run does and shows nothing while it works. Gate it the same way: a second
+  // click would spend another submission on the build just checked. Same backstop
+  // as a run, for the same reason — the checks obey the exercise's run timeout.
+  const {
+    inFlight: submitInFlight,
+    noteStarted: noteSubmitStarted,
+    noteFinished: noteSubmitFinished,
+  } = useInFlightGate(RUN_BACKSTOP_MS);
 
   const isPhone = useIsPhone();
   const [activePanel, setActivePanel] = useState<'chat' | 'code' | 'terminal'>('chat');
@@ -223,6 +232,10 @@ export function AiAssistedDevView({ routeState }: Props) {
         break;
       case 'aidev_state':
         if (msg.conv_id === convId) {
+          // Every path out of a submission ends in fresh state — the verdict,
+          // or the notice explaining why nothing was spent — so this is what
+          // reopens the Submit button.
+          noteSubmitFinished();
           setAidev(msg);
           // Seed once, and never over the top of the student's own work: the
           // history snapshot restores a saved probe, and a student who clears
@@ -258,6 +271,7 @@ export function AiAssistedDevView({ routeState }: Props) {
         // A run that fails (setup script, busy runner) answers with a notice
         // and no terminal output, so the gate has to open here too.
         noteRunFinished();
+        noteSubmitFinished();
         // Same for a turn that errored before it produced a reply. Releasing on
         // an unrelated notice re-enables the buttons a little early; never
         // releasing strands them for the rest of the session.
@@ -277,6 +291,7 @@ export function AiAssistedDevView({ routeState }: Props) {
       case 'rate_limited':
         noteRunFinished();
         noteTurnFinished();
+        noteSubmitFinished();
         appendSystem(
           msg.reason === 'spend_limit'
             ? SPEND_LIMIT_MESSAGE
@@ -287,7 +302,7 @@ export function AiAssistedDevView({ routeState }: Props) {
         if (msg.reason === 'spend_limit') setCanRetry(true);
         break;
     }
-  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, noteRunFinished, noteTurnFinished]);
+  }, [convId, seedFromHistory, appendPeer, appendPeerDelta, endPeerStream, resetPeerStream, appendSystem, appendMarker, noteRunFinished, noteTurnFinished, noteSubmitFinished]);
 
   const { status, send, onOpen } = useWebSocket(WS_URL, handleServerMessage);
 
@@ -340,7 +355,8 @@ export function AiAssistedDevView({ routeState }: Props) {
   };
 
   const handleSubmit = () => {
-    if (turnInFlight) return;
+    if (turnInFlight || submitInFlight) return;
+    noteSubmitStarted();
     send({ type: 'aidev_submit', conv_id: convId });
   };
   const handleReveal = () => send({ type: 'aidev_reveal', conv_id: convId, target: 'check' });
@@ -523,6 +539,7 @@ export function AiAssistedDevView({ routeState }: Props) {
             onReveal={handleReveal}
             onRevealHint={handleRevealHint}
             turnInFlight={turnInFlight}
+            submitInFlight={submitInFlight}
           />
         </div>
       </div>

@@ -17,6 +17,11 @@ type Props = {
    * already asked it to replace.
    */
   turnInFlight?: boolean;
+  /**
+   * The checks are already running in the sandbox. A second click would spend
+   * another submission on the build being checked right now.
+   */
+  submitInFlight?: boolean;
 };
 
 function budgetLabel(state: AidevState): string {
@@ -25,7 +30,9 @@ function budgetLabel(state: AidevState): string {
   return `${left} of ${state.submission_limit} submission${state.submission_limit === 1 ? '' : 's'} left`;
 }
 
-export function AidevCheckPanel({ state, onSubmit, onReveal, onRevealHint, turnInFlight = false }: Props) {
+export function AidevCheckPanel({
+  state, onSubmit, onReveal, onRevealHint, turnInFlight = false, submitInFlight = false,
+}: Props) {
   const exhausted = state.submission_limit > 0 && state.submissions_used >= state.submission_limit;
   const passed = state.checks_total - state.checks_failed;
   const moreToReveal = state.checks_failed > state.revealed.length;
@@ -90,15 +97,16 @@ export function AidevCheckPanel({ state, onSubmit, onReveal, onRevealHint, turnI
             <button
               className="btn-primary"
               onClick={onSubmit}
-              disabled={exhausted || !state.tool_exists || turnInFlight}
+              disabled={exhausted || !state.tool_exists || turnInFlight || submitInFlight}
               title={
-                exhausted ? 'No submissions left.'
+                submitInFlight ? 'The checks are running.'
+                : exhausted ? 'No submissions left.'
                 : !state.tool_exists ? "The AI hasn't written the tool yet."
                 : turnInFlight ? 'Wait for the AI to finish — the tool is still being rewritten.'
                 : undefined
               }
             >
-              Submit for checking
+              {submitInFlight ? 'Checking…' : 'Submit for checking'}
             </button>
             <span className="aidev-checks__budget">{budgetLabel(state)}</span>
           </div>

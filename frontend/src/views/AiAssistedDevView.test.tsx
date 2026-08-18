@@ -375,6 +375,39 @@ describe('AiAssistedDevView', () => {
     expect(screen.getByRole('button', { name: /submit for checking/i })).toBeEnabled();
   });
 
+  it('will not spend a second submission while the first is still checking', async () => {
+    // The checks are a sandbox run: seconds of nothing on screen, during which
+    // an impatient second click would spend another submission on the same
+    // build.
+    await renderView();
+    push(state({ tool_exists: true }));
+
+    await userEvent.click(screen.getByRole('button', { name: /submit for checking/i }));
+    // Greyed out is not enough on its own — the button says what it is doing.
+    expect(screen.getByRole('button', { name: /^checking…$/i })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: /checking/i }));
+    const submits = mockSend.mock.calls.filter(c => (c[0] as { type: string }).type === 'aidev_submit');
+    expect(submits).toHaveLength(1);
+
+    // The verdict arriving as fresh state is the check reporting back.
+    push(state({ tool_exists: true, submitted: true, submissions_used: 1, checks_total: 3, checks_failed: 1 }));
+    expect(screen.getByRole('button', { name: /submit for checking/i })).toBeEnabled();
+  });
+
+  it('re-enables Submit when the submission answers with a notice', async () => {
+    // A refusal the client could not predict (an owner check, a runner that
+    // never got there) must not leave the button dead for the session.
+    await renderView();
+    push(state({ tool_exists: true }));
+
+    await userEvent.click(screen.getByRole('button', { name: /submit for checking/i }));
+    expect(screen.getByRole('button', { name: /checking/i })).toBeDisabled();
+
+    push({ type: 'system', content: 'The code runner is currently busy.', retryable: false } as ServerMessage);
+    expect(screen.getByRole('button', { name: /submit for checking/i })).toBeEnabled();
+  });
+
   it('releases the turn gate on a reply that never streamed', async () => {
     // A short reply can arrive as one chat_message with no ChatDone behind it,
     // and an errored turn answers with a system notice. Either way the buttons
