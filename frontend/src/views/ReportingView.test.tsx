@@ -242,17 +242,37 @@ describe('ReportingView — sidebar sections', () => {
     mockFetch.mockImplementation((url: string) => route(url));
   });
 
-  it('renders the Overview section with totals and an objective summary', async () => {
+  it('renders the Overview section with totals', async () => {
     await renderView();
     expect(screen.getByText(/2 students across/)).toBeInTheDocument();
-    expect(screen.getByText('Objective Mastery Summary')).toBeInTheDocument();
   });
 
-  it('names objectives by label, not slug, in the overview summary', async () => {
+  // The overview table was `mastery_distribution` rendered a second time, minus
+  // the evidence column — the same array Objective reports already owns.
+  it('does not repeat the objective mastery distribution on the Overview', async () => {
     await renderView();
-    await openSection('Objective Mastery Summary');
-    expect(await screen.findByText('Tuple mutability')).toBeInTheDocument();
-    expect(screen.queryByText('tuple-mutability')).toBeNull();
+    expect(screen.queryByText('Objective Mastery Summary')).toBeNull();
+    expect(screen.queryByText('Tuple mutability')).toBeNull();
+  });
+
+  // Assignments are a skeleton in MIRA and unused; the table read as an
+  // assignment breakdown while actually keying off module co-membership.
+  it('does not render the assignment gaps table', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
+    expect(screen.queryByText(/Assignment Gaps/)).toBeNull();
+    expect(screen.queryByText('In-silico PCR')).toBeNull();
+  });
+
+  // "Misconceptions" here counts students currently in that status; the
+  // Misconception Frequency table counts events. Same word, two denominators.
+  it('names the distribution misconception column after what it counts', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
+    await openSection('Objective Mastery Distribution');
+    expect(
+      await screen.findByRole('columnheader', { name: /Students with a misconception/ }),
+    ).toBeInTheDocument();
   });
 
   it('names objectives by label, not slug, in the objective reports', async () => {

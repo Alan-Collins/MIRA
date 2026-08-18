@@ -120,7 +120,6 @@ const STUDENT_FILTERABLE: SectionId[] = [
 ];
 // Sections built out of collapsible tables, where "hide empty" has something to hide.
 const COLLAPSIBLE_SECTIONS: SectionId[] = [
-  'overview',
   'objective-reports',
   'authoring-insights',
   'assisted-mastery',
@@ -600,7 +599,7 @@ export function ReportingView() {
             <section className="reporting-section">
               <h2>Overview</h2>
               {analyticsOverview ? (
-                <OverviewPanel overview={analyticsOverview} hideEmpty={hideEmpty} />
+                <OverviewPanel overview={analyticsOverview} />
               ) : (
                 <p>Loading…</p>
               )}

@@ -123,14 +123,6 @@ export type HiddenTestResultRow = {
   passed_count: number;
   passed_without_mastery_count: number;
 };
-export type AssignmentGapRow = {
-  objective_id: number;
-  objective_slug: string;
-  objective_label: string | null;
-  assignment_slug: string;
-  assignment_title: string | null;
-  gap_student_count: number;
-};
 export type ObjectiveAnalytics = {
   status_by_student: ObjectiveStatusRow[];
   mastery_distribution: ObjectiveDistributionRow[];
@@ -139,7 +131,6 @@ export type ObjectiveAnalytics = {
   exercise_completion_vs_mastery: CompletionMasteryRow[];
   hidden_test_results: HiddenTestResultRow[];
   regression_cases: ObjectiveStatusRow[];
-  assignment_gaps: AssignmentGapRow[];
   students_needing_follow_up: ObjectiveStatusRow[];
 };
 export type AnalyticsOverview = {

@@ -6,7 +6,6 @@ import { displayObjectiveName, displayUserName, renderEvidenceAnchor } from './s
 import { useReportTable } from './useReportTable';
 import { filtersActive, type ReportFilters, type SortValue } from './tableTools';
 import type {
-  AssignmentGapRow,
   CompletionMasteryRow,
   HiddenTestResultRow,
   ObjectiveAnalytics,
@@ -55,12 +54,6 @@ const hiddenTestAccessor = (row: HiddenTestResultRow, key: string): SortValue =>
   return row.passed_without_mastery_count;
 };
 
-const gapAccessor = (row: AssignmentGapRow, key: string): SortValue => {
-  if (key === 'assignment') return row.assignment_title ?? '';
-  if (key === 'objective') return displayObjectiveName(row);
-  return row.gap_student_count;
-};
-
 const EMPTY: ObjectiveAnalytics = {
   status_by_student: [],
   mastery_distribution: [],
@@ -69,7 +62,6 @@ const EMPTY: ObjectiveAnalytics = {
   exercise_completion_vs_mastery: [],
   hidden_test_results: [],
   regression_cases: [],
-  assignment_gaps: [],
   students_needing_follow_up: [],
 };
 
@@ -109,7 +101,6 @@ export function ObjectiveReportsPanel({
   const regressions = useReportTable(data.regression_cases, filters, statusAccessor);
   const completion = useReportTable(data.exercise_completion_vs_mastery, filters, completionAccessor);
   const hiddenTests = useReportTable(data.hidden_test_results, filters, hiddenTestAccessor);
-  const gaps = useReportTable(data.assignment_gaps, filters, gapAccessor);
 
   return (
     <>
@@ -182,7 +173,13 @@ export function ObjectiveReportsPanel({
               <SortableTh sortKey="objective" label="Objective" sort={distribution.sort} onSort={distribution.onSort} />
               <SortableTh sortKey="students" label="Students" sort={distribution.sort} onSort={distribution.onSort} numeric />
               <SortableTh sortKey="mastered" label="Mastered" sort={distribution.sort} onSort={distribution.onSort} numeric />
-              <SortableTh sortKey="misconceptions" label="Misconceptions" sort={distribution.sort} onSort={distribution.onSort} numeric />
+              <SortableTh
+                sortKey="misconceptions"
+                label="Students with a misconception"
+                sort={distribution.sort}
+                onSort={distribution.onSort}
+                numeric
+              />
               <th>Evidence</th>
             </tr>
           </thead>
@@ -355,42 +352,6 @@ export function ObjectiveReportsPanel({
         </table>
       </ReportSection>
 
-      <ReportSection
-        id="assignment-gaps"
-        title="Assignment Gaps"
-        count={gaps.count}
-        hideWhenEmpty={hideEmpty}
-      >
-        <table className="reporting-table">
-          <thead>
-            <tr>
-              <SortableTh sortKey="assignment" label="Assignment" sort={gaps.sort} onSort={gaps.onSort} />
-              <SortableTh sortKey="objective" label="Objective" sort={gaps.sort} onSort={gaps.onSort} />
-              <SortableTh
-                sortKey="gap"
-                label="Students Needing Follow-up"
-                sort={gaps.sort}
-                onSort={gaps.onSort}
-                numeric
-              />
-            </tr>
-          </thead>
-          <tbody>
-            {gaps.rows.map((item) => (
-              <tr key={`${item.assignment_slug}-${item.objective_id}`}>
-                <td>{item.assignment_title ?? '—'}</td>
-                <td>{displayObjectiveName(item)}</td>
-                <td className="report-cell-numeric">{item.gap_student_count}</td>
-              </tr>
-            ))}
-            {gaps.rows.length === 0 && (
-              <tr>
-                <td colSpan={3}>No due-date-gated assignment gaps.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ReportSection>
     </>
   );
 }
