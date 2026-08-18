@@ -23,6 +23,8 @@ from ..storage.evidence_repository import (
     LearningEvidenceEvent,
     resolve_probe_runs,
 )
+from ..course.visibility import is_window_visible
+from ..learning.state_service import ASSISTED_CONTEXTS as _ASSISTED_CONTEXTS
 from ..storage.exercise_repository import ExerciseRepository
 from ..storage.profile_repository import ProfileRepository
 from ..storage.sqlite import SqliteRepository
@@ -45,6 +47,7 @@ class _UserSummary:
     user_id: int
     username: str
     preferred_name: str | None
+    role: str = "user"
 
 
 @dataclass(frozen=True)
@@ -71,6 +74,63 @@ def _empty_counts() -> dict[str, int]:
 
 def _evidence_link(conv_id: str, user_id: str, tab: str) -> str:
     return f"mira://evidence?conv_id={conv_id}&user_id={user_id}&tab={tab}"
+
+
+# The prompt cache's ephemeral TTL. A reply landing after this pays full price
+# for the whole prefix, which is the single thing this histogram is read for.
+CACHE_WINDOW_SECONDS = 300
+
+# Finest at the fast end, following TURNAROUND_BINS' reasoning: most replies are
+# quick, and one "<1m" bucket would swallow the sample and say nothing.
+REPLY_DELAY_BINS: tuple[tuple[str, int | None], ...] = (
+    ("<10s", 10),
+    ("10-30s", 30),
+    ("30-60s", 60),
+    ("1-2m", 120),
+    ("2-5m", 300),
+    ("5-15m", 900),
+    ("15-60m", 3600),
+    ("1h+", None),
+)
+
+
+def _reply_bin_index(seconds: float) -> int:
+    for index, (_, upper) in enumerate(REPLY_DELAY_BINS):
+        if upper is None or seconds < upper:
+            return index
+    return len(REPLY_DELAY_BINS) - 1
+
+
+def _parse_ts(value: str | None) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _median(values: list[float | int | None]) -> float | None:
+    """Median of the values that exist, or None when none do.
+
+    Medians rather than means throughout the engagement report: one student who
+    left a tab open overnight would otherwise set the "typical" time on task.
+    """
+    present = sorted(v for v in values if v is not None)
+    if not present:
+        return None
+    middle = len(present) // 2
+    if len(present) % 2:
+        return round(float(present[middle]), 1)
+    return round((present[middle - 1] + present[middle]) / 2, 1)
+
+
+def _minutes_between(first_ts: str | None, last_ts: str | None) -> float | None:
+    if not first_ts or not last_ts:
+        return None
+    try:
+        delta = datetime.fromisoformat(last_ts) - datetime.fromisoformat(first_ts)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, delta.total_seconds() / 60)
 
 
 def _assistance_context(event: LearningEvidenceEvent | None) -> str | None:
@@ -210,6 +270,485 @@ class ManagerAnalyticsService:
                 module_id=module_id,
                 events=events,
             ),
+        }
+
+    async def get_assisted_mastery(self, *, module_id: int | None = None) -> dict[str, Any]:
+        """Mastery a student only reached with a mentor's help.
+
+        The signal is per evidence *item*, not per conversation: the extractor
+        sets `guided`, the summarizer turns that into `assistance_context`
+        (`mentor_popup` where the session's transcript carried spliced popup
+        segments, `mentor_standalone` in those chats), and `LearningStateService`
+        caps such a `mastered` item at `partial` with `pending_unassisted` set.
+
+        Both halves are reported because neither answers on its own. The **state**
+        flag says who is waiting on a solo re-demonstration right now — the
+        actionable list. The **events** say how often mastery on an objective
+        needed scaffolding at all, which is a statement about the material and
+        survives the student later proving it unassisted (which clears the flag
+        but not the history).
+        """
+        users = await self._load_users()
+        objectives = await self._objectives_by_id()
+        if module_id is not None:
+            objectives = {
+                oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
+            }
+        events = await self._evidence_events()
+        states = await self._all_objective_states()
+
+        def _named(user) -> dict[str, Any]:
+            return {
+                "user_id": user.username if user else "",
+                "username": user.username if user else None,
+                "preferred_name": user.preferred_name if user else None,
+            }
+
+        events_by_id = {event.id: event for event in events}
+
+        # Per student, so a totals row can never disagree with the rows above it.
+        per_student: dict[int, dict[str, Any]] = {}
+
+        def _student_bucket(user_id: int) -> dict[str, Any]:
+            bucket = per_student.get(user_id)
+            if bucket is None:
+                bucket = {
+                    **_named(users.get(user_id)),
+                    "assisted_event_count": 0,
+                    "popup_count": 0,
+                    "standalone_count": 0,
+                    "capped_objective_count": 0,
+                    "mastered_objective_count": 0,
+                }
+                per_student[user_id] = bucket
+            return bucket
+
+        capped: list[dict[str, Any]] = []
+        capped_students_by_objective: dict[int, set[int]] = defaultdict(set)
+        for state in states:
+            objective = objectives.get(state["objective_id"])
+            if objective is None:
+                continue
+            bucket = _student_bucket(state["user_id"])
+            if state["current_status"] == "mastered":
+                bucket["mastered_objective_count"] += 1
+            if not state["pending_unassisted"]:
+                continue
+            latest = events_by_id.get(state["latest_evidence_event_id"])
+            bucket["capped_objective_count"] += 1
+            capped_students_by_objective[state["objective_id"]].add(state["user_id"])
+            capped.append(
+                {
+                    **self._objective_identity(objective),
+                    **_named(users.get(state["user_id"])),
+                    "current_status": state["current_status"],
+                    "trend": state["trend"],
+                    # Which kind of help, because a popup mid-exercise and a
+                    # separate mentor chat are different pedagogical events that
+                    # the cap itself treats identically.
+                    "assistance_context": _assistance_context(latest),
+                    "updated_at": state["updated_at"],
+                    "evidence_link": self._event_link(latest),
+                }
+            )
+
+        # Mastery-bearing evidence per objective, and how much of it was scaffolded.
+        by_objective: dict[int, dict[str, Any]] = {}
+        for event in events:
+            if event.objective_id is None or event.status != "mastered":
+                continue
+            objective = objectives.get(event.objective_id)
+            if objective is None:
+                continue
+            row = by_objective.setdefault(
+                event.objective_id,
+                {
+                    **self._objective_identity(objective),
+                    "mastery_event_count": 0,
+                    "assisted_event_count": 0,
+                    "popup_count": 0,
+                    "standalone_count": 0,
+                    "assisted_share": 0.0,
+                    "capped_student_count": 0,
+                    "evidence_link": self._event_link(event),
+                },
+            )
+            row["mastery_event_count"] += 1
+            context = _assistance_context(event)
+            if context in _ASSISTED_CONTEXTS:
+                row["assisted_event_count"] += 1
+                bucket = _student_bucket(event.user_id)
+                bucket["assisted_event_count"] += 1
+                if context == "mentor_popup":
+                    row["popup_count"] += 1
+                    bucket["popup_count"] += 1
+                else:
+                    row["standalone_count"] += 1
+                    bucket["standalone_count"] += 1
+
+        for objective_id, row in by_objective.items():
+            total = row["mastery_event_count"]
+            row["assisted_share"] = row["assisted_event_count"] / total if total else 0.0
+            row["capped_student_count"] = len(capped_students_by_objective.get(objective_id, ()))
+
+        capped.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
+        by_objective_rows = sorted(
+            by_objective.values(),
+            key=lambda item: (-item["assisted_event_count"], item["objective_slug"]),
+        )
+        by_student_rows = sorted(per_student.values(), key=lambda item: item["user_id"])
+        return {
+            "capped": capped,
+            "by_objective": by_objective_rows,
+            "by_student": by_student_rows,
+        }
+
+    async def get_engagement(
+        self, *, module_id: int | None = None, at: datetime | None = None
+    ) -> dict[str, Any]:
+        """Who started an exercise, who finished it, and who came back.
+
+        The funnel's denominator is **visibility-aware**: eligible counts the
+        students who can see the exercise at ``at``, resolved through the same
+        ``is_window_visible`` gate the student routes use. The alternative —
+        everyone enrolled — is stable but counts students against work they
+        cannot reach, which reads as a cohort-wide gap that does not exist. The
+        cost is that the figure moves as windows open and close, so the payload
+        stamps the moment it was judged at.
+        """
+        now = at or datetime.now(timezone.utc)
+        users = await self._load_users()
+        students = {uid: u for uid, u in users.items() if u.role != "manager"}
+
+        async with self._repo._conn.execute(
+            "SELECT id, title, slug, kind, module_id, status, available_from,"
+            " available_until, archived_at, target_user_id"
+            " FROM exercises"
+            " WHERE COALESCE(is_test_draft, 0) = 0"
+            " ORDER BY module_id, id"
+        ) as cur:
+            exercise_rows = await cur.fetchall()
+        if module_id is not None:
+            exercise_rows = [row for row in exercise_rows if row[4] == module_id]
+
+        # Sessions per exercise × student, and whether each one ever executed
+        # anything. A run leaves a `[TERMINAL OUTPUT]` turn in the transcript
+        # everywhere except ai_assisted_dev, where that rider is stripped by
+        # design and `probe_runs` is the record instead.
+        async with self._repo._conn.execute(
+            "SELECT s.conv_id, s.exercise_id, s.user_id, s.kind, s.created_at,"
+            "  (SELECT COUNT(*) FROM messages m"
+            "     WHERE m.conv_id = s.conv_id AND m.hidden = 0) AS turns,"
+            "  (SELECT MAX(m.ts) FROM messages m WHERE m.conv_id = s.conv_id) AS last_ts,"
+            "  (SELECT MIN(m.ts) FROM messages m WHERE m.conv_id = s.conv_id) AS first_ts,"
+            "  ((SELECT COUNT(*) FROM messages m"
+            "      WHERE m.conv_id = s.conv_id AND m.content LIKE '%[TERMINAL OUTPUT]%')"
+            "   + (SELECT COUNT(*) FROM probe_runs p WHERE p.conv_id = s.conv_id)"
+            "   + (SELECT COUNT(*) FROM hidden_test_runs h WHERE h.conv_id = s.conv_id))"
+            "   AS run_signals"
+            " FROM sessions s"
+            " WHERE s.exercise_id IS NOT NULL AND s.user_id IS NOT NULL"
+            "   AND COALESCE(s.is_test_run, 0) = 0"
+            " ORDER BY s.exercise_id, s.user_id, s.created_at"
+        ) as cur:
+            session_rows = await cur.fetchall()
+
+        # Parent rows only: TA office hours also writes a row per topic, and
+        # counting those would report one student as several.
+        async with self._repo._conn.execute(
+            "SELECT user_id, exercise_id, COALESCE(manual_status, status)"
+            " FROM user_exercise_state WHERE topic_uid = ''"
+        ) as cur:
+            state_rows = await cur.fetchall()
+
+        status_by_pair: dict[tuple[int, int], str] = {
+            (int(row[0]), int(row[1])): row[2] for row in state_rows
+        }
+        sessions_by_exercise: dict[int, list[Any]] = defaultdict(list)
+        for row in session_rows:
+            sessions_by_exercise[row[1]].append(row)
+
+        funnel = []
+        repeat_attempts = []
+        abandoned = []
+        for (
+            exercise_id,
+            title,
+            slug,
+            kind,
+            ex_module_id,
+            status,
+            available_from,
+            available_until,
+            archived_at,
+            target_user_id,
+        ) in exercise_rows:
+            visible, reason = is_window_visible(
+                status=status or "available",
+                available_from=available_from,
+                available_until=available_until,
+                archived_at=archived_at,
+                now=now,
+            )
+            if target_user_id is not None:
+                # A user-scoped custom exercise is only ever "available" to one
+                # student, so the cohort is not its denominator.
+                eligible = {int(target_user_id)} & set(students)
+                visible, reason = True, "user_scoped"
+            else:
+                eligible = set(students) if visible else set()
+
+            rows = sessions_by_exercise.get(exercise_id, [])
+            attempts_by_user: dict[int, list[Any]] = defaultdict(list)
+            for row in rows:
+                try:
+                    attempts_by_user[int(row[2])].append(row)
+                except (TypeError, ValueError):
+                    continue
+
+            started = set(attempts_by_user)
+            finished = {
+                uid for uid in eligible | started
+                if status_by_pair.get((uid, exercise_id)) == "finished"
+            }
+            in_progress = {
+                uid for uid in eligible | started
+                if status_by_pair.get((uid, exercise_id)) == "in_progress"
+            }
+            never_ran = {
+                uid for uid, attempts in attempts_by_user.items()
+                if not any((row[8] or 0) > 0 for row in attempts)
+            }
+            durations = [
+                _minutes_between(row[7], row[6])
+                for attempts in attempts_by_user.values()
+                for row in attempts
+            ]
+            turn_counts = [
+                row[5] for attempts in attempts_by_user.values() for row in attempts
+            ]
+
+            funnel.append(
+                {
+                    "exercise_id": exercise_id,
+                    "exercise_title": title,
+                    "exercise_slug": slug,
+                    "kind": kind,
+                    "module_id": ex_module_id,
+                    "visible": visible,
+                    "visibility_reason": reason,
+                    "eligible_count": len(eligible),
+                    "started_count": len(started),
+                    "in_progress_count": len(in_progress),
+                    "finished_count": len(finished),
+                    "never_started_count": len(eligible - started),
+                    "never_ran_count": len(never_ran),
+                    "session_count": len(rows),
+                    "median_minutes": _median(durations),
+                    "median_turns": _median(turn_counts),
+                }
+            )
+
+            for user_id, attempts in attempts_by_user.items():
+                user = students.get(user_id) or users.get(user_id)
+                if len(attempts) > 1:
+                    repeat_attempts.append(
+                        {
+                            "exercise_id": exercise_id,
+                            "exercise_title": title,
+                            "user_id": user.username if user else str(user_id),
+                            "username": user.username if user else None,
+                            "preferred_name": user.preferred_name if user else None,
+                            "attempt_count": len(attempts),
+                            "current_status": status_by_pair.get((user_id, exercise_id)),
+                            "evidence_link": _evidence_link(
+                                attempts[-1][0], str(user_id), "transcript"
+                            ),
+                        }
+                    )
+                if status_by_pair.get((user_id, exercise_id)) == "finished":
+                    continue
+                for row in attempts:
+                    abandoned.append(
+                        {
+                            "conv_id": row[0],
+                            "exercise_id": exercise_id,
+                            "exercise_title": title,
+                            "kind": row[3],
+                            "user_id": user.username if user else str(user_id),
+                            "username": user.username if user else None,
+                            "preferred_name": user.preferred_name if user else None,
+                            "turns": row[5],
+                            "ran_code": (row[8] or 0) > 0,
+                            "created_at": row[4],
+                            "last_message_at": row[6],
+                            "current_status": status_by_pair.get((user_id, exercise_id)),
+                            "evidence_link": _evidence_link(
+                                row[0], str(user_id), "transcript"
+                            ),
+                        }
+                    )
+
+        repeat_attempts.sort(key=lambda item: (-item["attempt_count"], item["exercise_id"]))
+        # Fewest turns first: a session abandoned on turn two is a different
+        # problem from one abandoned near the end, and the shallow ones are the
+        # ones a manager can still do something about.
+        abandoned.sort(key=lambda item: (item["turns"], item["exercise_id"]))
+        return {
+            "at": now.isoformat(),
+            "funnel": funnel,
+            "repeat_attempts": repeat_attempts,
+            "abandoned": abandoned,
+        }
+
+    async def get_system_health(self) -> dict[str, Any]:
+        """Pipeline failures, retry burden, and what duration data is worth showing.
+
+        Duration is reported over **timed rows only**. `duration_ms` is stamped
+        around the call the summarizer makes, and on the batch path that call is
+        a *submission* — the work happens in another process hours later — so
+        those rows record 0. Averaging them in reports a median of about a second
+        for work that takes several. The batch turnaround histogram is the honest
+        answer for the deferred path; this is the live one.
+        """
+        async with self._repo._conn.execute(
+            "SELECT pipeline_name, status, duration_ms, validation_error"
+            " FROM pipeline_audit_logs"
+        ) as cur:
+            rows = await cur.fetchall()
+
+        by_pipeline: dict[str, dict[str, Any]] = {}
+        failure_counts: dict[str, int] = defaultdict(int)
+        for pipeline_name, status, duration_ms, validation_error in rows:
+            bucket = by_pipeline.setdefault(
+                pipeline_name,
+                {
+                    "pipeline_name": pipeline_name,
+                    "total": 0,
+                    "failed": 0,
+                    "failure_rate": 0.0,
+                    "timed_count": 0,
+                    "median_ms": None,
+                    "max_ms": None,
+                    "_durations": [],
+                },
+            )
+            bucket["total"] += 1
+            if status == "failed":
+                bucket["failed"] += 1
+                failure_counts[(validation_error or "unknown error").strip()] += 1
+            if duration_ms:  # 0 and NULL both mean "not measured here"
+                bucket["_durations"].append(duration_ms)
+
+        pipelines = []
+        for bucket in by_pipeline.values():
+            durations = sorted(bucket.pop("_durations"))
+            bucket["timed_count"] = len(durations)
+            bucket["failure_rate"] = (
+                round(bucket["failed"] / bucket["total"], 4) if bucket["total"] else 0.0
+            )
+            if durations:
+                bucket["median_ms"] = int(_median(durations) or 0)
+                bucket["max_ms"] = durations[-1]
+            pipelines.append(bucket)
+        pipelines.sort(key=lambda item: (-item["failed"], item["pipeline_name"]))
+
+        failures = [
+            {"error": error, "count": count}
+            for error, count in sorted(
+                failure_counts.items(), key=lambda kv: (-kv[1], kv[0])
+            )
+        ]
+
+        # Retry burden: how many attempts sessions have cost, and whether any of
+        # them ever worked. Summarisation Failures lists the parked sessions; it
+        # cannot say whether retrying is worth the manager's click.
+        async with self._repo._conn.execute(
+            "SELECT pipeline_attempts, pipeline_status, COUNT(*)"
+            " FROM sessions WHERE COALESCE(pipeline_attempts, 0) > 0"
+            " GROUP BY pipeline_attempts, pipeline_status"
+            " ORDER BY pipeline_attempts"
+        ) as cur:
+            retry_rows = await cur.fetchall()
+        retry_burden = [
+            {
+                "attempts": row[0],
+                "pipeline_status": row[1],
+                "session_count": row[2],
+            }
+            for row in retry_rows
+        ]
+
+        return {
+            "pipelines": pipelines,
+            "failures": failures,
+            "retry_burden": retry_burden,
+        }
+
+    async def get_reply_delays(self) -> dict[str, Any]:
+        """How long students take to answer, against the prompt-cache window.
+
+        The same computation the response-delays CSV has always done, binned
+        server-side and totalled. The percentage inside the window is the number
+        the measurement exists to produce — whether caching is earning its keep —
+        so it is computed here rather than left to be read off the bars.
+        """
+        async with self._repo._conn.execute(
+            "SELECT m.conv_id, s.kind, m.role, m.ts, m.content_json"
+            " FROM messages m JOIN sessions s ON s.conv_id = m.conv_id"
+            " WHERE s.user_id IS NOT NULL AND m.hidden = 0"
+            " ORDER BY m.conv_id, m.id"
+        ) as cur:
+            rows = await cur.fetchall()
+
+        gaps: list[tuple[str, float]] = []
+        last_assistant: dict[str, datetime | None] = {}
+        for conv_id, kind, role, ts, content_json in rows:
+            parsed = _parse_ts(ts)
+            if role == "assistant":
+                last_assistant[conv_id] = parsed
+            elif role == "user" and content_json is None:
+                # A visible human turn; tool-result plumbing carries content_json.
+                previous = last_assistant.get(conv_id)
+                if previous is not None and parsed is not None:
+                    seconds = (parsed - previous).total_seconds()
+                    if seconds >= 0:
+                        gaps.append((kind, seconds))
+
+        counts = [0] * len(REPLY_DELAY_BINS)
+        per_kind: dict[str, list[int]] = {}
+        for kind, seconds in gaps:
+            index = _reply_bin_index(seconds)
+            counts[index] += 1
+            per_kind.setdefault(kind, [0] * len(REPLY_DELAY_BINS))[index] += 1
+
+        total = len(gaps)
+        within = sum(1 for _, seconds in gaps if seconds < CACHE_WINDOW_SECONDS)
+        return {
+            "total": total,
+            "within_cache_window": within,
+            "within_cache_window_pct": round(100 * within / total, 1) if total else None,
+            "cache_window_seconds": CACHE_WINDOW_SECONDS,
+            "bins": [
+                {"label": label, "upper_seconds": upper, "count": count}
+                for (label, upper), count in zip(REPLY_DELAY_BINS, counts)
+            ],
+            "by_kind": [
+                {
+                    "kind": kind,
+                    "total": sum(kind_counts),
+                    "within_cache_window": sum(
+                        count
+                        for (_, upper), count in zip(REPLY_DELAY_BINS, kind_counts)
+                        if upper is not None and upper <= CACHE_WINDOW_SECONDS
+                    ),
+                    "bins": [
+                        {"label": label, "count": count}
+                        for (label, _), count in zip(REPLY_DELAY_BINS, kind_counts)
+                    ],
+                }
+                for kind, kind_counts in sorted(per_kind.items())
+            ],
         }
 
     async def get_mastery_grid(self) -> dict[str, Any]:
@@ -910,13 +1449,13 @@ class ManagerAnalyticsService:
 
     async def _load_users(self) -> dict[int, _UserSummary]:
         async with self._repo._conn.execute(
-            "SELECT id, username, preferred_name FROM users ORDER BY id"
+            "SELECT id, username, preferred_name, role FROM users ORDER BY id"
         ) as cur:
             rows = await cur.fetchall()
         users: dict[int, _UserSummary] = {}
         for row in rows:
             users[row[0]] = _UserSummary(
-                user_id=row[0], username=row[1], preferred_name=row[2]
+                user_id=row[0], username=row[1], preferred_name=row[2], role=row[3]
             )
         return users
 
@@ -1379,7 +1918,8 @@ class ManagerAnalyticsService:
     async def _all_objective_states(self) -> list[dict[str, Any]]:
         async with self._repo._conn.execute(
             "SELECT user_id, course_run_id, objective_id, current_status, trend,"
-            " latest_evidence_event_id, mastered_at, regressed_at, updated_at"
+            " latest_evidence_event_id, mastered_at, regressed_at, updated_at,"
+            " pending_unassisted"
             " FROM student_objective_states ORDER BY objective_id, user_id"
         ) as cur:
             rows = await cur.fetchall()
@@ -1394,6 +1934,7 @@ class ManagerAnalyticsService:
                 "mastered_at": row[6],
                 "regressed_at": row[7],
                 "updated_at": row[8],
+                "pending_unassisted": bool(row[9]),
             }
             for row in rows
         ]

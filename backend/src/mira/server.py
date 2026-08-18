@@ -96,6 +96,8 @@ from .storage.sqlite import SqliteRepository
 from .storage.batch_repository import BatchJobRepository
 from .storage.usage_repository import UsageRepository
 from .storage.ui_state_repository import UiStateRepository
+from .observability.latency_recorder import LatencyRecorder
+from .storage.latency_repository import LatencyRepository
 from .storage.user_exercise_state_repository import UserExerciseStateRepository
 from .summarization.summarizer import Summarizer
 from .ws.connection_manager import ConnectionManager
@@ -190,6 +192,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     optout_repo = StudentObjectiveOptoutRepository(repo._conn)
     course_repo = CourseRepository(repo._conn)
     config_repo = ConfigRepository(repo._conn)
+    # After config_repo/course_repo: the recorder resolves the usage timezone
+    # through both, so it cannot be built before they exist.
+    latency_repo = LatencyRepository(repo._conn)
+    latency_recorder = LatencyRecorder(latency_repo, config_repo, course_repo)
+    app.state.latency_repo = latency_repo
     profile_repo = ProfileRepository(repo._conn)
     calibration_repo = CalibrationLabelRepository(repo._conn)
     issue_report_repo = IssueReportRepository(repo._conn)
@@ -233,6 +240,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         batch_repo=batch_repo,
         # Only for the usage timezone's default (the course run's own zone).
         course_repo=course_repo,
+        latency_recorder=latency_recorder,
     )
     app.state.provider_registry = provider_registry
     app.state.batch_repo = batch_repo
@@ -275,6 +283,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             docker_host=settings.docker_host,
             max_concurrent=settings.docker_max_concurrent,
             queue_timeout=settings.docker_queue_timeout,
+            latency_recorder=latency_recorder,
         )
         runner._client.images.get(settings.docker_runner_image)
         logger.info("using Docker code runner with image %s", settings.docker_runner_image)

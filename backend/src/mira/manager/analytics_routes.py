@@ -88,6 +88,57 @@ async def get_overview(
     return await _service(request).get_overview(at=_parse_datetime(at), module_id=module_id)
 
 
+@router.get("/assisted-mastery")
+async def get_assisted_mastery(
+    request: Request,
+    module_id: int | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_assisted_mastery(module_id=module_id)
+
+
+@router.get("/engagement")
+async def get_engagement(
+    request: Request,
+    module_id: int | None = None,
+    at: str | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_engagement(
+        module_id=module_id, at=_parse_datetime(at)
+    )
+
+
+@router.get("/system-health")
+async def get_system_health(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_system_health()
+
+
+@router.get("/reply-delays")
+async def get_reply_delays(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_reply_delays()
+
+
+@router.get("/responsiveness")
+async def get_responsiveness(
+    request: Request,
+    since: str | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Latency counters, plus the tallies that have no duration to bin."""
+    repo = request.app.state.latency_repo
+    return {
+        "measurements": await repo.summary(since=since),
+        "events": await repo.event_counts(since=since),
+    }
+
+
 @router.get("/mastery-grid")
 async def get_mastery_grid(
     request: Request,

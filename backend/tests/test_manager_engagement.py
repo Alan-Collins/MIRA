@@ -1,0 +1,212 @@
+"""Manager analytics: who started an exercise, who finished, who came back.
+
+The funnel's denominator is deliberately *visibility-aware*: "never started"
+counts students who can currently see the exercise, resolved through the same
+date gating the student-facing routes use. It therefore moves as availability
+windows open and close, which is why the payload stamps the time it was
+evaluated at.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi.testclient import TestClient
+
+
+def _manager_token(client: TestClient) -> str:
+    resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
+    return resp.json()["token"]
+
+
+def _seed(client: TestClient) -> dict:
+    user_repo = client.app.state.user_repo
+    course_repo = client.app.state.course_repo
+    exercise_repo = client.app.state.exercise_repo
+    repo = client.app.state.repo
+    state_repo = client.app.state.user_exercise_state_repo
+
+    async def _setup() -> dict:
+        ana = await user_repo.create_user("engage_ana", "securepass12345", "user")
+        bo = await user_repo.create_user("engage_bo", "securepass12345", "user")
+        cy = await user_repo.create_user("engage_cy", "securepass12345", "user")
+        template = await course_repo.create_template(
+            template_uid="tmpl-engage", slug="engage-course", title="Engage Course"
+        )
+        run = await course_repo.create_run(
+            run_uid="run-engage",
+            template_id=template.id,
+            slug="engage-course-2026",
+            title="Engage Course 2026",
+        )
+        module = await course_repo.create_module(
+            module_uid="mod-engage", course_run_id=run.id, slug="week-01", title="Week 01"
+        )
+        # Open to everyone.
+        live = await exercise_repo.create(
+            kind="pair_coding",
+            title="Live Drill",
+            slug="live-drill",
+            course_run_id=run.id,
+            module_id=module.id,
+            status="available",
+        )
+        # Window has closed, so nobody can see it — its denominator must be 0
+        # rather than "every student", or the report invents a cohort-wide gap.
+        closed = await exercise_repo.create(
+            kind="pair_coding",
+            title="Closed Drill",
+            slug="closed-drill",
+            course_run_id=run.id,
+            module_id=module.id,
+            status="available",
+            available_until="2020-01-01T00:00:00+00:00",
+        )
+
+        # Ana: two attempts at the live drill, finished, ran code.
+        for n, conv in enumerate(("pair-eng-ana-1", "pair-eng-ana-2")):
+            await repo.ensure_session(conv, kind="pair_coder", user_id=str(ana.id))
+            await repo.set_session_exercise(conv, live.id)
+            await repo.append_message(conv, "user", f"attempt {n}")
+            await repo.append_message(conv, "user", "[TERMINAL OUTPUT]\n```\nok\n```\n")
+        await state_repo.set_status(str(ana.id), live.id, status="finished")
+
+        # Bo: one attempt, still in progress, never ran anything.
+        await repo.ensure_session("pair-eng-bo-1", kind="pair_coder", user_id=str(bo.id))
+        await repo.set_session_exercise("pair-eng-bo-1", live.id)
+        await repo.append_message("pair-eng-bo-1", "user", "where do I start?")
+        await state_repo.set_status(str(bo.id), live.id, status="in_progress")
+
+        # Cy: never opened it at all.
+        return {
+            "module_id": module.id,
+            "live_id": live.id,
+            "closed_id": closed.id,
+            "ana": ana.id,
+            "bo": bo.id,
+            "cy": cy.id,
+        }
+
+    return asyncio.run(_setup())
+
+
+def _get(client: TestClient, token: str, query: str = "") -> dict:
+    resp = client.get(
+        f"/manager/analytics/engagement{query}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _row(data: dict, exercise_id: int) -> dict:
+    return next(r for r in data["funnel"] if r["exercise_id"] == exercise_id)
+
+
+def test_funnel_counts_started_in_progress_and_finished(client: TestClient) -> None:
+    token = _manager_token(client)
+    seeded = _seed(client)
+
+    row = _row(_get(client, token), seeded["live_id"])
+
+    assert row["started_count"] == 2
+    assert row["finished_count"] == 1
+    assert row["in_progress_count"] == 1
+
+
+def test_never_started_is_the_gap_against_students_who_can_see_it(client: TestClient) -> None:
+    token = _manager_token(client)
+    seeded = _seed(client)
+
+    row = _row(_get(client, token), seeded["live_id"])
+
+    # Three students can see it; Cy never opened it.
+    assert row["eligible_count"] == 3
+    assert row["never_started_count"] == 1
+
+
+def test_a_closed_window_has_no_eligible_students_rather_than_all_of_them(
+    client: TestClient,
+) -> None:
+    token = _manager_token(client)
+    seeded = _seed(client)
+
+    row = _row(_get(client, token), seeded["closed_id"])
+
+    assert row["visible"] is False
+    assert row["eligible_count"] == 0
+    # The whole cohort would otherwise read as having skipped it.
+    assert row["never_started_count"] == 0
+
+
+def test_payload_stamps_the_time_the_windows_were_judged_at(client: TestClient) -> None:
+    token = _manager_token(client)
+    _seed(client)
+    # The figure moves as windows open and close, so a reader needs to know when
+    # it was true. `at` also drives the answer, so a manager can ask "as of when".
+    assert _get(client, token)["at"]
+
+
+def test_repeat_attempts_lists_students_who_came_back(client: TestClient) -> None:
+    token = _manager_token(client)
+    seeded = _seed(client)
+
+    data = _get(client, token)
+    repeats = {(r["exercise_id"], r["username"]): r for r in data["repeat_attempts"]}
+
+    assert repeats[(seeded["live_id"], "engage_ana")]["attempt_count"] == 2
+    # One attempt is not a repeat; listing it would bury the students who retried.
+    assert (seeded["live_id"], "engage_bo") not in repeats
+
+
+def test_abandonment_flags_a_session_that_never_ran_anything(client: TestClient) -> None:
+    token = _manager_token(client)
+    seeded = _seed(client)
+
+    data = _get(client, token)
+    by_conv = {r["conv_id"]: r for r in data["abandoned"]}
+
+    # Bo opened it, typed once, ran nothing, never finished.
+    assert by_conv["pair-eng-bo-1"]["ran_code"] is False
+    assert by_conv["pair-eng-bo-1"]["username"] == "engage_bo"
+    # Ana finished, so neither of her sessions is abandoned.
+    assert "pair-eng-ana-1" not in by_conv
+
+
+def test_module_filter_scopes_the_funnel(client: TestClient) -> None:
+    token = _manager_token(client)
+    seeded = _seed(client)
+
+    data = _get(client, token, f"?module_id={seeded['module_id']}")
+    assert {r["exercise_id"] for r in data["funnel"]} == {
+        seeded["live_id"],
+        seeded["closed_id"],
+    }
+
+    empty = _get(client, token, "?module_id=999999")
+    assert empty["funnel"] == []
+
+
+def test_reports_nothing_rather_than_failing_on_an_empty_deployment(client: TestClient) -> None:
+    token = _manager_token(client)
+    data = _get(client, token)
+    assert data["funnel"] == []
+    assert data["repeat_attempts"] == []
+    assert data["abandoned"] == []
+
+
+def test_requires_a_manager(client: TestClient) -> None:
+    mgr = _manager_token(client)
+    client.post(
+        "/users",
+        json={"username": "engagestudent", "password": "securepass12345", "role": "user"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    student = client.post(
+        "/auth/login", json={"username": "engagestudent", "password": "securepass12345"}
+    ).json()["token"]
+
+    resp = client.get(
+        "/manager/analytics/engagement", headers={"Authorization": f"Bearer {student}"}
+    )
+    assert resp.status_code == 403

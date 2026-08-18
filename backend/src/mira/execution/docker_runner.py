@@ -102,11 +102,13 @@ class DockerCodeRunner:
         image: str,
         max_concurrent: int = 8,
         queue_timeout: float = 5.0,
+        latency_recorder=None,
         docker_host: str | None = None,
     ) -> None:
         self._image = image
         self._max_concurrent = max_concurrent
         self._queue_timeout = queue_timeout
+        self._latency = latency_recorder
         self._client = (
             docker.DockerClient(base_url=docker_host) if docker_host else docker.from_env()
         )
@@ -238,10 +240,20 @@ class DockerCodeRunner:
         # Bound concurrency *before* creating anything: a rejected run must not
         # leave a container behind, and the daemon should never be asked to hold
         # more than max_concurrent at once.
+        #
+        # Everything timed from here is measured in Python around calls that
+        # happen anyway, so it costs nothing and is recorded on *every* run,
+        # student runs included — queue wait is the first thing to move when the
+        # host is saturated, and it is the whole point of the report.
+        started_at = time.monotonic()
         if not await self._acquire_slot():
+            await self._record_event("runner_busy")
+            await self._record_ms("run_queue_wait", started_at)
             return RunResult(
                 stdout="", stderr="code runner busy — queue full", exit_code=1
             )
+        acquired_at = time.monotonic()
+        await self._record_ms("run_queue_wait", started_at, acquired_at)
 
         try:
             mem_limit = (
@@ -262,7 +274,7 @@ class DockerCodeRunner:
 
             try:
                 loop = asyncio.get_event_loop()
-                return await loop.run_in_executor(
+                result = await loop.run_in_executor(
                     _executor,
                     self._run_in_container,
                     container, script, script_name, interpreter, cmd_args,
@@ -271,8 +283,46 @@ class DockerCodeRunner:
             except Exception as exc:
                 logger.error("docker runner error: %s", exc)
                 return RunResult(stdout="", stderr=f"Runner error: {exc}", exit_code=1)
+            await self._record_run_timings(result, acquired_at, started_at)
+            return result
         finally:
             self._slots.release()
+
+    async def _record_ms(
+        self, metric: str, start: float, end: float | None = None
+    ) -> None:
+        if self._latency is None:
+            return
+        finish = time.monotonic() if end is None else end
+        await self._latency.record(metric, (finish - start) * 1000)
+
+    async def _record_event(self, metric: str) -> None:
+        if self._latency is None:
+            return
+        await self._latency.record_event(metric)
+
+    async def _record_run_timings(
+        self, result: RunResult, acquired_at: float, started_at: float
+    ) -> None:
+        """Split a finished run into the parts a manager can act on.
+
+        ``run_exec`` is the container's own start-to-exit window. Everything else
+        between taking the slot and having output — create, upload, log read,
+        teardown — is daemon overhead, and it is that figure, not the student's
+        script, which climbs when the host runs short of CPU or memory.
+        """
+        if self._latency is None:
+            return
+        finished = time.monotonic()
+        await self._latency.record("run_total", (finished - started_at) * 1000)
+        if result.exec_ms is not None:
+            await self._latency.record("run_exec", result.exec_ms)
+            overhead = (finished - acquired_at) * 1000 - result.exec_ms
+            await self._latency.record("run_container", max(0.0, overhead))
+        if result.oom_killed or result.exit_code == 137:
+            await self._latency.record_event("run_oom")
+        if result.stderr.strip() == "Execution timed out.":
+            await self._latency.record_event("run_timeout")
 
     @staticmethod
     def _read_oom_flag(container) -> bool:
@@ -447,6 +497,7 @@ class DockerCodeRunner:
                     stderr="Execution timed out.",
                     exit_code=1,
                     duration_ms=timeout_s * 1000 if collect_metrics else None,
+                    exec_ms=timeout_s * 1000,
                 )
 
             duration_ms = int((time.monotonic() - started_at) * 1000)
@@ -470,6 +521,7 @@ class DockerCodeRunner:
                 stderr=stderr,
                 exit_code=exit_code,
                 duration_ms=duration_ms if collect_metrics else None,
+                exec_ms=duration_ms,
                 peak_mem_mb=(
                     round(peak_bytes / (1024 * 1024), 1) if peak_bytes is not None else None
                 ),

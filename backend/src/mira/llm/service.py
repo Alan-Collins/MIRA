@@ -10,6 +10,7 @@ provider via ``generate(LLMRequest) -> LLMResponse``.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
@@ -96,6 +97,7 @@ class LLMService:
         usage_repo: "UsageRepository | None" = None,
         batch_repo: "BatchJobRepository | None" = None,
         course_repo=None,
+        latency_recorder=None,
     ) -> None:
         if provider is None and registry is None:
             raise ValueError("LLMService requires either a provider or a registry")
@@ -109,6 +111,7 @@ class LLMService:
         # Only ever read for the usage timezone's default (the course run's own
         # zone); the service does nothing else with course state.
         self._course_repo = course_repo
+        self._latency = latency_recorder
 
     # ---- Provider resolution -----------------------------------------------
 
@@ -281,6 +284,44 @@ class LLMService:
         )
         return spend.over_limit
 
+    def _timed_delta(self, on_delta, timings: dict):
+        """Wrap the caller's stream callback so the first token stamps itself.
+
+        Time to first token is the number a student actually feels, and it is
+        only observable here — the provider hands deltas straight through, and by
+        the time `generate` returns the moment has passed. Wrapping costs one
+        dict lookup per delta and leaves the caller's callback untouched.
+
+        Returns ``None`` when the caller passed none, so a non-streaming pipeline
+        call still goes down the provider's non-streaming path.
+        """
+        if on_delta is None:
+            return None
+
+        async def _wrapped(text: str) -> None:
+            timings.setdefault("first_token", time.monotonic())
+            await on_delta(text)
+
+        return _wrapped
+
+    async def _record_latency(
+        self, timings: dict, started: float, label: str
+    ) -> None:
+        if self._latency is None:
+            return
+        finished = time.monotonic()
+        # Label is the persona/pipeline name — the one dimension worth freezing
+        # into the counter key, since "which persona is slow" is the question.
+        dimension = label or "(unlabeled)"
+        first_token = timings.get("first_token")
+        if first_token is not None:
+            await self._latency.record(
+                "llm_ttft", (first_token - started) * 1000, dimension=dimension
+            )
+        await self._latency.record(
+            "llm_total", (finished - started) * 1000, dimension=dimension
+        )
+
     async def _record_usage(
         self,
         user_id: int | None,
@@ -366,8 +407,12 @@ class LLMService:
             conv_id=conv_id,
             user_id=user_id,
         )
+        timings: dict[str, float] = {}
+        started = time.monotonic()
         try:
-            response = await provider.generate(request, on_delta=on_delta)
+            response = await provider.generate(
+                request, on_delta=self._timed_delta(on_delta, timings)
+            )
         except LLMProviderError as exc:
             self._log_error(
                 exc,
@@ -383,6 +428,7 @@ class LLMService:
             )
             raise
 
+        await self._record_latency(timings, started, label)
         await self._record_usage(user_id, response, label, request=request)
 
         partial = "".join(
@@ -463,8 +509,12 @@ class LLMService:
                 conv_id=conv_id,
                 user_id=user_id,
             )
+            timings: dict[str, float] = {}
+            started = time.monotonic()
             try:
-                response = await provider.generate(request, on_delta=on_delta)
+                response = await provider.generate(
+                    request, on_delta=self._timed_delta(on_delta, timings)
+                )
             except LLMProviderError as exc:
                 self._log_error(
                     exc,
@@ -482,6 +532,7 @@ class LLMService:
                 )
                 raise
 
+            await self._record_latency(timings, started, label)
             await self._record_usage(user_id, response, label, request=request)
 
             tool_use_blocks = [b for b in response.content if b.get("type") == "tool_use"]

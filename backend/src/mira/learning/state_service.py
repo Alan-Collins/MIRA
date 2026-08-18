@@ -102,7 +102,10 @@ TREND_PRIORITY = {
 }
 
 
-_ASSISTED_CONTEXTS = {"mentor_popup", "mentor_standalone"}
+# The assistance tags that cap mastery. Public because the manager analytics
+# report on capped mastery has to agree with the rule that produced it, and a
+# second copy of this set is exactly how the two would drift.
+ASSISTED_CONTEXTS = {"mentor_popup", "mentor_standalone"}
 
 
 def _is_popup_assisted(event: LearningEvidenceEvent) -> bool:
@@ -117,7 +120,7 @@ def _is_popup_assisted(event: LearningEvidenceEvent) -> bool:
     source = event.source_json or {}
     if not isinstance(source, dict):
         return False
-    return source.get("assistance_context") in _ASSISTED_CONTEXTS
+    return source.get("assistance_context") in ASSISTED_CONTEXTS
 
 
 class LearningStateService:

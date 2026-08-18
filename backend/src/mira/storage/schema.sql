@@ -1031,3 +1031,36 @@ CREATE TABLE IF NOT EXISTS user_ui_state (
     updated_at TEXT    NOT NULL,
     PRIMARY KEY (user_id, key)
 );
+
+-- Pre-bucketed latency counters (manager responsiveness report).
+--
+-- One row per (metric, local date, dimension, bin). Chosen over a row per call
+-- because a bin incremented in place never grows; the trade is that edges and
+-- dimensions are frozen at write time, since the raw values are not kept.
+-- `total_ms`/`max_ms` ride along so an exact mean and worst case survive edges
+-- that turn out wrong. `date` is a LOCAL date in the usage timezone, matching
+-- llm_usage's convention, so a day rolls over at the deployment's midnight.
+CREATE TABLE IF NOT EXISTS latency_counters (
+    metric    TEXT    NOT NULL,
+    date      TEXT    NOT NULL,
+    dimension TEXT    NOT NULL DEFAULT '',
+    bin_index INTEGER NOT NULL,
+    count     INTEGER NOT NULL DEFAULT 0,
+    total_ms  INTEGER NOT NULL DEFAULT 0,
+    max_ms    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (metric, date, dimension, bin_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_latency_counters_metric_date
+    ON latency_counters(metric, date);
+
+-- Things that happened but took no measurable time — a student turned away
+-- because the runner queue was full, a run killed by the timeout or the memory
+-- cap. Tallies, not distributions, so they carry no bins.
+CREATE TABLE IF NOT EXISTS latency_events (
+    metric    TEXT    NOT NULL,
+    date      TEXT    NOT NULL,
+    dimension TEXT    NOT NULL DEFAULT '',
+    count     INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (metric, date, dimension)
+);

@@ -27,6 +27,13 @@ class RunResult:
     # ``None`` means "not measured", never "measured as zero".
     duration_ms: int | None = None
     peak_mem_mb: float | None = None
+    # Container start -> exit, in milliseconds. Unlike ``duration_ms`` this is
+    # populated on *every* run: the measurement is a pair of ``time.monotonic``
+    # reads that already happen, and the responsiveness report needs it on
+    # student runs, where asking for ``collect_metrics`` would not be free.
+    # ``duration_ms`` stays gated because it is paired with ``peak_mem_mb`` in
+    # the authoring resource report, which genuinely does cost something.
+    exec_ms: int | None = None
     # The daemon's own OOM verdict. More dependable than the exit code: when the
     # memory cap kills a *child* of the sandbox shell, the container can still
     # exit 0, and the shell's own 137 is not distinguishable from any other
