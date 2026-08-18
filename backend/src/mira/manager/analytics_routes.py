@@ -109,6 +109,18 @@ async def get_engagement(
     )
 
 
+@router.get("/needs-attention")
+async def get_needs_attention(
+    request: Request,
+    module_id: int | None = None,
+    at: str | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_needs_attention(
+        module_id=module_id, at=_parse_datetime(at)
+    )
+
+
 @router.get("/system-health")
 async def get_system_health(
     request: Request,

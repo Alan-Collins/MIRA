@@ -214,6 +214,27 @@ function route(url: string) {
   if (url.startsWith('/manager/analytics/overview')) return json(OVERVIEW);
   if (url.startsWith('/manager/analytics/assisted-mastery'))
     return json({ capped: [], by_objective: [], by_student: [] });
+  if (url.startsWith('/manager/analytics/needs-attention'))
+    return json({
+      students: [
+        {
+          user_id: 'bob',
+          username: 'bob',
+          preferred_name: 'Bob',
+          at_risk_count: 2,
+          open_misconception_count: 1,
+          regression_count: 0,
+          capped_count: 0,
+          mastered_count: 0,
+          popup_count: 0,
+          standalone_count: 0,
+          abandoned_count: 1,
+          assessed_objective_count: 2,
+          never_assessed: false,
+          objectives: [],
+        },
+      ],
+    });
   if (url.startsWith('/manager/analytics/engagement'))
     return json({ at: '2026-08-18T12:00:00Z', funnel: [], repeat_attempts: [], abandoned: [] });
   if (url === '/manager/analytics/system-health')
@@ -649,11 +670,18 @@ describe('ReportingView — reading the reports', () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Assisted mastery' }));
     expect(
-      await screen.findByRole('button', { name: /Awaiting an unassisted demonstration/ }),
+      await screen.findByRole('button', { name: /Assisted share by objective/ }),
     ).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Engagement' }));
     expect(await screen.findByRole('button', { name: /Exercise funnel/ })).toBeInTheDocument();
+  });
+
+  it('opens the needs-attention triage section', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Needs attention' }));
+    expect(await screen.findByText('Needs Attention')).toBeInTheDocument();
+    expect(await screen.findByText('Bob')).toBeInTheDocument();
   });
 
   it('hides the student and status filters where no row carries them', async () => {

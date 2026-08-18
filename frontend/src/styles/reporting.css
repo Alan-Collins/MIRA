@@ -709,6 +709,39 @@
   text-decoration-style: solid;
 }
 
+.report-expand-button {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.report-expand-button:hover,
+.report-expand-button:focus-visible {
+  color: var(--accent);
+}
+
+.needs-attention-objectives {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.needs-attention-objectives li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .roster-modal {
   max-width: 560px;
   width: 100%;

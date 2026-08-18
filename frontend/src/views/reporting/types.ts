@@ -150,6 +150,35 @@ export type ObjectiveAnalytics = {
   regression_cases: ObjectiveStatusRow[];
   students_needing_follow_up: ObjectiveStatusRow[];
 };
+/** One at-risk objective on a triage row. */
+export type NeedsAttentionObjective = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  current_status: string;
+  trend: string;
+  pending_unassisted: boolean;
+  evidence_link: string | null;
+};
+export type NeedsAttentionRow = {
+  user_id: string;
+  username: string | null;
+  preferred_name: string | null;
+  at_risk_count: number;
+  open_misconception_count: number;
+  regression_count: number;
+  capped_count: number;
+  mastered_count: number;
+  popup_count: number;
+  standalone_count: number;
+  abandoned_count: number;
+  assessed_objective_count: number;
+  /** No state anywhere — the failure mode every other table drops. */
+  never_assessed: boolean;
+  objectives: NeedsAttentionObjective[];
+};
+export type NeedsAttention = { students: NeedsAttentionRow[] };
+
 export type AnalyticsOverview = {
   totals: {
     session_count: number;

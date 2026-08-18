@@ -530,6 +530,132 @@ class ManagerAnalyticsService:
             "by_student": by_student_rows,
         }
 
+    # Statuses that put an objective on a student's at-risk list: anything short
+    # of mastery that the extractor has actually seen. `not_observed` and
+    # `insufficient_evidence` are absences, not problems.
+    _AT_RISK_STATUSES = frozenset({"misconception", "struggling", "partial"})
+
+    async def get_needs_attention(
+        self, *, module_id: int | None = None, at: datetime | None = None
+    ) -> dict[str, Any]:
+        """One row per student, ranked by how much is going wrong for them.
+
+        A manager does not act on a single at-risk objective — steering one
+        student toward one exercise is the mentor persona's job, not a report's.
+        What no other table could show is the student who is struggling
+        *broadly*, because that fact was spread across objective statuses,
+        misconceptions, the assistance cap and abandoned sessions, in four
+        different sections.
+
+        A student with no evidence at all is included deliberately. Every other
+        table drops them for want of a row to render, which makes "never
+        engaged" the one failure mode reporting cannot see.
+        """
+        users = await self._load_users()
+        students = {uid: user for uid, user in users.items() if user.role != "manager"}
+        objectives = await self._objectives_by_id()
+        if module_id is not None:
+            objectives = {
+                oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
+            }
+        states = await self._all_objective_states()
+        events = await self._evidence_events()
+        events_by_id = {event.id: event for event in events}
+        resolved_uids = {
+            event.resolves_event_uid for event in events if event.resolves_event_uid
+        }
+
+        rows: dict[int, dict[str, Any]] = {
+            uid: {
+                "user_id": user.username,
+                "username": user.username,
+                "preferred_name": user.preferred_name,
+                "at_risk_count": 0,
+                "open_misconception_count": 0,
+                "regression_count": 0,
+                "capped_count": 0,
+                "mastered_count": 0,
+                "popup_count": 0,
+                "standalone_count": 0,
+                "abandoned_count": 0,
+                "assessed_objective_count": 0,
+                "never_assessed": True,
+                "objectives": [],
+            }
+            for uid, user in students.items()
+        }
+
+        for state in states:
+            objective = objectives.get(state["objective_id"])
+            row = rows.get(_as_user_key(state["user_id"]))
+            if objective is None or row is None:
+                continue
+            row["assessed_objective_count"] += 1
+            row["never_assessed"] = False
+            if state["current_status"] == "mastered":
+                row["mastered_count"] += 1
+            if state["pending_unassisted"]:
+                row["capped_count"] += 1
+            regressed = state["trend"] == "regression"
+            if regressed:
+                row["regression_count"] += 1
+            if state["current_status"] in self._AT_RISK_STATUSES or regressed:
+                row["at_risk_count"] += 1
+                latest = events_by_id.get(state["latest_evidence_event_id"])
+                row["objectives"].append(
+                    {
+                        **self._objective_identity(objective),
+                        "current_status": state["current_status"],
+                        "trend": state["trend"],
+                        "pending_unassisted": state["pending_unassisted"],
+                        "evidence_link": self._event_link(latest),
+                    }
+                )
+
+        in_scope_objectives = set(objectives)
+        for event in events:
+            row = rows.get(_as_user_key(event.user_id))
+            if row is None:
+                continue
+            # An unattached misconception has no objective to scope by, so it
+            # counts only when the whole course is in view.
+            in_scope = (
+                event.objective_id in in_scope_objectives
+                if event.objective_id is not None
+                else module_id is None
+            )
+            if (
+                in_scope
+                and event.status == "misconception"
+                and event.event_uid not in resolved_uids
+            ):
+                row["open_misconception_count"] += 1
+            context = _assistance_context(event)
+            if context == "mentor_popup":
+                row["popup_count"] += 1
+            elif context == "mentor_standalone":
+                row["standalone_count"] += 1
+
+        engagement = await self.get_engagement(module_id=module_id, at=at)
+        for abandoned in engagement["abandoned"]:
+            row = rows.get(_as_user_key(abandoned["user_id"]))
+            if row is not None:
+                row["abandoned_count"] += 1
+
+        for row in rows.values():
+            row["objectives"].sort(key=lambda item: item["objective_slug"])
+
+        ordered = sorted(
+            rows.values(),
+            key=lambda row: (
+                -row["at_risk_count"],
+                -row["open_misconception_count"],
+                -row["abandoned_count"],
+                row["username"] or "",
+            ),
+        )
+        return {"students": ordered}
+
     async def get_engagement(
         self, *, module_id: int | None = None, at: datetime | None = None
     ) -> dict[str, Any]:

@@ -14,6 +14,7 @@ import { ObjectiveReportsPanel } from './reporting/ObjectiveReportsPanel';
 import { AuthoringInsightsPanel } from './reporting/AuthoringInsightsPanel';
 import { AssistedMasteryPanel } from './reporting/AssistedMasteryPanel';
 import { EngagementPanel } from './reporting/EngagementPanel';
+import { NeedsAttentionPanel } from './reporting/NeedsAttentionPanel';
 import { SystemHealthPanel } from './reporting/SystemHealthPanel';
 import { NO_REPORT_FILTERS, type ReportFilters, type SortValue } from './reporting/tableTools';
 import { useReportTable } from './reporting/useReportTable';
@@ -34,6 +35,7 @@ import type {
   ManagerExerciseHistoryResponse,
   ModelTokenStat,
   ModuleOption,
+  NeedsAttention,
   ObjectiveDebugPayload,
   ObjectiveStatusRow,
   RosterEntry,
@@ -62,6 +64,7 @@ type SectionId =
   | 'objective-reports'
   | 'assisted-mastery'
   | 'authoring-insights'
+  | 'needs-attention'
   | 'exercise-history'
   | 'engagement'
   | 'system-health'
@@ -85,6 +88,7 @@ const SECTION_GROUPS: { label: string; sections: { id: SectionId; label: string 
   {
     label: 'Students',
     sections: [
+      { id: 'needs-attention', label: 'Needs attention' },
       { id: 'exercise-history', label: 'Exercise history' },
       { id: 'engagement', label: 'Engagement' },
     ],
@@ -116,6 +120,7 @@ const ROLLUP_LABEL: Record<string, string> = {
 // be narrowed by the page-level student/status filters.
 const STUDENT_FILTERABLE: SectionId[] = [
   'objective-reports',
+  'needs-attention',
   'exercise-history',
   'assisted-mastery',
   'engagement',
@@ -123,6 +128,7 @@ const STUDENT_FILTERABLE: SectionId[] = [
 // Sections built out of collapsible tables, where "hide empty" has something to hide.
 const COLLAPSIBLE_SECTIONS: SectionId[] = [
   'objective-reports',
+  'needs-attention',
   'authoring-insights',
   'assisted-mastery',
   'engagement',
@@ -195,6 +201,8 @@ export function ReportingView() {
   const [assistedKey, setAssistedKey] = useState<string | null>(null);
   const [engagement, setEngagement] = useState<Engagement | null>(null);
   const [engagementKey, setEngagementKey] = useState<string | null>(null);
+  const [needsAttention, setNeedsAttention] = useState<NeedsAttention | null>(null);
+  const [needsAttentionKey, setNeedsAttentionKey] = useState<string | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealth | null>(null);
   const [replyDelays, setReplyDelays] = useState<ReplyDelays | null>(null);
   const [responsiveness, setResponsiveness] = useState<Responsiveness | null>(null);
@@ -318,6 +326,24 @@ export function ReportingView() {
       cancelled = true;
     };
   }, [activeSection, selectedModuleId, moduleKey, assistedKey]);
+
+  useEffect(() => {
+    if (selectedModuleId === undefined || activeSection !== 'needs-attention') return;
+    if (needsAttentionKey === moduleKey) return;
+    let cancelled = false;
+    const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
+    fetch(`/manager/analytics/needs-attention${query}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: NeedsAttention) => {
+        if (cancelled) return;
+        setNeedsAttention(data);
+        setNeedsAttentionKey(moduleKey);
+      })
+      .catch(() => !cancelled && setError('Failed to load the attention list'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, selectedModuleId, moduleKey, needsAttentionKey]);
 
   useEffect(() => {
     if (selectedModuleId === undefined || activeSection !== 'engagement') return;
@@ -710,6 +736,17 @@ export function ReportingView() {
                   hideEmpty={hideEmpty}
                   onOpenRoster={openRoster}
                 />
+              )}
+            </section>
+          )}
+
+          {activeSection === 'needs-attention' && (
+            <section className="reporting-section">
+              <h2>Needs Attention</h2>
+              {!needsAttention ? (
+                <p>Loading…</p>
+              ) : (
+                <NeedsAttentionPanel needsAttention={needsAttention} filters={filters} />
               )}
             </section>
           )}
