@@ -1,5 +1,28 @@
 # Progress
 
+## ✅ The three-dot card menu escapes its scroll container (2026-08-18)
+
+In Exercise History, the flyout on the last row of a day was cut off: `.exercise-history__day`
+carries `overflow: hidden` for its rounded corners, and the flyout was `position: absolute`
+inside that box. Same latent bug anywhere else `CardMenu` sits low in a scrolling list
+(`ExerciseListView`, `ConversationSidebar`, `PersonaSelectView`, `ModuleReviewPanel`) — so the
+fix went into the component, not the one view's CSS.
+
+The flyout now renders through `createPortal` onto `document.body` with `position: fixed`,
+measured against the trigger's rect in a `useLayoutEffect`: below by default, flipped above
+when there isn't room beneath, and clamped 8px inside both viewport edges. It re-places on
+capture-phase `scroll` and on `resize`, so it tracks the row rather than being left behind.
+
+Two things the portal broke and the fix carries: the outside-click handler now also checks
+`flyoutRef`, since portalled content is no longer inside `rootRef` (a mousedown on a menu item
+would otherwise unmount it before the click landed), and the flyout gets its own
+`stopPropagation` — React events still bubble through the React tree, but the explicit handler
+keeps that independent of tree shape. `z-index` 10 → 200, above `.modal-overlay` (100), below
+the tour (2000).
+
+Tests: three added to `CardMenu.test.tsx` (rendered outside the root, placed below the trigger,
+flipped above when the trigger is at the viewport bottom). Full suite 2066 green, `tsc -b` clean.
+
 ## ✅ Submit for checking is gated on the check run in flight (2026-08-18)
 
 `ai_assisted_dev`'s Submit button had no in-flight state: the checks are a sandbox run of the
