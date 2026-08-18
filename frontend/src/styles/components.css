@@ -557,6 +557,24 @@
   color: var(--success);
 }
 
+/* Mastery hues (My Skills). Hue is the secondary channel — the fill geometry
+   already separates these — so a colour-blind reader loses nothing. */
+.progress-dot--mastered {
+  color: var(--success);
+}
+
+.progress-dot--partial {
+  color: var(--accent);
+}
+
+.progress-dot--attention {
+  color: var(--warning);
+}
+
+.progress-dot--idle {
+  color: var(--text-muted);
+}
+
 .progress-dot__ring,
 .progress-dot__target {
   fill: none;

@@ -14,11 +14,7 @@
  * without colour.
  */
 
-import { Tooltip } from './Tooltip';
-
-// Fast enough that a passing hover explains the dot, slow enough that dragging
-// the pointer across a row of cards doesn't flash tooltips.
-const HOVER_DELAY_MS = 500;
+import { StateDot, type DotFill } from './StateDot';
 
 export type ProgressState = 'not_started' | 'in_progress' | 'finished';
 export type CompletionState = 'not_applicable' | 'none' | 'partial' | 'met';
@@ -30,8 +26,9 @@ export type Completion = {
 };
 
 // 'none' is the absent signal (nothing assessed), distinct from an empty dot
-// (assessed, nothing met yet).
-type Fill = 'none' | 'empty' | 'half' | 'full';
+// (assessed, nothing met yet). Only these four of StateDot's fills apply here:
+// there is no "needs work" verdict on an exercise, only how far it got.
+type Fill = Extract<DotFill, 'none' | 'empty' | 'half' | 'full'>;
 
 const SELF_FILL: Record<ProgressState, Fill> = {
   not_started: 'empty',
@@ -67,35 +64,9 @@ function criteriaLabel(completion: Completion): string {
 }
 
 function Dot({ kind, fill, label }: { kind: 'self' | 'criteria'; fill: Fill; label: string }) {
-  return (
-    // Our own tooltip rather than a native `title`: the browser sits on a title
-    // for a second or two, long enough that the dots read as unexplained.
-    <Tooltip text={label} delay={HOVER_DELAY_MS}>
-      <span
-        className={`progress-dot progress-dot--${kind}`}
-        data-fill={fill}
-        role="img"
-        aria-label={label}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
-          {kind === 'criteria' && (
-            <circle className="progress-dot__target" cx="8" cy="8" r="7" />
-          )}
-          {fill === 'none' ? (
-            <line className="progress-dot__na" x1="4.5" y1="8" x2="11.5" y2="8" />
-          ) : (
-            <>
-              <circle className="progress-dot__ring" cx="8" cy="8" r="4.5" />
-              {fill === 'half' && (
-                <path className="progress-dot__fill" d="M8 3.5 A4.5 4.5 0 0 1 8 12.5 Z" />
-              )}
-              {fill === 'full' && <circle className="progress-dot__fill" cx="8" cy="8" r="4.5" />}
-            </>
-          )}
-        </svg>
-      </span>
-    </Tooltip>
-  );
+  // Only the criteria dot draws the target ring, so whose signal it is survives
+  // in greyscale.
+  return <StateDot variant={kind} fill={fill} label={label} target={kind === 'criteria'} />;
 }
 
 const NOT_APPLICABLE: Completion = { state: 'not_applicable', met_count: 0, total_count: 0 };

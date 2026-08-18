@@ -15,11 +15,14 @@ you have mastered and which areas you should consider working on next.
 Objectives are grouped into collapsible **module** sections, with the most recently available
 module first. Each objective shows:
 
-- **A status badge** — *Not started*, *In progress*, *Needs work*, or *Mastered*. MIRA infers this
-  from your exercise sessions (see [How MIRA learns about you](#how-mira-learns-about-you)).
+- **A status circle** — the same circles used on exercise cards, so there is one thing to learn:
+  empty = *Not started*, half-filled = *In progress*, filled = *Mastered*, and a small centred dot
+  = *Needs work*. An objective you've opted out of shows a dash. Hover over a circle to read its
+  state in words. MIRA infers the state from your exercise sessions (see
+  [How MIRA learns about you](#how-mira-learns-about-you)).
 - **A per-criterion breakdown** — each objective is made up of several **mastery criteria** (the
   specific things you need to show you can do). Expand the **criteria** list under an objective to
-  see your state on each one — *Mastered*, *In progress*, *Needs work*, or *Not observed* (you
+  see your state on each one, with the same circles — an empty one here means *Not observed* (you
   haven't demonstrated it yet). The objective only reads as *Mastered* once you've mastered every
   criterion, so this is the quickest way to see exactly what's left to cover.
 - **The exercises that practise it** — each with the same pair of progress circles its card shows in

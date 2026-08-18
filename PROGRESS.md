@@ -1,5 +1,35 @@
 # Progress
 
+## ✅ One circle vocabulary, half again as large (2026-08-18)
+
+The completion circles were 14px — too small to judge without leaning in — and My Skills spoke
+a different language from every other surface: mastery there was a word badge (*Mastered*,
+*In progress*, *Needs work*, *Not started*) while exercise cards used circles. The circles are
+the accessibility feature, so they now carry mastery too.
+
+`StateDot` is the new primitive and the single home for the geometry, diameter included
+(`DOT_PX = 21`, the old 14 plus 50%, in the same 16-unit viewBox so nothing was re-authored).
+`ProgressDots` is now a thin mapping onto it — the two-signal doc comment, the fill tables and
+the target ring that keeps the criteria dot apart in greyscale all stand unchanged.
+
+`MasteryDot` maps a mastery state onto that same vocabulary: full = mastered, half = in progress,
+empty = not started / not observed, dash = opted out. `struggling` and `misconception` are *off*
+the progress axis — not "less progress" — so they take a fifth fill, a centred pip, rather than a
+paler empty dot; colour may never be the only difference. Both read "Needs work", as the words
+did. Wording moved into the accessible name and the hover tooltip (`Mastery: <word>`), which is
+also how the objective/criterion split survives: an objective's `not_observed` still says "Not
+started" and a criterion's still says "Not observed".
+
+`ObjectivesView` lost `STATE_LABEL`, `CRITERION_STATE_LABEL` and `stateClass` with the badges.
+The manager reporting tables were left alone deliberately — they are counts under column
+headings, not per-item state, and a circle cannot head a column.
+
+Tests: `StateDot.test.tsx` (diameter, per-fill geometry, opt-in target ring) and
+`MasteryDot.test.tsx` (nine, including "draws a circle, never a word" and the criterion wording)
+added; `ObjectivesView.test.tsx` assertions moved from visible text to the dots' accessible
+names, plus one new test that the words are gone. Help page updated to describe circles. Full
+suite 2079 green, `tsc -b` clean.
+
 ## ✅ The three-dot card menu escapes its scroll container (2026-08-18)
 
 In Exercise History, the flyout on the last row of a day was cut off: `.exercise-history__day`

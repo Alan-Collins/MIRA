@@ -105,6 +105,23 @@ describe('ObjectivesView', () => {
     expect(screen.getByRole('button', { name: /test out/i })).toBeInTheDocument();
   });
 
+  it('shows objective and criterion mastery as circles, not words', async () => {
+    // The circles are the accessibility feature: one indicator vocabulary
+    // everywhere, with the wording in the accessible name and the tooltip.
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
+    await renderView();
+
+    await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
+    const card = screen.getByText('File IO').closest('li') as HTMLElement;
+    expect(within(card).queryByText('Not started')).not.toBeInTheDocument();
+    expect(within(card).getByRole('img', { name: /^Mastery: not started$/i })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: /criteria/i }));
+    const openRow = screen.getByText('Open files').closest('li') as HTMLElement;
+    expect(within(openRow).queryByText('Mastered')).not.toBeInTheDocument();
+    expect(within(openRow).getByRole('img', { name: /^Mastery: mastered$/i })).toBeInTheDocument();
+  });
+
   it('collapses all module sections by default on first visit', async () => {
     localStorage.clear();
     mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve(RESPONSE) });
@@ -157,7 +174,7 @@ describe('ObjectivesView', () => {
     expect(screen.getByText('Handle errors')).toBeInTheDocument();
     // The not-observed criterion is flagged distinctly from the mastered one.
     const handleRow = screen.getByText('Handle errors').closest('li') as HTMLElement;
-    expect(within(handleRow).getByText(/not observed/i)).toBeInTheDocument();
+    expect(within(handleRow).getByRole('img', { name: /not observed/i })).toBeInTheDocument();
   });
 
   it('reads an objective touched only by inconclusive evidence as Not started', async () => {
@@ -173,12 +190,12 @@ describe('ObjectivesView', () => {
 
     await waitFor(() => expect(screen.getByText('File IO')).toBeInTheDocument());
     const card = screen.getByText('File IO').closest('li') as HTMLElement;
-    expect(within(card).getByText('Not started')).toBeInTheDocument();
+    expect(within(card).getByRole('img', { name: /^Mastery: not started$/i })).toBeInTheDocument();
     expect(within(card).queryByText(/not_observed/i)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: /criteria/i }));
     const handleRow = screen.getByText('Handle errors').closest('li') as HTMLElement;
-    expect(within(handleRow).getByText('Not observed')).toBeInTheDocument();
+    expect(within(handleRow).getByRole('img', { name: /^Mastery: not observed$/i })).toBeInTheDocument();
   });
 
   it('shows an encouraging hint on a criterion capped pending an unassisted demo', async () => {
@@ -344,7 +361,7 @@ describe('ObjectivesView', () => {
       '/me/objectives/7/optout',
       expect.objectContaining({ method: 'POST' })
     );
-    await waitFor(() => expect(screen.getByText('Opted out')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('img', { name: /opted out/i })).toBeInTheDocument());
   });
 
   it('opts out of an entire module via the section control', async () => {

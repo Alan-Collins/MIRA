@@ -7,6 +7,7 @@ import { launchExerciseById } from '../lib/launchExercise';
 import { loadCollapseState, saveCollapseState } from '../lib/collapseState';
 import { HelpButton } from '../components/HelpButton';
 import { ProgressDots, type Completion, type ProgressState } from '../components/ProgressDots';
+import { MasteryDot } from '../components/MasteryDot';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
@@ -59,35 +60,6 @@ export type ObjectivesResponse = {
   optout_enabled: boolean;
   sections: SectionGroup[];
 };
-
-const STATE_LABEL: Record<string, string> = {
-  mastered: 'Mastered',
-  partial: 'In progress',
-  struggling: 'Needs work',
-  misconception: 'Needs work',
-  untouched: 'Not started',
-  // An objective reads `not_observed` when its criteria were targeted but every
-  // event was inconclusive, and `untouched` when there is no evidence row at all.
-  // Real states, but not a distinction a student can act on — both are "you
-  // haven't shown me this yet", so the badge says the same thing for both. The
-  // criteria breakdown below keeps them apart.
-  not_observed: 'Not started',
-};
-
-// Per-criterion states use the same vocabulary, but there `not_observed` is the
-// one that carries meaning (a criterion has no `untouched`), so it keeps its own
-// label. Declared after the spread so it wins.
-const CRITERION_STATE_LABEL: Record<string, string> = {
-  ...STATE_LABEL,
-  not_observed: 'Not observed',
-};
-
-function stateClass(state: string): string {
-  if (state === 'mastered') return 'badge--finished';
-  if (state === 'partial') return 'badge--in-progress';
-  if (state === 'misconception' || state === 'struggling') return 'badge--draft';
-  return 'badge--not-started';
-}
 
 export function ObjectivesView() {
   const [data, setData] = useState<ObjectivesResponse | null>(null);
@@ -282,9 +254,7 @@ export function ObjectivesView() {
                             <div className="objective-card__desc">{item.objective.description}</div>
                           )}
                         </div>
-                        <span className={`badge ${item.opted_out ? 'badge--archived' : stateClass(item.student_state)}`}>
-                          {item.opted_out ? 'Opted out' : (STATE_LABEL[item.student_state] ?? item.student_state)}
-                        </span>
+                        <MasteryDot state={item.student_state} optedOut={item.opted_out} />
                       </div>
                       {item.targeting_exercises.length > 0 && (
                         <ul className="objective-card__exercises">
@@ -332,9 +302,7 @@ export function ObjectivesView() {
                                         </span>
                                       )}
                                     </span>
-                                    <span className={`badge ${stateClass(c.student_state)}`}>
-                                      {CRITERION_STATE_LABEL[c.student_state] ?? c.student_state}
-                                    </span>
+                                    <MasteryDot state={c.student_state} scope="criterion" />
                                   </li>
                                 ))}
                             </ul>
