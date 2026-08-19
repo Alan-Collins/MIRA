@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ Reporting audit, round three: the features the tables were missing (2026-08-19)
+
+The last of the audit. Rounds one and two fixed the drill-downs and what the tables are *of*;
+this one adds what was not there at all.
+
+**What students believe.** Reporting counted misconceptions in four places and displayed none of
+them — the extractor writes a sentence for every one, and a tally of nine cannot change a lecture
+while the sentence can. The new table lists them, most widely held first, grouping on a normalised
+form of the sentence (case, spacing, trailing punctuation) and stopping there: merging on meaning
+would need a model, so two genuine phrasings show as two rows, kept adjacent by their objective.
+A belief the class got wrong and then fixed stays, with nothing open against it.
+
+**Mastery over time**, the learning half's first time axis. `mastered_total` counts distinct
+(student, objective) pairs at mastery by each date, so re-demonstrating does not inflate the line,
+and it is deliberately cumulative — a later regression is a fact about the *state*, and flattening
+it in would conflate "how much has been learned" with "how much is currently held". Two frames
+rather than one with two y-axes: the cumulative total against everything there is to master, then
+per-day newly-mastered against misconceptions raised, which do share a scale. That pair is blue
+and amber, not the obvious green and amber: those separate by ΔE 5.1 under protanopia, below the
+floor at which colour can carry identity on its own. Legend and a "show as a table" disclosure
+cover the amber's contrast on a light surface.
+
+**CSV export on every reporting table.** `ReportSection` serialises its *rendered* table, so the
+file carries the page filter, the active sort and the display names on screen, and nothing has to
+be kept in step as columns change. Sections whose body is not one table opt out. CRLF and a BOM,
+or Excel reads the file as one line and mangles non-ASCII names.
+
+**The regression pair.** A regression roster now holds each student's two sessions in order —
+where they had the objective, then where they lost it — so paging right in the evidence viewer
+runs the comparison. The earning session must be a different conversation; a before and after from
+one transcript is the extractor changing its mind mid-session. `CountCell` labels itself from the
+count rather than the roster's length, since the count is students and the roster is sessions.
+
+That closes every item in the audit.
+
 ## ✅ Reporting audit, round two: one row per exercise, and a landing page (2026-08-18)
 
 The restructuring half of the audit. Round one moved the evidence drill-down onto the counts;
