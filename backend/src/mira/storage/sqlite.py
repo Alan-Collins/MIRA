@@ -14,6 +14,8 @@ from .base import (
     POPUP_MARKER_ROLE,
     ConversationMeta,
     ExerciseHistoryEntry,
+    ExerciseHistoryMatch,
+    ExerciseHistoryPage,
     Message,
     ParkedPipelineFailure,
     PipelineFailure,
@@ -24,6 +26,12 @@ from .base import (
 logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+
+
+def _escape_like(text: str) -> str:
+    """Escape LIKE's wildcards so a search term matches itself literally."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 
 # Columns added to `schema.sql` after the table they belong to already shipped.
 #
@@ -93,6 +101,7 @@ class SqliteRepository:
         await self._add_missing_session_pipeline_columns()
         await self._add_missing_evolved_columns()
         await self._create_exercise_slug_index()
+        await self._create_session_search_indexes()
         await self._reset_stale_pipeline_statuses()
         await self._backfill_exercise_uids()
         await self._seed_system_config()
@@ -275,6 +284,25 @@ class SqliteRepository:
                 added = True
         if added:
             await self._db.commit()
+
+    async def _create_session_search_indexes(self) -> None:
+        """Owner/exercise indexes for the manager's cross-student history search.
+
+        Built here rather than in ``schema.sql`` for the reason
+        ``_create_exercise_slug_index`` is: the script runs *before* the
+        evolved-column migrations, and `CREATE TABLE IF NOT EXISTS` never
+        revisits a table an earlier release created. Each index is skipped when
+        its column is absent — an index is an optimisation, and failing the whole
+        connect over one would be a far worse outcome than a slower query.
+        """
+        async with self._db.execute("PRAGMA table_info(sessions)") as cur:
+            columns = {row[1] for row in await cur.fetchall()}
+        for column, name in (("user_id", "idx_sessions_user"), ("exercise_id", "idx_sessions_exercise")):
+            if column in columns:
+                await self._db.execute(
+                    f"CREATE INDEX IF NOT EXISTS {name} ON sessions({column})"
+                )
+        await self._db.commit()
 
     async def _create_exercise_slug_index(self) -> None:
         """One slug per course run, for the exercises a package actually carries.
@@ -787,6 +815,133 @@ class SqliteRepository:
             )
             for r in rows
         ]
+
+    async def search_exercise_history(
+        self,
+        *,
+        conv_id: str | None = None,
+        user_id: int | None = None,
+        kind: str | None = None,
+        module_id: int | None = None,
+        exercise_id: int | None = None,
+        q: str | None = None,
+        created_from: str | None = None,
+        created_to: str | None = None,
+        include_unprocessed: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> ExerciseHistoryPage:
+        """The manager's cross-student session search: every filter optional, ANDed.
+
+        Same population as ``list_exercise_history`` — processed, non-test,
+        non-popup sessions — with two deliberate exits from it:
+
+        * ``conv_id`` is a *lookup*, not a filter. It matches one session exactly
+          and ignores every other argument, baseline predicates included. A
+          session id shared out of band is usually shared *because* something went
+          wrong with that session, so filtering it the ordinary way would return
+          nothing in precisely the case the search exists for.
+        * ``include_unprocessed`` drops the same three predicates for browsing.
+
+        ``created_from``/``created_to`` are inclusive ``YYYY-MM-DD`` bounds
+        compared against ``created_at``'s date prefix, so the day boundary is the
+        one the timestamp was stored in (UTC), not the reader's.
+        """
+        where: list[str] = []
+        params: list[object] = []
+
+        if conv_id is not None and conv_id.strip():
+            where.append("s.conv_id = ?")
+            params.append(conv_id.strip())
+        else:
+            if not include_unprocessed:
+                where += [
+                    "(s.is_test_run = 0 OR s.is_test_run IS NULL)",
+                    "s.last_summarized_message_id > 0",
+                    "s.kind != 'mentor'",
+                ]
+            if user_id is not None:
+                where.append("s.user_id = ?")
+                params.append(user_id)
+            if kind is not None:
+                where.append("s.kind = ?")
+                params.append(kind)
+            if exercise_id is not None:
+                where.append("s.exercise_id = ?")
+                params.append(exercise_id)
+            if module_id is not None:
+                # Sessions with no exercise (mentor chats) have no module and drop out.
+                where.append("e.module_id = ?")
+                params.append(module_id)
+            if q is not None and q.strip():
+                # LIKE's own wildcards are escaped: a manager searching "100%"
+                # means the characters, not "anything after 100".
+                needle = "%" + _escape_like(q.strip().lower()) + "%"
+                where.append(
+                    "(LOWER(e.title) LIKE ? ESCAPE '\\'"
+                    " OR LOWER(s.conversation_title) LIKE ? ESCAPE '\\')"
+                )
+                params += [needle, needle]
+            if created_from is not None:
+                where.append("substr(s.created_at, 1, 10) >= ?")
+                params.append(created_from)
+            if created_to is not None:
+                where.append("substr(s.created_at, 1, 10) <= ?")
+                params.append(created_to)
+
+        from_clause = """
+            FROM sessions s
+            LEFT JOIN exercises e ON e.id = s.exercise_id
+            LEFT JOIN course_modules cm ON cm.id = e.module_id
+            LEFT JOIN users u ON u.id = s.user_id
+        """
+        where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+
+        async with self._conn.execute(
+            f"SELECT COUNT(*) {from_clause} {where_sql}", tuple(params)
+        ) as cur:
+            total = (await cur.fetchone())[0]
+
+        async with self._conn.execute(
+            f"""
+            SELECT s.conv_id, s.kind, s.conversation_title, s.exercise_id,
+                   e.title AS exercise_title, e.module_id, cm.title AS module_title,
+                   s.user_id, u.username, u.preferred_name, s.created_at,
+                   (SELECT MAX(m.ts) FROM messages m WHERE m.conv_id = s.conv_id)
+                       AS last_message_at,
+                   s.archived, s.last_summarized_message_id, s.is_test_run
+            {from_clause}
+            {where_sql}
+            ORDER BY s.created_at DESC, s.conv_id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (*params, limit, offset),
+        ) as cur:
+            rows = await cur.fetchall()
+
+        return ExerciseHistoryPage(
+            items=[
+                ExerciseHistoryMatch(
+                    conv_id=r[0],
+                    kind=r[1],
+                    title=r[2] or r[4],
+                    exercise_id=r[3],
+                    exercise_title=r[4],
+                    module_id=r[5],
+                    module_title=r[6],
+                    user_id=r[7],
+                    username=r[8],
+                    preferred_name=r[9],
+                    created_at=r[10],
+                    last_message_at=r[11],
+                    archived=bool(r[12]),
+                    processed=(r[13] or 0) > 0,
+                    is_test_run=bool(r[14]),
+                )
+                for r in rows
+            ],
+            total=total,
+        )
 
     async def set_session_starred(self, conv_id: str, user_id: str, starred: bool) -> bool:
         """Set/clear a session's star. False if missing, PermissionError if not owner."""

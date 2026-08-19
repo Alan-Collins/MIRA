@@ -1,18 +1,20 @@
 """Exercise History endpoints.
 
 Student-facing ``GET /me/exercise-history`` (with per-session star state) and the
-manager view ``GET /manager/students/{user_id}/exercise-history`` of one student's
-history (no star field — the manager view never reflects a student's own stars).
+manager views: ``GET /manager/students/{user_id}/exercise-history`` (one student's
+history) and ``GET /manager/exercise-history`` (the multi-field search across
+students). Neither carries a star field — a manager view never reflects a
+student's own stars.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..auth.middleware import require_auth, require_role
 from ..auth.models import User
-from ..storage.base import ExerciseHistoryEntry
+from ..storage.base import ExerciseHistoryEntry, ExerciseHistoryMatch
 
 router = APIRouter()
 
@@ -74,6 +76,68 @@ async def student_exercise_history(
     repo = request.app.state.conv_repo
     entries = await repo.list_exercise_history(user_id)
     return [_to_manager_item(e) for e in entries]
+
+
+class ManagerHistorySearchItem(BaseModel):
+    """A search hit. Names its own student (results span students) and its own
+    state, so a session found by id can be labelled rather than dropped."""
+
+    conv_id: str
+    kind: str
+    title: str | None
+    exercise_id: int | None
+    exercise_title: str | None
+    module_id: int | None
+    module_title: str | None
+    user_id: int | None
+    username: str | None
+    preferred_name: str | None
+    created_at: str
+    last_message_at: str | None
+    archived: bool
+    processed: bool
+    is_test_run: bool
+
+
+class ManagerHistorySearchResponse(BaseModel):
+    items: list[ManagerHistorySearchItem]
+    total: int  # matches before paging, so the view can say "N of M"
+
+
+@router.get("/manager/exercise-history", response_model=ManagerHistorySearchResponse)
+async def search_exercise_history(
+    request: Request,
+    conv_id: str | None = None,
+    user_id: int | None = None,
+    kind: str | None = None,
+    module_id: int | None = None,
+    exercise_id: int | None = None,
+    q: str | None = None,
+    created_from: str | None = Query(default=None, alias="from"),
+    created_to: str | None = Query(default=None, alias="to"),
+    include_unprocessed: bool = False,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(require_role("manager")),
+) -> ManagerHistorySearchResponse:
+    """Multi-field session search. Every filter is optional and ANDed; ``conv_id``
+    is an exact lookup that overrides the rest (see the repository method)."""
+    page = await request.app.state.conv_repo.search_exercise_history(
+        conv_id=conv_id,
+        user_id=user_id,
+        kind=kind,
+        module_id=module_id,
+        exercise_id=exercise_id,
+        q=q,
+        created_from=created_from,
+        created_to=created_to,
+        include_unprocessed=include_unprocessed,
+        limit=limit,
+        offset=offset,
+    )
+    return ManagerHistorySearchResponse(
+        items=[_to_search_item(m) for m in page.items], total=page.total
+    )
 
 
 class SelfRunCodeRequest(BaseModel):
@@ -156,4 +220,24 @@ def _to_manager_item(e: ExerciseHistoryEntry) -> ManagerExerciseHistoryItem:
         created_at=e.created_at,
         last_message_at=e.last_message_at,
         archived=e.archived,
+    )
+
+
+def _to_search_item(m: ExerciseHistoryMatch) -> ManagerHistorySearchItem:
+    return ManagerHistorySearchItem(
+        conv_id=m.conv_id,
+        kind=m.kind,
+        title=m.title,
+        exercise_id=m.exercise_id,
+        exercise_title=m.exercise_title,
+        module_id=m.module_id,
+        module_title=m.module_title,
+        user_id=m.user_id,
+        username=m.username,
+        preferred_name=m.preferred_name,
+        created_at=m.created_at,
+        last_message_at=m.last_message_at,
+        archived=m.archived,
+        processed=m.processed,
+        is_test_run=m.is_test_run,
     )
