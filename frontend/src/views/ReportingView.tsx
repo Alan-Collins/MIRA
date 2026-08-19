@@ -38,6 +38,7 @@ import type {
   NeedsAttention,
   ObjectiveDebugPayload,
   ObjectiveStatusRow,
+  ReportSectionId,
   RosterEntry,
   ReplyDelays,
   Responsiveness,
@@ -58,18 +59,7 @@ type CourseRunSummary = {
 
 const DEFAULT_STATS_TZ = 'UTC';
 
-type SectionId =
-  | 'overview'
-  | 'objective-mastery'
-  | 'objective-reports'
-  | 'assisted-mastery'
-  | 'authoring-insights'
-  | 'needs-attention'
-  | 'exercise-history'
-  | 'engagement'
-  | 'system-health'
-  | 'spend-usage'
-  | 'custom-exercises';
+type SectionId = ReportSectionId;
 
 // Grouped rather than one flat list of ten. The groups are also what forced the
 // split of Spend & usage: it had accumulated batch turnaround and summarisation
@@ -681,7 +671,7 @@ export function ReportingView() {
             <section className="reporting-section">
               <h2>Overview</h2>
               {analyticsOverview ? (
-                <OverviewPanel overview={analyticsOverview} />
+                <OverviewPanel overview={analyticsOverview} onGoToSection={setActiveSection} />
               ) : (
                 <p>Loading…</p>
               )}

@@ -349,3 +349,27 @@ async def test_the_flat_per_student_regression_list_is_gone(service, regressed):
     """One row per student × objective asked a manager to intervene person by
     person. The cluster is what they can act on."""
     assert "regression_cases" not in (await service.get_overview())["objectives"]
+
+
+async def test_the_overview_leads_with_the_numbers_worth_acting_on(service, seeded_exercise):
+    """Overview used to be one duplicated table. It is the answer to "what is
+    wrong right now", each figure pointing at the section that explains it."""
+    headline = (await service.get_overview())["headline"]
+
+    assert headline["students_needing_attention"] == 2  # bob and carol
+    assert headline["open_misconceptions"] == 1
+    assert headline["exercises_completed_without_mastery"] == 1
+    assert headline["objectives_with_regressions"] == 0
+
+
+async def test_the_headline_counts_students_nobody_has_assessed(service, seeded, sqlite_repo):
+    from .conftest import seed_users
+
+    await seed_users(sqlite_repo._conn, (9, "dana"))
+    headline = (await service.get_overview())["headline"]
+    assert headline["never_assessed_students"] == 1
+
+
+async def test_the_headline_carries_the_hidden_test_alarm(service, seeded_exercise):
+    headline = (await service.get_overview())["headline"]
+    assert headline["hidden_tests_passed_without_mastery"] == 1

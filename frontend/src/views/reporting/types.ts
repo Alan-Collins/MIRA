@@ -177,12 +177,37 @@ export type NeedsAttentionRow = {
 };
 export type NeedsAttention = { students: NeedsAttentionRow[] };
 
+/** The sections of the Reporting page, as the sidebar and Overview name them. */
+export type ReportSectionId =
+  | 'overview'
+  | 'objective-mastery'
+  | 'objective-reports'
+  | 'assisted-mastery'
+  | 'authoring-insights'
+  | 'needs-attention'
+  | 'exercise-history'
+  | 'engagement'
+  | 'system-health'
+  | 'spend-usage'
+  | 'custom-exercises';
+
+/** The figures Overview leads with, each derived from the section that owns it. */
+export type OverviewHeadline = {
+  students_needing_attention: number;
+  never_assessed_students: number;
+  open_misconceptions: number;
+  objectives_with_regressions: number;
+  exercises_completed_without_mastery: number;
+  hidden_tests_passed_without_mastery: number;
+};
+
 export type AnalyticsOverview = {
   totals: {
     session_count: number;
     student_count: number;
     exercise_count: number;
   };
+  headline?: OverviewHeadline;
   objectives?: ObjectiveAnalytics;
 };
 

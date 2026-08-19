@@ -709,6 +709,65 @@
   text-decoration-style: solid;
 }
 
+/* Overview counters: the page's landing figures, each a way into a section.
+   Sized to be read at arm's length, not scanned like a table. */
+.overview-counters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.overview-counter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: var(--radius-sm, 4px);
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.overview-counter:hover,
+.overview-counter:focus-visible {
+  border-color: var(--accent);
+}
+
+.overview-counter[data-tone='attention'] {
+  border-left-color: var(--warning, var(--accent));
+}
+
+.overview-counter[data-tone='clear'] {
+  border-left-color: var(--success, var(--border));
+}
+
+.overview-counter__value {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-counter[data-tone='clear'] .overview-counter__value {
+  color: var(--text-muted);
+}
+
+.overview-counter__label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.overview-counter__hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .report-expand-button {
   background: none;
   border: none;

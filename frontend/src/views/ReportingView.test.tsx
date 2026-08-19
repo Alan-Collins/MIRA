@@ -47,6 +47,14 @@ function json(body: unknown) {
 
 const OVERVIEW = {
   totals: { session_count: 6, student_count: 2, exercise_count: 2 },
+  headline: {
+    students_needing_attention: 1,
+    never_assessed_students: 0,
+    open_misconceptions: 2,
+    objectives_with_regressions: 0,
+    exercises_completed_without_mastery: 1,
+    hidden_tests_passed_without_mastery: 1,
+  },
   objectives: {
     status_by_student: [
       {
@@ -285,6 +293,14 @@ describe('ReportingView — sidebar sections', () => {
   it('renders the Overview section with totals', async () => {
     await renderView();
     expect(screen.getByText(/2 students across/)).toBeInTheDocument();
+  });
+
+  it('leads Overview with counters that open their own section', async () => {
+    await renderView();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Students needing attention/ }),
+    );
+    expect(await screen.findByText('Needs Attention')).toBeInTheDocument();
   });
 
   // The overview table was `mastery_distribution` rendered a second time, minus

@@ -402,6 +402,14 @@ class ManagerAnalyticsService:
         else:
             scoped_events = events
 
+        objectives = await self._build_objective_reports(
+            exercises=exercises,
+            users=users,
+            at=at,
+            popup_usage=popup_usage,
+            module_id=module_id,
+            events=events,
+        )
         return {
             "totals": {
                 "session_count": len({e.conv_id for e in scoped_events if e.conv_id}),
@@ -410,13 +418,38 @@ class ManagerAnalyticsService:
                     {e.exercise_id for e in scoped_events if e.exercise_id is not None}
                 ),
             },
-            "objectives": await self._build_objective_reports(
-                exercises=exercises,
-                users=users,
-                at=at,
-                popup_usage=popup_usage,
-                module_id=module_id,
-                events=events,
+            "headline": self._headline(objectives, users=users),
+            "objectives": objectives,
+        }
+
+    def _headline(
+        self, objectives: dict[str, Any], *, users: dict[int, _UserSummary]
+    ) -> dict[str, int]:
+        """The figures Overview leads with — what is wrong right now.
+
+        Overview used to be the mastery distribution rendered a second time.
+        These are instead the handful of numbers that send a manager somewhere:
+        each one is a count the section below it explains, and every one of them
+        is derived from what that section already computed, so the page cannot
+        disagree with itself.
+        """
+        follow_up = objectives["students_needing_follow_up"]
+        assessed = {row["user_id"] for row in objectives["status_by_student"]}
+        students = [user for user in users.values() if user.role != "manager"]
+        misconceptions = sum(row["open_count"] for row in objectives["misconception_frequency"])
+        unparented = objectives.get("unparented_misconceptions")
+        return {
+            "students_needing_attention": len({row["user_id"] for row in follow_up}),
+            "never_assessed_students": len(
+                [user for user in students if user.username not in assessed]
+            ),
+            "open_misconceptions": misconceptions + (unparented["open_count"] if unparented else 0),
+            "objectives_with_regressions": len(objectives["regressions"]),
+            "exercises_completed_without_mastery": objectives[
+                "_exercises_completed_without_mastery"
+            ],
+            "hidden_tests_passed_without_mastery": sum(
+                row["passed_without_mastery_count"] for row in objectives["hidden_test_results"]
             ),
         }
 
@@ -1914,6 +1947,7 @@ class ManagerAnalyticsService:
                 "hidden_test_results": [],
                 "assignment_gaps": [],
                 "students_needing_follow_up": [],
+                "_exercises_completed_without_mastery": 0,
             }
         objectives = await self._objectives_by_id()
 
@@ -2081,6 +2115,14 @@ class ManagerAnalyticsService:
                 ),
             }
 
+        completion_rows = self._objective_exercise_completion_vs_mastery(
+            events=events,
+            exercises=exercises,
+            objectives=objectives,
+            states=states,
+            popup_usage=popup_usage,
+            users=users,
+        )
         hidden_results = await self._objective_hidden_test_results(
             exercises=exercises,
             objectives=objectives,
@@ -2109,6 +2151,11 @@ class ManagerAnalyticsService:
             "hidden_test_results": hidden_results,
             "assignment_gaps": assignment_gaps,
             "students_needing_follow_up": follow_up,
+            # Counted here because the inputs are already loaded; the rows
+            # themselves live on the engagement funnel. Private to `_headline`.
+            "_exercises_completed_without_mastery": len(
+                [row for row in completion_rows if row["completed_without_mastery_count"]]
+            ),
         }
 
     async def _exercise_completion_vs_mastery(
