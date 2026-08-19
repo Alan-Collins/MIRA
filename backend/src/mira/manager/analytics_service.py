@@ -2141,15 +2141,32 @@ class ManagerAnalyticsService:
                     {
                         **self._objective_identity(objective),
                         "regressed_count": 0,
-                        "rosters": {"regressed": []},
+                        "rosters": {"sessions": []},
                     },
                 )
                 bucket["regressed_count"] += 1
-                bucket["rosters"]["regressed"].append(
+                # The pair, in order, so the evidence pager steps from the
+                # session that earned the objective straight to the one that
+                # lost it. Reading either alone cannot tell a real regression
+                # from the extractor contradicting itself a day apart.
+                earned = self._earning_event(
+                    events_by_objective_user[(state["objective_id"], state["user_id"])],
+                    lost=latest,
+                )
+                if earned is not None:
+                    bucket["rosters"]["sessions"].append(
+                        _roster_entry(
+                            user,
+                            user_id=state["user_id"],
+                            detail=f"Earned it — {(earned.created_at or '')[:10]}",
+                            evidence_link=self._event_link(earned),
+                        )
+                    )
+                bucket["rosters"]["sessions"].append(
                     _roster_entry(
                         user,
                         user_id=state["user_id"],
-                        detail=_regression_span(state),
+                        detail=f"Lost it — {_regression_span(state)}",
                         evidence_link=self._event_link(latest),
                     )
                 )
@@ -2696,6 +2713,27 @@ class ManagerAnalyticsService:
     async def _event_index(self) -> dict[int, LearningEvidenceEvent]:
         """`latest_evidence_event_id` -> the event, for building roster links."""
         return {event.id: event for event in await self._evidence_events()}
+
+    @staticmethod
+    def _earning_event(
+        history: list[LearningEvidenceEvent], *, lost: LearningEvidenceEvent | None
+    ) -> LearningEvidenceEvent | None:
+        """The last session in which this student had the objective.
+
+        Its own conversation, not the losing one: a regression whose "before"
+        and "after" are the same transcript is the extractor changing its mind
+        inside one session, which is worth seeing but is not the pair.
+        """
+        cutoff = lost.created_at if lost else None
+        candidates = [
+            event
+            for event in history
+            if event.status == "mastered"
+            and event.conv_id
+            and (cutoff is None or (event.created_at or "") <= cutoff)
+            and (lost is None or event.id != lost.id)
+        ]
+        return max(candidates, key=lambda event: event.created_at or "", default=None)
 
     def _misconception_statements(
         self,

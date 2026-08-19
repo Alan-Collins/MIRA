@@ -12,6 +12,14 @@ const BOB = {
   detail: 'mastered 2026-08-01 → regressed 2026-08-10',
   evidence_link: 'mira://evidence?conv_id=conv-b&user_id=2&tab=transcript',
 };
+/** The session bob earned it in, paired ahead of the one he lost it in. */
+const BOB_EARNED = {
+  user_id: 'bob',
+  username: 'bob',
+  preferred_name: 'Bob',
+  detail: 'Earned it — 2026-08-01',
+  evidence_link: 'mira://evidence?conv_id=conv-b-earned&user_id=2&tab=transcript',
+};
 const CAROL = {
   user_id: 'carol',
   username: 'carol',
@@ -58,14 +66,14 @@ const DATA: ObjectiveAnalytics = {
       objective_slug: 'tuple-mutability',
       objective_label: 'Tuple mutability',
       regressed_count: 2,
-      rosters: { regressed: [BOB, CAROL] },
+      rosters: { sessions: [BOB, BOB_EARNED, CAROL] },
     },
     {
       objective_id: 22,
       objective_slug: 'loops',
       objective_label: 'Loops',
       regressed_count: 1,
-      rosters: { regressed: [BOB] },
+      rosters: { sessions: [BOB] },
     },
   ],
   students_needing_follow_up: [],
@@ -117,6 +125,7 @@ describe('ObjectiveReportsPanel — what students believe', () => {
     expect(onOpenRoster).toHaveBeenCalledWith(
       'Students who believe: thinks a tuple can be modified in place',
       [BOB, CAROL],
+      'student',
     );
   });
 
@@ -154,18 +163,25 @@ describe('ObjectiveReportsPanel — regressions', () => {
     expect(screen.getByRole('columnheader', { name: /Students who regressed/ })).toBeInTheDocument();
   });
 
-  it('opens the students behind a cluster', async () => {
+  // The count is students; the roster it opens is their sessions, paired
+  // earned-then-lost so paging right runs the comparison.
+  it('opens each student\'s pair of sessions behind a cluster', async () => {
     const onOpenRoster = renderPanel();
     await openRegressions();
     await userEvent.click(
       screen.getByRole('button', { name: /2 students — Regressed — Tuple mutability/ }),
     );
-    expect(onOpenRoster).toHaveBeenCalledWith('Regressed — Tuple mutability', [BOB, CAROL]);
+    expect(onOpenRoster).toHaveBeenCalledWith(
+      'Regressed — Tuple mutability',
+      [BOB, BOB_EARNED, CAROL],
+      'session',
+    );
   });
 
   // The two dates are what separate a real regression from the extractor
   // disagreeing with itself a day apart.
   it('carries the dates the objective was held and lost', () => {
+    expect(BOB_EARNED.detail).toMatch(/^Earned it/);
     expect(BOB.detail).toMatch(/mastered .* → regressed /);
   });
 });

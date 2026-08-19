@@ -6,6 +6,8 @@ type Props = {
   /** Which count this is — the column and the row it was opened from. */
   title: string;
   entries: RosterEntry[];
+  /** What an entry is. A regression roster holds two sessions per student. */
+  unit?: 'student' | 'session';
   /** Open the evidence pager at this position in `entries`. */
   onSelect: (index: number) => void;
   onClose: () => void;
@@ -19,7 +21,7 @@ type Props = {
  * to the evidence pager, so reading several is stepping right rather than
  * coming back here each time.
  */
-export function EvidenceRosterModal({ title, entries, onSelect, onClose }: Props) {
+export function EvidenceRosterModal({ title, entries, unit = 'student', onSelect, onClose }: Props) {
   const backdrop = useBackdropClose(onClose);
   const openable = entries.filter((entry) => entry.evidence_link).length;
 
@@ -30,7 +32,7 @@ export function EvidenceRosterModal({ title, entries, onSelect, onClose }: Props
           <div>
             <h3>{title}</h3>
             <p className="text-muted">
-              {entries.length} {entries.length === 1 ? 'student' : 'students'}
+              {entries.length} {entries.length === 1 ? unit : `${unit}s`}
             </p>
           </div>
           <button className="btn-icon" aria-label="Close" onClick={onClose}>×</button>

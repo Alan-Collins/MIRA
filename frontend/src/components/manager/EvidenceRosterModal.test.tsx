@@ -67,6 +67,21 @@ describe('EvidenceRosterModal', () => {
     expect(screen.queryByRole('button', { name: /Read all/ })).toBeNull();
   });
 
+  // A regression roster is two sessions per student, and calling them students
+  // would make the header disagree with the count that opened it.
+  it('names what its entries are', () => {
+    render(
+      <EvidenceRosterModal
+        title="Regressed — Loops"
+        entries={ROSTER}
+        unit="session"
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('3 sessions')).toBeInTheDocument();
+  });
+
   it('closes', async () => {
     const onClose = vi.fn();
     render(

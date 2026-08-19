@@ -54,7 +54,7 @@ type Props = {
   engagement: Engagement | undefined;
   filters: ReportFilters;
   hideEmpty: boolean;
-  onOpenRoster: (title: string, entries: RosterEntry[]) => void;
+  onOpenRoster: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
 };
 
 export function EngagementPanel({ engagement, filters, hideEmpty, onOpenRoster }: Props) {

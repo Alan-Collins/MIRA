@@ -336,7 +336,7 @@ async def test_regressions_are_ranked_by_objective(service, regressed):
 async def test_a_regression_row_carries_the_students_who_lost_it(service, regressed):
     row = (await service.get_overview())["objectives"]["regressions"][0]
 
-    roster = row["rosters"]["regressed"]
+    roster = row["rosters"]["sessions"]
     assert _names(roster) == ["bob", "carol"]
     # When it was held and when it came apart — the two dates that say whether
     # this is a real regression or the extractor contradicting itself.
@@ -475,3 +475,98 @@ async def test_wording_that_differs_only_in_case_and_spacing_still_groups(
     )
     row = _statement(await service.get_overview(), "thinks a tuple can be modified in place")
     assert row["student_count"] == 3
+
+
+@pytest.fixture
+async def regressed_with_history(sqlite_repo, course_repo, evidence_repo, seeded):
+    """Bob earned the objective in one session and lost it in a later one."""
+    run, objective = seeded["run"], seeded["objective"]
+    await sqlite_repo.ensure_session("conv-2-earned", kind="student", user_id="2")
+    earned = await evidence_repo.append_event(
+        event_uid="ev-2-earned",
+        user_id="2",
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-2-earned",
+        session_id=None,
+        status="mastered",
+        evidence_kind="explanation",
+        evidence_excerpt="explained it cleanly",
+        interpretation="had it",
+        confidence="high",
+    )
+    await sqlite_repo._conn.execute(
+        "UPDATE learning_evidence_events SET created_at = ? WHERE event_uid = ?",
+        ("2026-08-01T00:00:00+00:00", "ev-2-earned"),
+    )
+    lost = await evidence_repo.append_event(
+        event_uid="ev-2-lost",
+        user_id="2",
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-2",
+        session_id=None,
+        status="struggling",
+        evidence_kind="explanation",
+        evidence_excerpt="contradicted it",
+        interpretation="lost it",
+        confidence="high",
+    )
+    await sqlite_repo._conn.commit()
+    await evidence_repo.upsert_objective_state(
+        user_id="2",
+        course_run_id=run.id,
+        objective_id=objective.id,
+        current_status="struggling",
+        trend="regression",
+        latest_evidence_event_id=lost.id,
+        mastered_at="2026-08-01T00:00:00Z",
+        regressed_at="2026-08-10T00:00:00Z",
+    )
+    return {**seeded, "earned": earned, "lost": lost}
+
+
+async def test_a_regression_pairs_the_session_that_earned_it_with_the_one_that_lost_it(
+    service, regressed_with_history
+):
+    """Reading one transcript cannot tell a real regression from the extractor
+    contradicting itself; the two side by side can."""
+    row = (await service.get_overview())["objectives"]["regressions"][0]
+    sessions = row["rosters"]["sessions"]
+
+    assert [entry["detail"].split(" ")[0] for entry in sessions] == ["Earned", "Lost"]
+    assert sessions[0]["evidence_link"].startswith("mira://evidence?conv_id=conv-2-earned")
+    assert sessions[1]["evidence_link"].startswith("mira://evidence?conv_id=conv-2")
+
+
+async def test_the_pair_stays_together_per_student(service, regressed_with_history, evidence_repo, seeded):
+    """Two students regressing produce two pairs, not two blocks — paging goes
+    earned, lost, earned, lost."""
+    await evidence_repo.upsert_objective_state(
+        user_id="3",
+        course_run_id=seeded["run"].id,
+        objective_id=seeded["objective"].id,
+        current_status="struggling",
+        trend="regression",
+        latest_evidence_event_id=seeded["events"]["3"].id,
+        regressed_at="2026-08-11T00:00:00Z",
+    )
+    row = (await service.get_overview())["objectives"]["regressions"][0]
+    names = [entry["username"] for entry in row["rosters"]["sessions"]]
+
+    assert names == ["bob", "bob", "carol"]
+
+
+async def test_a_regression_with_no_earning_session_on_record_lists_only_the_loss(
+    service, regressed
+):
+    row = (await service.get_overview())["objectives"]["regressions"][0]
+    assert all(entry["detail"].startswith("Lost") for entry in row["rosters"]["sessions"])
+
+
+async def test_the_count_still_counts_students_not_sessions(service, regressed_with_history):
+    row = (await service.get_overview())["objectives"]["regressions"][0]
+    assert row["regressed_count"] == 1
+    assert len(row["rosters"]["sessions"]) == 2

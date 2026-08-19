@@ -75,7 +75,7 @@ function StatusCells({
   counts: MasteryStatusCounts;
   rosters?: Rosters;
   rowName: string;
-  onOpenRoster?: (title: string, entries: RosterEntry[]) => void;
+  onOpenRoster?: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
 }) {
   return (
     <>
@@ -108,7 +108,7 @@ export function MasteryGrid({
    *  the selection is applied here rather than refetched. */
   moduleId?: number | 'all';
   /** Open the students behind a count. Omitted, the cells stay plain text. */
-  onOpenRoster?: (title: string, entries: RosterEntry[]) => void;
+  onOpenRoster?: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
 }) {
   // Modules default expanded (managers want the objective rollups at a glance);
   // objectives default collapsed so criteria stay tucked away until drilled into.

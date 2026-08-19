@@ -37,7 +37,7 @@ type Props = {
   assisted: AssistedMastery | undefined;
   filters: ReportFilters;
   hideEmpty: boolean;
-  onOpenRoster: (title: string, entries: RosterEntry[]) => void;
+  onOpenRoster: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
 };
 
 export function AssistedMasteryPanel({ assisted, filters, hideEmpty, onOpenRoster }: Props) {

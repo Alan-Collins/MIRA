@@ -85,7 +85,7 @@ type Props = {
   onCloseDebug: () => void;
   /** Open the students behind a count. Aggregate rows have no single session to
    *  point at, so the drill-down hangs off the number rather than the row. */
-  onOpenRoster: (title: string, entries: RosterEntry[]) => void;
+  onOpenRoster: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
 };
 
 export function ObjectiveReportsPanel({
@@ -359,8 +359,8 @@ export function ObjectiveReportsPanel({
         <p className="report-section-note">
           Ranked by objective. One student losing a concept is between them and the mentor; a
           cluster on one objective says the exercise teaches something that does not stick — or
-          that the extractor is contradicting itself between session kinds. The roster gives each
-          student the dates they held it and lost it.
+          that the extractor is contradicting itself between session kinds. The roster pairs each
+          student's sessions, earned then lost, so paging right runs the comparison.
         </p>
         <table className="reporting-table">
           <thead>
@@ -375,9 +375,10 @@ export function ObjectiveReportsPanel({
                 <td>{displayObjectiveName(item)}</td>
                 <CountCell
                   value={item.regressed_count}
-                  roster={item.rosters?.regressed}
+                  roster={item.rosters?.sessions}
                   title={`Regressed — ${displayObjectiveName(item)}`}
                   onOpen={onOpenRoster}
+                  unit="session"
                 />
               </tr>
             ))}

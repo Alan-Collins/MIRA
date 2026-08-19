@@ -240,16 +240,21 @@ export function ReportingView() {
   // the whole set to the evidence pager. `rosterIndex === null` means the list
   // is showing; a number is a position within the *readable* entries, so
   // stepping never lands on a student whose state has no session behind it.
-  const [rosterSet, setRosterSet] = useState<{ title: string; entries: RosterEntry[] } | null>(null);
+  const [rosterSet, setRosterSet] = useState<
+    { title: string; entries: RosterEntry[]; unit: 'student' | 'session' } | null
+  >(null);
   const [rosterIndex, setRosterIndex] = useState<number | null>(null);
   const readableRoster = useMemo(
     () => (rosterSet?.entries ?? []).filter((entry) => entry.evidence_link),
     [rosterSet],
   );
-  const openRoster = useCallback((title: string, entries: RosterEntry[]) => {
-    setRosterSet({ title, entries });
-    setRosterIndex(null);
-  }, []);
+  const openRoster = useCallback(
+    (title: string, entries: RosterEntry[], unit: 'student' | 'session' = 'student') => {
+      setRosterSet({ title, entries, unit });
+      setRosterIndex(null);
+    },
+    [],
+  );
   const closeRoster = useCallback(() => {
     setRosterSet(null);
     setRosterIndex(null);
@@ -617,6 +622,7 @@ export function ReportingView() {
         <EvidenceRosterModal
           title={rosterSet.title}
           entries={rosterSet.entries}
+          unit={rosterSet.unit}
           onSelect={(fullIndex) => {
             const chosen = rosterSet.entries[fullIndex];
             const position = readableRoster.indexOf(chosen);

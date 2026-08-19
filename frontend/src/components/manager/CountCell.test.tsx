@@ -18,7 +18,7 @@ describe('CountCell', () => {
     );
 
     await userEvent.click(screen.getByRole('button', { name: /2/ }));
-    expect(onOpen).toHaveBeenCalledWith('Mastered — Tuple mutability', ROSTER);
+    expect(onOpen).toHaveBeenCalledWith('Mastered — Tuple mutability', ROSTER, 'student');
   });
 
   it('names what it will open, for a screen reader that cannot see the column', () => {
@@ -54,6 +54,23 @@ describe('CountCell', () => {
     );
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByText('7')).toBeInTheDocument();
+  });
+
+  // A regression roster holds two sessions per student, so the cell's label has
+  // to come from the count rather than the length of what it opens.
+  it('labels itself from the count when the roster is not one per student', () => {
+    render(
+      <table><tbody><tr>
+        <CountCell
+          value={2}
+          roster={[ROSTER[0], ROSTER[0], ROSTER[1], ROSTER[1]]}
+          title="Regressed — Loops"
+          onOpen={vi.fn()}
+          unit="session"
+        />
+      </tr></tbody></table>,
+    );
+    expect(screen.getByRole('button', { name: '2 students — Regressed — Loops' })).toBeInTheDocument();
   });
 
   it('says "1 student" rather than "1 students"', () => {

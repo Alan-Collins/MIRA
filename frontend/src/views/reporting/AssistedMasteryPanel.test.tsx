@@ -77,6 +77,7 @@ describe('AssistedMasteryPanel', () => {
     expect(onOpenRoster).toHaveBeenCalledWith(
       'Assisted mastery evidence — Variable scope',
       [BO],
+      'student',
     );
   });
 
@@ -86,7 +87,7 @@ describe('AssistedMasteryPanel', () => {
     await userEvent.click(
       screen.getByRole('button', { name: /1 student — Capped students — Variable scope/ }),
     );
-    expect(onOpenRoster).toHaveBeenCalledWith('Capped students — Variable scope', [BO]);
+    expect(onOpenRoster).toHaveBeenCalledWith('Capped students — Variable scope', [BO], 'student');
   });
 
   // The cap explains to a *student* why they are held at partial. A manager

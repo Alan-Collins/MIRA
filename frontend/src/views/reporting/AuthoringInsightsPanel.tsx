@@ -90,7 +90,7 @@ export function AuthoringInsightsPanel({
 }: {
   authoring: AuthoringInsights;
   hideEmpty: boolean;
-  onOpenRoster: (title: string, entries: RosterEntry[]) => void;
+  onOpenRoster: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
 }) {
   const bottlenecks = useReportTable(authoring.criterion_bottlenecks, NO_REPORT_FILTERS, bottleneckAccessor);
   const gaps = useReportTable(authoring.coverage_gaps, NO_REPORT_FILTERS, gapAccessor);

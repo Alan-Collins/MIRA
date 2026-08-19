@@ -6,9 +6,12 @@ type Props = {
   roster?: RosterEntry[];
   /** What the set is — the roster dialog's heading, and the button's label. */
   title: string;
-  onOpen: (title: string, entries: RosterEntry[]) => void;
+  onOpen: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
   /** Hover text for the cell, where the column header alone is ambiguous. */
   cellTitle?: string;
+  /** What the roster's entries are, when they are not one per student — a
+   *  regression ships two sessions per student, earned then lost. */
+  unit?: 'student' | 'session';
 };
 
 /**
@@ -20,18 +23,20 @@ type Props = {
  * already a precise claim about a named set. Clicking 7 under Mastered can only
  * mean those seven, so the dialog needs no disambiguating tabs.
  */
-export function CountCell({ value, roster, title, onOpen, cellTitle }: Props) {
+export function CountCell({ value, roster, title, onOpen, cellTitle, unit = 'student' }: Props) {
   if (!roster || roster.length === 0) {
     return <td className="report-cell-numeric" title={cellTitle}>{value}</td>;
   }
-  const noun = roster.length === 1 ? 'student' : 'students';
+  // Labelled from the count, not the roster's length: the cell states how many
+  // students regressed, while the roster it opens holds two sessions for each.
+  const noun = value === 1 ? 'student' : 'students';
   return (
     <td className="report-cell-numeric" title={cellTitle}>
       <button
         type="button"
         className="report-count-button"
-        aria-label={`${roster.length} ${noun} — ${title}`}
-        onClick={() => onOpen(title, roster)}
+        aria-label={`${value} ${noun} — ${title}`}
+        onClick={() => onOpen(title, roster, unit)}
       >
         {value}
       </button>

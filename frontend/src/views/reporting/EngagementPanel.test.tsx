@@ -83,6 +83,7 @@ describe('EngagementPanel', () => {
     expect(onOpenRoster).toHaveBeenCalledWith(
       'Unfinished sessions — Live Drill',
       DATA.funnel[0].rosters?.unfinished,
+      'student',
     );
   });
 
@@ -127,6 +128,7 @@ describe('EngagementPanel', () => {
     expect(onOpenRoster).toHaveBeenCalledWith(
       'Completed without mastery — Live Drill',
       DATA.funnel[0].rosters?.without_mastery,
+      'student',
     );
   });
   it('states when the visibility windows were judged', () => {
