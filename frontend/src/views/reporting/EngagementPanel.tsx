@@ -1,27 +1,26 @@
 /**
- * Who started an exercise, who finished it, and who came back.
+ * One exercise, end to end.
  *
- * The funnel's denominator is visibility-aware: "never started" counts the
- * students who can *see* the exercise right now, through the same date gating
- * the student routes use. That makes the figure move as windows open and close,
- * which is why the panel states the moment it was evaluated at — a number that
- * silently changes underneath a reader is worse than one that says when it was
- * true.
+ * Eligibility, starting, the two kinds of "done", mastery, retries and
+ * abandonment were four tables across two sections, all keyed by the same
+ * exercise. They are one row now, because the exercise is the unit a manager
+ * decides about: whether to re-scope it, rewrite its brief, or reteach what it
+ * targets. The students behind each count are the evidence for that decision,
+ * and hang off the numbers.
+ *
+ * The denominator is visibility-aware: "eligible" counts the students who can
+ * *see* the exercise right now, through the same date gating the student routes
+ * use. That makes the figure move as windows open and close, which is why the
+ * panel states the moment it was evaluated at — a number that silently changes
+ * underneath a reader is worse than one that says when it was true.
  */
 
 import { CountCell } from '../../components/manager/CountCell';
 import { ReportSection } from '../../components/manager/ReportSection';
 import { SortableTh } from '../../components/manager/SortableTh';
-import { displayUserName, renderEvidenceAnchor } from './shared';
 import { useReportTable } from './useReportTable';
 import type { ReportFilters, SortValue } from './tableTools';
-import type {
-  AbandonedRow,
-  Engagement,
-  FunnelRow,
-  RepeatAttemptRow,
-  RosterEntry,
-} from './types';
+import type { Engagement, FunnelRow, RosterEntry } from './types';
 
 const exerciseName = (row: { exercise_title: string | null; exercise_id: number }) =>
   row.exercise_title ?? `Exercise ${row.exercise_id}`;
@@ -34,26 +33,16 @@ const funnelAccessor = (row: FunnelRow, key: string): SortValue => {
   if (key === 'completed') return row.completed_count;
   if (key === 'mastered') return row.mastered_student_count;
   if (key === 'without_mastery') return row.completed_without_mastery_count;
+  if (key === 'retried') return row.retried_count;
+  if (key === 'unfinished') return row.unfinished_count;
   if (key === 'never_started') return row.never_started_count;
   if (key === 'minutes') return row.median_minutes;
   return row.median_turns;
 };
 
-const repeatAccessor = (row: RepeatAttemptRow, key: string): SortValue => {
-  if (key === 'exercise') return exerciseName(row);
-  if (key === 'student') return displayUserName(row);
-  return row.attempt_count;
-};
 
-const abandonedAccessor = (row: AbandonedRow, key: string): SortValue => {
-  if (key === 'exercise') return exerciseName(row);
-  if (key === 'student') return displayUserName(row);
-  if (key === 'turns') return row.turns;
-  if (key === 'ran') return row.ran_code ? 1 : 0;
-  return row.created_at;
-};
 
-const EMPTY: Engagement = { at: '', funnel: [], repeat_attempts: [], abandoned: [] };
+const EMPTY: Engagement = { at: '', funnel: [] };
 
 function formatMinutes(value: number | null): string {
   if (value === null) return '—';
@@ -71,8 +60,6 @@ type Props = {
 export function EngagementPanel({ engagement, filters, hideEmpty, onOpenRoster }: Props) {
   const data = engagement ?? EMPTY;
   const funnel = useReportTable(data.funnel, filters, funnelAccessor);
-  const repeats = useReportTable(data.repeat_attempts, filters, repeatAccessor);
-  const abandoned = useReportTable(data.abandoned, filters, abandonedAccessor);
 
   return (
     <>
@@ -101,6 +88,8 @@ export function EngagementPanel({ engagement, filters, hideEmpty, onOpenRoster }
               <SortableTh sortKey="completed" label="Assessed complete" sort={funnel.sort} onSort={funnel.onSort} numeric />
               <SortableTh sortKey="mastered" label="Mastered" sort={funnel.sort} onSort={funnel.onSort} numeric />
               <SortableTh sortKey="without_mastery" label="No mastery" sort={funnel.sort} onSort={funnel.onSort} numeric />
+              <SortableTh sortKey="retried" label="Retried" sort={funnel.sort} onSort={funnel.onSort} numeric />
+              <SortableTh sortKey="unfinished" label="Unfinished" sort={funnel.sort} onSort={funnel.onSort} numeric />
               <SortableTh sortKey="never_started" label="Never started" sort={funnel.sort} onSort={funnel.onSort} numeric />
               <SortableTh sortKey="minutes" label="Median time" sort={funnel.sort} onSort={funnel.onSort} numeric />
               <SortableTh sortKey="turns" label="Median turns" sort={funnel.sort} onSort={funnel.onSort} numeric />
@@ -147,6 +136,20 @@ export function EngagementPanel({ engagement, filters, hideEmpty, onOpenRoster }
                     title={`Completed without mastery — ${name}`}
                     onOpen={onOpenRoster}
                   />
+                  <CountCell
+                    value={item.retried_count}
+                    roster={item.rosters?.retried}
+                    title={`Retried — ${name}`}
+                    onOpen={onOpenRoster}
+                    cellTitle="Students who opened it more than once"
+                  />
+                  <CountCell
+                    value={item.unfinished_count}
+                    roster={item.rosters?.unfinished}
+                    title={`Unfinished sessions — ${name}`}
+                    onOpen={onOpenRoster}
+                    cellTitle="Sessions left unfinished, shallowest first"
+                  />
                   <td className="report-cell-numeric">{item.never_started_count}</td>
                   <td className="report-cell-numeric">{formatMinutes(item.median_minutes)}</td>
                   <td className="report-cell-numeric">{item.median_turns ?? '—'}</td>
@@ -155,93 +158,13 @@ export function EngagementPanel({ engagement, filters, hideEmpty, onOpenRoster }
             })}
             {funnel.rows.length === 0 && (
               <tr>
-                <td colSpan={10}>No exercises match the current filters.</td>
+                <td colSpan={12}>No exercises match the current filters.</td>
               </tr>
             )}
           </tbody>
         </table>
       </ReportSection>
 
-      <ReportSection
-        id="repeat-attempts"
-        title="Repeat attempts"
-        count={repeats.count}
-        totalCount={repeats.total}
-        hideWhenEmpty={hideEmpty}
-      >
-        <p className="report-section-note">
-          Students who opened the same exercise more than once. A long tail is either
-          someone struggling or an exercise that does not close out cleanly — the transcript
-          says which.
-        </p>
-        <table className="reporting-table">
-          <thead>
-            <tr>
-              <SortableTh sortKey="exercise" label="Exercise" sort={repeats.sort} onSort={repeats.onSort} />
-              <SortableTh sortKey="student" label="Student" sort={repeats.sort} onSort={repeats.onSort} />
-              <SortableTh sortKey="attempts" label="Attempts" sort={repeats.sort} onSort={repeats.onSort} numeric />
-              <th>Status</th>
-              <th>Evidence</th>
-            </tr>
-          </thead>
-          <tbody>
-            {repeats.rows.map((item) => (
-              <tr key={`${item.exercise_id}-${item.user_id}`}>
-                <td>{exerciseName(item)}</td>
-                <td>{displayUserName(item)}</td>
-                <td className="report-cell-numeric">{item.attempt_count}</td>
-                <td>{item.current_status?.replaceAll('_', ' ') ?? '—'}</td>
-                <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
-              </tr>
-            ))}
-            {repeats.rows.length === 0 && (
-              <tr>
-                <td colSpan={5}>Nobody has retried an exercise.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ReportSection>
-
-      <ReportSection
-        id="abandoned-sessions"
-        title="Unfinished sessions"
-        count={abandoned.count}
-        totalCount={abandoned.total}
-        hideWhenEmpty={hideEmpty}
-      >
-        <p className="report-section-note">
-          Shallowest first. “Ran code” answers the sharpest question about an abandoned
-          session — whether the student ever got as far as trying anything.
-        </p>
-        <table className="reporting-table">
-          <thead>
-            <tr>
-              <SortableTh sortKey="exercise" label="Exercise" sort={abandoned.sort} onSort={abandoned.onSort} />
-              <SortableTh sortKey="student" label="Student" sort={abandoned.sort} onSort={abandoned.onSort} />
-              <SortableTh sortKey="turns" label="Turns" sort={abandoned.sort} onSort={abandoned.onSort} numeric />
-              <SortableTh sortKey="ran" label="Ran code" sort={abandoned.sort} onSort={abandoned.onSort} />
-              <th>Evidence</th>
-            </tr>
-          </thead>
-          <tbody>
-            {abandoned.rows.map((item) => (
-              <tr key={item.conv_id}>
-                <td>{exerciseName(item)}</td>
-                <td>{displayUserName(item)}</td>
-                <td className="report-cell-numeric">{item.turns}</td>
-                <td>{item.ran_code ? 'yes' : 'no'}</td>
-                <td>{renderEvidenceAnchor('Transcript', item.evidence_link)}</td>
-              </tr>
-            ))}
-            {abandoned.rows.length === 0 && (
-              <tr>
-                <td colSpan={5}>Every started session was finished.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ReportSection>
     </>
   );
 }

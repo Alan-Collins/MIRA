@@ -667,11 +667,16 @@ class ManagerAnalyticsService:
             elif context == "mentor_standalone":
                 row["standalone_count"] += 1
 
+        # Unfinished sessions roll up to the exercise now, so the count comes
+        # out of those rosters. They name a student by username, which is what
+        # every reporting row carries, so the index is by name.
+        by_username = {row["username"]: row for row in rows.values() if row["username"]}
         engagement = await self.get_engagement(module_id=module_id, at=at)
-        for abandoned in engagement["abandoned"]:
-            row = rows.get(_as_user_key(abandoned["user_id"]))
-            if row is not None:
-                row["abandoned_count"] += 1
+        for exercise in engagement["funnel"]:
+            for entry in exercise["rosters"]["unfinished"]:
+                row = by_username.get(entry["username"])
+                if row is not None:
+                    row["abandoned_count"] += 1
 
         for row in rows.values():
             row["objectives"].sort(key=lambda item: item["objective_slug"])
@@ -760,8 +765,6 @@ class ManagerAnalyticsService:
             sessions_by_exercise[row[1]].append(row)
 
         funnel = []
-        repeat_attempts = []
-        abandoned = []
         for (
             exercise_id,
             title,
@@ -819,6 +822,50 @@ class ManagerAnalyticsService:
                 row[5] for attempts in attempts_by_user.values() for row in attempts
             ]
 
+            # Retries and unfinished sessions are per-exercise facts with
+            # per-student evidence, so they are columns on this row with the
+            # sessions behind them as rosters — not two more exercise-keyed
+            # tables asking a manager to chase individuals.
+            retried: list[dict[str, Any]] = []
+            unfinished: list[tuple[int, dict[str, Any]]] = []
+            for user_id, attempts in sorted(attempts_by_user.items()):
+                user = students.get(user_id) or users.get(user_id)
+                if len(attempts) > 1:
+                    retried.append(
+                        _roster_entry(
+                            user,
+                            user_id=user_id,
+                            detail=f"{len(attempts)} attempts",
+                            evidence_link=_evidence_link(
+                                attempts[-1][0], str(user_id), "transcript"
+                            ),
+                        )
+                    )
+                if status_by_pair.get((user_id, exercise_id)) == "finished":
+                    continue
+                for row in attempts:
+                    turns = row[5] or 0
+                    ran = (row[8] or 0) > 0
+                    unfinished.append(
+                        (
+                            turns,
+                            _roster_entry(
+                                user,
+                                user_id=user_id,
+                                detail=(
+                                    f"{turns} turn{'' if turns == 1 else 's'}"
+                                    f"{', ran code' if ran else ', never ran code'}"
+                                ),
+                                evidence_link=_evidence_link(row[0], str(user_id), "transcript"),
+                            ),
+                        )
+                    )
+            # Fewest turns first: a session abandoned on turn two is a different
+            # problem from one abandoned near the end, and the shallow ones are
+            # the ones a manager can still do something about.
+            unfinished.sort(key=lambda pair: pair[0])
+            unfinished_entries = [entry for _, entry in unfinished]
+
             funnel.append(
                 {
                     "exercise_id": exercise_id,
@@ -841,61 +888,18 @@ class ManagerAnalyticsService:
                     "session_count": len(rows),
                     "median_minutes": _median(durations),
                     "median_turns": _median(turn_counts),
+                    "retried_count": len(retried),
+                    "unfinished_count": len(unfinished_entries),
                     **_completion_columns(completion_by_exercise.get(exercise_id)),
                 }
             )
+            funnel[-1]["rosters"] = {
+                **funnel[-1]["rosters"],
+                "retried": retried,
+                "unfinished": unfinished_entries,
+            }
 
-            for user_id, attempts in attempts_by_user.items():
-                user = students.get(user_id) or users.get(user_id)
-                if len(attempts) > 1:
-                    repeat_attempts.append(
-                        {
-                            "exercise_id": exercise_id,
-                            "exercise_title": title,
-                            "user_id": user.username if user else str(user_id),
-                            "username": user.username if user else None,
-                            "preferred_name": user.preferred_name if user else None,
-                            "attempt_count": len(attempts),
-                            "current_status": status_by_pair.get((user_id, exercise_id)),
-                            "evidence_link": _evidence_link(
-                                attempts[-1][0], str(user_id), "transcript"
-                            ),
-                        }
-                    )
-                if status_by_pair.get((user_id, exercise_id)) == "finished":
-                    continue
-                for row in attempts:
-                    abandoned.append(
-                        {
-                            "conv_id": row[0],
-                            "exercise_id": exercise_id,
-                            "exercise_title": title,
-                            "kind": row[3],
-                            "user_id": user.username if user else str(user_id),
-                            "username": user.username if user else None,
-                            "preferred_name": user.preferred_name if user else None,
-                            "turns": row[5],
-                            "ran_code": (row[8] or 0) > 0,
-                            "created_at": row[4],
-                            "last_message_at": row[6],
-                            "current_status": status_by_pair.get((user_id, exercise_id)),
-                            "evidence_link": _evidence_link(
-                                row[0], str(user_id), "transcript"
-                            ),
-                        }
-                    )
-
-        repeat_attempts.sort(key=lambda item: (-item["attempt_count"], item["exercise_id"]))
-        # Fewest turns first: a session abandoned on turn two is a different
-        # problem from one abandoned near the end, and the shallow ones are the
-        # ones a manager can still do something about.
-        abandoned.sort(key=lambda item: (item["turns"], item["exercise_id"]))
-        return {
-            "at": now.isoformat(),
-            "funnel": funnel,
-            "repeat_attempts": repeat_attempts,
-            "abandoned": abandoned,
-        }
+        return {"at": now.isoformat(), "funnel": funnel}
 
     async def get_system_health(self) -> dict[str, Any]:
         """Pipeline failures, retry burden, and what duration data is worth showing.

@@ -236,7 +236,7 @@ function route(url: string) {
       ],
     });
   if (url.startsWith('/manager/analytics/engagement'))
-    return json({ at: '2026-08-18T12:00:00Z', funnel: [], repeat_attempts: [], abandoned: [] });
+    return json({ at: '2026-08-18T12:00:00Z', funnel: [] });
   if (url === '/manager/analytics/system-health')
     return json({ pipelines: [], failures: [], retry_burden: [] });
   if (url === '/manager/analytics/reply-delays')

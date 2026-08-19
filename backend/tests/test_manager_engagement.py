@@ -149,30 +149,32 @@ def test_payload_stamps_the_time_the_windows_were_judged_at(client: TestClient) 
     assert _get(client, token)["at"]
 
 
-def test_repeat_attempts_lists_students_who_came_back(client: TestClient) -> None:
+def test_repeat_attempts_roll_up_to_the_exercise(client: TestClient) -> None:
     token = _manager_token(client)
     seeded = _seed(client)
 
-    data = _get(client, token)
-    repeats = {(r["exercise_id"], r["username"]): r for r in data["repeat_attempts"]}
+    row = _row(_get(client, token), seeded["live_id"])
+    retried = {entry["username"]: entry for entry in row["rosters"]["retried"]}
 
-    assert repeats[(seeded["live_id"], "engage_ana")]["attempt_count"] == 2
+    assert row["retried_count"] == 1
+    assert retried["engage_ana"]["detail"] == "2 attempts"
     # One attempt is not a repeat; listing it would bury the students who retried.
-    assert (seeded["live_id"], "engage_bo") not in repeats
+    assert "engage_bo" not in retried
 
 
 def test_abandonment_flags_a_session_that_never_ran_anything(client: TestClient) -> None:
     token = _manager_token(client)
     seeded = _seed(client)
 
-    data = _get(client, token)
-    by_conv = {r["conv_id"]: r for r in data["abandoned"]}
+    row = _row(_get(client, token), seeded["live_id"])
+    unfinished = {entry["username"]: entry for entry in row["rosters"]["unfinished"]}
 
-    # Bo opened it, typed once, ran nothing, never finished.
-    assert by_conv["pair-eng-bo-1"]["ran_code"] is False
-    assert by_conv["pair-eng-bo-1"]["username"] == "engage_bo"
-    # Ana finished, so neither of her sessions is abandoned.
-    assert "pair-eng-ana-1" not in by_conv
+    # Bo opened it, typed once, ran nothing, never finished. "Ran code" answers
+    # the sharpest question about an abandoned session, so it stays in the
+    # roster's detail line rather than being lost to the roll-up.
+    assert "never ran code" in unfinished["engage_bo"]["detail"]
+    # Ana finished, so neither of her sessions is unfinished.
+    assert "engage_ana" not in unfinished
 
 
 def test_module_filter_scopes_the_funnel(client: TestClient) -> None:
@@ -193,8 +195,6 @@ def test_reports_nothing_rather_than_failing_on_an_empty_deployment(client: Test
     token = _manager_token(client)
     data = _get(client, token)
     assert data["funnel"] == []
-    assert data["repeat_attempts"] == []
-    assert data["abandoned"] == []
 
 
 def test_requires_a_manager(client: TestClient) -> None:

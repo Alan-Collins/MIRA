@@ -167,3 +167,47 @@ async def test_an_exercise_nobody_finished_still_gets_a_row(service, seeded, sql
 async def test_the_overview_no_longer_carries_its_own_copy(service, seeded):
     overview = await service.get_overview()
     assert "exercise_completion_vs_mastery" not in overview["objectives"]
+
+
+async def test_retries_and_unfinished_sessions_roll_up_to_the_exercise(
+    service, seeded, sqlite_repo
+):
+    """One student retrying is the mentor's business; *many* students retrying
+    the same exercise means it does not close out cleanly, which is the
+    manager's. The exercise is the unit of decision, the sessions the evidence."""
+    exercise_id = seeded["exercise"].id
+    for conv_id in ("conv-1-again", "conv-1-third"):
+        await sqlite_repo.ensure_session(conv_id, kind="student", user_id="1")
+        await sqlite_repo.set_session_exercise(conv_id, exercise_id)
+
+    row = _row(await service.get_engagement(), exercise_id)
+
+    assert row["retried_count"] == 1
+    assert [e["username"] for e in row["rosters"]["retried"]] == ["alice"]
+    assert row["rosters"]["retried"][0]["detail"] == "3 attempts"
+
+
+async def test_unfinished_sessions_are_listed_shallowest_first_within_the_exercise(
+    service, seeded
+):
+    row = _row(await service.get_engagement(), seeded["exercise"].id)
+
+    # Neither student marked the exercise done, so both sessions are unfinished.
+    assert row["unfinished_count"] == 2
+    turns = [entry["detail"] for entry in row["rosters"]["unfinished"]]
+    assert all("turn" in detail for detail in turns)
+    assert all(entry["evidence_link"] for entry in row["rosters"]["unfinished"])
+
+
+async def test_the_standalone_engagement_tables_are_gone(service, seeded):
+    payload = await service.get_engagement()
+    assert "repeat_attempts" not in payload
+    assert "abandoned" not in payload
+
+
+async def test_triage_still_counts_a_students_unfinished_sessions(service, seeded):
+    """`needs_attention` read the abandoned list; it reads the per-exercise
+    roster now, and must not have lost the count on the way."""
+    rows = {row["username"]: row for row in (await service.get_needs_attention())["students"]}
+    assert rows["alice"]["abandoned_count"] == 1
+    assert rows["bob"]["abandoned_count"] == 1

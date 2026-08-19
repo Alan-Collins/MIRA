@@ -330,6 +330,8 @@ export type FunnelRow = {
   session_count: number;
   median_minutes: number | null;
   median_turns: number | null;
+  retried_count: number;
+  unfinished_count: number;
   completed_count: number;
   mastered_student_count: number;
   completed_without_mastery_count: number;
@@ -338,36 +340,9 @@ export type FunnelRow = {
   objectives: Array<{ objective_id: number; objective_slug: string; objective_label: string | null }>;
   rosters?: Rosters;
 };
-export type RepeatAttemptRow = {
-  exercise_id: number;
-  exercise_title: string | null;
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  attempt_count: number;
-  current_status: string | null;
-  evidence_link: string | null;
-};
-export type AbandonedRow = {
-  conv_id: string;
-  exercise_id: number;
-  exercise_title: string | null;
-  kind: string;
-  user_id: string;
-  username: string | null;
-  preferred_name: string | null;
-  turns: number;
-  ran_code: boolean;
-  created_at: string;
-  last_message_at: string | null;
-  current_status: string | null;
-  evidence_link: string | null;
-};
 export type Engagement = {
   at: string;
   funnel: FunnelRow[];
-  repeat_attempts: RepeatAttemptRow[];
-  abandoned: AbandonedRow[];
 };
 
 // ── System health ───────────────────────────────────────────────────────────

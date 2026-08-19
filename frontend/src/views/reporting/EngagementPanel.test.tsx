@@ -16,7 +16,14 @@ const DATA: Engagement = {
       median_minutes: 12.5, median_turns: 8,
       objectives: [], completed_count: 2, mastered_student_count: 1,
       completed_without_mastery_count: 1, popup_session_count: 4, popup_user_count: 2,
+      retried_count: 1, unfinished_count: 1,
       rosters: {
+        retried: [
+          { user_id: 'ana', username: 'ana', preferred_name: 'Ana', detail: '2 attempts', evidence_link: 'mira://evidence?conv_id=c1&user_id=1&tab=transcript' },
+        ],
+        unfinished: [
+          { user_id: 'bo', username: 'bo', preferred_name: 'Bo', detail: '1 turn, never ran code', evidence_link: 'mira://evidence?conv_id=c2&user_id=2&tab=transcript' },
+        ],
         completed: [
           { user_id: 'ana', username: 'ana', preferred_name: 'Ana', detail: 'mastered', evidence_link: 'mira://evidence?conv_id=c1&user_id=1&tab=transcript' },
           { user_id: 'bo', username: 'bo', preferred_name: 'Bo', detail: 'completed without mastery', evidence_link: 'mira://evidence?conv_id=c2&user_id=2&tab=transcript' },
@@ -37,21 +44,8 @@ const DATA: Engagement = {
       median_minutes: null, median_turns: null,
       objectives: [], completed_count: 0, mastered_student_count: 0,
       completed_without_mastery_count: 0, popup_session_count: 0, popup_user_count: 0,
-      rosters: { completed: [], mastered: [], without_mastery: [] },
-    },
-  ],
-  repeat_attempts: [
-    {
-      exercise_id: 30, exercise_title: 'Live Drill', user_id: 'ana', username: 'ana',
-      preferred_name: 'Ana', attempt_count: 2, current_status: 'finished', evidence_link: null,
-    },
-  ],
-  abandoned: [
-    {
-      conv_id: 'pair-bo-1', exercise_id: 30, exercise_title: 'Live Drill', kind: 'pair_coder',
-      user_id: 'bo', username: 'bo', preferred_name: 'Bo', turns: 1, ran_code: false,
-      created_at: '2026-08-18T09:00:00Z', last_message_at: '2026-08-18T09:01:00Z',
-      current_status: 'in_progress', evidence_link: null,
+      retried_count: 0, unfinished_count: 0,
+      rosters: { completed: [], mastered: [], without_mastery: [], retried: [], unfinished: [] },
     },
   ],
 };
@@ -68,6 +62,37 @@ function renderPanel(engagement: Engagement = DATA) {
 }
 
 describe('EngagementPanel', () => {
+  // Retries and abandonment were two more exercise-keyed tables; they are
+  // columns on the per-exercise row, with the sessions as their rosters.
+  it('rolls retries and unfinished sessions up to the exercise', async () => {
+    const onOpenRoster = vi.fn();
+    render(
+      <EngagementPanel
+        engagement={DATA}
+        filters={NO_REPORT_FILTERS}
+        hideEmpty={false}
+        onOpenRoster={onOpenRoster}
+      />,
+    );
+    expect(screen.queryByText('Repeat attempts')).toBeNull();
+    expect(screen.queryByText('Unfinished sessions')).toBeNull();
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /1 student — Unfinished sessions — Live Drill/ }),
+    );
+    expect(onOpenRoster).toHaveBeenCalledWith(
+      'Unfinished sessions — Live Drill',
+      DATA.funnel[0].rosters?.unfinished,
+    );
+  });
+
+  // "Ran code" is the sharpest question about an abandoned session; it survives
+  // the roll-up as the roster entry's detail line.
+  it('keeps whether an abandoned session ever ran anything', () => {
+    renderPanel();
+    expect(DATA.funnel[0].rosters?.unfinished[0].detail).toContain('never ran code');
+  });
+
 
   it('reads one exercise end to end, from eligibility through mastery', async () => {
     renderPanel();
@@ -121,26 +146,13 @@ describe('EngagementPanel', () => {
     const row = screen.getByText('Live Drill').closest('tr') as HTMLElement;
     const cells = Array.from(row.querySelectorAll('td')).map((c) => c.textContent);
     // eligible, started, marked done, assessed complete, mastered, no mastery,
-    // never started
-    expect(cells.slice(1, 8)).toEqual(['3', '2', '1', '2', '1', '1', '1']);
+    // retried, unfinished, never started
+    expect(cells.slice(1, 10)).toEqual(['3', '2', '1', '2', '1', '1', '1', '1', '1']);
   });
 
   it('formats a median time on task', () => {
     renderPanel(DATA);
     expect(screen.getByText('13m')).toBeInTheDocument();
-  });
-
-  it('lists a student who retried', async () => {
-    renderPanel(DATA);
-    await userEvent.click(screen.getByRole('button', { name: /Repeat attempts/ }));
-    expect(screen.getByText('Ana')).toBeInTheDocument();
-  });
-
-  it('says whether an abandoned session ever ran anything', async () => {
-    renderPanel(DATA);
-    await userEvent.click(screen.getByRole('button', { name: /Unfinished sessions/ }));
-    const row = screen.getByText('Bo').closest('tr') as HTMLElement;
-    expect(row.textContent).toContain('no');
   });
 
   it('renders without data rather than crashing', () => {
