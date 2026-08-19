@@ -113,6 +113,7 @@ export function SystemHealthPanel({ responsiveness, replyDelays, health, hideEmp
     <>
       <ReportSection
         id="responsiveness"
+        exportable={false}
         title="Responsiveness"
         count={latencyRows.length}
         hideWhenEmpty={hideEmpty}
@@ -180,6 +181,7 @@ export function SystemHealthPanel({ responsiveness, replyDelays, health, hideEmp
 
       <ReportSection
         id="reply-delays"
+        exportable={false}
         title={
           replyDelays && replyDelays.within_cache_window_pct !== null
             ? `Reply delays — ${replyDelays.within_cache_window_pct}% inside the cache window`
@@ -228,6 +230,7 @@ export function SystemHealthPanel({ responsiveness, replyDelays, health, hideEmp
 
       <ReportSection
         id="pipeline-health"
+        exportable={false}
         title="Pipeline health"
         count={health?.pipelines.length ?? 0}
         hideWhenEmpty={hideEmpty}

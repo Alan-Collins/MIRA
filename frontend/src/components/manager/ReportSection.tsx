@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { countLabel } from '../../views/reporting/tableTools';
+import { csvFilename, downloadCsv, tableToCsv } from '../../lib/tableCsv';
 
 type Props = {
   id: string;
@@ -11,6 +12,9 @@ type Props = {
   /** Drop the section from the page entirely when it has no rows. */
   hideWhenEmpty?: boolean;
   defaultOpen?: boolean;
+  /** Offer the section's table as a CSV download. Off for sections whose body
+   *  is not a table (charts, histograms, a stack of sub-tables). */
+  exportable?: boolean;
   children: ReactNode;
 };
 
@@ -27,11 +31,19 @@ export function ReportSection({
   totalCount,
   hideWhenEmpty = false,
   defaultOpen = false,
+  exportable = true,
   children,
 }: Props) {
   const [open, setOpen] = useState(defaultOpen);
+  const bodyRef = useRef<HTMLDivElement>(null);
   if (hideWhenEmpty && count === 0) return null;
   const bodyId = `report-section-body-${id}`;
+
+  function exportCsv() {
+    const table = bodyRef.current?.querySelector('table');
+    if (!table) return;
+    downloadCsv(csvFilename(title), tableToCsv(table as HTMLTableElement));
+  }
   return (
     <section className="report-section">
       <h3 className="report-section-heading">
@@ -48,9 +60,18 @@ export function ReportSection({
           <span className="report-section-title">{title}</span>
           <span className="report-section-count">{countLabel(count, totalCount ?? count)}</span>
         </button>
+        {open && exportable && count > 0 && (
+          <button
+            type="button"
+            className="btn-secondary btn-small report-section-export"
+            onClick={exportCsv}
+          >
+            Export CSV
+          </button>
+        )}
       </h3>
       {open && (
-        <div className="report-section-body" id={bodyId}>
+        <div className="report-section-body" id={bodyId} ref={bodyRef}>
           {children}
         </div>
       )}

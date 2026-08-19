@@ -151,6 +151,7 @@ export function AuthoringInsightsPanel({
 
       <ReportSection
         id="per-exercise-criteria"
+        exportable={false}
         title="Per-Exercise Criterion Scoring"
         count={authoring.per_exercise_criteria.length}
         hideWhenEmpty={hideEmpty}

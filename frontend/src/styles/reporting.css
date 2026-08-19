@@ -716,6 +716,22 @@
 
 /* Overview counters: the page's landing figures, each a way into a section.
    Sized to be read at arm's length, not scanned like a table. */
+/* The export sits beside the section's own toggle, not inside its body: it is
+   an action on the table, and belongs where the table is named. */
+.report-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.report-section-heading .report-section-toggle {
+  flex: 1 1 auto;
+}
+
+.report-section-export {
+  flex: 0 0 auto;
+}
+
 .mastery-trend {
   display: flex;
   flex-direction: column;
