@@ -9,6 +9,7 @@ import { ModuleFilter } from '../components/manager/ModuleFilter';
 import { ReportFilterBar } from '../components/manager/ReportFilterBar';
 import { SortableTh } from '../components/manager/SortableTh';
 import { MasteryGrid, type MasteryGrid as MasteryGridData } from '../components/manager/MasteryGrid';
+import { MasteryTrendChart, type MasteryTrend } from '../components/manager/MasteryTrendChart';
 import { OverviewPanel } from './reporting/OverviewPanel';
 import { ObjectiveReportsPanel } from './reporting/ObjectiveReportsPanel';
 import { AuthoringInsightsPanel } from './reporting/AuthoringInsightsPanel';
@@ -187,6 +188,8 @@ export function ReportingView() {
   const [authoringKey, setAuthoringKey] = useState<string | null>(null);
 
   const [masteryGrid, setMasteryGrid] = useState<MasteryGridData | null>(null);
+  const [masteryTrend, setMasteryTrend] = useState<MasteryTrend | null>(null);
+  const [masteryTrendKey, setMasteryTrendKey] = useState<string | null>(null);
   const [assisted, setAssisted] = useState<AssistedMastery | null>(null);
   const [assistedKey, setAssistedKey] = useState<string | null>(null);
   const [engagement, setEngagement] = useState<Engagement | null>(null);
@@ -316,6 +319,26 @@ export function ReportingView() {
       cancelled = true;
     };
   }, [activeSection, selectedModuleId, moduleKey, assistedKey]);
+
+  // The trend is module-scoped like the rest of the learning sections, and
+  // fetched only when its section is open.
+  useEffect(() => {
+    if (selectedModuleId === undefined || activeSection !== 'objective-mastery') return;
+    if (masteryTrendKey === moduleKey) return;
+    let cancelled = false;
+    const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
+    fetch(`/manager/analytics/mastery-trend${query}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: MasteryTrend) => {
+        if (cancelled) return;
+        setMasteryTrend(data);
+        setMasteryTrendKey(moduleKey);
+      })
+      .catch(() => !cancelled && setError('Failed to load the mastery trend'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, selectedModuleId, moduleKey, masteryTrendKey]);
 
   useEffect(() => {
     if (selectedModuleId === undefined || activeSection !== 'needs-attention') return;
@@ -681,6 +704,7 @@ export function ReportingView() {
           {activeSection === 'objective-mastery' && (
             <section className="reporting-section">
               <h2>Objective Mastery</h2>
+              <MasteryTrendChart trend={masteryTrend} />
               {masteryGrid ? (
                 <MasteryGrid
                   grid={masteryGrid}

@@ -716,6 +716,52 @@
 
 /* Overview counters: the page's landing figures, each a way into a section.
    Sized to be read at arm's length, not scanned like a table. */
+.mastery-trend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+
+.mastery-trend__headline {
+  margin: 0;
+  font-size: 15px;
+}
+
+.mastery-trend__headline strong {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mastery-trend__legend {
+  display: flex;
+  gap: 16px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.mastery-trend__legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mastery-trend__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.mastery-trend__table summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .overview-counters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

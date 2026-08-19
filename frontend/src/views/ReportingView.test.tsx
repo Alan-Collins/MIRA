@@ -12,6 +12,9 @@ vi.mock('../components/manager/MasteryGrid', () => ({
     <div data-testid="mastery-grid">module:{String(moduleId)}</div>
   ),
 }));
+vi.mock('../components/manager/MasteryTrendChart', () => ({
+  MasteryTrendChart: () => <div data-testid="mastery-trend" />,
+}));
 vi.mock('../components/manager/SpendBreakdown', () => ({
   SpendBreakdown: () => <div data-testid="spend-breakdown" />,
 }));
@@ -220,6 +223,8 @@ function route(url: string) {
   if (url.startsWith('/manager/analytics/overview')) return json(OVERVIEW);
   if (url.startsWith('/manager/analytics/assisted-mastery'))
     return json({ capped: [], by_objective: [], by_student: [] });
+  if (url.startsWith('/manager/analytics/mastery-trend'))
+    return json({ points: [], possible_pairs: 0 });
   if (url.startsWith('/manager/analytics/needs-attention'))
     return json({
       students: [

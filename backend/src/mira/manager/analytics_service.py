@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 from typing import Any
@@ -141,6 +141,19 @@ def _completion_columns(row: dict[str, Any] | None) -> dict[str, Any]:
             "rosters",
         )
     }
+
+
+def _date_range(start: str, end: str) -> list[str]:
+    """Every ISO date from start to end inclusive.
+
+    Gap-free is what makes the line honest: a day with no evidence is a flat
+    stretch, not a missing sample the chart would interpolate over.
+    """
+    first = date.fromisoformat(start)
+    last = date.fromisoformat(end)
+    if last < first:
+        return [start]
+    return [(first + timedelta(days=offset)).isoformat() for offset in range((last - first).days + 1)]
 
 
 def _belief_key(text: str) -> str:
@@ -958,6 +971,84 @@ class ManagerAnalyticsService:
             }
 
         return {"at": now.isoformat(), "funnel": funnel}
+
+    async def get_mastery_trend(
+        self,
+        *,
+        since: str | None = None,
+        until: str | None = None,
+        module_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Whether the class is moving, day by day.
+
+        Every other learning report is a snapshot of now: a manager mid-semester
+        could see the shape of the cohort but not whether it was changing. The
+        evidence ledger stamps every event, so the series was always derivable —
+        nothing here is new data, only the axis nobody had drawn.
+
+        ``mastered_total`` counts distinct (student, objective) pairs that have
+        reached mastery by that date, so a student re-demonstrating an objective
+        does not inflate the line. It is cumulative and therefore monotonic: a
+        later regression is a fact about the *state*, and flattening it into this
+        curve would make "how much has been learned" and "how much is currently
+        held" the same number, which they are not.
+        """
+        objectives = await self._objectives_by_id()
+        if module_id is not None:
+            objectives = {
+                oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
+            }
+        users = await self._load_users()
+        students = [user for user in users.values() if user.role != "manager"]
+        events = [
+            event
+            for event in await self._evidence_events()
+            if event.objective_id in objectives
+        ]
+
+        dates = [event.created_at[:10] for event in events if event.created_at]
+        start = since or (min(dates) if dates else None)
+        end = until or (max(dates) if dates else None)
+        if start is None or end is None:
+            today = datetime.now(timezone.utc).date().isoformat()
+            start = end = today
+
+        first_mastery: dict[tuple[str, int], str] = {}
+        raised_by_day: dict[str, int] = defaultdict(int)
+        for event in events:
+            day = (event.created_at or "")[:10]
+            if not day:
+                continue
+            if event.status == "mastered":
+                key = (event.user_id, event.objective_id)
+                if key not in first_mastery or day < first_mastery[key]:
+                    first_mastery[key] = day
+            elif event.status == "misconception":
+                raised_by_day[day] += 1
+
+        newly_by_day: dict[str, int] = defaultdict(int)
+        for day in first_mastery.values():
+            newly_by_day[day] += 1
+
+        # Mastery earned before the window still counts toward the running
+        # total, or the line would start at zero on a course already underway.
+        running = sum(1 for day in first_mastery.values() if day < start)
+        points = []
+        for day in _date_range(start, end):
+            running += newly_by_day.get(day, 0)
+            points.append(
+                {
+                    "date": day,
+                    "mastered_total": running,
+                    "newly_mastered": newly_by_day.get(day, 0),
+                    "misconceptions_raised": raised_by_day.get(day, 0),
+                }
+            )
+        return {
+            "points": points,
+            # A rising line says nothing without the total it climbs toward.
+            "possible_pairs": len(students) * len(objectives),
+        }
 
     async def get_system_health(self) -> dict[str, Any]:
         """Pipeline failures, retry burden, and what duration data is worth showing.

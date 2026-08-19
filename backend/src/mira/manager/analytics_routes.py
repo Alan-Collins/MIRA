@@ -121,6 +121,19 @@ async def get_needs_attention(
     )
 
 
+@router.get("/mastery-trend")
+async def get_mastery_trend(
+    request: Request,
+    since: str | None = None,
+    until: str | None = None,
+    module_id: int | None = None,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    return await _service(request).get_mastery_trend(
+        since=since, until=until, module_id=module_id
+    )
+
+
 @router.get("/system-health")
 async def get_system_health(
     request: Request,
