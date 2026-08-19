@@ -24,6 +24,32 @@ const DATA: ObjectiveAnalytics = {
   status_by_student: [],
   mastery_distribution: [],
   misconception_frequency: [],
+  misconception_statements: [
+    {
+      objective_id: 21,
+      objective_slug: 'tuple-mutability',
+      objective_label: 'Tuple mutability',
+      interpretation: 'thinks a tuple can be modified in place',
+      occurrence_count: 3,
+      open_count: 2,
+      student_count: 2,
+      first_seen: '2026-08-01T00:00:00Z',
+      last_seen: '2026-08-10T00:00:00Z',
+      rosters: { students: [BOB, CAROL] },
+    },
+    {
+      objective_id: null,
+      objective_slug: null,
+      objective_label: null,
+      interpretation: 'thinks print returns a string',
+      occurrence_count: 1,
+      open_count: 0,
+      student_count: 1,
+      first_seen: '2026-08-02T00:00:00Z',
+      last_seen: '2026-08-02T00:00:00Z',
+      rosters: { students: [BOB] },
+    },
+  ],
   unparented_misconceptions: null,
   hidden_test_results: [],
   regressions: [
@@ -66,6 +92,49 @@ function renderPanel(onOpenRoster = vi.fn()) {
 async function openRegressions() {
   await userEvent.click(screen.getByRole('button', { name: /^Regressions/ }));
 }
+
+describe('ObjectiveReportsPanel — what students believe', () => {
+  async function openBeliefs() {
+    await userEvent.click(screen.getByRole('button', { name: /What students believe/ }));
+  }
+
+  // Reporting counted misconceptions and never showed one. A tally of nine
+  // cannot change a lecture; the sentence can.
+  it('shows the misconception as the extractor worded it', async () => {
+    renderPanel();
+    await openBeliefs();
+    expect(screen.getByText('thinks a tuple can be modified in place')).toBeInTheDocument();
+  });
+
+  it('opens the students who hold a belief', async () => {
+    const onOpenRoster = renderPanel();
+    await openBeliefs();
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: /2 students — Students who believe: thinks a tuple can be modified in place/,
+      }),
+    );
+    expect(onOpenRoster).toHaveBeenCalledWith(
+      'Students who believe: thinks a tuple can be modified in place',
+      [BOB, CAROL],
+    );
+  });
+
+  // A belief the class got wrong and then fixed is a different fact from one
+  // they still hold, and both are worth seeing before next year's lecture.
+  it('keeps a resolved belief, with nothing open against it', async () => {
+    renderPanel();
+    await openBeliefs();
+    const row = screen.getByText('thinks print returns a string').closest('tr') as HTMLElement;
+    expect(row).toHaveTextContent('0');
+  });
+
+  it('says so when a belief hangs off no objective', async () => {
+    renderPanel();
+    await openBeliefs();
+    expect(screen.getByText('Not linked to an objective')).toBeInTheDocument();
+  });
+});
 
 describe('ObjectiveReportsPanel — regressions', () => {
   // One student losing a concept is between them and the mentor. A cluster on

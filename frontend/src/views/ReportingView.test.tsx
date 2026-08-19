@@ -107,6 +107,7 @@ const OVERVIEW = {
     misconception_frequency: [
       { objective_id: 21, objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', event_count: 3, open_count: 2, resolved_count: 1, student_count: 1, evidence_link: null },
     ],
+    misconception_statements: [],
     unparented_misconceptions: {
       event_count: 2,
       open_count: 1,

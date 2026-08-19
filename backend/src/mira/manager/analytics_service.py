@@ -143,6 +143,18 @@ def _completion_columns(row: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _belief_key(text: str) -> str:
+    """Group key for two students holding the same wrong belief.
+
+    Case, spacing and trailing punctuation differ between extractions of the
+    same sentence; anything past that is a genuinely different wording, and
+    merging on meaning would need a model. Two phrasings of one belief therefore
+    show as two rows — honest, and the objective they hang under keeps them
+    adjacent.
+    """
+    return " ".join(re.sub(r"[^a-z0-9 ]+", "", text.lower()).split())
+
+
 def _regression_span(state: dict[str, Any]) -> str:
     """When the objective was held and when it came apart.
 
@@ -1943,6 +1955,7 @@ class ManagerAnalyticsService:
                 "mastery_distribution": [],
                 "misconception_frequency": [],
                 "unparented_misconceptions": None,
+                "misconception_statements": [],
                 "regressions": [],
                 "hidden_test_results": [],
                 "assignment_gaps": [],
@@ -2115,6 +2128,14 @@ class ManagerAnalyticsService:
                 ),
             }
 
+        misconception_statements = self._misconception_statements(
+            events=events,
+            objectives=objectives,
+            exercises=exercises,
+            users=users,
+            resolved_uids=resolved_uids,
+            module_id=module_id,
+        )
         completion_rows = self._objective_exercise_completion_vs_mastery(
             events=events,
             exercises=exercises,
@@ -2144,6 +2165,7 @@ class ManagerAnalyticsService:
             "mastery_distribution": sorted(distribution.values(), key=lambda item: item["objective_slug"]),
             "misconception_frequency": misconception_frequency,
             "unparented_misconceptions": unparented_misconceptions,
+            "misconception_statements": misconception_statements,
             "regressions": sorted(
                 regressions.values(),
                 key=lambda item: (-item["regressed_count"], item["objective_slug"]),
@@ -2583,6 +2605,91 @@ class ManagerAnalyticsService:
     async def _event_index(self) -> dict[int, LearningEvidenceEvent]:
         """`latest_evidence_event_id` -> the event, for building roster links."""
         return {event.id: event for event in await self._evidence_events()}
+
+    def _misconception_statements(
+        self,
+        *,
+        events: list[LearningEvidenceEvent],
+        objectives: dict[int, dict[str, Any]],
+        exercises: dict[int, _ExerciseSummary],
+        users: dict[int, _UserSummary],
+        resolved_uids: set[str],
+        module_id: int | None,
+    ) -> list[dict[str, Any]]:
+        """What students actually believe, one row per belief.
+
+        Everything else about misconceptions on this page is a tally, and a
+        tally of nine cannot change a lecture. The extractor writes a sentence
+        for each one; this is where those sentences are, grouped so that the
+        same belief held by four students reads as one row with four students
+        rather than four rows.
+
+        A belief the cohort got wrong and then fixed stays, with `open_count` at
+        zero: "what they used to think" is a different fact from "what they
+        still think", and both are worth a look before next year's lecture.
+        """
+        grouped: dict[tuple[int | None, str], dict[str, Any]] = {}
+        for event in events:
+            if event.status != "misconception" or not (event.interpretation or "").strip():
+                continue
+            if event.objective_id is not None:
+                objective = objectives.get(event.objective_id)
+                if objective is None:
+                    continue
+                identity = self._objective_identity(objective)
+            else:
+                # Unattached misconceptions are scoped by their exercise, the
+                # only module they can be traced to.
+                if module_id is not None and (
+                    event.exercise_id is None or event.exercise_id not in exercises
+                ):
+                    continue
+                identity = {
+                    "objective_id": None,
+                    "objective_slug": None,
+                    "objective_label": None,
+                    "module_id": None,
+                }
+            key = (event.objective_id, _belief_key(event.interpretation))
+            row = grouped.setdefault(
+                key,
+                {
+                    **identity,
+                    # The first phrasing seen stands for the group; later ones
+                    # differ only in case, spacing or a full stop.
+                    "interpretation": event.interpretation.strip(),
+                    "occurrence_count": 0,
+                    "open_count": 0,
+                    "student_count": 0,
+                    "first_seen": event.created_at,
+                    "last_seen": event.created_at,
+                    "rosters": {"students": []},
+                    "_seen_users": set(),
+                },
+            )
+            row["occurrence_count"] += 1
+            if event.event_uid not in resolved_uids:
+                row["open_count"] += 1
+            row["first_seen"] = min(row["first_seen"], event.created_at)
+            row["last_seen"] = max(row["last_seen"], event.created_at)
+            if event.user_id not in row["_seen_users"]:
+                row["_seen_users"].add(event.user_id)
+                row["student_count"] += 1
+                row["rosters"]["students"].append(
+                    _roster_entry(
+                        users.get(_as_user_key(event.user_id)),
+                        user_id=event.user_id,
+                        detail=event.evidence_excerpt or event.interpretation,
+                        evidence_link=self._event_link(event),
+                    )
+                )
+        rows = []
+        for row in grouped.values():
+            row.pop("_seen_users")
+            rows.append(row)
+        # Most widely held first: one student is a slip, four is the lecture.
+        rows.sort(key=lambda item: (-item["student_count"], -item["open_count"], item["interpretation"]))
+        return rows
 
     def _misconception_rosters(
         self,

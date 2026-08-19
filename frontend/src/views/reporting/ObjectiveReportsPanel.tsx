@@ -8,6 +8,7 @@ import { useReportTable } from './useReportTable';
 import { filtersActive, type ReportFilters, type SortValue } from './tableTools';
 import type {
   HiddenTestResultRow,
+  MisconceptionStatement,
   ObjectiveAnalytics,
   ObjectiveDebugPayload,
   ObjectiveDistributionRow,
@@ -33,6 +34,14 @@ const distributionAccessor = (row: ObjectiveDistributionRow, key: string): SortV
   return row.misconception_count;
 };
 
+const statementAccessor = (row: MisconceptionStatement, key: string): SortValue => {
+  if (key === 'belief') return row.interpretation;
+  if (key === 'objective') return displayObjectiveName(row);
+  if (key === 'students') return row.student_count;
+  if (key === 'open') return row.open_count;
+  return row.last_seen;
+};
+
 const regressionAccessor = (row: RegressionRow, key: string): SortValue =>
   key === 'objective' ? displayObjectiveName(row) : row.regressed_count;
 
@@ -56,6 +65,7 @@ const EMPTY: ObjectiveAnalytics = {
   status_by_student: [],
   mastery_distribution: [],
   misconception_frequency: [],
+  misconception_statements: [],
   unparented_misconceptions: null,
   hidden_test_results: [],
   regressions: [],
@@ -99,6 +109,7 @@ export function ObjectiveReportsPanel({
   // cannot narrow it — showing an unchanged pair of counts next to filtered rows
   // would read as "these belong to the student you selected". Hidden instead.
   const unparented = filtersActive(filters) ? null : data.unparented_misconceptions ?? null;
+  const statements = useReportTable(data.misconception_statements, filters, statementAccessor);
   const regressions = useReportTable(data.regressions, filters, regressionAccessor);
   const hiddenTests = useReportTable(data.hidden_test_results, filters, hiddenTestAccessor);
 
@@ -288,6 +299,50 @@ export function ObjectiveReportsPanel({
             {misconceptions.rows.length === 0 && !unparented && (
               <tr>
                 <td colSpan={5}>No misconceptions recorded.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </ReportSection>
+
+      <ReportSection
+        id="misconception-statements"
+        title="What students believe"
+        count={statements.count}
+        hideWhenEmpty={hideEmpty}
+      >
+        <p className="report-section-note">
+          The misconceptions themselves, as the extractor worded them, most widely held first —
+          the one thing on this page that can change a lecture rather than describe a cohort.
+          A belief the class got wrong and then fixed stays here with nothing open against it,
+          because what they used to think is worth knowing too.
+        </p>
+        <table className="reporting-table">
+          <thead>
+            <tr>
+              <SortableTh sortKey="belief" label="Belief" sort={statements.sort} onSort={statements.onSort} />
+              <SortableTh sortKey="objective" label="Objective" sort={statements.sort} onSort={statements.onSort} />
+              <SortableTh sortKey="students" label="Students" sort={statements.sort} onSort={statements.onSort} numeric />
+              <SortableTh sortKey="open" label="Still open" sort={statements.sort} onSort={statements.onSort} numeric />
+            </tr>
+          </thead>
+          <tbody>
+            {statements.rows.map((item) => (
+              <tr key={`${item.objective_id ?? 'none'}-${item.interpretation}`}>
+                <td className="report-cell-belief">{item.interpretation}</td>
+                <td>{item.objective_label ?? 'Not linked to an objective'}</td>
+                <CountCell
+                  value={item.student_count}
+                  roster={item.rosters?.students}
+                  title={`Students who believe: ${item.interpretation}`}
+                  onOpen={onOpenRoster}
+                />
+                <td className="report-cell-numeric">{item.open_count}</td>
+              </tr>
+            ))}
+            {statements.rows.length === 0 && (
+              <tr>
+                <td colSpan={4}>No misconceptions recorded.</td>
               </tr>
             )}
           </tbody>

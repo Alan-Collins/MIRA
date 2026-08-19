@@ -683,6 +683,11 @@
   color: var(--accent);
 }
 
+/* A belief is a sentence, not a label: give it room and let it wrap. */
+.report-cell-belief {
+  max-width: 46ch;
+}
+
 .report-cell-numeric {
   text-align: right;
   font-variant-numeric: tabular-nums;

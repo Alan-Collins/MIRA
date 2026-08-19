@@ -139,10 +139,28 @@ export type RegressionRow = {
   regressed_count: number;
   rosters?: Rosters;
 };
+/** One belief, as the extractor worded it, with everyone who holds it.
+ *  Grouped on a normalised form of the sentence: case, spacing and trailing
+ *  punctuation differ between extractions of the same statement, and merging on
+ *  meaning would need a model — so two phrasings of one belief show as two
+ *  rows, adjacent under their objective. */
+export type MisconceptionStatement = {
+  objective_id: number | null;
+  objective_slug: string | null;
+  objective_label: string | null;
+  interpretation: string;
+  occurrence_count: number;
+  open_count: number;
+  student_count: number;
+  first_seen: string | null;
+  last_seen: string | null;
+  rosters?: Rosters;
+};
 export type ObjectiveAnalytics = {
   status_by_student: ObjectiveStatusRow[];
   mastery_distribution: ObjectiveDistributionRow[];
   misconception_frequency: ObjectiveMisconceptionRow[];
+  misconception_statements: MisconceptionStatement[];
   unparented_misconceptions?: UnparentedMisconceptions | null;
   hidden_test_results: HiddenTestResultRow[];
   regressions: RegressionRow[];

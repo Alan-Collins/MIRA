@@ -373,3 +373,105 @@ async def test_the_headline_counts_students_nobody_has_assessed(service, seeded,
 async def test_the_headline_carries_the_hidden_test_alarm(service, seeded_exercise):
     headline = (await service.get_overview())["headline"]
     assert headline["hidden_tests_passed_without_mastery"] == 1
+
+
+@pytest.fixture
+async def believed(sqlite_repo, course_repo, evidence_repo, seeded):
+    """Two students hold the same wrong belief, in the same words, and a third
+    holds a different one. Bob's is later resolved."""
+    run, objective = seeded["run"], seeded["objective"]
+    same = "thinks a tuple can be modified in place"
+    for user_id, text in (("1", same), ("3", same), ("2", "thinks tuples and lists are the same type")):
+        await evidence_repo.append_event(
+            event_uid=f"ev-belief-{user_id}",
+            user_id=user_id,
+            course_run_id=run.id,
+            objective_id=objective.id,
+            exercise_id=None,
+            conv_id=f"conv-{user_id}",
+            session_id=None,
+            status="misconception",
+            evidence_kind="explanation",
+            evidence_excerpt="said so",
+            interpretation=text,
+            confidence="high",
+        )
+    await evidence_repo.append_event(
+        event_uid="ev-belief-resolved",
+        user_id="2",
+        course_run_id=run.id,
+        objective_id=objective.id,
+        exercise_id=None,
+        conv_id="conv-2",
+        session_id=None,
+        status="mastered",
+        evidence_kind="explanation",
+        evidence_excerpt="corrected",
+        interpretation="now distinguishes them",
+        confidence="high",
+        resolves_event_uid="ev-belief-2",
+    )
+    return seeded
+
+
+def _statement(payload, text):
+    return next(
+        row
+        for row in payload["objectives"]["misconception_statements"]
+        if row["interpretation"] == text
+    )
+
+
+async def test_the_page_says_what_students_actually_believe(service, believed):
+    """Reporting counted misconceptions and never showed one. A tally of nine
+    cannot change a lecture; the sentences can."""
+    rows = (await service.get_overview())["objectives"]["misconception_statements"]
+    assert "thinks a tuple can be modified in place" in [row["interpretation"] for row in rows]
+
+
+async def test_the_same_belief_held_twice_is_one_row(service, believed):
+    row = _statement(await service.get_overview(), "thinks a tuple can be modified in place")
+
+    assert row["student_count"] == 2
+    assert row["occurrence_count"] == 2
+    assert _names(row["rosters"]["students"]) == ["alice", "carol"]
+
+
+async def test_a_resolved_belief_is_marked_rather_than_dropped(service, believed):
+    """What a cohort got wrong and then fixed is a different fact from what it
+    still believes, and both are worth seeing."""
+    row = _statement(await service.get_overview(), "thinks tuples and lists are the same type")
+    assert row["open_count"] == 0
+    assert row["occurrence_count"] == 1
+
+
+async def test_statements_are_ranked_by_how_many_students_hold_them(service, believed):
+    rows = (await service.get_overview())["objectives"]["misconception_statements"]
+    counts = [row["student_count"] for row in rows]
+    assert counts == sorted(counts, reverse=True)
+
+
+async def test_a_statement_names_the_objective_it_belongs_to(service, believed):
+    row = _statement(await service.get_overview(), "thinks a tuple can be modified in place")
+    assert row["objective_label"] == "Tuple mutability"
+
+
+async def test_wording_that_differs_only_in_case_and_spacing_still_groups(
+    service, believed, evidence_repo, seeded
+):
+    await evidence_repo.append_event(
+        event_uid="ev-belief-shouty",
+        user_id="2",
+        course_run_id=seeded["run"].id,
+        objective_id=seeded["objective"].id,
+        exercise_id=None,
+        conv_id="conv-2",
+        session_id=None,
+        status="misconception",
+        evidence_kind="explanation",
+        evidence_excerpt="said so",
+        interpretation="Thinks a tuple can be modified  in place.",
+        confidence="high",
+    )
+    row = _statement(await service.get_overview(), "thinks a tuple can be modified in place")
+    assert row["student_count"] == 3
