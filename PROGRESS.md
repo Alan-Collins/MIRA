@@ -1,5 +1,33 @@
 # Progress
 
+## ✅ Exercise History becomes a search (2026-08-19)
+
+The manager view had one axis — pick a student, read their sessions — and opened on an empty page
+until a student was named. Two questions arrived at it constantly and neither could be asked:
+*whose session is this ID*, and *who has done this exercise*. The first had no answer anywhere in
+the app: a student pasting a conv_id into email or Slack was pasting something MIRA offered no way
+to look up, even though `GET /manager/analytics/evidence/{conv_id}` had always resolved one.
+
+`GET /manager/exercise-history` takes every filter optional and ANDed: session ID, student,
+free text over exercise and conversation titles, kind, module, date range, and a toggle for the
+unprocessed/test/popup sessions the baseline predicates hide. Rows carry their own student, since
+results now span students, and their own state, so a session can be labelled rather than dropped.
+
+**A session ID is a lookup, not a filter.** Run it through the ordinary WHERE and the search
+returns nothing in precisely the case it exists for — an ID is usually passed around *because*
+that session went wrong, which is to say it is unsummarised, or a test run, or a popup. So an ID
+matches exactly one session in whatever state it is in, ignores every other argument, and the
+filter bar goes inert beside one rather than implying it still narrows anything. `#/history/<id>`
+deep-links to it, so the thing shared can be a link.
+
+Two smaller notes. The owner/exercise indexes are created after the evolved-column migrations,
+not in `schema.sql` — the script runs first and never revisits a table an earlier release
+created — and each is skipped when its column is absent, since failing a connect over an
+optimisation would be the worse outcome. Module filtering judges an exercise by where it lives
+*now*, and drops mentor chats and anything else with no exercise; the view says so rather than
+quietly returning less. Reporting's by-exercise section keeps its mastery rollups and points here
+for the axes it lacks.
+
 ## ✅ Reporting audit, round three: the features the tables were missing (2026-08-19)
 
 The last of the audit. Rounds one and two fixed the drill-downs and what the tables are *of*;
