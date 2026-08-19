@@ -143,6 +143,19 @@ def _completion_columns(row: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _regression_span(state: dict[str, Any]) -> str:
+    """When the objective was held and when it came apart.
+
+    The pair of dates is what separates a real regression from the extractor
+    disagreeing with itself a day apart.
+    """
+    held = (state.get("mastered_at") or "")[:10]
+    lost = (state.get("regressed_at") or "")[:10]
+    if held and lost:
+        return f"mastered {held} → regressed {lost}"
+    return f"regressed {lost}" if lost else state["current_status"]
+
+
 def _empty_status_rosters() -> dict[str, list[dict[str, Any]]]:
     return {"students": [], **{key: [] for key in MASTERY_STATUS_KEYS}}
 
@@ -1897,7 +1910,7 @@ class ManagerAnalyticsService:
                 "mastery_distribution": [],
                 "misconception_frequency": [],
                 "unparented_misconceptions": None,
-                "regression_cases": [],
+                "regressions": [],
                 "hidden_test_results": [],
                 "assignment_gaps": [],
                 "students_needing_follow_up": [],
@@ -1926,7 +1939,11 @@ class ManagerAnalyticsService:
 
         status_by_student = []
         distribution: dict[int, dict[str, Any]] = {}
-        regression_cases = []
+        # Ranked by objective, not listed per student: one person losing a
+        # concept is between them and the mentor, while a cluster on one
+        # objective says the exercise teaches something that does not stick —
+        # or that the extractor is contradicting itself between session kinds.
+        regressions: dict[int, dict[str, Any]] = {}
         follow_up = []
         for state in states:
             objective = objectives.get(state["objective_id"])
@@ -1981,7 +1998,23 @@ class ManagerAnalyticsService:
             if state["current_status"] in bucket["rosters"]:
                 bucket["rosters"][state["current_status"]].append(roster_entry)
             if state["trend"] == "regression":
-                regression_cases.append(row)
+                bucket = regressions.setdefault(
+                    state["objective_id"],
+                    {
+                        **self._objective_identity(objective),
+                        "regressed_count": 0,
+                        "rosters": {"regressed": []},
+                    },
+                )
+                bucket["regressed_count"] += 1
+                bucket["rosters"]["regressed"].append(
+                    _roster_entry(
+                        user,
+                        user_id=state["user_id"],
+                        detail=_regression_span(state),
+                        evidence_link=self._event_link(latest),
+                    )
+                )
             if state["current_status"] in {"misconception", "struggling", "partial"} or state["trend"] == "regression":
                 follow_up.append(row)
 
@@ -2063,14 +2096,16 @@ class ManagerAnalyticsService:
 
         status_by_student.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
         misconception_frequency.sort(key=lambda item: (-item["event_count"], item["objective_slug"]))
-        regression_cases.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
         follow_up.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
         return {
             "status_by_student": status_by_student,
             "mastery_distribution": sorted(distribution.values(), key=lambda item: item["objective_slug"]),
             "misconception_frequency": misconception_frequency,
             "unparented_misconceptions": unparented_misconceptions,
-            "regression_cases": regression_cases,
+            "regressions": sorted(
+                regressions.values(),
+                key=lambda item: (-item["regressed_count"], item["objective_slug"]),
+            ),
             "hidden_test_results": hidden_results,
             "assignment_gaps": assignment_gaps,
             "students_needing_follow_up": follow_up,

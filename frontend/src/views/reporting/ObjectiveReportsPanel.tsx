@@ -13,6 +13,7 @@ import type {
   ObjectiveDistributionRow,
   ObjectiveMisconceptionRow,
   ObjectiveStatusRow,
+  RegressionRow,
   RosterEntry,
 } from './types';
 
@@ -31,6 +32,9 @@ const distributionAccessor = (row: ObjectiveDistributionRow, key: string): SortV
   if (key === 'mastered') return row.mastered_count;
   return row.misconception_count;
 };
+
+const regressionAccessor = (row: RegressionRow, key: string): SortValue =>
+  key === 'objective' ? displayObjectiveName(row) : row.regressed_count;
 
 const misconceptionAccessor = (row: ObjectiveMisconceptionRow, key: string): SortValue => {
   if (key === 'objective') return displayObjectiveName(row);
@@ -54,7 +58,7 @@ const EMPTY: ObjectiveAnalytics = {
   misconception_frequency: [],
   unparented_misconceptions: null,
   hidden_test_results: [],
-  regression_cases: [],
+  regressions: [],
   students_needing_follow_up: [],
 };
 
@@ -95,7 +99,7 @@ export function ObjectiveReportsPanel({
   // cannot narrow it — showing an unchanged pair of counts next to filtered rows
   // would read as "these belong to the student you selected". Hidden instead.
   const unparented = filtersActive(filters) ? null : data.unparented_misconceptions ?? null;
-  const regressions = useReportTable(data.regression_cases, filters, statusAccessor);
+  const regressions = useReportTable(data.regressions, filters, regressionAccessor);
   const hiddenTests = useReportTable(data.hidden_test_results, filters, hiddenTestAccessor);
 
   return (
@@ -297,29 +301,34 @@ export function ObjectiveReportsPanel({
         totalCount={regressions.total}
         hideWhenEmpty={hideEmpty}
       >
+        <p className="report-section-note">
+          Ranked by objective. One student losing a concept is between them and the mentor; a
+          cluster on one objective says the exercise teaches something that does not stick — or
+          that the extractor is contradicting itself between session kinds. The roster gives each
+          student the dates they held it and lost it.
+        </p>
         <table className="reporting-table">
           <thead>
             <tr>
               <SortableTh sortKey="objective" label="Objective" sort={regressions.sort} onSort={regressions.onSort} />
-              <SortableTh sortKey="student" label="Student" sort={regressions.sort} onSort={regressions.onSort} />
-              <SortableTh sortKey="status" label="Status" sort={regressions.sort} onSort={regressions.onSort} />
-              <th>Evidence</th>
+              <SortableTh sortKey="regressed" label="Students who regressed" sort={regressions.sort} onSort={regressions.onSort} numeric />
             </tr>
           </thead>
           <tbody>
             {regressions.rows.map((item) => (
-              <tr key={`${item.objective_id}-${item.user_id}`}>
+              <tr key={item.objective_id}>
                 <td>{displayObjectiveName(item)}</td>
-                <td>{displayUserName(item)}</td>
-                <td>
-                  <StatusChip status={item.current_status} />
-                </td>
-                <td>{renderEvidenceAnchor('Evidence', item.evidence_link)}</td>
+                <CountCell
+                  value={item.regressed_count}
+                  roster={item.rosters?.regressed}
+                  title={`Regressed — ${displayObjectiveName(item)}`}
+                  onOpen={onOpenRoster}
+                />
               </tr>
             ))}
             {regressions.rows.length === 0 && (
               <tr>
-                <td colSpan={4}>No regressions detected.</td>
+                <td colSpan={2}>No regressions detected.</td>
               </tr>
             )}
           </tbody>

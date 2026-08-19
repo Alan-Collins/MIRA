@@ -106,10 +106,7 @@ const OVERVIEW = {
       student_count: 2,
       evidence_link: null,
     },
-    regression_cases: [],
-    exercise_completion_vs_mastery: [
-      { exercise_id: 30, exercise_title: 'Tuple Sorter', completed_count: 2, mastered_student_count: 1, completed_without_mastery_count: 1, popup_session_count: 0, evidence_link: null },
-    ],
+    regressions: [],
     hidden_test_results: [
       { exercise_id: 30, exercise_title: 'Tuple Sorter', run_count: 1, passed_count: 1, passed_without_mastery_count: 1 },
     ],

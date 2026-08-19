@@ -130,13 +130,22 @@ export type HiddenTestResultRow = {
   passed_without_mastery_count: number;
   rosters?: Rosters;
 };
+/** Regressions, ranked by objective. One student losing a concept is between
+ *  them and the mentor; a cluster on one objective is the manager's problem. */
+export type RegressionRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  regressed_count: number;
+  rosters?: Rosters;
+};
 export type ObjectiveAnalytics = {
   status_by_student: ObjectiveStatusRow[];
   mastery_distribution: ObjectiveDistributionRow[];
   misconception_frequency: ObjectiveMisconceptionRow[];
   unparented_misconceptions?: UnparentedMisconceptions | null;
   hidden_test_results: HiddenTestResultRow[];
-  regression_cases: ObjectiveStatusRow[];
+  regressions: RegressionRow[];
   students_needing_follow_up: ObjectiveStatusRow[];
 };
 /** One at-risk objective on a triage row. */

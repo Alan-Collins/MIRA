@@ -304,3 +304,48 @@ async def test_assisted_share_by_objective_carries_its_events(service, seeded_ex
     assert _names(rosters["mastery_events"]) == ["alice", "alice", "carol"]
     assert _names(rosters["assisted_events"]) == ["carol"]
     assert "evidence_link" not in row
+
+
+@pytest.fixture
+async def regressed(sqlite_repo, course_repo, evidence_repo, seeded):
+    """Bob's tuple mastery came apart, and carol's too. A single regression is
+    noise; a cluster on one objective says the exercise does not make it stick."""
+    run, objective = seeded["run"], seeded["objective"]
+    for user_id in ("2", "3"):
+        await evidence_repo.upsert_objective_state(
+            user_id=user_id,
+            course_run_id=run.id,
+            objective_id=objective.id,
+            current_status="struggling",
+            trend="regression",
+            latest_evidence_event_id=seeded["events"][user_id].id,
+            mastered_at="2026-08-01T00:00:00Z",
+            regressed_at="2026-08-10T00:00:00Z",
+        )
+    return seeded
+
+
+async def test_regressions_are_ranked_by_objective(service, regressed):
+    overview = await service.get_overview()
+    rows = overview["objectives"]["regressions"]
+
+    assert [row["objective_label"] for row in rows] == ["Tuple mutability"]
+    assert rows[0]["regressed_count"] == 2
+
+
+async def test_a_regression_row_carries_the_students_who_lost_it(service, regressed):
+    row = (await service.get_overview())["objectives"]["regressions"][0]
+
+    roster = row["rosters"]["regressed"]
+    assert _names(roster) == ["bob", "carol"]
+    # When it was held and when it came apart — the two dates that say whether
+    # this is a real regression or the extractor contradicting itself.
+    assert "2026-08-01" in roster[0]["detail"]
+    assert "2026-08-10" in roster[0]["detail"]
+    assert roster[0]["evidence_link"]
+
+
+async def test_the_flat_per_student_regression_list_is_gone(service, regressed):
+    """One row per student × objective asked a manager to intervene person by
+    person. The cluster is what they can act on."""
+    assert "regression_cases" not in (await service.get_overview())["objectives"]
