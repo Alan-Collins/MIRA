@@ -122,16 +122,6 @@ export type UnparentedMisconceptions = {
   student_count: number;
   rosters?: Rosters;
 };
-export type CompletionMasteryRow = {
-  exercise_id: number;
-  exercise_title: string | null;
-  completed_count: number;
-  mastered_student_count: number;
-  completed_without_mastery_count: number;
-  popup_session_count?: number;
-  popup_user_count?: number;
-  rosters?: Rosters;
-};
 export type HiddenTestResultRow = {
   exercise_id: number;
   exercise_title: string | null;
@@ -145,7 +135,6 @@ export type ObjectiveAnalytics = {
   mastery_distribution: ObjectiveDistributionRow[];
   misconception_frequency: ObjectiveMisconceptionRow[];
   unparented_misconceptions?: UnparentedMisconceptions | null;
-  exercise_completion_vs_mastery: CompletionMasteryRow[];
   hidden_test_results: HiddenTestResultRow[];
   regression_cases: ObjectiveStatusRow[];
   students_needing_follow_up: ObjectiveStatusRow[];
@@ -333,12 +322,21 @@ export type FunnelRow = {
   eligible_count: number;
   started_count: number;
   in_progress_count: number;
-  finished_count: number;
+  /** The student's own `user_exercise_state` flag — not `completed_count`,
+   *  which is the extraction pipeline's verdict on the transcript. */
+  marked_done_count: number;
   never_started_count: number;
   never_ran_count: number;
   session_count: number;
   median_minutes: number | null;
   median_turns: number | null;
+  completed_count: number;
+  mastered_student_count: number;
+  completed_without_mastery_count: number;
+  popup_session_count: number;
+  popup_user_count: number;
+  objectives: Array<{ objective_id: number; objective_slug: string; objective_label: string | null }>;
+  rosters?: Rosters;
 };
 export type RepeatAttemptRow = {
   exercise_id: number;

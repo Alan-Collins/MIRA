@@ -268,8 +268,12 @@ async def seeded_exercise(
 async def test_completion_vs_mastery_carries_who_completed_and_who_mastered(
     service, seeded_exercise
 ):
-    overview = await service.get_overview()
-    row = overview["objectives"]["exercise_completion_vs_mastery"][0]
+    # These columns live on the per-exercise funnel row now.
+    engagement = await service.get_engagement()
+    row = next(
+        row for row in engagement["funnel"]
+        if row["exercise_id"] == seeded_exercise["exercise"].id
+    )
 
     assert row["completed_count"] == 2
     rosters = row["rosters"]

@@ -103,14 +103,16 @@ def _row(data: dict, exercise_id: int) -> dict:
     return next(r for r in data["funnel"] if r["exercise_id"] == exercise_id)
 
 
-def test_funnel_counts_started_in_progress_and_finished(client: TestClient) -> None:
+def test_funnel_counts_started_in_progress_and_marked_done(client: TestClient) -> None:
     token = _manager_token(client)
     seeded = _seed(client)
 
     row = _row(_get(client, token), seeded["live_id"])
 
     assert row["started_count"] == 2
-    assert row["finished_count"] == 1
+    # The student's own `user_exercise_state` flag, named apart from the
+    # pipeline's `completed_count` on the same row.
+    assert row["marked_done_count"] == 1
     assert row["in_progress_count"] == 1
 
 

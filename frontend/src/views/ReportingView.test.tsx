@@ -402,16 +402,24 @@ describe('ReportingView — sidebar sections', () => {
     expect(await screen.findByTestId('mastery-grid')).toBeInTheDocument();
   });
 
-  it('renders objective reports including completion-vs-mastery', async () => {
+  it('renders the objective-keyed reports', async () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
-    expect(await screen.findByText('Completion vs Mastery')).toBeInTheDocument();
-    expect(screen.getByText('Status by Student')).toBeInTheDocument();
+    expect(await screen.findByText('Status by Student')).toBeInTheDocument();
     expect(screen.getByText('Misconception Frequency')).toBeInTheDocument();
     // Open vs resolved counts are surfaced per objective alongside the total.
     await openSection('Misconception Frequency');
     expect(screen.getByRole('columnheader', { name: /Open/ })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: /Resolved/ })).toBeInTheDocument();
+  });
+
+  // Completion and mastery were a second exercise-keyed table two sections away
+  // from the funnel; they are columns on the per-exercise row now.
+  it('no longer keeps a separate completion-vs-mastery table', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
+    await screen.findByText('Status by Student');
+    expect(screen.queryByText('Completion vs Mastery')).toBeNull();
   });
 
   it('shows unparented misconceptions as their own row (not attributed to an objective)', async () => {
@@ -674,7 +682,7 @@ describe('ReportingView — reading the reports', () => {
     ).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Engagement' }));
-    expect(await screen.findByRole('button', { name: /Exercise funnel/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Per exercise/ })).toBeInTheDocument();
   });
 
   it('opens the needs-attention triage section', async () => {

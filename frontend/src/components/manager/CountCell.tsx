@@ -7,6 +7,8 @@ type Props = {
   /** What the set is — the roster dialog's heading, and the button's label. */
   title: string;
   onOpen: (title: string, entries: RosterEntry[]) => void;
+  /** Hover text for the cell, where the column header alone is ambiguous. */
+  cellTitle?: string;
 };
 
 /**
@@ -18,13 +20,13 @@ type Props = {
  * already a precise claim about a named set. Clicking 7 under Mastered can only
  * mean those seven, so the dialog needs no disambiguating tabs.
  */
-export function CountCell({ value, roster, title, onOpen }: Props) {
+export function CountCell({ value, roster, title, onOpen, cellTitle }: Props) {
   if (!roster || roster.length === 0) {
-    return <td className="report-cell-numeric">{value}</td>;
+    return <td className="report-cell-numeric" title={cellTitle}>{value}</td>;
   }
   const noun = roster.length === 1 ? 'student' : 'students';
   return (
-    <td className="report-cell-numeric">
+    <td className="report-cell-numeric" title={cellTitle}>
       <button
         type="button"
         className="report-count-button"

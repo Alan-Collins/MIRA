@@ -1195,15 +1195,21 @@ def test_overview_module_filter_scopes_objective_sections_including_hidden_tests
     ).json()
     assert len(in_module["objectives"]["hidden_test_results"]) == 1
     assert in_module["objectives"]["hidden_test_results"][0]["exercise_id"] == ids["exercise_id"]
-    assert len(in_module["objectives"]["exercise_completion_vs_mastery"]) == 1
     assert len(in_module["objectives"]["status_by_student"]) > 0
+
+    # Completion and mastery moved onto the engagement funnel row, and the
+    # module filter has to reach them there instead.
+    in_module_funnel = client.get(
+        f"/manager/analytics/engagement?module_id={ids['module_id']}", headers=headers
+    ).json()["funnel"]
+    assert [row["exercise_id"] for row in in_module_funnel] == [ids["exercise_id"]]
+    assert in_module_funnel[0]["completed_count"] == 2
 
     # A different module scopes every objective section — including hidden tests — to empty.
     other = client.get(
         f"/manager/analytics/overview?module_id={ids['module_id'] + 1000}", headers=headers
     ).json()
     assert other["objectives"]["hidden_test_results"] == []
-    assert other["objectives"]["exercise_completion_vs_mastery"] == []
     assert other["objectives"]["status_by_student"] == []
     assert other["objectives"]["mastery_distribution"] == []
     assert other["objectives"]["assignment_gaps"] == []
@@ -1213,15 +1219,24 @@ def test_structured_analytics_keep_completion_hidden_tests_and_mastery_separate(
     token = _manager_token(client)
     ids = _seed_structured_objective_fixture(client)
 
-    resp = client.get("/manager/analytics/overview", headers={"Authorization": f"Bearer {token}"})
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = client.get("/manager/analytics/overview", headers=headers)
 
     assert resp.status_code == 200
     data = resp.json()
-    exercise_row = data["objectives"]["exercise_completion_vs_mastery"][0]
-    assert exercise_row["exercise_id"] == ids["exercise_id"]
+
+    # Completion and mastery are columns on the per-exercise funnel row now.
+    funnel = client.get("/manager/analytics/engagement", headers=headers).json()["funnel"]
+    exercise_row = next(
+        row for row in funnel if row["exercise_id"] == ids["exercise_id"]
+    )
     assert exercise_row["completed_count"] == 2
     assert exercise_row["mastered_student_count"] == 1
-    assert exercise_row["students_completed_without_mastery"][0]["user_id"] == "objective-alice"
+    # The name-only list is gone: the roster carries the same students with a
+    # link to each one's session.
+    assert [e["user_id"] for e in exercise_row["rosters"]["without_mastery"]] == [
+        "objective-alice"
+    ]
 
     hidden_row = data["objectives"]["hidden_test_results"][0]
     assert hidden_row["exercise_id"] == ids["exercise_id"]

@@ -7,7 +7,6 @@ import { displayObjectiveName, displayUserName, renderEvidenceAnchor } from './s
 import { useReportTable } from './useReportTable';
 import { filtersActive, type ReportFilters, type SortValue } from './tableTools';
 import type {
-  CompletionMasteryRow,
   HiddenTestResultRow,
   ObjectiveAnalytics,
   ObjectiveDebugPayload,
@@ -41,13 +40,6 @@ const misconceptionAccessor = (row: ObjectiveMisconceptionRow, key: string): Sor
   return row.student_count;
 };
 
-const completionAccessor = (row: CompletionMasteryRow, key: string): SortValue => {
-  if (key === 'exercise') return row.exercise_title ?? `Exercise ${row.exercise_id}`;
-  if (key === 'completed') return row.completed_count;
-  if (key === 'mastered') return row.mastered_student_count;
-  if (key === 'without_mastery') return row.completed_without_mastery_count;
-  return row.popup_session_count ?? 0;
-};
 
 const hiddenTestAccessor = (row: HiddenTestResultRow, key: string): SortValue => {
   if (key === 'exercise') return row.exercise_title ?? `Exercise ${row.exercise_id}`;
@@ -61,7 +53,6 @@ const EMPTY: ObjectiveAnalytics = {
   mastery_distribution: [],
   misconception_frequency: [],
   unparented_misconceptions: null,
-  exercise_completion_vs_mastery: [],
   hidden_test_results: [],
   regression_cases: [],
   students_needing_follow_up: [],
@@ -105,7 +96,6 @@ export function ObjectiveReportsPanel({
   // would read as "these belong to the student you selected". Hidden instead.
   const unparented = filtersActive(filters) ? null : data.unparented_misconceptions ?? null;
   const regressions = useReportTable(data.regression_cases, filters, statusAccessor);
-  const completion = useReportTable(data.exercise_completion_vs_mastery, filters, completionAccessor);
   const hiddenTests = useReportTable(data.hidden_test_results, filters, hiddenTestAccessor);
 
   return (
@@ -332,60 +322,6 @@ export function ObjectiveReportsPanel({
                 <td colSpan={4}>No regressions detected.</td>
               </tr>
             )}
-          </tbody>
-        </table>
-      </ReportSection>
-
-      <ReportSection
-        id="completion-vs-mastery"
-        title="Completion vs Mastery"
-        count={completion.count}
-        hideWhenEmpty={hideEmpty}
-      >
-        <table className="reporting-table">
-          <thead>
-            <tr>
-              <SortableTh sortKey="exercise" label="Exercise" sort={completion.sort} onSort={completion.onSort} />
-              <SortableTh sortKey="completed" label="Completed" sort={completion.sort} onSort={completion.onSort} numeric />
-              <SortableTh sortKey="mastered" label="Mastered" sort={completion.sort} onSort={completion.onSort} numeric />
-              <SortableTh
-                sortKey="without_mastery"
-                label="Completed Without Mastery"
-                sort={completion.sort}
-                onSort={completion.onSort}
-                numeric
-              />
-              <SortableTh sortKey="popups" label="Popup uses" sort={completion.sort} onSort={completion.onSort} numeric />
-            </tr>
-          </thead>
-          <tbody>
-            {completion.rows.map((item) => {
-              const name = item.exercise_title ?? `Exercise ${item.exercise_id}`;
-              return (
-                <tr key={item.exercise_id}>
-                  <td>{name}</td>
-                  <CountCell
-                    value={item.completed_count}
-                    roster={item.rosters?.completed}
-                    title={`Completed — ${name}`}
-                    onOpen={onOpenRoster}
-                  />
-                  <CountCell
-                    value={item.mastered_student_count}
-                    roster={item.rosters?.mastered}
-                    title={`Mastered — ${name}`}
-                    onOpen={onOpenRoster}
-                  />
-                  <CountCell
-                    value={item.completed_without_mastery_count}
-                    roster={item.rosters?.without_mastery}
-                    title={`Completed without mastery — ${name}`}
-                    onOpen={onOpenRoster}
-                  />
-                  <td className="report-cell-numeric">{item.popup_session_count ?? 0}</td>
-                </tr>
-              );
-            })}
           </tbody>
         </table>
       </ReportSection>

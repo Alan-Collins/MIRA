@@ -872,6 +872,7 @@ export function ReportingView() {
                   engagement={engagement}
                   filters={filters}
                   hideEmpty={hideEmpty}
+                  onOpenRoster={openRoster}
                 />
               )}
             </section>

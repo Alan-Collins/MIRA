@@ -112,6 +112,37 @@ def _as_user_key(user_id: Any) -> Any:
         return user_id
 
 
+def _completion_columns(row: dict[str, Any] | None) -> dict[str, Any]:
+    """The completion/mastery half of a per-exercise row.
+
+    An exercise nobody has completed still gets a row — the funnel is the list
+    of exercises, and completion only ever added columns to it — so absence has
+    to render as zeroes rather than as missing keys.
+    """
+    if row is None:
+        return {
+            "objectives": [],
+            "completed_count": 0,
+            "mastered_student_count": 0,
+            "completed_without_mastery_count": 0,
+            "popup_session_count": 0,
+            "popup_user_count": 0,
+            "rosters": {"completed": [], "mastered": [], "without_mastery": []},
+        }
+    return {
+        key: row[key]
+        for key in (
+            "objectives",
+            "completed_count",
+            "mastered_student_count",
+            "completed_without_mastery_count",
+            "popup_session_count",
+            "popup_user_count",
+            "rosters",
+        )
+    }
+
+
 def _empty_status_rosters() -> dict[str, list[dict[str, Any]]]:
     return {"students": [], **{key: [] for key in MASTERY_STATUS_KEYS}}
 
@@ -672,6 +703,13 @@ class ManagerAnalyticsService:
         now = at or datetime.now(timezone.utc)
         users = await self._load_users()
         students = {uid: u for uid, u in users.items() if u.role != "manager"}
+        # Completion and mastery used to be a separate table in another section,
+        # keyed by the same exercise. Reading either alone answered half of "how
+        # is this exercise going", so they are columns on this row now.
+        completion_by_exercise = {
+            row["exercise_id"]: row
+            for row in await self._exercise_completion_vs_mastery(module_id=module_id)
+        }
 
         async with self._repo._conn.execute(
             "SELECT id, title, slug, kind, module_id, status, available_from,"
@@ -793,12 +831,17 @@ class ManagerAnalyticsService:
                     "eligible_count": len(eligible),
                     "started_count": len(started),
                     "in_progress_count": len(in_progress),
-                    "finished_count": len(finished),
+                    # The student's own flag, from `user_exercise_state`. Named
+                    # apart from `completed_count` — the extractor's verdict on
+                    # the transcript — because a gap between the two is a real
+                    # thing to notice, and "finished"/"completed" hid it.
+                    "marked_done_count": len(finished),
                     "never_started_count": len(eligible - started),
                     "never_ran_count": len(never_ran),
                     "session_count": len(rows),
                     "median_minutes": _median(durations),
                     "median_turns": _median(turn_counts),
+                    **_completion_columns(completion_by_exercise.get(exercise_id)),
                 }
             )
 
@@ -1851,7 +1894,6 @@ class ManagerAnalyticsService:
                 "misconception_frequency": [],
                 "unparented_misconceptions": None,
                 "regression_cases": [],
-                "exercise_completion_vs_mastery": [],
                 "hidden_test_results": [],
                 "assignment_gaps": [],
                 "students_needing_follow_up": [],
@@ -2002,14 +2044,6 @@ class ManagerAnalyticsService:
                 ),
             }
 
-        exercise_completion = self._objective_exercise_completion_vs_mastery(
-            events=events,
-            exercises=exercises,
-            objectives=objectives,
-            states=states,
-            popup_usage=popup_usage,
-            users=users,
-        )
         hidden_results = await self._objective_hidden_test_results(
             exercises=exercises,
             objectives=objectives,
@@ -2033,11 +2067,37 @@ class ManagerAnalyticsService:
             "misconception_frequency": misconception_frequency,
             "unparented_misconceptions": unparented_misconceptions,
             "regression_cases": regression_cases,
-            "exercise_completion_vs_mastery": exercise_completion,
             "hidden_test_results": hidden_results,
             "assignment_gaps": assignment_gaps,
             "students_needing_follow_up": follow_up,
         }
+
+    async def _exercise_completion_vs_mastery(
+        self, *, module_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        """Completion and mastery per exercise, loading what it needs itself.
+
+        It used to be built inside the objective report, which already had every
+        input to hand. Its one consumer is now the engagement funnel, in another
+        endpoint, so it fetches its own.
+        """
+        objectives = await self._objectives_by_id()
+        exercises = await self._load_exercises()
+        if module_id is not None:
+            objectives = {
+                oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
+            }
+            exercises = {
+                eid: ex for eid, ex in exercises.items() if ex.module_id == module_id
+            }
+        return self._objective_exercise_completion_vs_mastery(
+            events=await self._evidence_events(),
+            exercises=exercises,
+            objectives=objectives,
+            states=await self._all_objective_states(),
+            popup_usage=await self._popup_usage_by_exercise(),
+            users=await self._load_users(),
+        )
 
     def _objective_exercise_completion_vs_mastery(
         self,
@@ -2095,7 +2155,6 @@ class ManagerAnalyticsService:
             if not objective_rows:
                 continue
             mastered_students = set()
-            completed_without_mastery = []
             rosters: dict[str, list[dict[str, Any]]] = {
                 "completed": [],
                 "mastered": [],
@@ -2121,9 +2180,6 @@ class ManagerAnalyticsService:
                     rosters["mastered"].append(entry)
                 else:
                     rosters["without_mastery"].append(entry)
-                    completed_without_mastery.append(
-                        {"user_id": u.username if u else str(user_id)}
-                    )
             usage = popup_usage.get(exercise_id, {})
             rows.append(
                 {
@@ -2133,10 +2189,9 @@ class ManagerAnalyticsService:
                     "objectives": [self._objective_identity(objective) for objective in objective_rows],
                     "completed_count": len(user_ids),
                     "mastered_student_count": len(mastered_students),
-                    "completed_without_mastery_count": len(completed_without_mastery),
+                    "completed_without_mastery_count": len(rosters["without_mastery"]),
                     "popup_session_count": usage.get("popup_session_count", 0),
                     "popup_user_count": usage.get("popup_user_count", 0),
-                    "students_completed_without_mastery": completed_without_mastery,
                     "rosters": rosters,
                     "debug_link": f"/manager/analytics/debug/objectives/{objective_rows[0]['id']}?exercise_id={exercise_id}",
                 }
