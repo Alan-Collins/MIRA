@@ -20,6 +20,11 @@ export type LabelSpend = {
   sub_labels: SubLabelSpend[];
 };
 
+/** Sessions and messages per session kind, joined onto the label rows by kind.
+ *  This used to be its own two-column table under a breakdown that already had
+ *  a row per kind — the same key rendered twice on one page. */
+export type KindUsage = { kind: string; session_count: number; message_count: number };
+
 export type CategorySpend = {
   category: string;
   spend_usd: number;
@@ -154,8 +159,15 @@ function formatPercent(part: number, whole: number): string {
   return `${((part / whole) * 100).toFixed(1)}%`;
 }
 
-export function SpendBreakdown({ breakdown }: { breakdown: SpendBreakdownResponse | null }) {
+export function SpendBreakdown({
+  breakdown,
+  usageByKind = [],
+}: {
+  breakdown: SpendBreakdownResponse | null;
+  usageByKind?: KindUsage[];
+}) {
   const [expandedLabels, setExpandedLabels] = useState<Set<string>>(new Set());
+  const usage = new Map(usageByKind.map((row) => [row.kind, row]));
 
   if (breakdown === null) {
     return <div className="spend-breakdown spend-breakdown--empty">Loading spend data…</div>;
@@ -241,6 +253,8 @@ export function SpendBreakdown({ breakdown }: { breakdown: SpendBreakdownRespons
         <thead>
           <tr>
             <th>Category / label</th>
+            <th className="num">Sessions</th>
+            <th className="num">Messages</th>
             <th className="num">Spend</th>
             <th className="num">% of total</th>
           </tr>
@@ -251,12 +265,13 @@ export function SpendBreakdown({ breakdown }: { breakdown: SpendBreakdownRespons
               key={c.category}
               category={c}
               total={total}
+              usage={usage}
               isExpanded={isExpanded}
               onToggle={toggleLabel}
             />
           ))}
           <tr className="spend-breakdown-models">
-            <td>
+            <td colSpan={3}>
               <em>By model:</em>{' '}
               {Object.entries(breakdown.by_model)
                 .map(([model, spend]) => `${model}: ${formatUsd(spend)}`)
@@ -271,14 +286,46 @@ export function SpendBreakdown({ breakdown }: { breakdown: SpendBreakdownRespons
   );
 }
 
+/** Sessions and messages for a label: its own kind, or the sum over the kinds
+ *  grouped under it. Only session kinds have sessions at all — a pipeline label
+ *  showing 0 would read as "nobody used it" rather than "not that sort of
+ *  thing" — so a label with no match renders a dash. */
+function usageFor(
+  label: { label: string; sub_labels: { sub_label: string }[] },
+  usage: Map<string, KindUsage>,
+): KindUsage | undefined {
+  const own = usage.get(label.label);
+  if (own) return own;
+  const members = label.sub_labels
+    .map((sub) => usage.get(sub.sub_label))
+    .filter((row): row is KindUsage => Boolean(row));
+  if (members.length === 0) return undefined;
+  return {
+    kind: label.label,
+    session_count: members.reduce((sum, row) => sum + row.session_count, 0),
+    message_count: members.reduce((sum, row) => sum + row.message_count, 0),
+  };
+}
+
+function UsageCells({ row }: { row: KindUsage | undefined }) {
+  return (
+    <>
+      <td className="num" title="Sessions">{row ? row.session_count : '—'}</td>
+      <td className="num" title="Messages">{row ? row.message_count : '—'}</td>
+    </>
+  );
+}
+
 function CategoryRows({
   category,
   total,
+  usage,
   isExpanded,
   onToggle,
 }: {
   category: CategorySpend;
   total: number;
+  usage: Map<string, KindUsage>;
   isExpanded: (category: string, label: string) => boolean;
   onToggle: (category: string, label: string) => void;
 }) {
@@ -289,6 +336,8 @@ function CategoryRows({
           <span className="spend-breakdown-swatch" style={{ background: colorFor(category.category) }} />
           {categoryDisplay(category.category)}
         </td>
+        <td className="num" />
+        <td className="num" />
         <td className="num">{formatUsd(category.spend_usd)}</td>
         <td className="num">{formatPercent(category.spend_usd, total)}</td>
       </tr>
@@ -314,6 +363,7 @@ function CategoryRows({
                 )}{' '}
                 {labelDisplay(label.label)}
               </td>
+              <UsageCells row={usageFor(label, usage)} />
               <td className="num">{formatUsd(label.spend_usd)}</td>
               <td className="num">{formatPercent(label.spend_usd, total)}</td>
             </tr>
@@ -327,6 +377,7 @@ function CategoryRows({
                     <span className="spend-breakdown-sub-indent" />
                     from {labelDisplay(sub.sub_label)} sessions
                   </td>
+                  <UsageCells row={usage.get(sub.sub_label)} />
                   <td className="num">{formatUsd(sub.spend_usd)}</td>
                   <td className="num">{formatPercent(sub.spend_usd, total)}</td>
                 </tr>

@@ -909,7 +909,7 @@ export function ReportingView() {
             <>
               <section className="reporting-section">
                 <h2>Spend Breakdown — Semester to Date</h2>
-                <SpendBreakdown breakdown={spendBreakdown} />
+                <SpendBreakdown breakdown={spendBreakdown} usageByKind={byKind} />
               </section>
 
               <section className="reporting-section">
@@ -927,33 +927,6 @@ export function ReportingView() {
                   </select>
                 </div>
                 <SpendTrendChart data={classSpendTrend} />
-              </section>
-
-              <section className="reporting-section">
-                <h2>Usage by Kind</h2>
-                <table className="reporting-table">
-                  <thead>
-                    <tr>
-                      <th>Kind</th>
-                      <th>Sessions</th>
-                      <th>Messages</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {byKind.map((row) => (
-                      <tr key={row.kind}>
-                        <td>{row.kind}</td>
-                        <td>{row.session_count}</td>
-                        <td>{row.message_count}</td>
-                      </tr>
-                    ))}
-                    {byKind.length === 0 && (
-                      <tr>
-                        <td colSpan={3}>No data yet.</td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
               </section>
 
               <section className="reporting-section">

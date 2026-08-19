@@ -15,6 +15,11 @@ function spendRow(label: string, spend: number) {
   };
 }
 
+const USAGE = [
+  { kind: 'student', session_count: 9, message_count: 120 },
+  { kind: 'pair_coder', session_count: 4, message_count: 60 },
+];
+
 const FIXTURE: SpendBreakdownResponse = {
   total_spend_usd: 25.0,
   by_model: {
@@ -105,6 +110,38 @@ const FIXTURE: SpendBreakdownResponse = {
 };
 
 describe('SpendBreakdown', () => {
+
+  // "Usage by kind" was a two-column table — sessions and messages per kind —
+  // sitting under a breakdown that already had a row per kind. Same key, twice
+  // on one page.
+  it('sums sessions and messages over the kinds a group covers', () => {
+    render(<SpendBreakdown breakdown={FIXTURE} usageByKind={USAGE} />);
+    const row = screen.getByText('Exercises').closest('tr') as HTMLElement;
+    expect(within(row).getByTitle('Sessions')).toHaveTextContent('13');
+    expect(within(row).getByTitle('Messages')).toHaveTextContent('180');
+  });
+
+  it('shows one kind\'s own sessions on its drill-down row', async () => {
+    render(<SpendBreakdown breakdown={FIXTURE} usageByKind={USAGE} />);
+    await userEvent.click(screen.getByRole('button', { name: /Expand Exercises breakdown/ }));
+    const row = screen.getByText(/from TA office hours sessions/).closest('tr') as HTMLElement;
+    expect(within(row).getByTitle('Sessions')).toHaveTextContent('9');
+    expect(within(row).getByTitle('Messages')).toHaveTextContent('120');
+  });
+
+  it('leaves a label with no sessions of its own blank rather than zero', () => {
+    render(<SpendBreakdown breakdown={FIXTURE} usageByKind={USAGE} />);
+    // A pipeline label is not a session kind; a 0 there would read as "nobody
+    // used it" rather than "this is not that sort of thing".
+    const row = screen.getByText('objective extraction').closest('tr') as HTMLElement;
+    expect(within(row).getByTitle('Sessions')).toHaveTextContent('—');
+  });
+
+  it('renders without usage data at all', () => {
+    render(<SpendBreakdown breakdown={FIXTURE} />);
+    const row = screen.getByText('Exercises').closest('tr') as HTMLElement;
+    expect(within(row).getByTitle('Sessions')).toHaveTextContent('—');
+  });
   it('renders the total spend prominently', () => {
     render(<SpendBreakdown breakdown={FIXTURE} />);
     // The total appears in both the header and the model-totals footer; both

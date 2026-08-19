@@ -1,5 +1,44 @@
 # Progress
 
+## ✅ Reporting audit, round two: one row per exercise, and a landing page (2026-08-18)
+
+The restructuring half of the audit. Round one moved the evidence drill-down onto the counts;
+this one fixes what the tables are *of*.
+
+**Four exercise-keyed tables became one.** The funnel (eligibility, starting, finishing, time on
+task) and completion-vs-mastery (completion, mastery, popup use) were keyed by the same exercise
+in different sections, so reading either alone answered half of "how is this exercise going".
+Repeat attempts and unfinished sessions were two more, listing one student per row — asking a
+manager to chase individuals, which is the mentor persona's job. All four are now **Per exercise**
+in Engagement, with the students behind each count as rosters: the aggregate is what you read,
+the transcripts are what you open.
+
+Merging them exposed that `finished` and `completed` were never the same fact.
+`finished_count` is the student's own `user_exercise_state` flag; `completed_count` is the
+extraction pipeline's verdict on the transcript. They are **Marked done** and **Assessed
+complete** now, and the gap between them is worth reading. `students_completed_without_mastery`
+went too — `rosters.without_mastery` carries the same students plus a link to each one's session.
+
+**Regressions rank by objective.** One student losing a concept is between them and the mentor;
+several losing the same one says the exercise teaches something that does not stick, or that the
+extractor contradicts itself between session kinds. Each roster entry carries the two dates —
+held, then lost — which is what separates a real regression from the extractor disagreeing with
+itself a day apart. (Showing the earning session beside the losing one is still open.)
+
+**Overview is a landing page.** It lost its duplicated table in round one and was left as one
+sentence. It now leads with six figures — students needing attention, never assessed, open
+misconceptions, objectives with regressions, exercises completed without mastery, hidden tests
+passing without mastery — each a button into the section that explains it, each derived from what
+that section already computed so the page cannot disagree with itself. A zero renders as a zero,
+marked clear: the good news is worth stating, and an absent counter reads as a page still loading.
+
+**Usage by kind folded into the spend breakdown**, which already had a row per kind. Sessions and
+messages sit beside spend, summed over the kinds a group covers and shown per kind on the
+drill-down rows. A label that is not a session kind shows a dash, not a zero.
+
+Still open from the audit: mastery over time, the misconception text list, a chart in the learning
+half, CSV export, and pairing a regression's earning session with its losing one.
+
 ## ✅ Reporting audit, round one: drill-downs on counts, and a triage view (2026-08-18)
 
 An inventory of all 32 tables and charts in Reporting asked four questions of each: what it
