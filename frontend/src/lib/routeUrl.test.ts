@@ -131,3 +131,19 @@ describe('deepLinkFallback', () => {
     expect(deepLinkFallback({ route: 'tour-mentor' })).toEqual({ route: 'login' });
   });
 });
+
+describe('exercise-history session deep link', () => {
+  it('carries a conv id into the hash and back', () => {
+    expect(routeToHash('exercise-history', { convId: 'office_hours-abc' })).toBe(
+      '#/history/office_hours-abc',
+    );
+    expect(parseHash('#/history/office_hours-abc')).toEqual({
+      route: 'exercise-history',
+      state: { convId: 'office_hours-abc' },
+    });
+  });
+
+  it('parses a bare history hash with no session', () => {
+    expect(parseHash('#/history')).toEqual({ route: 'exercise-history' });
+  });
+});

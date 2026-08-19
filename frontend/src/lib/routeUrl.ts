@@ -90,7 +90,7 @@ export function routeToHash(route: AppRoute, state?: unknown): string {
     param = (state as { section?: string } | undefined)?.section;
   } else if (route === 'exercise-list') {
     param = (state as { kind?: string } | undefined)?.kind;
-  } else if (route === 'mentor-standalone') {
+  } else if (route === 'mentor-standalone' || route === 'exercise-history') {
     param = (state as { convId?: string } | undefined)?.convId;
   }
   const tail = param ? `/${encodeURIComponent(param)}` : '';
@@ -118,7 +118,7 @@ export function parseHash(hash: string): ParsedRoute | null {
       : undefined;
     return kind ? { route, state: { kind } } : { route };
   }
-  if (route === 'mentor-standalone') {
+  if (route === 'mentor-standalone' || route === 'exercise-history') {
     return param ? { route, state: { convId: param } } : { route };
   }
   return { route };

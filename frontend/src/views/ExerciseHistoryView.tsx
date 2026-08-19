@@ -14,7 +14,71 @@ type HistoryEntry = {
   last_message_at: string | null;
   archived: boolean;
   starred?: boolean; // absent in the manager view
+  // Present only on manager search results, which span students and can include
+  // sessions the ordinary filters hide.
+  module_id?: number | null;
+  module_title?: string | null;
+  user_id?: number | null;
+  username?: string | null;
+  preferred_name?: string | null;
+  processed?: boolean;
+  is_test_run?: boolean;
 };
+
+type SearchPage = { items: HistoryEntry[]; total: number };
+
+type ModuleOption = { id: number; title: string };
+
+/** Manager history filters. Every field is optional to the server and ANDed. */
+export type HistoryFilters = {
+  convId: string;
+  q: string;
+  userId: number | null;
+  kind: string;
+  moduleId: number | 'all';
+  from: string;
+  to: string;
+  includeUnprocessed: boolean;
+};
+
+export const NO_HISTORY_FILTERS: HistoryFilters = {
+  convId: '',
+  q: '',
+  userId: null,
+  kind: '',
+  moduleId: 'all',
+  from: '',
+  to: '',
+  includeUnprocessed: false,
+};
+
+export const HISTORY_PAGE_SIZE = 50;
+
+/**
+ * Serialize filters to the search URL.
+ *
+ * A session ID suppresses every other filter rather than joining them: the
+ * server treats an ID as an exact lookup and ignores the rest, so sending them
+ * would only suggest they still narrow the result.
+ */
+export function buildHistoryQuery(filters: HistoryFilters, offset: number): string {
+  const params = new URLSearchParams();
+  const convId = filters.convId.trim();
+  if (convId) {
+    params.set('conv_id', convId);
+  } else {
+    if (filters.q.trim()) params.set('q', filters.q.trim());
+    if (filters.userId !== null) params.set('user_id', String(filters.userId));
+    if (filters.kind) params.set('kind', filters.kind);
+    if (filters.moduleId !== 'all') params.set('module_id', String(filters.moduleId));
+    if (filters.from) params.set('from', filters.from);
+    if (filters.to) params.set('to', filters.to);
+    if (filters.includeUnprocessed) params.set('include_unprocessed', 'true');
+  }
+  params.set('limit', String(HISTORY_PAGE_SIZE));
+  params.set('offset', String(offset));
+  return `/manager/exercise-history?${params.toString()}`;
+}
 
 type StudentOption = {
   id: number;
@@ -29,6 +93,7 @@ const KIND_LABEL: Record<string, string> = {
   predict_run: 'Predict & Run',
   ai_assisted_dev: 'AI-Assisted Development',
   mentor_standalone: 'Mentor Chat',
+  mentor: 'Mentor Popup',
   testout: 'Test Out',
 };
 
@@ -40,15 +105,23 @@ function entryTitle(entry: HistoryEntry): string {
   return entry.title || entry.exercise_title || kindLabel(entry.kind);
 }
 
+function studentLabel(entry: HistoryEntry): string {
+  return entry.preferred_name || entry.username || 'Unknown student';
+}
+
 function timeLabel(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
-export function ExerciseHistoryView() {
+export function ExerciseHistoryView({ routeState }: { routeState?: { convId?: string } }) {
   const isManager = getUserRole() === 'manager';
-  return isManager ? <ManagerExerciseHistory /> : <StudentExerciseHistory />;
+  return isManager ? (
+    <ManagerExerciseHistory deepLinkConvId={routeState?.convId} />
+  ) : (
+    <StudentExerciseHistory />
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -63,14 +136,16 @@ function HistoryList({
   onToggleStar,
   onReport,
   showStars,
+  showStudent = false,
 }: {
   entries: HistoryEntry[];
   openDays: Record<string, boolean>;
   onToggleDay: (key: string) => void;
-  onOpen: (convId: string) => void;
+  onOpen: (entry: HistoryEntry) => void;
   onToggleStar?: (entry: HistoryEntry) => void;
   onReport?: (entry: HistoryEntry) => void;
   showStars: boolean;
+  showStudent?: boolean;
 }) {
   const [copiedConvId, setCopiedConvId] = useState<string | null>(null);
   useEffect(() => {
@@ -123,13 +198,22 @@ function HistoryList({
                     <button
                       type="button"
                       className="exercise-history__open"
-                      onClick={() => onOpen(entry.conv_id)}
+                      onClick={() => onOpen(entry)}
                     >
                       <span className="exercise-history__row-title">{entryTitle(entry)}</span>
+                      {showStudent && (
+                        <span className="exercise-history__row-student">
+                          {studentLabel(entry)}
+                        </span>
+                      )}
                       <span className="badge badge--not-started">{kindLabel(entry.kind)}</span>
                       {entry.archived && (
                         <span className="badge badge--archived">Discarded</span>
                       )}
+                      {entry.processed === false && (
+                        <span className="badge badge--archived">Not summarised</span>
+                      )}
+                      {entry.is_test_run && <span className="badge badge--archived">Test run</span>}
                       <span className="exercise-history__row-time">
                         {copiedConvId === entry.conv_id ? 'ID copied' : timeLabel(entry.created_at)}
                       </span>
@@ -259,7 +343,7 @@ function StudentExerciseHistory() {
             entries={visible}
             openDays={openDays}
             onToggleDay={toggleDay}
-            onOpen={setViewerConv}
+            onOpen={(entry) => setViewerConv(entry.conv_id)}
             onToggleStar={toggleStar}
             onReport={openReport}
             showStars
@@ -316,18 +400,48 @@ function StudentExerciseHistory() {
 }
 
 // ---------------------------------------------------------------------------
-// Manager view: searchable student picker, no starring
+// Manager view: multi-field search across every student, no starring
 // ---------------------------------------------------------------------------
 
-function ManagerExerciseHistory() {
+async function fetchModules(): Promise<ModuleOption[]> {
+  // Modules belong to a course run, so the picker follows the run the reporting
+  // view picks: the most recently started published one.
+  try {
+    const runsResp = await authedFetch('/courses');
+    const runs = await runsResp.json();
+    if (!Array.isArray(runs) || runs.length === 0) return [];
+    const published = runs.filter((r: { published?: boolean }) => r.published);
+    const pool = published.length > 0 ? published : runs;
+    const run = [...pool].sort(
+      (a: { starts_at?: string | null }, b: { starts_at?: string | null }) =>
+        (b.starts_at ?? '').localeCompare(a.starts_at ?? ''),
+    )[0];
+    const modsResp = await authedFetch(`/courses/${run.slug}/modules`);
+    const mods = await modsResp.json();
+    return Array.isArray(mods) ? (mods as ModuleOption[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function ManagerExerciseHistory({ deepLinkConvId }: { deepLinkConvId?: string }) {
   const [students, setStudents] = useState<StudentOption[]>([]);
+  const [modules, setModules] = useState<ModuleOption[]>([]);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<StudentOption | null>(null);
+  const [filters, setFilters] = useState<HistoryFilters>(
+    deepLinkConvId ? { ...NO_HISTORY_FILTERS, convId: deepLinkConvId } : NO_HISTORY_FILTERS,
+  );
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [openDays, setOpenDays] = useState<Record<string, boolean>>({});
-  const [viewerConv, setViewerConv] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<HistoryEntry | null>(null);
+
+  // A session ID is a lookup: the rest of the bar is inert while one is present.
+  const byId = filters.convId.trim().length > 0;
 
   useEffect(() => {
     document.title = 'Exercise History';
@@ -337,11 +451,43 @@ function ManagerExerciseHistory() {
         setStudents((Array.isArray(data) ? data : []).filter((u) => u.role === 'user')),
       )
       .catch(() => setError('Could not load the student list.'));
+    void fetchModules().then(setModules);
   }, []);
+
+  // Debounced so typing a title or an ID doesn't fire a request per keystroke.
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    const timer = window.setTimeout(() => {
+      authedFetch(buildHistoryQuery(filters, 0))
+        .then((r) => r.json())
+        .then((page: SearchPage) => {
+          if (cancelled) return;
+          setEntries(Array.isArray(page?.items) ? page.items : []);
+          setTotal(page?.total ?? 0);
+          setOpenDays({});
+          setError(null);
+        })
+        .catch(() => {
+          if (!cancelled) setError('Could not load session history.');
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [filters]);
 
   const toggleDay = useCallback((key: string) => {
     setOpenDays((d) => ({ ...d, [key]: !(d[key] ?? false) }));
   }, []);
+
+  function patch(next: Partial<HistoryFilters>) {
+    setFilters((f) => ({ ...f, ...next }));
+  }
 
   function studentName(s: StudentOption): string {
     return s.preferred_name || s.username;
@@ -350,14 +496,26 @@ function ManagerExerciseHistory() {
   function selectStudent(student: StudentOption) {
     setSelected(student);
     setQuery('');
-    setOpenDays({});
-    setLoading(true);
-    setError(null);
-    authedFetch(`/manager/students/${student.id}/exercise-history`)
-      .then((r) => r.json())
-      .then((data: HistoryEntry[]) => setEntries(Array.isArray(data) ? data : []))
-      .catch(() => setError('Could not load this student’s history.'))
-      .finally(() => setLoading(false));
+    patch({ userId: student.id });
+  }
+
+  function clearStudent() {
+    setSelected(null);
+    patch({ userId: null });
+  }
+
+  async function loadMore() {
+    setLoadingMore(true);
+    try {
+      const resp = await authedFetch(buildHistoryQuery(filters, entries.length));
+      const page = (await resp.json()) as SearchPage;
+      setEntries((prev) => [...prev, ...(Array.isArray(page?.items) ? page.items : [])]);
+      setTotal(page?.total ?? total);
+    } catch {
+      setError('Could not load more sessions.');
+    } finally {
+      setLoadingMore(false);
+    }
   }
 
   const matches = query.trim()
@@ -369,62 +527,165 @@ function ManagerExerciseHistory() {
       <div className="exercise-history-body">
         <div className="view-title-row">
           <h1>Exercise History</h1>
-          <div className="exercise-history__picker">
+        </div>
+        <div className="exercise-history__filters">
+          <label className="exercise-history__filter">
+            <span>Session ID</span>
             <input
               type="text"
-              className="exercise-history__picker-input"
-              placeholder="Search student…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              aria-label="Search student"
+              value={filters.convId}
+              placeholder="Paste a session ID…"
+              onChange={(e) => patch({ convId: e.target.value })}
             />
-            {matches.length > 0 && (
-              <ul className="exercise-history__picker-list" role="listbox">
-                {matches.map((s) => (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={selected?.id === s.id}
-                      onClick={() => selectStudent(s)}
-                    >
-                      {studentName(s)}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+          </label>
+          <label className="exercise-history__filter">
+            <span>Search exercise or session title</span>
+            <input
+              type="text"
+              value={filters.q}
+              disabled={byId}
+              onChange={(e) => patch({ q: e.target.value })}
+            />
+          </label>
+          <div className="exercise-history__filter">
+            <span id="history-student-label">Student</span>
+            {selected ? (
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={clearStudent}
+                disabled={byId}
+              >
+                {studentName(selected)} ✕
+              </button>
+            ) : (
+              <div className="exercise-history__picker">
+                <input
+                  type="text"
+                  className="exercise-history__picker-input"
+                  placeholder="Search student…"
+                  value={query}
+                  disabled={byId}
+                  onChange={(e) => setQuery(e.target.value)}
+                  aria-label="Search student"
+                />
+                {matches.length > 0 && (
+                  <ul className="exercise-history__picker-list" role="listbox">
+                    {matches.map((s) => (
+                      <li key={s.id}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={selected !== null && (selected as StudentOption).id === s.id}
+                          onClick={() => selectStudent(s)}
+                        >
+                          {studentName(s)}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             )}
           </div>
+          <label className="exercise-history__filter">
+            <span>Kind</span>
+            <select
+              value={filters.kind}
+              disabled={byId}
+              onChange={(e) => patch({ kind: e.target.value })}
+            >
+              <option value="">All kinds</option>
+              {Object.entries(KIND_LABEL).map(([kind, label]) => (
+                <option key={kind} value={kind}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="exercise-history__filter">
+            <span>Module</span>
+            <select
+              value={filters.moduleId === 'all' ? 'all' : String(filters.moduleId)}
+              disabled={byId || modules.length === 0}
+              onChange={(e) =>
+                patch({ moduleId: e.target.value === 'all' ? 'all' : Number(e.target.value) })
+              }
+            >
+              <option value="all">All modules</option>
+              {modules.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="exercise-history__filter">
+            <span>From</span>
+            <input
+              type="date"
+              value={filters.from}
+              disabled={byId}
+              onChange={(e) => patch({ from: e.target.value })}
+            />
+          </label>
+          <label className="exercise-history__filter">
+            <span>To</span>
+            <input
+              type="date"
+              value={filters.to}
+              disabled={byId}
+              onChange={(e) => patch({ to: e.target.value })}
+            />
+          </label>
+          <label className="exercise-history__filter exercise-history__filter--check">
+            <input
+              type="checkbox"
+              checked={filters.includeUnprocessed}
+              disabled={byId}
+              onChange={(e) => patch({ includeUnprocessed: e.target.checked })}
+            />
+            <span>Include unprocessed and test sessions</span>
+          </label>
         </div>
+        <p className="exercise-history-intro">
+          {byId
+            ? 'Looking up one session by ID. The other filters don’t apply — a session is found whatever state it is in.'
+            : filters.moduleId !== 'all'
+              ? 'Filtered by module. Mentor chats and any session without an exercise have no module, so they are not shown.'
+              : 'Every processed session across all students, newest first.'}
+        </p>
         {error && <div className="alert alert-error">{error}</div>}
-        {!selected ? (
-          <p className="exercise-history-intro">Search for a student to view their exercise history.</p>
+        {loading ? (
+          <p>Loading…</p>
         ) : (
           <>
-            <p className="exercise-history-intro">
-              Showing <strong>{studentName(selected)}</strong>’s completed exercises.
+            <p className="text-muted">
+              {entries.length} of {total} sessions
             </p>
-            {loading ? (
-              <p>Loading…</p>
-            ) : (
-              <HistoryList
-                entries={entries}
-                openDays={openDays}
-                onToggleDay={toggleDay}
-                onOpen={setViewerConv}
-                showStars={false}
-              />
+            <HistoryList
+              entries={entries}
+              openDays={openDays}
+              onToggleDay={toggleDay}
+              onOpen={setViewer}
+              showStars={false}
+              showStudent
+            />
+            {entries.length < total && (
+              <button className="btn-secondary" disabled={loadingMore} onClick={() => void loadMore()}>
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </button>
             )}
           </>
         )}
       </div>
-      {viewerConv && selected && (
+      {viewer && (
         <EvidenceModal
-          convId={viewerConv}
-          userId={selected.username}
+          convId={viewer.conv_id}
+          userId={viewer.username ?? ''}
           initialTab="transcript"
           source="manager"
-          onClose={() => setViewerConv(null)}
+          onClose={() => setViewer(null)}
         />
       )}
     </div>

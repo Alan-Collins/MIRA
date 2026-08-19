@@ -479,6 +479,13 @@ describe('ReportingView — sidebar sections', () => {
     expect(await screen.findByText('All mastered')).toBeInTheDocument();
   });
 
+  it('points at the Exercise History search for the axes this section lacks', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Exercise history' }));
+    await userEvent.click(await screen.findByRole('button', { name: /search all sessions/i }));
+    expect(mockNavigate).toHaveBeenCalledWith('exercise-history');
+  });
+
   it('shows spend & usage with the manager-activities note', async () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));

@@ -20,6 +20,7 @@ import { SystemHealthPanel } from './reporting/SystemHealthPanel';
 import { NO_REPORT_FILTERS, type ReportFilters, type SortValue } from './reporting/tableTools';
 import { useReportTable } from './reporting/useReportTable';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
+import { navigate } from '../lib/navigate';
 import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
 import type {
@@ -790,6 +791,14 @@ export function ReportingView() {
                 </select>
               </div>
               {pickerExercises.length === 0 && <p>No exercises target mastery criteria yet.</p>}
+              <p className="text-muted">
+                This section is by exercise. To search sessions by ID, student, kind, module or
+                date,{' '}
+                <button className="btn-link" onClick={() => navigate('exercise-history')}>
+                  search all sessions in Exercise History
+                </button>
+                .
+              </p>
               {exerciseHistoryLoading && <p>Loading…</p>}
               {exerciseHistory && !exerciseHistoryLoading && (
                 <>

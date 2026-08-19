@@ -161,7 +161,10 @@ function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
       return <MentorStandaloneView initialConvId={s?.convId} />;
     }
     case 'objectives': return <ObjectivesView />;
-    case 'exercise-history': return <ExerciseHistoryView />;
+    case 'exercise-history': {
+      const s = routeState as { convId?: string } | undefined;
+      return <ExerciseHistoryView routeState={s} />;
+    }
     case 'testout': {
       const s = routeState as { convId?: string; objectiveLabel?: string; language?: string | null } | undefined;
       return <AssessorView convId={s?.convId} objectiveLabel={s?.objectiveLabel} language={s?.language ?? null} />;
