@@ -201,6 +201,27 @@ async def test_get_exercise_authoring_guide_returns_full_spec() -> None:
     assert "navigator" in guide
 
 
+async def test_authoring_guide_carries_the_shared_verb_kind_fit_table() -> None:
+    """The guide serves the same verb x kind map the module review judges by.
+
+    It used to carry a hand-written three-verb table of its own, so a mentor
+    picking a kind saw a fraction of what the reviewer would later hold the
+    exercise to. `shared/exercise_kind_evidence.md` is the one source of truth;
+    the guide renders it rather than paraphrasing it.
+    """
+    executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())
+    guide = await executor.execute("get_exercise_authoring_guide", {})
+    fragment = next(
+        PROMPTS_DIR.glob("**/exercise_kind_evidence.md")
+    ).read_text(encoding="utf-8")
+
+    assert fragment.strip() in guide
+    # No placeholder survives into what the mentor actually reads.
+    assert "{exercise_kind_evidence}" not in guide
+    # The kind the mentor cannot create is flagged, since the shared table lists it.
+    assert "ai_assisted_dev" in guide
+
+
 async def test_authoring_guide_names_only_real_create_exercise_fields() -> None:
     """Every snake_case field the guide instructs must exist in the tool schema.
 
@@ -224,7 +245,10 @@ async def test_authoring_guide_names_only_real_create_exercise_fields() -> None:
         "create_exercise", "get_exercise_authoring_guide", "get_exercise_code",
         "get_objectives_overview", "reference_topics", "objective_slug",
         "criterion_uids", "ta_office_hours", "pair_coding", "broken_code",
-        "predict_run", "writes_implements", "debugs_corrects", "predicts_traces",
+        "predict_run", "ai_assisted_dev",
+        # Criterion verb classes (from the shared verb x kind table), not fields.
+        "writes_implements", "debugs_corrects", "predicts_traces", "states_defines",
+        "identifies_locates", "distinguishes_chooses", "explains_justifies",
     }
 
     executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())

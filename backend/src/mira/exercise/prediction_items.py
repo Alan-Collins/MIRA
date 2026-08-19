@@ -15,10 +15,44 @@ from __future__ import annotations
 
 import json
 import secrets
+from collections.abc import Iterable
 
 # Sandbox scope is python + bash end to end (``Language`` is a Literal of the two),
 # so a snippet in anything else could never run.
 SUPPORTED_SNIPPET_LANGUAGES = ("python", "bash")
+
+
+def normalize_snippet_code(code: str) -> str:
+    """A snippet's code reduced to what actually differs between two items.
+
+    Trailing whitespace and surrounding blank lines are invisible to a student
+    and to the interpreter, so two snippets separated only by them are the same
+    snippet.
+    """
+    return "\n".join(line.rstrip() for line in (code or "").strip().splitlines())
+
+
+def first_duplicate_code(codes: Iterable[str]) -> tuple[int, int] | None:
+    """1-based positions of the first pair of items running identical code.
+
+    A predict_run item exists to isolate one idea, so two items with the same
+    code are never intentional: the student predicts the same snippet twice and
+    the second reveal teaches nothing. In practice it is the fingerprint of an
+    author who described the variation they wanted predicted in the item's
+    ``question`` — text the sandbox never runs — instead of writing it as code
+    (the UAT failure that motivated this check). Exact-match only, because a
+    one-token variation between consecutive snippets is the whole point of an
+    escalating list.
+    """
+    seen: dict[str, int] = {}
+    for position, code in enumerate(codes, 1):
+        key = normalize_snippet_code(code)
+        if not key:
+            continue
+        if key in seen:
+            return seen[key], position
+        seen[key] = position
+    return None
 
 
 def serialize_prediction_items(entries: list[dict]) -> str:

@@ -2657,7 +2657,7 @@ export function ExerciseConfigView() {
                             />
                           </label>
                           <label>
-                            Prompt (optional)
+                            <span className="label-header">Prompt (optional) <HelpIcon text="Rarely needed — leave it blank and the student is asked &quot;What will this output/do when run?&quot;, which is the right question whenever the prediction is simply the printed output. Fill it in only to widen what the prediction must cover: which stream each line of a bash snippet went to, say, or &quot;How many lines does this print, and why?&quot;. Never describe code here — the Code field above is the only thing that runs and the only thing the student sees, so a command mentioned only in this box is never executed and the reveal will contradict what you asked for. To have a variation predicted, add it as another snippet. No need to restate the protocol either: the student's panel already says to predict before running." /></span>
                             <input
                               type="text"
                               value={item.question}

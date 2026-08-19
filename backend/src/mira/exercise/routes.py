@@ -43,7 +43,7 @@ from ..storage.user_exercise_state_repository import (
 )
 from .drafter import DraftError
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
-from .prediction_items import serialize_prediction_items
+from .prediction_items import first_duplicate_code, serialize_prediction_items
 from .sandbox_files_service import refresh_exercise_listing
 from .utils import (
     assign_persona_names as _assign_persona_names,
@@ -337,6 +337,18 @@ def _validate_prediction_items(items: list[PredictionItem] | None) -> None:
                 status_code=422,
                 detail=f"Prediction item {i} has empty code.",
             )
+    duplicate = first_duplicate_code(item.code or "" for item in items)
+    if duplicate is not None:
+        first, second = duplicate
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Prediction items {first} and {second} contain the same code, so the "
+                f"student predicts the same snippet twice. If item {second} was meant to "
+                "vary the earlier one, write the variation into its code — a variation "
+                "described only in the prompt is never run."
+            ),
+        )
 
 
 def _references_to_storage(

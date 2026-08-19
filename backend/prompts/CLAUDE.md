@@ -67,6 +67,8 @@ Conversation personas (`exercise_personas/`, plus `mentor/`):
 - `mentor/mentor_persona.md` — in-session popup mentor.
 - `mentor/mentor_standalone_persona.md` — dedicated mentor chat with tool access.
 - `mentor/mentor_exercise_authoring_guide.md` — guidance injected when the mentor drafts exercises.
+  Rendered (not merely loaded) so it can carry `{exercise_kind_evidence}`: the mentor picks a kind
+  against the same verb×kind map the module review later judges the exercise by.
 
 Pipeline workers (`pipeline_workers/`; structured output, no caching):
 - `extract_learning_evidence.md` — turns a session transcript into per-objective evidence rows.
@@ -84,4 +86,7 @@ Shared fragments (`shared/`; injected via a `{name}` placeholder, one source of 
 - `verb_evidence_standards.md` — verb → evidence-floor table (injected into
   `extract_learning_evidence.md`, `draft_exercise.md`, `review_exercise_evidence.md`).
 - `exercise_kind_evidence.md` — verb×exercise-kind fit table + per-kind evidence
-  strengths/pitfalls (injected into `review_exercise_evidence.md`).
+  strengths/pitfalls (injected into `review_exercise_evidence.md` and
+  `mentor_exercise_authoring_guide.md`, so the map an exercise is authored against is the one it
+  is later reviewed against). It covers `ai_assisted_dev`, which the mentor cannot create — the
+  guide flags that column as informational rather than filtering the table.

@@ -30,6 +30,7 @@ from ...execution.hidden_tests import (
 from ...execution.types import is_setup_failure, strip_setup_marker
 from ...exercise.prediction_items import (
     SUPPORTED_SNIPPET_LANGUAGES,
+    first_duplicate_code,
     serialize_prediction_items,
 )
 
@@ -124,12 +125,17 @@ CREATE_EXERCISE_TOOL: dict = {
             "title": {
                 "type": "string",
                 "maxLength": 200,
-                "description": "Short descriptive title for the exercise. Required for pair_coding and ta_office_hours exercises.",
+                "description": "Short, specific title for the exercise (not 'Practice Exercise'). Required for every kind.",
             },
             "description": {
                 "type": "string",
                 "maxLength": 2000,
-                "description": "Short summary visible to students. Only include for pair_coding exercises — do not set for ta_office_hours.",
+                "description": (
+                    "Short summary visible to students. Use it for pair_coding, broken_code "
+                    "and predict_run — set the scene without revealing the approach, the "
+                    "planted bug, or what a snippet outputs. Do NOT set it for "
+                    "ta_office_hours, where the AI student's opening question is the framing."
+                ),
             },
             "ta_topics": {
                 "type": "array",
@@ -184,8 +190,15 @@ CREATE_EXERCISE_TOOL: dict = {
                             "type": "string",
                             "maxLength": 2000,
                             "description": (
-                                "What the student must commit to before running, e.g. "
-                                "'What does this print?'"
+                                "OPTIONAL and rarely needed — omit it for almost every "
+                                "snippet. Omitted, the student is asked 'What will this "
+                                "output/do when run?', which is the right question whenever "
+                                "the prediction is simply the printed output. It may never "
+                                "introduce, restate, modify or hypothesise about code: `code` "
+                                "is the only thing that runs and the only thing the student "
+                                "sees. Supply one only to widen what the prediction must "
+                                "cover — e.g. which stream each line of a bash snippet went "
+                                "to. See get_exercise_authoring_guide."
                             ),
                         },
                         "before_script": {
@@ -198,7 +211,7 @@ CREATE_EXERCISE_TOOL: dict = {
                             ),
                         },
                     },
-                    "required": ["language", "code", "question"],
+                    "required": ["language", "code"],
                 },
             },
             "mode": {
@@ -212,6 +225,7 @@ CREATE_EXERCISE_TOOL: dict = {
                 "description": (
                     "Interaction focus for pair_coding exercises. "
                     "Low: line-by-line detail and concrete guidance — best when the goal is careful reasoning through implementation details. "
+                    "Medium: approach-level — alternatives, best practices, directional rather than specific hints. "
                     "High: big-picture design questions and minimal hand-holding — best when the concept, not the implementation, is the focus. "
                     "Required for pair_coding exercises."
                 ),
@@ -236,8 +250,12 @@ CREATE_EXERCISE_TOOL: dict = {
             "objective_references": {
                 "type": "array",
                 "description": (
-                    "Approved objective slugs this exercise targets. Use stable objective "
-                    "slugs when known."
+                    "The objectives this exercise targets, as slugs from the `objectives` "
+                    "list of get_objectives_overview. REQUIRED in practice for pair_coding, "
+                    "broken_code and predict_run: omitting it silently costs the exercise "
+                    "its mastery scoring, its verb-fit check, and the module's sandbox image "
+                    "(it falls back to the deployment default). Derived automatically for "
+                    "ta_office_hours from each topic's objective_slugs — do not pass it there."
                 ),
                 "items": {
                     "type": "object",
@@ -251,7 +269,12 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 4000,
                 "description": (
-                    "Explicit criteria for pair_coding completion. For ta_office_hours, use ta_topics expected_answers (topic-based completion)."
+                    "The session-level condition that means the exercise is done, given "
+                    "privately to the persona and used by the grader. For pair_coding and "
+                    "predict_run only. Rejected for ta_office_hours (completion is "
+                    "topic-based, via ta_topics expected_answers) and for broken_code "
+                    "(the manager_prompt answer key decides the diagnosis). Never mastery "
+                    "criteria — those come from the targeted objectives."
                 ),
             },
             "hidden_tests": {
@@ -268,8 +291,9 @@ CREATE_EXERCISE_TOOL: dict = {
                 "maxLength": 32000,
                 "description": (
                     "Optional sandbox setup script (bash) run before the student's code, to seed "
-                    "files/data the exercise needs. Never shown to students. See "
-                    "get_exercise_authoring_guide."
+                    "files/data the exercise needs. Never shown to students. For pair_coding "
+                    "and broken_code only — predict_run setup is per-snippet, and anything "
+                    "set here is discarded for that kind. See get_exercise_authoring_guide."
                 ),
             },
         },
@@ -515,10 +539,11 @@ GET_EXERCISE_AUTHORING_GUIDE_TOOL: dict = {
     "name": "get_exercise_authoring_guide",
     "description": (
         "Return the field-by-field guide for authoring exercises (how to fill create_exercise "
-        "for each kind: topics, manager_prompt, hidden_tests, starter_code, the "
-        "driver-vs-navigator focus levels, the broken_code single-bug contract, and the "
-        "inject-a-bug flow). Call this once you have decided to recommend or create an "
-        "exercise, before calling create_exercise — do not author from memory."
+        "for each kind: ta_topics, prediction_items, manager_prompt, hidden_tests, "
+        "starter_code, objective_references, the driver-vs-navigator focus levels, the "
+        "broken_code single-bug contract, the inject-a-bug flow, and which verb classes each "
+        "kind can produce evidence for). Call this once you have decided to recommend or "
+        "create an exercise, before calling create_exercise — do not author from memory."
     ),
     "input_schema": {"type": "object", "properties": {}, "required": []},
 }
@@ -1024,6 +1049,16 @@ class MentorStandaloneToolExecutor:
                 "question": item.get("question") or "",
                 "before_script": item.get("before_script") or None,
             })
+        duplicate = first_duplicate_code(entry["code"] for entry in entries)
+        if duplicate is not None:
+            first, second = duplicate
+            return None, (
+                f"Error: prediction_items items {first} and {second} contain the same "
+                f"code, so the student predicts the same snippet twice. If item {second} "
+                "was meant to vary the earlier one, write the variation into its `code` "
+                "— a variation described only in `question` is never run, so the reveal "
+                "contradicts what the student was asked to predict."
+            )
         return entries, None
 
     async def _prediction_snippet_report(
@@ -1406,6 +1441,18 @@ class MentorStandaloneToolExecutor:
                 # Mirror the manager-route requirements; the mentor path
                 # additionally requires manager_prompt — it is the coach's
                 # private answer key, not optional behavioural guidance.
+                #
+                # completion_criteria is refused for the same reason the
+                # authoring form nulls it for this kind: the three-part answer
+                # key is what the coach judges the diagnosis against, and a
+                # second completion condition lands in the same manager block
+                # with nothing to say which of the two decides.
+                if tool_input.get("completion_criteria") is not None:
+                    return (
+                        "Error: broken_code completion is decided by the diagnosis and the "
+                        "hidden tests; do not set completion_criteria. Put the intent, the "
+                        "planted bug and the fix in manager_prompt."
+                    )
                 if not (tool_input.get("starter_code") or "").strip():
                     return "Error: broken_code exercises require starter_code (the buggy program)."
                 if not (tool_input.get("hidden_tests") or "").strip():
@@ -1825,7 +1872,14 @@ class MentorStandaloneToolExecutor:
 
     async def _get_exercise_authoring_guide(self, tool_input: dict) -> str:
         try:
-            return self._prompts.load("mentor_exercise_authoring_guide")
+            # The verb x kind fit table is shared with the module-review check
+            # (``review_exercise_evidence``) rather than paraphrased here, so the
+            # map a mentor picks a kind by is the same one the review later holds
+            # the exercise to.
+            return self._prompts.render(
+                "mentor_exercise_authoring_guide",
+                exercise_kind_evidence=self._prompts.load("exercise_kind_evidence"),
+            )
         except Exception as exc:
             logger.error("Failed to load exercise authoring guide: %s", exc)
             return f"Error: {exc}"

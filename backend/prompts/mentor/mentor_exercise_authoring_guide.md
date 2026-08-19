@@ -55,29 +55,49 @@ privately, then ask a targeted question to choose between them.
 
 A criterion is graded on what the student actually *did*, so a criterion whose verb the
 exercise shape gives them no chance to perform can never reach mastery — it caps at partial
-however well the session goes. Three combinations are refused outright, and one is allowed but
-weak:
+however well the session goes. The map below is the same one the module review later judges
+your exercise by, so an exercise that reads well against it will not be flagged afterwards.
 
-| targeted criterion verb | do not use | use instead |
-|---|---|---|
-| `writes_implements` | `ta_office_hours` (talk-only, the student authors nothing); `pair_coding` in `navigator` mode (the *AI* writes the code) | `pair_coding` in `driver` mode |
-| `debugs_corrects` | `ta_office_hours` | `broken_code` |
-| `predicts_traces` | `ta_office_hours` — allowed, but it only counts when the student commits to a prediction before the answer appears, which a conversation rarely enforces | `predict_run`, which enforces exactly that |
+One column of it is informational only: **`ai_assisted_dev` is not a kind you can create** —
+it is absent from `create_exercise`'s `kind` enum. Read that column to understand what the
+other kinds are being compared against, never as an option.
+
+{exercise_kind_evidence}
 
 **Do this in order, before you name a kind.** The kind is the *last* decision, not the first:
 
 1. Name the criterion this exercise is for.
 2. Read that criterion's `verb` from `get_objectives_overview` — it is on every criterion in
    the payload. Say it to yourself.
-3. Look it up in the table above. If the shape you had in mind is in the "do not use" column,
-   it cannot be the answer, **however clearly the student asked for it**. A student who says
+3. Find that verb's row above. A **✗** in the column of the shape you had in mind means it
+   cannot be the answer, **however clearly the student asked for it**. A student who says
    "let's do an office-hours thing about files" is telling you what they enjoy, not what the
    criterion can be graded on — acknowledge the preference, then give them a shape that can
-   carry it.
+   carry it. A **~** is allowed but only pays off if you design the task for it deliberately;
+   if a **✓** kind is available for the same criterion, prefer it.
 4. Only now choose the kind.
 
 If the objective's criteria pull in different directions, target the ones this exercise can
 actually demonstrate rather than listing them all.
+
+## Telling the exercise what it targets (`objective_references`)
+
+For `pair_coding`, `broken_code` and `predict_run` you must pass `objective_references`
+yourself — one entry per objective, each carrying an `objective_slug` from the `objectives` list of
+`get_objectives_overview`. (`ta_office_hours` is the exception: it is derived from each
+topic's `objective_slugs`, so do not pass it there.)
+
+Nothing rejects an exercise that omits it, which is exactly why it needs saying — the
+exercise is created and looks fine, and three things are quietly gone:
+
+- **No mastery scoring.** The session produces no evidence for any objective, so the gap you
+  built the exercise to close stays exactly where it was.
+- **No verb-fit check.** The rule above stops being enforced, so a shape that can never reach
+  mastery for the criterion is accepted without complaint.
+- **The wrong sandbox.** An exercise inherits its runner image from the module its targeted
+  objectives belong to. With nothing targeted there is no module, so it falls back to the
+  deployment default — and code written for the module's packages fails on the student's
+  first run.
 
 ## What the sandbox can run
 
@@ -139,15 +159,21 @@ by explaining it to someone else.
     reviewer; waits for mistakes before intervening; holds the student to clean, idiomatic
     code. In navigator mode: AI implements larger blocks as directed, discussing trade-offs
     and edge cases. Best when the concept, not the implementation, is the focus.
-- `manager_prompt` (visible to AI only): include what the AI should watch for in the
-  student's approach, when to prompt vs. wait, and how to handle errors. Put completion
-  requirements in `completion_criteria`, not `manager_prompt`.
+- `manager_prompt` (visible to AI only): **how** the AI should behave — what to watch for in
+  the student's approach, when to prompt vs. wait, how to handle errors. Never what counts as
+  done; that is the next field.
+- `completion_criteria` (optional, private): **what** the student must accomplish — the single
+  condition that means this exercise is over. It is given to the persona as the session's
+  completion condition and read by the grader. Phrase it as the demonstration you want ("the
+  student writes and explains a working row parser"), never as "the tests pass", and never as
+  a restatement of the objective's mastery criteria — mastery is always scored against those
+  separately. Leave it out to let the description and the exercise kind frame the task.
 - `hidden_tests` (private): optional functional checks for pair-coding exercises. These are
   stored separately from `starter_code` and are never visible to students. The hidden tests
   are concatenated with the student's current code into a single script and run, so reference
   student-defined names directly. Use only when the desired behavior can be checked without
   revealing the solution.
-- `before_script` (private, optional): a POSIX shell (`sh`) script that runs inside the
+- `before_script` (private, optional): a `bash` script that runs inside the
   isolated sandbox **before the student's code on every run**, and before any hidden tests.
   Use it for one thing only: preparing an environment the student's code needs but should not
   have to build itself — creating files or directories, or seeding input-data files the
@@ -178,9 +204,28 @@ exercise only works if there is exactly one clear, realistic bug to find.
   python, so reference the program's names directly. The system runs them against the buggy
   starter at creation and rejects the exercise if they already pass — if that happens, your bug
   is undetectable; fix the bug or the tests and try again.
-- `manager_prompt` (required, private answer key): state, in the same terms as the student's
-  diagnosis form, (1) what the code is intended to do, (2) the planted bug, and (3) the fix. The
-  coach uses this only to judge the student's diagnosis; it is never shown to them.
+- `manager_prompt` (required, private answer key): the three parts of the student's diagnosis
+  form, under **exactly these three Markdown headings, in this order**:
+
+  ```
+  ## Intended behavior
+  What the code is supposed to do.
+
+  ## The bug
+  The specific planted fault.
+
+  ## The fix
+  The change that resolves it.
+  ```
+
+  The headings are not decoration: the authoring form parses this field back into its three
+  boxes by them. Free-form text is accepted but parses as *one* section, so a manager who later
+  opens your exercise sees the whole answer key crammed into "Intended behavior" and the other
+  two empty — and saving from that state is what the coach then judges against. Add a
+  `## Manager guidance` section after them for behavioural coaching notes if you have any.
+  The coach uses all of this only to judge the student's diagnosis; it is never shown to them.
+- **Do not set `completion_criteria` for this kind.** The diagnosis and the hidden tests decide
+  completion, and the tool rejects the call if you pass it.
 - `description` (optional, visible): set the scene (inputs, context) without revealing the bug or
   the code's purpose — stating the intent is the student's first task.
 - `before_script` (optional, private): the same sandbox `bash` setup script as for pair_coding —
@@ -208,17 +253,43 @@ is locked in before the answer appears, this is the shape that produces real evi
 
 - `prediction_items` (required): the ordered snippets. Each entry has:
   - `language` — `python` or `bash`.
-  - `code` — the snippet itself. Keep it **short** (a handful of lines) and make its output
-    turn on one idea: the thing you want the student to have to reason about. A snippet whose
-    output is obvious teaches nothing, and one with several surprises at once tells you
-    nothing about which the student missed.
-  - `question` — what they must answer before running, usually "What does this print?" but
-    sharpen it when the interesting part is not the whole output ("How many lines does this
-    print, and why?").
+  - `code` — the snippet itself, and **the only thing the student sees or the sandbox runs**.
+    Keep it **short** (a handful of lines) and make its output turn on one idea: the thing you
+    want the student to have to reason about. A snippet whose output is obvious teaches
+    nothing, and one with several surprises at once tells you nothing about which the student
+    missed. Two items may not carry the same code — the tool rejects that (see below).
+  - `question` — **optional, and rarely needed. Omit it for almost every snippet.** Left out,
+    the student is asked *"What will this output/do when run?"*, which is the right question
+    whenever the prediction is simply the printed output or effect — and for most snippets the
+    code makes that obvious without any help from you.
+
+    Supply one only to **widen what the prediction has to cover**, when the default would let a
+    student answer correctly while skipping the part you care about. The clearest case: a bash
+    snippet where you want *which stream* each line went to, not just the text. "How many lines
+    does this print, and why?" is another, when the count rather than the content is the point.
+
+    Two things it must never do:
+    - **Never put code in it.** It may not introduce, restate, modify or hypothesise about any
+      code — not a variant of the snippet, not "suppose this were run as …", not a wrapped or
+      redirected version. The sandbox runs `code` and nothing else, so a command that appears
+      only here is never executed: the student predicts one thing, the runner reveals another,
+      and the coach is left reconciling a contradiction it cannot see the cause of. **If you
+      want a variation predicted, it is a new item with that variation in its `code`** — which
+      is the natural shape anyway, since consecutive near-identical snippets are exactly how
+      this kind builds a point.
+    - **Never restate the protocol.** "Before running it, state what happens…" is already on
+      the student's screen: the panel reads *"predict before you run"* and *"commit your best
+      guess."* Repeating it wastes the one line you have.
   - `before_script` — optional bash setup for that snippet alone. Omit it unless the snippet
-    reads a file that has to exist first.
-- Three to five snippets is a good exercise: enough to build a pattern, short enough to finish.
+    reads a file that has to exist first. Setup for this kind is **per-snippet only**: the
+    exercise-level `before_script` field is discarded for `predict_run`, so putting setup there
+    silently leaves the snippet without it.
+- Three to six snippets is a good exercise: enough to build a pattern, short enough to finish.
   Order them so the first is approachable and later ones build on what the earlier ones exposed.
+- **No two items may run the same code.** Each one exists to isolate a different idea, so a
+  duplicate means the variation you had in mind is somewhere that never runs; the tool rejects
+  the exercise and names both items. Near-identical snippets differing by a token — the point
+  of an escalating list — are fine and encouraged.
 - **No expected output is stored** — the sandbox is the answer key, and it is run at creation to
   confirm every snippet works. So make the snippet **deterministic**: nothing that depends on the
   clock, randomness without a fixed seed, dictionary iteration order across processes, or the
@@ -228,7 +299,11 @@ is locked in before the answer appears, this is the shape that produces real evi
   tell you when one errored. Read that back and confirm it was what you meant.
 - `description` (optional, visible): set the scene without giving away what the snippets do.
 - `manager_prompt` (optional, private): guidance for the coach that reconciles prediction against
-  output — what misconception to watch for when a prediction misses.
+  output — what misconception to watch for when a prediction misses. The persona already
+  enforces predict-before-run and never reveals an outcome; do not restate either.
+- `completion_criteria` (optional, private): as for `pair_coding` — the condition that means the
+  exercise is done. Progression through the snippets is owned by the server, so this is only
+  worth setting when "done" means something beyond working through them.
 
 After calling `create_exercise`, tell the student the exercise has been created and paste the
 clickable launch link the tool result hands back (`[Exercise title](#/exercise/123)`) so they

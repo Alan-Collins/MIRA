@@ -2185,6 +2185,49 @@ def test_create_predict_run_exercise_assigns_item_uids(client: TestClient):
     assert items[0]["code"] == "print(2 + 2)"
 
 
+def test_create_predict_run_rejects_duplicate_snippet_code(client: TestClient):
+    """Two items running identical code is never intentional.
+
+    Each snippet is meant to isolate one idea, so a duplicate means the
+    variation the author had in mind lives somewhere that never runs — in the
+    prompt, typically, which the sandbox does not execute.
+    """
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "predict_run",
+            "title": "Streams",
+            "prediction_items": [
+                {"language": "bash", "code": "echo a\necho b >&2"},
+                {"language": "bash", "code": "echo a\necho b >&2\n",
+                 "question": "Now suppose it were run as { ...; } > out.txt."},
+            ],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 422
+    assert "1" in resp.json()["detail"] and "2" in resp.json()["detail"]
+
+
+def test_create_predict_run_allows_near_duplicate_snippet_code(client: TestClient):
+    """Exact-match only: a one-token variation is the point of an escalating list."""
+    token = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "predict_run",
+            "title": "Streams",
+            "prediction_items": [
+                {"language": "bash", "code": "{ echo a; } > out.txt 2>&1"},
+                {"language": "bash", "code": "{ echo a; } 2>&1 > out.txt"},
+            ],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 201, resp.text
+
+
 def test_create_predict_run_rejects_no_items(client: TestClient):
     token = _manager_token(client)
     resp = client.post(

@@ -1,5 +1,55 @@
 # Progress
 
+## ✅ The mentor's exercise-authoring fields, audited from a UAT failure (2026-08-19)
+
+A tester's mentor-made `predict_run` exercise had a snippet whose `code` duplicated the previous
+item, with the variation it actually wanted predicted written into the item's optional prompt.
+The student read one command, the sandbox ran another. They spotted it at once — *"isn't this the
+same as the last one?"* — and the coach told them their display was stale, then, when the reveal
+contradicted their (correct) prediction, invented runner behaviour to reconcile the two. A session
+about output streams taught a falsehood about output streams.
+
+**The root cause was the tool schema, not the wording.** `question` sat in `prediction_items`'
+`required` list while the backend, the manager form and `draft_exercise.md` all treat it as
+optional — so the mentor was the one author obliged to write something into a field nobody thinks
+is needed, five times over, and elaboration did the rest. It is optional now, its description
+states the default the student sees when it is blank, and both it and the guide carry the rule
+that actually forbids the failure: the `question` may never introduce, restate or hypothesise
+about code, because `code` is the only thing that runs and the only thing the student sees. A
+variation you want predicted is a *new item*. Neither may it restate the protocol — the panel
+already says to predict before running.
+
+Two backstops, because guidance alone only lowers the odds. **No two items may run the same code**
+(whitespace-normalised, exact-match only so a one-token escalation still works) — rejected at
+creation on both authoring routes, via a shared helper in `exercise/prediction_items.py`; it would
+have blocked this exercise outright. And the persona now knows the code block is what the student
+sees, so a `question` describing anything else loses to it — with two named traps it fell into
+here: never tell a student their own screen is wrong, and never explain a contradiction away by
+inventing runner behaviour, which is worse than admitting the exercise is flawed.
+
+**The rest of the audit.** Taking inventory of all four mentor-creatable kinds against the
+executor, the form and the personas turned up more that was undocumented than wrong:
+
+- `objective_references` was never mentioned for any kind but `ta_office_hours`, and every consumer
+  fails open on an empty list — so omitting it silently costs the exercise its mastery scoring,
+  its verb-fit check, and its module's sandbox image. Now a section of its own.
+- `broken_code`'s answer key is parsed back into the form's three boxes by literal `## Intended
+  behavior` / `## The bug` / `## The fix` headings. Free text parsed as one section, so a manager
+  opening a mentor-made exercise saw the whole key in the first box and the other two empty. The
+  headings are mandated.
+- `completion_criteria` reached the `broken_code` and `predict_run` personas but was documented as
+  pair-coding-only. It is refused for `broken_code` now (the answer key decides the diagnosis, as
+  the form has always assumed) and documented for the other two.
+- Exercise-level `before_script` is discarded for `predict_run`; nothing said so.
+- Schema/guide drift: `description` claimed pair-coding-only, `focus` never mentioned `medium`,
+  `title` claimed to be required for two kinds when it is required for all, 3–5 vs 3–6 snippets,
+  `sh` vs `bash`.
+
+The guide's hand-written three-verb table is gone, replaced by `shared/exercise_kind_evidence.md`
+rendered in — the same verb×kind map the module review later judges the exercise by, so authoring
+and review can no longer disagree. It lists `ai_assisted_dev`, which the mentor cannot create, and
+says so.
+
 ## ✅ Exercise History becomes a search (2026-08-19)
 
 The manager view had one axis — pick a student, read their sessions — and opened on an empty page

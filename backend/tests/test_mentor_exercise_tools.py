@@ -1361,3 +1361,119 @@ async def test_create_exercise_predict_run_smoke_tests_every_snippet() -> None:
     assert snippet_calls[0].get("before_script") in (None, "")
     assert snippet_calls[1]["language"] == "bash"
     assert snippet_calls[1]["before_script"] == "touch seed\n"
+
+
+# ---------------------------------------------------------------------------
+# create_exercise — the per-snippet `question` field
+#
+# UAT (session predict-run-KrItQV1nN4-CBLhorFAZ9Q): the mentor authored a
+# snippet whose `code` duplicated the previous item and put the *variation it
+# wanted predicted* in `question` — so the student read one command, the sandbox
+# ran another, and the coach explained the contradiction away with invented
+# runner behaviour. The schema's own `required` list was the pressure behind it:
+# it forced a question onto every snippet while the backend, the manager form
+# and draft_exercise.md all treat the field as optional.
+# ---------------------------------------------------------------------------
+
+async def test_create_exercise_prediction_question_is_optional() -> None:
+    """`question` is optional everywhere else; the tool must not require it.
+
+    The student view substitutes "What will this output/do when run?" for a
+    blank one, so a mandatory field only pushes the model into writing prose it
+    does not need — which is how code ended up in a prompt.
+    """
+    from mira.orchestration.tools.mentor import CREATE_EXERCISE_TOOL
+
+    item_schema = CREATE_EXERCISE_TOOL["input_schema"]["properties"]["prediction_items"]["items"]
+    assert set(item_schema["required"]) == {"language", "code"}
+    assert "question" in item_schema["properties"]
+
+
+async def test_create_exercise_predict_run_accepts_items_without_a_question() -> None:
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "python", "code": "print(2 + 2)"},
+            {"language": "python", "code": "print([1, 2, 3][1:])"},
+        ]),
+    )
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-noq")
+
+    import json as _json
+
+    assert llm.tool_result is not None and llm.tool_result.startswith("Exercise created")
+    items = _json.loads(exercise_repo.created[0]["prediction_items_json"])
+    assert [it["question"] for it in items] == ["", ""]
+
+
+async def test_create_exercise_predict_run_rejects_duplicate_snippet_code() -> None:
+    """Two items running identical code is never intentional.
+
+    Each item is meant to isolate one idea, so a duplicate means the variation
+    the author had in mind lives somewhere that never runs. Blocking it at
+    creation is the one precise check for that mistake.
+    """
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "bash", "code": "printf 'a\\n'\nprintf 'b\\n' >&2",
+             "question": "What appears?"},
+            {"language": "bash", "code": "printf 'a\\n'\nprintf 'b\\n' >&2\n",
+             "question": "Now suppose it were run as { ...; } > out.txt. What then?"},
+        ]),
+    )
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-dupe")
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Error:")
+    assert "1" in llm.tool_result and "2" in llm.tool_result  # names both items
+    assert "code" in llm.tool_result
+    assert len(exercise_repo.created) == 0
+
+
+async def test_create_exercise_predict_run_allows_near_duplicate_snippets() -> None:
+    """The guard is exact-match only — a one-token variation is the whole point
+    of an escalating snippet list and must still be creatable."""
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        _predict_run_input([
+            {"language": "bash", "code": "{ echo a; echo b >&2; } > out.txt 2>&1\ncat out.txt"},
+            {"language": "bash", "code": "{ echo a; echo b >&2; } 2>&1 > out.txt\ncat out.txt"},
+        ]),
+    )
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-pr-near")
+
+    assert llm.tool_result is not None and llm.tool_result.startswith("Exercise created")
+
+
+# ---------------------------------------------------------------------------
+# create_exercise — completion_criteria is not a broken_code field
+#
+# The manager form nulls it for this kind (the three-part answer key decides the
+# diagnosis), but the mentor path stored it and concatenated it into the coach's
+# manager block, where it can only compete with the answer key.
+# ---------------------------------------------------------------------------
+
+async def test_create_exercise_broken_code_rejects_completion_criteria() -> None:
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "broken_code",
+            "title": "Find the off-by-one",
+            "starter_code": "def last(xs):\n    return xs[len(xs)]\n",
+            "hidden_tests": "assert last([1, 2, 3]) == 3\n",
+            "manager_prompt": "## Intended behavior\nReturn the last item.\n\n"
+                              "## The bug\nIndexes at len(xs).\n\n## The fix\nUse len(xs) - 1.",
+            "completion_criteria": "The student fixes the bug.",
+        },
+    )
+    await _run_predict_create(llm, exercise_repo, "mentor-standalone-bc-criteria")
+
+    assert llm.tool_result is not None
+    assert llm.tool_result.startswith("Error:")
+    assert "completion_criteria" in llm.tool_result
+    assert len(exercise_repo.created) == 0
