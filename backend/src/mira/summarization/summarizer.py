@@ -1479,8 +1479,13 @@ class Summarizer:
         extracted: ExtractedLearningEvidence,
         audit_id: int | None,
     ) -> None:
-        """Promote off-rubric signal (anchors, open threads) into queryable
-        course-run-scoped ``student_learning_notes``.
+        """Promote off-rubric signal (anchors, open threads, observations) into
+        queryable course-run-scoped ``student_learning_notes``.
+
+        ``freeform_observations`` is the richest of the three and used to reach
+        nothing: 43 of 51 summaries emitted one and none were persisted, so the
+        channel existed only as prose inside ``session_summaries.summary_text``.
+        It carries an assistance/struggle signal nothing else records.
 
         Misconceptions are NOT notes — they are the misconception-event ledger
         (see ``_persist_misconceptions``). Deduplicated by body against existing
@@ -1514,6 +1519,8 @@ class Summarizer:
             await _add("anchor", anchor)
         for thread in extracted.open_threads:
             await _add("open_thread", thread)
+        for observation in extracted.freeform_observations:
+            await _add("observation", observation)
 
     @staticmethod
     def render_markdown_debug_summary(

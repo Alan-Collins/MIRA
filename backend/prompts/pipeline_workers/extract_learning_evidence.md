@@ -383,8 +383,25 @@ reusable, not exercise-trivia.
   - GOOD: `"student reached for a Java example to reason about Python truthiness — Java analogies
     land well for them"` — a stable fact about how this learner best absorbs new ideas, useful in
     any future session.
-- `open_threads` — questions left unresolved or topics the student wanted to return to.
-- `freeform_observations` — anything notable that is neither objective evidence nor the above.
+- `open_threads` — a question the student left **unanswered**, or a topic they said they wanted
+  to come back to. The test is whether it names something still outstanding that a next session
+  could pick up.
+  - **Not** a restatement of a criterion score. *"The learner did not independently explain the
+    distinction between `paste` and `join`"* is a `partial` verdict wearing a different hat — it
+    is already in `objective_evidence`, and repeating it here inflates the mentor's list of loose
+    ends with things that are not loose ends. If the sentence would still be true written as a
+    status, it belongs in the status.
+  - GOOD: *"asked whether `*` can match across a `/` and the session moved on before answering"* —
+    a specific question, still open, actionable next time.
+- `freeform_observations` — notable signal that is neither objective evidence nor the above:
+  **how** the session went. How the student worked, what they asked for, what conditions the
+  result came under. This is the channel for things the rubric has no square for.
+  - GOOD: *"reported struggling with shell command grouping and asked for a hint; the final
+    brace-group solution required step-by-step persona guidance"* — an assistance signal nothing
+    else in the record carries.
+  - GOOD: *"the final failures are attributable to a SyntaxError in the AI-authored tool, not to
+    the learner's probe script"* — attribution a bare score cannot express.
+  - GOOD: *"correctly predicted four of six outputs before running"*.
 
 <!--section:prior_events-->
 ## Prior events (incremental summarisation)
