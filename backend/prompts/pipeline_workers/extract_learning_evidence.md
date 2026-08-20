@@ -69,7 +69,11 @@ You will receive two objective lists:
 - `partial`, `misconception`, and `struggling` require a HUMAN USER excerpt or a concise
   description of a HUMAN USER action. Only use when it is clear that the HUMAN USER does not
   completely understand the topic or makes a mistake.
-- `not_observed` means the objective was targeted but the session did not touch it.
+- `not_observed` means the objective was targeted but the session did not touch it. **Set
+  `evidence_excerpt` to `null` for it** — the finding is that there is nothing to quote. Do not
+  fill the field with an unrelated turn to satisfy it, and do not write prose about the absence
+  there (that belongs in `interpretation`). Every other status asserts that something *is*
+  present and must quote it.
 - `insufficient_evidence` means the session touched the objective but did not show enough HUMAN
   USER evidence to judge understanding.
 

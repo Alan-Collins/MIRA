@@ -29,7 +29,7 @@ from mira.storage.evidence_repository import EvidenceRepository, HiddenTestRun
 from mira.storage.exercise_repository import ExerciseRepository
 from mira.storage.pipeline_audit_repository import PipelineAuditRepository
 from mira.storage.profile_repository import ProfileRepository
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 if TYPE_CHECKING:
     from mira.learning.state_service import LearningStateService
@@ -293,7 +293,13 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                             "criterion_uid": {"type": ["string", "null"]},
                             "status": {"type": "string", "enum": _OBJECTIVE_STATUS_ENUM},
                             "evidence_kind": {"type": "string", "enum": _EVIDENCE_KIND_ENUM},
-                            "evidence_excerpt": {"type": "string", "minLength": 1},
+                            # Nullable for `not_observed` only. Requiring an excerpt
+                            # for a finding that asserts *absence* left the model no
+                            # valid content, so it quoted whatever human turn existed
+                            # — five events in the UAT corpus cite the same unrelated
+                            # turn. Every other status asserts presence and still
+                            # requires a quote (enforced on the model below).
+                            "evidence_excerpt": {"type": ["string", "null"]},
                             "interpretation": {"type": "string", "minLength": 1},
                             "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
                             # The mentor scaffolded this demonstration in the same
@@ -441,7 +447,9 @@ class ExtractedObjectiveEvidence(BaseModel):
         "completion_signal",
         "not_observed",
     ]
-    evidence_excerpt: str = Field(min_length=1)
+    # None only for `not_observed`, which asserts that nothing is there. See
+    # `_excerpt_required_unless_absent` below.
+    evidence_excerpt: str | None = None
     interpretation: str = Field(min_length=1)
     confidence: Literal["low", "medium", "high"]
     # True when the student's demonstration was scaffolded by the mentor's
@@ -449,6 +457,23 @@ class ExtractedObjectiveEvidence(BaseModel):
     # mastery is capped at `partial` until unassisted reinforcement, mirroring the
     # popup-assisted gate. Ignored for non-mentor session kinds.
     guided: bool = False
+
+    @model_validator(mode="after")
+    def _excerpt_required_unless_absent(self) -> "ExtractedObjectiveEvidence":
+        """Every status that asserts presence must quote something.
+
+        Relaxing the field for `not_observed` is what stops the model quoting an
+        unrelated turn to satisfy a required field; letting the relaxation reach
+        `mastered` would be the same failure in the other direction — an award
+        with nothing behind it.
+        """
+        if self.status == "not_observed":
+            return self
+        if not (self.evidence_excerpt or "").strip():
+            raise ValueError(
+                f"evidence_excerpt is required for status {self.status!r}"
+            )
+        return self
 
 
 class ExtractedMisconception(BaseModel):
@@ -1027,7 +1052,10 @@ class Summarizer:
                     session_id=session_id,
                     status=status,
                     evidence_kind=item.evidence_kind,
-                    evidence_excerpt=item.evidence_excerpt,
+                    # The column is NOT NULL; a `not_observed` item may legitimately
+                    # carry no excerpt (see `ExtractedObjectiveEvidence`). Empty
+                    # string, matching the ai_assisted_dev fallback event below.
+                    evidence_excerpt=item.evidence_excerpt or "",
                     interpretation=item.interpretation,
                     confidence=item.confidence,
                     source_json={
