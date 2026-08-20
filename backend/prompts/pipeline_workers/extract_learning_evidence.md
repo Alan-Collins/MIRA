@@ -361,10 +361,20 @@ creating in this same pass has no id yet. **Do not invent one.**
     continues past zero) with `resolved_in_session: true`, and score the termination criterion from
     the explanation they gave.
 
-## Anchors and open threads
+## Anchors, open threads and observations
 
 These are recorded as durable notes a mentor can teach from later, so keep them general and
 reusable, not exercise-trivia.
+
+**Each item in all three channels is an object**, not a bare string:
+
+- `body` — the note itself, as described per channel below.
+- `objective_slug` — the in-scope objective the note is about, so a mentor can scope it to the
+  objective in front of them. Use the exact slug from `primary_objectives`/`secondary_objectives`,
+  or `null` when no listed objective fits. An **anchor** is course-run-level by design and will
+  usually be `null`; an open thread or observation usually will not be.
+- `evidence_excerpt` — the HUMAN USER turn the note came from, when there is one to quote, else
+  `null`. It is what lets a mentor open the note and see what actually happened.
 
 - `anchors` — a **durable, reusable teaching lever**: background knowledge the learner brings
   (other programming languages or tools they already know), analogies or framings that landed, or a

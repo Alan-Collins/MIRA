@@ -1150,8 +1150,16 @@ async def test_run_pipeline_persists_anchors_and_threads_as_notes(
             "exercise_outcome": {"status": "completed", "rationale": "done"},
             "objective_evidence": [],
             "freeform_observations": [],
-            "anchors": ["Knows Rust; responds well to ownership analogies."],
-            "open_threads": ["Wants to revisit tail recursion next session."],
+            "anchors": [{
+                "body": "Knows Rust; responds well to ownership analogies.",
+                "objective_slug": None,
+                "evidence_excerpt": None,
+            }],
+            "open_threads": [{
+                "body": "Wants to revisit tail recursion next session.",
+                "objective_slug": None,
+                "evidence_excerpt": None,
+            }],
         }
     )
     summarizer, _ = make_summarizer([response], full=True)

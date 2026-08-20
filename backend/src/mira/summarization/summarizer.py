@@ -271,6 +271,23 @@ _EVIDENCE_KIND_ENUM = [
     "not_observed",
 ]
 
+# One freeform note: the text plus the scoping the reader needs. `objective_slug`
+# is nullable because an anchor is deliberately course-run-level and usually has
+# no single objective; open threads and observations usually do.
+_NOTE_ARRAY_SCHEMA: dict = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "body": {"type": "string", "minLength": 1},
+            "objective_slug": {"type": ["string", "null"]},
+            "evidence_excerpt": {"type": ["string", "null"]},
+        },
+        "required": ["body", "objective_slug", "evidence_excerpt"],
+        "additionalProperties": False,
+    },
+}
+
 LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
     "format": {
         "type": "json_schema",
@@ -385,9 +402,14 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                         "additionalProperties": False,
                     },
                 },
-                "freeform_observations": {"type": "array", "items": {"type": "string"}},
-                "anchors": {"type": "array", "items": {"type": "string"}},
-                "open_threads": {"type": "array", "items": {"type": "string"}},
+                # Objects, not bare strings. `_persist_learning_notes` always
+                # accepted an objective and an excerpt; the schema gave it nothing
+                # to pass, so all 48 notes in the UAT corpus landed with NULL
+                # objective_id, criterion_id and evidence_excerpt — and a mentor
+                # could not scope 43 open threads to the objective in front of them.
+                "freeform_observations": _NOTE_ARRAY_SCHEMA,
+                "anchors": _NOTE_ARRAY_SCHEMA,
+                "open_threads": _NOTE_ARRAY_SCHEMA,
                 "ta_topic_completion": {
                     "type": "array",
                     "items": {
@@ -525,6 +547,20 @@ class ExtractedMisconceptionResolution(BaseModel):
     interpretation: str = Field(min_length=1)
 
 
+class ExtractedNote(BaseModel):
+    """One freeform note (anchor, open thread, or observation) with its scoping.
+
+    ``objective_slug`` is optional by design: an anchor is a durable, course-run-level
+    fact about the learner and rarely belongs to one objective. Open threads and
+    observations usually do, and without the slug a mentor cannot scope them to the
+    objective in front of them.
+    """
+
+    body: str = Field(min_length=1)
+    objective_slug: str | None = None
+    evidence_excerpt: str | None = None
+
+
 class ExtractedExerciseOutcome(BaseModel):
     status: Literal[
         "completed",
@@ -561,9 +597,9 @@ class ExtractedLearningEvidence(BaseModel):
     resolved_misconceptions: list[ExtractedMisconceptionResolution] = Field(
         default_factory=list
     )
-    freeform_observations: list[str] = Field(default_factory=list)
-    anchors: list[str] = Field(default_factory=list)
-    open_threads: list[str] = Field(default_factory=list)
+    freeform_observations: list[ExtractedNote] = Field(default_factory=list)
+    anchors: list[ExtractedNote] = Field(default_factory=list)
+    open_threads: list[ExtractedNote] = Field(default_factory=list)
     ta_topic_completion: list[ExtractedTaTopicCompletion] = Field(default_factory=list)
 
 
@@ -1104,6 +1140,7 @@ class Summarizer:
             course_run_id=course_run_id,
             extracted=extracted,
             audit_id=audit_id,
+            objective_by_slug=objective_by_slug,
         )
         for topic in extracted.ta_topic_completion:
             for component in topic.components:
@@ -1478,6 +1515,7 @@ class Summarizer:
         course_run_id: int | None,
         extracted: ExtractedLearningEvidence,
         audit_id: int | None,
+        objective_by_slug: dict | None = None,
     ) -> None:
         """Promote off-rubric signal (anchors, open threads, observations) into
         queryable course-run-scoped ``student_learning_notes``.
@@ -1515,12 +1553,26 @@ class Summarizer:
                 source_json={"pipeline": LEARNING_EVIDENCE_PIPELINE_NAME, "audit_log_id": audit_id},
             )
 
-        for anchor in extracted.anchors:
-            await _add("anchor", anchor)
-        for thread in extracted.open_threads:
-            await _add("open_thread", thread)
-        for observation in extracted.freeform_observations:
-            await _add("observation", observation)
+        for kind, items in (
+            ("anchor", extracted.anchors),
+            ("open_thread", extracted.open_threads),
+            ("observation", extracted.freeform_observations),
+        ):
+            for note in items:
+                objective = (
+                    (objective_by_slug or {}).get(note.objective_slug)
+                    if note.objective_slug
+                    else None
+                )
+                # An unresolvable slug costs the scoping, never the note: this is
+                # off-rubric signal by definition, and dropping it would lose the
+                # very thing the channel exists to keep.
+                await _add(
+                    kind,
+                    note.body,
+                    objective_id=getattr(objective, "id", None),
+                    evidence_excerpt=note.evidence_excerpt,
+                )
 
     @staticmethod
     def render_markdown_debug_summary(
@@ -1588,7 +1640,7 @@ class Summarizer:
             ("Open Threads", extracted.open_threads),
         ):
             lines.extend(["", f"## {title}"])
-            lines.extend(f"- {value}" for value in values) if values else lines.append("- None.")
+            lines.extend(f"- {note.body}" for note in values) if values else lines.append("- None.")
         # Office-hours only. The extractor is asked for `ta_topic_completion` solely
         # when the exercise has `ta_topics` (`_evidence_sections`), so every other
         # kind printed an empty heading for a mechanism its sessions cannot have.
@@ -1885,9 +1937,16 @@ class Summarizer:
                 ("open_threads", threads, "t"),
             ):
                 for item in out.get(key) or []:
-                    if isinstance(item, str) and item not in seen[bucket]:
-                        seen[bucket].add(item)
-                        dst.append(item)
+                    # Both shapes. Audit rows written before these channels became
+                    # objects hold bare strings, and they are the whole point of
+                    # this function — reading only the new shape would fail
+                    # silently, re-emitting every note a past pass recorded.
+                    body = item if isinstance(item, str) else (
+                        item.get("body") if isinstance(item, dict) else None
+                    )
+                    if isinstance(body, str) and body and body not in seen[bucket]:
+                        seen[bucket].add(body)
+                        dst.append(body)
         return anchors, freeform, threads
 
     async def _get_code_snapshot(self, conv_id: str) -> tuple[str, str] | None:

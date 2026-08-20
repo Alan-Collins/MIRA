@@ -74,13 +74,18 @@ def _summarizer(conn, responses: list[str]) -> Summarizer:
     )
 
 
+def _note(body: str) -> dict:
+    """One note in the object shape the channels carry (see defect 10)."""
+    return {"body": body, "objective_slug": None, "evidence_excerpt": None}
+
+
 def _response(observations: list[str], *, anchors=(), threads=()) -> str:
     return json.dumps({
         "exercise_outcome": {"status": "completed", "rationale": "done"},
         "objective_evidence": [],
-        "freeform_observations": observations,
-        "anchors": list(anchors),
-        "open_threads": list(threads),
+        "freeform_observations": [_note(o) for o in observations],
+        "anchors": [_note(a) for a in anchors],
+        "open_threads": [_note(t) for t in threads],
     })
 
 
@@ -128,8 +133,10 @@ async def test_a_repeated_observation_is_not_written_twice(conn) -> None:
     assert len(await _notes(conn, "observation")) == 1
 
 
-async def test_an_empty_observation_is_skipped(conn) -> None:
-    summarizer = _summarizer(conn, [_response(["", "   ", "real one"])])
+async def test_a_whitespace_only_observation_is_skipped(conn) -> None:
+    """A blank body is not a note. An outright empty string is rejected earlier,
+    by the schema's `minLength`; whitespace gets through it and is dropped here."""
+    summarizer = _summarizer(conn, [_response(["   ", "real one"])])
 
     await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
 
