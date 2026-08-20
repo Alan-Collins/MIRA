@@ -1,5 +1,70 @@
 # Progress
 
+## ✅ The twelve UAT defects, fixed forward (2026-08-20)
+
+Twelve defects found by auditing the BIOL7200 test-run database (`.scratch/UAT/DEFECTS.md`),
+implemented to the plan in `.scratch/UAT/PLAN.md`. **Forward-only by decision** — no backfill of
+the orphaned events, the two out-of-run exercises, or the 25 retired-status rows. The identifier
+hash-vs-words appendix and the `struggling` question stay open.
+
+**Four data-loss fixes.** *Mentor-standalone evidence* (defect 1) was 100% orphaned: two code
+paths did the same objective scoping and only the context builder knew about mentor sessions, so
+the extractor scored the right rubric and the writer persisted NULL objective, criterion and run.
+Both halves now call one `_evidence_scope`, so the branch cannot drift again. *Mentor-authored
+exercises* (defect 2) were created outside the course run, making every criterion they targeted
+unscorable — the chain the mentor exists for, dead at the last step; `_resolve_exercise_image`
+already walked objective → module and threw the module away, so the walk became
+`_resolve_exercise_scope` and both ids are threaded through. *Same-pass misconception resolutions*
+(defect 3) were dropped because `resolved_misconceptions` references an id that does not exist yet
+for one raised this pass; a `resolved_in_session` flag now persists the pair inside the existing
+dedupe guard. *Unresolved identifiers* (defect 4) vanished silently — now tallied onto the audit
+row (new nullable `unresolved_ids_json`) and logged, keeping unknown uids apart from
+cross-objective ones, since only the first indicates a bug.
+
+**Five extraction-quality changes**, all in prompts and the output schema. The
+`writes / implements` floor now governs the **excerpt**, not just the act ("cat wll show the whole
+thing" was `mastered` on a criterion asking the student to write a `cat` command). Criteria are
+scored from the **strongest** excerpt rather than the first one met. Literal forms quoted in a
+label are **illustrative**, fixing both the rubric-scoring section and the `literal` fallback's
+"exactly as written", which was being read as string matching. `insufficient_evidence` is retired
+from the extractor's vocabulary. And `evidence_excerpt` is nullable for `not_observed`, so a
+finding of absence stops inventing a quote.
+
+**`insufficient_evidence` is writer-only retirement.** `learning_evidence_events.status` has no
+CHECK, so the 25 existing rows survive and every *reader* keeps understanding the value — removing
+it from `NON_DOWNGRADING_STATUSES` would silently start downgrading derived state built from those
+rows, and the analytics catch-all bucket keys on it. Each retained reader now says so in a comment.
+`exercise_outcome` and `ta_topic_completion` are separate enums and keep the value.
+
+**Notes.** `freeform_observations` reached nothing queryable — 43 emitted across 51 summaries,
+zero persisted — and the three channels emitted bare strings, so all 48 notes carried NULL
+objective and excerpt. The channels now emit objects with `body` / `objective_slug` /
+`evidence_excerpt`, and `open_threads` is tightened against restating a `partial` verdict.
+
+**The one migration.** `student_learning_notes.kind` carries a CHECK, `schema.sql` runs with
+`CREATE TABLE IF NOT EXISTS`, and SQLite cannot `ALTER` a CHECK — so writing an `observation`
+without a rebuild raises IntegrityError on the common path. `_widen_learning_note_kinds` rebuilds
+and copies, guarded by reading the constraint out of `sqlite_master`, and leads with `DROP TABLE
+IF EXISTS ..._rebuild` so a crash mid-rebuild cannot leave an orphan that wedges every later
+start. Landed on its own commit, ahead of anything writing the new kind. Tests build the *old*
+schema first; it was also run against a copy of the real UAT database (48 notes in, 48 out,
+indexes restored, idempotent).
+
+**Display.** A criterion whose only statement was wrong rendered as a half-filled "In progress"
+dot while the objective above it read "Needs work" from the same ledger entry. Fixed as an overlay
+in `build_objective_entries` — the ledger stays the single authority, so no second path to the
+status exists to drift. The prompt now asks for `criterion_uid` when a criterion plainly fits;
+only 5 of 10 misconceptions carried one, so half the fix would never have lit up.
+
+**Two things worth knowing.** Prompt bodies are format-like templates, so a shell example
+containing `${name}` in one raises KeyError at render time in a background pipeline — a render
+guard now covers both pipeline prompts. And an objective always has a module in production
+(`course_objectives.module_id` is NOT NULL), so a mentor exercise loses its scope only when the
+*run* fails to resolve.
+
+Backend 3471 passing, frontend 2206 passing, `tsc -b` clean. Eleven commits. The summarizer eval
+over the changed prompts is the outstanding follow-up and is hand-invoked.
+
 ## ✅ The mentor's exercise-authoring fields, audited from a UAT failure (2026-08-19)
 
 A tester's mentor-made `predict_run` exercise had a snippet whose `code` duplicated the previous
