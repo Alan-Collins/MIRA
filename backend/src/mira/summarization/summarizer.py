@@ -241,13 +241,24 @@ _DEFAULT_SCENARIO_DESCRIPTION = (
     "The AI PERSONA is playing a role in the exercise."
 )
 
+# `insufficient_evidence` was retired from this enum: the scale is full evidence ->
+# `mastered`, some -> `partial`, none -> `not_observed`, and it had no territory on
+# it. In practice the extractor used it as a synonym for `not_observed` (20 of 25
+# occurrences in the UAT corpus quote boilerplate about an absent turn), while
+# destroying the reporting distinction between "the exercise never reached this
+# criterion" and "the student could not show it". It was already rank-0 dead weight
+# in the state machine.
+#
+# Readers still understand it — `learning_evidence_events.status` has no CHECK, so
+# legacy rows survive. See `state_service.NON_DOWNGRADING_STATUSES`. Note that
+# `exercise_outcome` and `ta_topic_completion` are *separate* enums that keep the
+# value, and mean something different by it.
 _OBJECTIVE_STATUS_ENUM = [
     "mastered",
     "partial",
     "misconception",
     "struggling",
     "not_observed",
-    "insufficient_evidence",
 ]
 _CONFIDENCE_ENUM = ["low", "medium", "high"]
 _TA_COMPONENT_STATUS_ENUM = ["addressed", "not_known", "unresolved"]
@@ -437,7 +448,6 @@ class ExtractedObjectiveEvidence(BaseModel):
         "misconception",
         "struggling",
         "not_observed",
-        "insufficient_evidence",
     ]
     evidence_kind: Literal[
         "student_statement",

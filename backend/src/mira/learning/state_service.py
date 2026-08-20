@@ -14,6 +14,12 @@ from ..storage.evidence_repository import (
 )
 
 MEANINGFUL_STATUSES = {"mastered", "partial", "misconception", "struggling"}
+# `insufficient_evidence` is retired from the *writer* (see
+# `summarizer._OBJECTIVE_STATUS_ENUM`) and retained here on purpose: the events
+# table has no CHECK constraint, so rows written before the retirement are still
+# read by this service. Dropping it from these two would silently start
+# downgrading derived state built from those rows. Do not remove it without a
+# data migration.
 NON_DOWNGRADING_STATUSES = {"not_observed", "insufficient_evidence"}
 REGRESSION_STATUSES = {"misconception", "struggling"}
 
@@ -52,6 +58,7 @@ def _now_iso() -> str:
 def _status_rank(status: str) -> int:
     return {
         "not_observed": 0,
+        # Legacy only — see NON_DOWNGRADING_STATUSES above.
         "insufficient_evidence": 0,
         "struggling": 1,
         "misconception": 1,

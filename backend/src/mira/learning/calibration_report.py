@@ -17,6 +17,9 @@ from typing import Callable
 
 # Objective evidence statuses (see Summarizer._OBJECTIVE_STATUS_ENUM) plus the
 # calibration-only ``no_evidence`` bucket for objectives the extractor skipped.
+# ``insufficient_evidence`` is retired from the writer but kept here: hand-labelled
+# calibration packs and the events that produced them still carry it, and dropping
+# the label would drop those rows out of the confusion matrix.
 STATUS_LABELS: list[str] = [
     "mastered",
     "partial",

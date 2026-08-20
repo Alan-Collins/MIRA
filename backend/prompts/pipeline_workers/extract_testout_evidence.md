@@ -31,8 +31,10 @@ This is a high-stakes exemption decision. Apply a strict bar to every criterion 
   the assessor. Use this (or `struggling`) when the student is wrong about a criterion; record the
   specific wrong belief in `misconceptions` rather than as an `objective_evidence` status.
 - `struggling` — the student attempted but could not demonstrate the criterion.
-- `insufficient_evidence` — the transcript lacks enough HUMAN USER evidence to judge that
-  criterion (e.g. the assessor never got a substantive answer on it). Prefer this over guessing.
+- `not_observed` — the assessor never reached the criterion, so there is nothing to judge. This
+  is a statement about the session, not the student. If the assessor *did* probe it and the
+  student engaged without fully demonstrating it, that is `partial` or `struggling`, not an
+  absence. Prefer `not_observed` over guessing, and set `evidence_excerpt` to `null` for it.
 
 **Score the strongest demonstration, and cite that one.** Where the transcript contains several
 excerpts bearing on one criterion, the criterion is met if the *best* of them meets it — survey

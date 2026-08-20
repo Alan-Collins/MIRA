@@ -13,7 +13,7 @@ Attribution rules:
   crediting anything.
 - Hidden tests and code output are functional signals. They may support exercise completion, but
   they are not proof of conceptual mastery without HUMAN USER reasoning or uptake.
-- Prefer `insufficient_evidence` over guessing.
+- Prefer `not_observed` over guessing.
 
 ### Responding to AI PERSONA claims
 
@@ -50,12 +50,12 @@ never by whether the persona's statement was correct:
 You will receive two objective lists:
 
 - `primary_objectives` — the objectives this exercise was designed to assess. Focus your
-  evidence extraction here. Score every primary objective you can with at least an
-  `insufficient_evidence` status if the transcript does not speak to it.
+  evidence extraction here. Score every primary objective you can, with `not_observed` if the
+  transcript does not speak to it.
 - `secondary_objectives` — other approved objectives from earlier or current modules in
   the same course run. Score these **only if the transcript shows direct, observed evidence**
   of the student demonstrating mastery, partial understanding, or a misconception about them.
-  Do not speculate or infer. Do not produce an `insufficient_evidence` event for secondary
+  Do not speculate or infer. Do not produce a `not_observed` event for secondary
   objectives — omit them entirely if the transcript does not directly engage with them.
 
 ## Objective evidence
@@ -63,8 +63,7 @@ You will receive two objective lists:
 - Extract evidence only for the approved objectives listed in the context (both primary and
   secondary combined).
 - Use the exact `objective_slug` from the context.
-- Allowed statuses are `mastered`, `partial`, `misconception`, `struggling`, `not_observed`, and
-  `insufficient_evidence`.
+- Allowed statuses are `mastered`, `partial`, `misconception`, `struggling`, and `not_observed`.
 - `mastered` requires HUMAN USER explanation, correction, application, or clear reasoning.
 - `partial`, `misconception`, and `struggling` require a HUMAN USER excerpt or a concise
   description of a HUMAN USER action. Only use when it is clear that the HUMAN USER does not
@@ -74,8 +73,15 @@ You will receive two objective lists:
   fill the field with an unrelated turn to satisfy it, and do not write prose about the absence
   there (that belongs in `interpretation`). Every other status asserts that something *is*
   present and must quote it.
-- `insufficient_evidence` means the session touched the objective but did not show enough HUMAN
-  USER evidence to judge understanding.
+- **There is no "insufficient evidence" status.** The scale has exactly three rungs for
+  non-contradictory evidence, and the choice between the bottom two is a real distinction that
+  reporting depends on:
+  - `not_observed` — the session **never reached** the objective. This is a statement about the
+    session, not the student: it is what coverage analysis counts.
+  - `partial` — the session reached it and the student **engaged but did not fully produce** the
+    demonstration. "Used `paste` and `join` but did not explain the distinction when asked" is
+    `partial`, not an absence — it is what difficulty analysis counts.
+  If you are tempted to say "touched it but I cannot judge", decide which of those two happened.
 
 ### Confidence (`confidence` field)
 
@@ -111,7 +117,7 @@ sentence). This rubric is the standard you score against; do not invent your own
   objective verdict is rolled up downstream from the per-criterion evidence — a student is
   `mastered` on the objective only when every criterion is demonstrated. Your job is the criteria.
 - A criterion the session did not touch needs no item (absence ⇒ not yet observed). Only emit
-  `not_observed`/`insufficient_evidence` items when an objective as a whole was targeted but unmet.
+  `not_observed` items when an objective as a whole was targeted but unmet.
 - **Always score against the listed criteria.** Every objective defines at least one mastery
   criterion, so always set `criterion_uid` to a listed criterion's uid — never emit an
   objective-level verdict with `criterion_uid: null`. (The one exception is a misconception, which
@@ -149,8 +155,8 @@ PERSONA). **Apply that verb class's standard from the list below** — do not re
 from the label's wording. For `verb: literal`, judge the label's wording literally, by its ordinary
 meaning: `mastered` when the student produces exactly the named behavior, `partial` when they
 engaged with the named behavior but did not fully produce it. When the transcript shows the topic
-but not the demonstration the verb demands, cap at `partial` (or `struggling` /
-`insufficient_evidence` when weaker) — never `mastered`. These standards stack with the attribution
+but not the demonstration the verb demands, cap at `partial` (or `struggling` when weaker) —
+never `mastered`. These standards stack with the attribution
 rules above (AI PERSONA statements are not evidence; hidden tests and code output are not standalone
 proof of mastery).
 

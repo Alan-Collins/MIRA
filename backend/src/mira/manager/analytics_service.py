@@ -1405,6 +1405,8 @@ class ManagerAnalyticsService:
             if prev is None or event.created_at > prev[0]:
                 latest_verdict[key] = (event.created_at, event.status)
 
+        # `insufficient_evidence` is retired from the extractor's vocabulary but is
+        # still the catch-all bucket key below, and still appears on legacy rows.
         scored_keys = ("mastered", "partial", "struggling", "misconception", "insufficient_evidence")
         per_exercise_criteria = []
         for ex_id, ex in exercise_targets.items():
@@ -1639,6 +1641,8 @@ class ManagerAnalyticsService:
                 if prev is None or event.created_at > prev[0]:
                     bucket[event.criterion_id] = (event.created_at, event.status)
 
+        # `insufficient_evidence` is retired from the extractor's vocabulary but is
+        # still the catch-all bucket key below, and still appears on legacy rows.
         scored_keys = ("mastered", "partial", "struggling", "misconception", "insufficient_evidence")
         async with self._repo._conn.execute(
             """
