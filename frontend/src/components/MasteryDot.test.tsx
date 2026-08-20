@@ -46,6 +46,17 @@ describe('MasteryDot', () => {
     expect(dot.getAttribute('aria-label')).toMatch(/not started/i);
   });
 
+  it('shows a criterion carrying an open misconception as needing work', () => {
+    // The backend overlays `misconception` onto a criterion with an open ledger
+    // entry (defect 11). Before that, a student whose only statement about a
+    // criterion was wrong saw a half-filled "In progress" dot — an incorrect
+    // statement rendered as partial mastery.
+    const { container } = render(<MasteryDot state="misconception" scope="criterion" />);
+    const dot = container.querySelector('.progress-dot')!;
+    expect(dot.getAttribute('data-fill')).toBe('attention');
+    expect(dot.getAttribute('aria-label')).toMatch(/needs work/i);
+  });
+
   it('keeps "not observed" as its own wording on a criterion', () => {
     // A criterion has no `untouched`, so there `not_observed` is the state that
     // carries meaning and must not be relabelled "not started".

@@ -305,8 +305,12 @@ open.
   - `objective_slug` — the in-scope objective this misconception is about (use the exact slug from
     `primary_objectives`/`secondary_objectives`). Set it to `null` when the misconception fits **no**
     listed objective (a free-floating misconception — still worth recording).
-  - `criterion_uid` — optional context tag (a criterion the misconception relates to), or `null`.
-    This is only a hint; it does not change criterion scoring.
+  - `criterion_uid` — the criterion this belief gap bears on, or `null` when none of the listed
+    criteria fit. **Set it whenever a listed criterion plainly applies.** It does not change
+    criterion *scoring* — the status you emit in `objective_evidence` still decides that — but it
+    is what lets the student's own skills view mark that row as needing work rather than showing
+    a wrong statement as partial progress. An untagged misconception still blocks the objective;
+    it just cannot point at what to work on.
   - `evidence_kind`, `evidence_excerpt`, `interpretation`, `confidence` — as for objective evidence.
     Make `interpretation` a clear, self-contained statement of the wrong belief, so a future pass
     can recognise it.

@@ -194,6 +194,22 @@ async def build_objective_entries(
     )
     status_by_criterion = {cs.criterion_id: cs.current_status for cs in criterion_states}
     pending_by_criterion = {cs.criterion_id: cs.pending_unassisted for cs in criterion_states}
+    # Criteria carrying an open belief gap. A student whose only statement about a
+    # criterion was *wrong* was shown a half-filled "In progress" dot, while the
+    # objective above it already read "Needs work" from the same ledger entry.
+    #
+    # A display overlay, not a stored status: the ledger stays the single authority
+    # for `misconception`, so there is never a second path to that status for the
+    # two to drift apart on. Only about half of misconceptions carry a criterion
+    # today (the prompt asks for the tag when one plainly fits), and one without it
+    # still blocks the objective — it just cannot light up a specific row.
+    misconception_criterion_ids = {
+        event.criterion_id
+        for event in await evidence_repo.list_open_misconceptions(
+            user_id=user_id, course_run_id=run.id
+        )
+        if event.criterion_id is not None
+    }
     completed_exercise_ids = {
         ex["id"] for ex in await profile_repo.list_exercises_with_sessions(user_id)
     }
@@ -231,7 +247,11 @@ async def build_objective_entries(
         criteria = tuple(
             CriterionState(
                 criterion=crit,
-                student_state=status_by_criterion.get(crit.id, "not_observed"),
+                student_state=(
+                    "misconception"
+                    if crit.id in misconception_criterion_ids
+                    else status_by_criterion.get(crit.id, "not_observed")
+                ),
                 pending_unassisted=pending_by_criterion.get(crit.id, False),
             )
             for crit in await course_repo.list_criteria_for_objective(obj.id)

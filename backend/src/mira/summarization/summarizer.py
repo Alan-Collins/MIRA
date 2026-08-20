@@ -512,8 +512,11 @@ class ExtractedMisconception(BaseModel):
     """A student belief gap, recorded as the source-of-truth misconception event.
 
     Linked to an in-scope objective via ``objective_slug`` when one fits, else
-    ``None`` (free-floating). ``criterion_uid`` is an optional context tag only —
-    it does NOT drive criterion mastery.
+    ``None`` (free-floating). ``criterion_uid`` does NOT drive criterion mastery —
+    the ``objective_evidence`` status decides that — but it is not inert either: an
+    open misconception tagged to a criterion makes that criterion *display* as
+    needing work, instead of showing a wrong statement as partial progress. See
+    ``mentor_tools.build_objective_entries``.
     """
 
     objective_slug: str | None = None
