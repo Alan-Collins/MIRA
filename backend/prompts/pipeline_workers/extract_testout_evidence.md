@@ -34,6 +34,16 @@ This is a high-stakes exemption decision. Apply a strict bar to every criterion 
 - `insufficient_evidence` — the transcript lacks enough HUMAN USER evidence to judge that
   criterion (e.g. the assessor never got a substantive answer on it). Prefer this over guessing.
 
+**Score the strongest demonstration, and cite that one.** Where the transcript contains several
+excerpts bearing on one criterion, the criterion is met if the *best* of them meets it — survey
+them all before judging, then put the strongest in `evidence_excerpt`. Anchoring on the first one
+you encounter makes the verdict an accident of reading order.
+
+**Literal forms in a criterion label are illustrative.** Concrete forms quoted in a label show
+what the technique looks like; they are not the requirement. Score against the label's stated
+intent unless it explicitly says the exact form is required — the same technique with different
+names or values meets it in full.
+
 The student tests out of the objective only when EVERY criterion reaches a high-confidence
 `mastered`. The recording layer rolls the per-criterion verdicts up deterministically (and folds
 in the criteria they mastered earlier), so do NOT emit an objective-level pass/fail of your own.

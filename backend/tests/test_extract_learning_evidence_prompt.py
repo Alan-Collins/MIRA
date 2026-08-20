@@ -30,6 +30,14 @@ def test_prompt_says_omit_insufficient_evidence_for_secondary() -> None:
     assert "omit" in prompt.lower() or "do not produce" in prompt.lower()
 
 
+def _rubric_section(prompt: str) -> str:
+    """The "Score against the criterion rubric" block, where a criterion label is
+    read. Scoping the assertion there keeps it from passing on an unrelated
+    sentence elsewhere in a 400-line prompt."""
+    start = prompt.index("### Score against the criterion rubric")
+    return prompt[start:prompt.index("### Evidence standard by criterion verb")]
+
+
 def _read_testout_prompt() -> str:
     return next(PROMPTS_DIR.glob("**/extract_testout_evidence.md")).read_text(encoding="utf-8")
 
@@ -112,3 +120,40 @@ def test_testout_prompt_also_offers_same_pass_resolution() -> None:
     """Both prompts share one output schema, so a required field must be
     documented in both or the model guesses at it."""
     assert "resolved_in_session" in _read_testout_prompt()
+
+
+# ---------------------------------------------------------------------------
+# Excerpt selection and literal label forms (defects 6 and 8)
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_requires_scoring_the_strongest_evidence() -> None:
+    """Defect 6. A compound-condition criterion was scored a misconception from
+    `awk '$2>100 && $2>5'` — one column twice — while a genuine two-column
+    comparison sat in the same session and would have scored `mastered`. The
+    verdict is only ever as good as the excerpt chosen."""
+    prompt = _read_prompt()
+    assert "strongest demonstration" in prompt
+
+
+def test_prompt_says_to_cite_the_excerpt_it_scored() -> None:
+    """Scoring the best demonstration and quoting a weaker one would leave the
+    record unreadable."""
+    section = _rubric_section(_read_prompt())
+    assert "cite" in section.lower() or "quote" in section.lower()
+
+
+def test_prompt_treats_literal_label_forms_as_illustrative() -> None:
+    """Defect 8, the prompt half — the fragment carries the `literal` fallback,
+    but the rubric-scoring section is where a label's quoted forms are read."""
+    prompt = _read_prompt().lower()
+    assert "illustrative" in prompt
+    assert "intent" in prompt
+
+
+def test_testout_prompt_mirrors_the_strongest_evidence_rule() -> None:
+    assert "strongest demonstration" in _read_testout_prompt()
+
+
+def test_testout_prompt_mirrors_illustrative_label_forms() -> None:
+    assert "illustrative" in _read_testout_prompt().lower()

@@ -115,6 +115,27 @@ sentence). This rubric is the standard you score against; do not invent your own
 - **Do not record misconceptions in `objective_evidence`.** Misconceptions have their own ledger
   (see "Misconceptions" below). Score a criterion the student is shaky on as `partial` or
   `struggling` here, and record the specific belief gap as a misconception item.
+- **Score the strongest demonstration, and cite that one.** Where a session contains several
+  excerpts bearing on the same criterion, the criterion is met if the *best* of them meets it —
+  a student does not lose credit for a weaker earlier attempt at the same thing. Survey the
+  session for every excerpt that bears on the criterion before you judge it, score against the
+  strongest, and put *that* excerpt in `evidence_excerpt`. Anchoring on the first one you
+  encounter makes the verdict an accident of reading order.
+  - Worked example: a criterion asks for an `awk` command combining `&&` across **two** columns.
+    The session contains `awk '$2>100 && $2>5'` (one column twice) and, later, a genuine
+    two-column comparison. The second is the demonstration; scoring the first — and recording a
+    misconception from it — grades the student on a draft they moved past.
+  - This does **not** license averaging or excusing a contradiction: a high-confidence wrong
+    belief still belongs in the misconception ledger even when the student also got it right
+    elsewhere. It governs which excerpt the *criterion* is scored from.
+- **Literal forms in a criterion label are illustrative.** When a label quotes concrete forms to
+  show what a technique looks like, they are examples, not the requirement — score against the
+  label's stated intent unless the label explicitly says the exact form is required. A label
+  reading *"writes `"$sample"_out.txt` or the braced equivalent to disambiguate a variable name
+  from adjacent underscore characters"* is fully met by the same technique on a different
+  variable name: the trailing clause states the intent, and the student did exactly that. Capping
+  such a demonstration at `partial` for "not writing the exact name" grades the example instead
+  of the criterion. (The verb standards below carry the worked case.)
 
 ### Evidence standard by criterion verb
 

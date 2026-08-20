@@ -143,3 +143,20 @@ def test_literal_fallback_still_demands_the_named_behaviour() -> None:
     literal = _fragment_text()[literal_start:]
     assert "mastered" in literal.lower()
     assert "partial" in literal.lower()
+
+
+def test_extract_testout_evidence_renders_with_no_unresolved_placeholder() -> None:
+    """The other consumer of the fragment. Prompt bodies are `.format`-like
+    templates — `{word}` in a template is a placeholder, not text — so a shell
+    example written into one raises KeyError at render time, in a background
+    pipeline, for every session. Cheap to guard, invisible otherwise.
+    """
+    loader = PromptLoader(PROMPTS_DIR)
+    rendered = loader.render(
+        "extract_testout_evidence",
+        sections=set(),
+        input_json="{}",
+        verb_evidence_standards=loader.load(FRAGMENT_STEM),
+    )
+    assert "{verb_evidence_standards}" not in rendered
+    assert "identifies / locates" in rendered
