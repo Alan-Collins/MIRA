@@ -95,6 +95,7 @@ class SqliteRepository:
 
     async def _post_connect_setup(self) -> None:
         await self._add_llm_usage_batch_column()
+        await self._widen_learning_note_kinds()
         await self._add_missing_batch_job_columns()
         await self._add_missing_runner_image_columns()
         await self._add_missing_runner_image_build_columns()
@@ -168,6 +169,80 @@ class SqliteRepository:
             """
         )
         await self._db.commit()
+
+    async def _widen_learning_note_kinds(self) -> None:
+        """Admit the ``observation`` note kind on a database that predates it.
+
+        ``student_learning_notes.kind`` carries a CHECK constraint, and unlike every
+        ``ADD COLUMN`` migration here this cannot be patched in place: ``schema.sql``
+        runs with ``CREATE TABLE IF NOT EXISTS`` so it never revisits a table an
+        earlier release created, and SQLite cannot ``ALTER`` a CHECK. The table is
+        therefore rebuilt and copied, the same shape as
+        ``_add_llm_usage_batch_column``.
+
+        Without it, every summarisation pass emitting a freeform observation raises
+        IntegrityError at note persistence — the common path, not an edge case.
+
+        Guarded by reading the constraint back out of ``sqlite_master``: ``PRAGMA
+        table_info`` cannot see a CHECK, and there is no schema-version table.
+        """
+        async with self._db.execute(
+            "SELECT sql FROM sqlite_master"
+            " WHERE type = 'table' AND name = 'student_learning_notes'"
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None or not row[0]:
+            return  # fresh DB; schema.sql builds it with the widened CHECK
+        if "observation" in row[0]:
+            return  # already migrated
+        # The leading DROP matters. If an earlier attempt died between the copy and
+        # the rename, the original table survives (the DROP comes after the INSERT)
+        # but an orphaned rebuild table is left behind — and then every subsequent
+        # start fails on CREATE TABLE and the server never comes up, turning a
+        # recoverable blip into an outage.
+        await self._db.executescript(
+            """
+            DROP TABLE IF EXISTS student_learning_notes_rebuild;
+            CREATE TABLE student_learning_notes_rebuild (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                note_uid TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                course_run_id INTEGER,
+                module_id INTEGER,
+                objective_id INTEGER,
+                criterion_id INTEGER,
+                kind TEXT NOT NULL CHECK (kind IN ('anchor', 'misconception', 'open_thread', 'observation')),
+                body TEXT NOT NULL,
+                evidence_excerpt TEXT,
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'resolved')),
+                conv_id TEXT,
+                session_id TEXT,
+                source_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (course_run_id) REFERENCES course_runs(id),
+                FOREIGN KEY (module_id) REFERENCES course_modules(id),
+                FOREIGN KEY (objective_id) REFERENCES course_objectives(id),
+                FOREIGN KEY (criterion_id) REFERENCES objective_mastery_criteria(id) ON DELETE SET NULL
+            );
+            INSERT INTO student_learning_notes_rebuild
+                (id, note_uid, user_id, course_run_id, module_id, objective_id,
+                 criterion_id, kind, body, evidence_excerpt, status, conv_id,
+                 session_id, source_json, created_at, updated_at)
+            SELECT id, note_uid, user_id, course_run_id, module_id, objective_id,
+                   criterion_id, kind, body, evidence_excerpt, status, conv_id,
+                   session_id, source_json, created_at, updated_at
+            FROM student_learning_notes;
+            DROP TABLE student_learning_notes;
+            ALTER TABLE student_learning_notes_rebuild RENAME TO student_learning_notes;
+            CREATE INDEX IF NOT EXISTS idx_learning_notes_user
+                ON student_learning_notes(user_id, course_run_id);
+            CREATE INDEX IF NOT EXISTS idx_learning_notes_kind
+                ON student_learning_notes(user_id, kind, status);
+            """
+        )
+        await self._db.commit()
+        logger.info("migrated: student_learning_notes.kind now admits 'observation'")
 
     async def _add_missing_batch_job_columns(self) -> None:
         """Add llm_batch_jobs columns introduced after the table first shipped.

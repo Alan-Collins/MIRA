@@ -492,7 +492,7 @@ CREATE TABLE IF NOT EXISTS student_learning_notes (
     module_id INTEGER,
     objective_id INTEGER,
     criterion_id INTEGER,
-    kind TEXT NOT NULL CHECK (kind IN ('anchor', 'misconception', 'open_thread')),
+    kind TEXT NOT NULL CHECK (kind IN ('anchor', 'misconception', 'open_thread', 'observation')),
     body TEXT NOT NULL,
     evidence_excerpt TEXT,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'resolved')),
