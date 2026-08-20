@@ -55,6 +55,7 @@ _EVOLVED_COLUMNS: dict[str, dict[str, str]] = {
         "prediction_items_json": "TEXT NOT NULL DEFAULT '[]'",
     },
     "objective_extraction_candidates": {"seed_origin_json": "TEXT"},
+    "pipeline_audit_logs": {"unresolved_ids_json": "TEXT"},
     "objective_mastery_criteria": {"verb": "TEXT NOT NULL DEFAULT 'literal'"},
     "sessions": {"sweep_settled_message_id": "INTEGER NOT NULL DEFAULT 0"},
     "student_criterion_states": {

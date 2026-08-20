@@ -47,6 +47,7 @@ class PipelineAuditLog:
     parsed_output_json: JsonValue | None
     validation_error: str | None
     screener_result_json: JsonValue | None
+    unresolved_ids_json: JsonValue | None
     status: str
     duration_ms: int | None
     created_at: str
@@ -55,8 +56,8 @@ class PipelineAuditLog:
 _COLS = (
     "id, audit_uid, pipeline_name, entity_type, entity_id, conv_id, user_id,"
     " model, label, rendered_prompt, input_json, output_config_json, raw_output,"
-    " parsed_output_json, validation_error, screener_result_json, status,"
-    " duration_ms, created_at"
+    " parsed_output_json, validation_error, screener_result_json,"
+    " unresolved_ids_json, status, duration_ms, created_at"
 )
 
 
@@ -78,9 +79,10 @@ def _row_to_log(row: tuple) -> PipelineAuditLog:
         parsed_output_json=_decode(row[13]),
         validation_error=row[14],
         screener_result_json=_decode(row[15]),
-        status=row[16],
-        duration_ms=row[17],
-        created_at=row[18],
+        unresolved_ids_json=_decode(row[16]),
+        status=row[17],
+        duration_ms=row[18],
+        created_at=row[19],
     )
 
 
@@ -142,6 +144,21 @@ class PipelineAuditRepository:
         result = await self.get_log(row_id)
         assert result is not None
         return result
+
+    async def record_unresolved_ids(
+        self, log_id: int, payload: JsonValue
+    ) -> None:
+        """Attach the extraction's unresolved-identifier tally to its audit row.
+
+        An UPDATE rather than a ``create_log`` argument because the row is written
+        *before* persistence runs — the tally is only known once every extracted
+        identifier has been resolved (or not) against the database.
+        """
+        await self._conn.execute(
+            "UPDATE pipeline_audit_logs SET unresolved_ids_json = ? WHERE id = ?",
+            (_encode(payload), log_id),
+        )
+        await self._conn.commit()
 
     async def get_log(self, log_id: int) -> PipelineAuditLog | None:
         async with self._conn.execute(

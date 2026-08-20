@@ -928,19 +928,49 @@ class Summarizer:
                 return {"assistance_context": "mentor_standalone"}
             return {}
 
+        # Identifiers the extractor emitted that we could not resolve back to a row.
+        # Refusing to fail the batch over one is right; being silent about it is not
+        # — a fabricated uid carrying `mastered` used to disappear with no counter,
+        # log line or audit field recording that anything had happened. The two
+        # criterion buckets stay separate because only the first indicates a bug:
+        # a cross-objective uid is correct behaviour with an invisible outcome.
+        unresolved: dict[str, list[str]] = {
+            "unknown_criterion_uids": [],
+            "cross_objective_criterion_uids": [],
+            "unknown_objective_slugs": [],
+        }
+
+        def _note_unresolved(bucket: str, value: str) -> None:
+            if value in unresolved[bucket]:
+                return
+            unresolved[bucket].append(value)
+            logger.warning(
+                "learning evidence: unresolved %s %r in conv_id=%s (user_id=%s)",
+                bucket,
+                value,
+                conv_id,
+                user_id,
+            )
+
         async def _resolve_criterion_id(uid: str | None, objective) -> int | None:
             """Resolve an extracted criterion_uid to its id, scoped to its objective.
 
             Unknown/hallucinated uids and uids belonging to a different objective
             resolve to None (recorded as objective-level evidence) rather than
-            failing the batch.
+            failing the batch. Both are tallied — see ``unresolved`` above.
             """
             if not uid or self._course_repo is None or objective is None:
                 return None
             if uid not in criterion_cache:
                 criterion_cache[uid] = await self._course_repo.get_criterion_by_uid(uid)
             crit = criterion_cache[uid]
-            return crit.id if crit is not None and crit.objective_id == objective.id else None
+            if crit is None:
+                _note_unresolved("unknown_criterion_uids", uid)
+                return None
+            if crit.objective_id != objective.id:
+                _note_unresolved("cross_objective_criterion_uids", uid)
+                return None
+            return crit.id
 
         # Criterion-linked completion: when the exercise names a subset of its
         # targeted criteria as its completion definition, MIRA (not the LLM)
@@ -958,6 +988,8 @@ class Summarizer:
 
         for item in extracted.objective_evidence:
             objective = objective_by_slug.get(item.objective_slug)
+            if objective is None and item.objective_slug:
+                _note_unresolved("unknown_objective_slugs", item.objective_slug)
             criterion_id = await _resolve_criterion_id(item.criterion_uid, objective)
             status = item.status
             # Strict test-out gate: only high-confidence `mastered` grants the
@@ -1088,6 +1120,14 @@ class Summarizer:
                     },
                 )
             )
+        # Present-but-empty on a clean pass, so a zero is distinguishable from a run
+        # that predates the counting. Best-effort: an audit write must never be the
+        # thing that loses a batch of successfully persisted evidence.
+        if audit_id is not None and self._audit_repo is not None:
+            try:
+                await self._audit_repo.record_unresolved_ids(audit_id, unresolved)
+            except Exception as exc:  # pragma: no cover - defensive
+                logger.warning("could not record unresolved-id tally: %s", exc)
         await self._project_derived_state(events)
         return events
 

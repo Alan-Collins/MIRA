@@ -394,6 +394,11 @@ CREATE TABLE IF NOT EXISTS pipeline_audit_logs (
     parsed_output_json TEXT,
     validation_error TEXT,
     screener_result_json TEXT,
+    -- Identifiers the extractor emitted that could not be resolved back to a row.
+    -- Written after the fact (the log row is created before persistence runs), and
+    -- present-but-empty on a clean pass so a zero is distinguishable from a run
+    -- that predates the counting.
+    unresolved_ids_json TEXT,
     status TEXT NOT NULL CHECK (status IN ('started', 'succeeded', 'failed')),
     duration_ms INTEGER,
     created_at TEXT NOT NULL
