@@ -899,12 +899,14 @@ class Summarizer:
         testout_objective = (
             await self._resolve_testout_objective(conv_id) if is_testout else None
         )
-        if testout_objective is not None:
-            course_run_id = testout_objective.course_run_id
-            objective_by_slug = {testout_objective.slug: testout_objective}
-        else:
-            course_run_id = exercise.course_run_id if exercise is not None else None
-            objective_by_slug = await self._objectives_for_exercise(exercise)
+        course_run_id, primary, secondary = await self._evidence_scope(
+            conv_id=conv_id,
+            user_id=user_id,
+            session_kind=session_kind,
+            exercise=exercise,
+            testout_objective=testout_objective,
+        )
+        objective_by_slug = {**primary, **secondary}
         events = []
         criterion_cache: dict[str, object] = {}
 
@@ -1531,21 +1533,14 @@ class Summarizer:
             if session_kind == "testout"
             else None
         )
-        if testout_objective is not None:
-            primary = {testout_objective.slug: testout_objective}
-            secondary: dict[str, object] = {}
-        elif session_kind == "mentor_standalone" and exercise is None:
-            # A flagged mentor session has no exercise; assess against the student's
-            # active rubric, scoped to any objectives the mentor named when flagging.
-            named_slugs = await self._profile_repo.get_session_learning_signal_slugs(conv_id)
-            primary, secondary = await self._objectives_for_mentor_standalone(
-                user_id, named_slugs
-            )
-        else:
-            primary, secondary = await self._tiered_objectives_for_exercise(
-                exercise,
-                primary_slugs=set(topic_refs.keys()) if topic_refs is not None else None,
-            )
+        _run_id, primary, secondary = await self._evidence_scope(
+            conv_id=conv_id,
+            user_id=user_id,
+            session_kind=session_kind,
+            exercise=exercise,
+            testout_objective=testout_objective,
+            primary_slugs=set(topic_refs.keys()) if topic_refs is not None else None,
+        )
         # The in-session mentor popups this session spawned, spliced into the
         # transcript below rather than summarised on their own. One pass sees the
         # help *and* the work it fed into, which is the only way to tell a
@@ -1829,6 +1824,67 @@ class Summarizer:
             return refs
         return None
 
+    async def _evidence_scope(
+        self,
+        *,
+        conv_id: str,
+        user_id: str,
+        session_kind: str,
+        exercise,
+        testout_objective,
+        primary_slugs: set[str] | None = None,
+    ) -> tuple[int | None, dict[str, object], dict[str, object]]:
+        """``(course_run_id, primary_by_slug, secondary_by_slug)`` for one session.
+
+        The single answer to "what rubric is this session assessed against, and
+        which course run does the result belong to". Both halves of the pipeline
+        ask it: the context builder, to tell the extractor what it may score, and
+        the persister, to resolve what came back.
+
+        It exists because those two carried *separate* copies of this branch and
+        only the first knew about mentor sessions — so a flagged mentor chat was
+        scored against the right rubric and then written with ``objective_id``,
+        ``criterion_id`` and ``course_run_id`` all NULL, unable to roll up into
+        anything. Every event the feature produced was lost. One function, two
+        callers: the branch cannot drift apart again.
+
+        ``primary_slugs`` narrows the primary tier (per-topic office-hours scoping)
+        and is passed only by the context builder; the persister deliberately
+        resolves against the exercise's full objective list, so an event can still
+        be written for anything the exercise targets.
+        """
+        if testout_objective is not None:
+            return (
+                testout_objective.course_run_id,
+                {testout_objective.slug: testout_objective},
+                {},
+            )
+        if session_kind == "mentor_standalone" and exercise is None:
+            # A flagged mentor session has no exercise; assess against the student's
+            # active rubric, scoped to any objectives the mentor named when flagging.
+            # The run has to be inferred from the student's own evidence history —
+            # there is no exercise to name it. That returns None for a student with
+            # no evidence yet, which correctly puts no rubric in scope at all.
+            named_slugs = await self._profile_repo.get_session_learning_signal_slugs(
+                conv_id
+            )
+            primary, secondary = await self._objectives_for_mentor_standalone(
+                user_id, named_slugs
+            )
+            return (
+                await self._resolve_student_course_run_id(user_id),
+                primary,
+                secondary,
+            )
+        primary, secondary = await self._tiered_objectives_for_exercise(
+            exercise, primary_slugs=primary_slugs
+        )
+        return (
+            exercise.course_run_id if exercise is not None else None,
+            primary,
+            secondary,
+        )
+
     async def _tiered_objectives_for_exercise(
         self, exercise, primary_slugs: set[str] | None = None
     ) -> tuple[dict[str, object], dict[str, object]]:
@@ -1941,10 +1997,6 @@ class Summarizer:
             scoped = {slug: active[slug] for slug in named_slugs if slug in active}
             return scoped, {}
         return active, {}
-
-    async def _objectives_for_exercise(self, exercise) -> dict[str, object]:
-        primary, secondary = await self._tiered_objectives_for_exercise(exercise)
-        return {**primary, **secondary}
 
     @staticmethod
     def _exercise_context(exercise, ta_topics: list | None = None) -> dict | None:
