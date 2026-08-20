@@ -96,3 +96,50 @@ def test_both_prompts_reference_the_fragment_placeholder() -> None:
     for stem in ("extract_learning_evidence", "draft_exercise"):
         body = next(PROMPTS_DIR.glob(f"**/{stem}.md")).read_text(encoding="utf-8")
         assert "{verb_evidence_standards}" in body, stem
+
+
+# ---------------------------------------------------------------------------
+# Verb floors tightened after the UAT calibration (defects 5 and 8)
+# ---------------------------------------------------------------------------
+
+
+def test_writes_implements_requires_composed_code_in_the_excerpt() -> None:
+    """Defect 5. A criterion reading "Student writes a `cat` command" was awarded
+    `mastered` for the excerpt "cat wll show the whole thing." — a description of
+    the command, not the command. The floor has to name the excerpt, not just the
+    act, because the excerpt is the only thing the grader actually sees.
+    """
+    text = _fragment_text()
+    writes = text[text.index("- **writes / implements**"):text.index("- **predicts / traces**")]
+    assert "evidence_excerpt" in writes
+    assert "describ" in writes.lower()
+
+
+def test_writes_implements_caps_a_description_at_partial() -> None:
+    text = _fragment_text()
+    writes = text[text.index("- **writes / implements**"):text.index("- **predicts / traces**")]
+    lowered = writes.lower()
+    assert "partial" in lowered
+    # The specific confusion: naming a command is not writing one.
+    assert "naming" in lowered or "names" in lowered
+
+
+def test_literal_fallback_treats_quoted_forms_as_illustrative() -> None:
+    """Defect 8. "produces exactly the named behavior as written" was read as
+    string matching: a student who wrote `${filename}_hits.txt` for a criterion
+    quoting `${sample}_out.txt` was capped at `partial` for "not writing the exact
+    sample name", though the criterion's own trailing clause stated the technique.
+    """
+    text = _fragment_text()
+    literal = text[text.index("**Verb outside this vocabulary"):]
+    lowered = literal.lower()
+    assert "illustrative" in lowered or "example" in lowered
+    assert "intent" in lowered
+
+
+def test_literal_fallback_still_demands_the_named_behaviour() -> None:
+    """The loosening is aimed at literal *string* matching, not at the bar itself."""
+    literal_start = _fragment_text().index("**Verb outside this vocabulary")
+    literal = _fragment_text()[literal_start:]
+    assert "mastered" in literal.lower()
+    assert "partial" in literal.lower()

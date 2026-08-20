@@ -19,6 +19,11 @@ prompted the student toward an action the student then performed unaided, credit
   articulation caps at `partial`; echoing the AI persona's wording is not evidence.
 - **writes / implements** — `mastered` when the student **authors** code that performs the
   stated task; the code must be the student's own work, not pasted from the AI persona.
+  **The `evidence_excerpt` must contain the code or command the student composed.**
+  Describing, paraphrasing, or merely naming a command is not writing one, and caps at
+  `partial` however accurate the description is — "cat will show the whole thing" is a
+  description; `cat notes.txt` is the demonstration. If you cannot quote something the
+  student wrote, the verb's floor is not met.
   **This covers modifying, extending, and refactoring working code** to meet a new
   requirement — changing existing code to a new spec is the same evidence act, because the
   student authors the diff (do not fall back to the literal reading for an "extends…"
@@ -54,5 +59,13 @@ prompted the student toward an action the student then performed unaided, credit
 
 **Verb outside this vocabulary (the `literal` fallback):** judge the behavior the label
 names literally, by its ordinary meaning — the label itself must carry the bar. `mastered`
-when the student produces exactly the named behavior as written; `partial` when the student
-engaged with the named behavior but did not fully produce it as written.
+when the student produces the named behavior; `partial` when the student engaged with it but
+did not fully produce it.
+
+"Literally" governs the **behavior**, never the label's example strings. Where a label quotes
+concrete forms to illustrate a technique, those forms are **illustrative** unless the label
+says otherwise: score against the label's stated intent, and credit the same technique carried
+out with different names or values. A label reading *"writes `"$sample"_out.txt` or
+`${sample}_out.txt` to disambiguate a variable name from adjacent underscore characters"* is met
+in full by `${filename}_hits.txt` — the trailing clause states the intent, and the student did
+exactly that. Requiring the literal string would grade the example rather than the criterion.

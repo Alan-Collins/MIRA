@@ -1730,10 +1730,19 @@ async def _seed_probe_runs(conn, exercise_id: int) -> None:
         )
 
 
+_CONTEXT_MARKER = "Session extraction context:"
+
+
 def _input_json(llm) -> dict:
-    """The context block the rendered prompt carries."""
+    """The context block the rendered prompt carries.
+
+    Anchored on the marker the payload actually follows rather than the first
+    brace in the prompt: the prompt body legitimately contains braces of its own
+    (shell examples like `${sample}_out.txt` in the verb-standards fragment), and
+    a bare brace scan happily returns one of those as the "payload".
+    """
     system = llm.calls[-1]["system"]
-    start = system.index("{", system.index("```json") if "```json" in system else 0)
+    start = system.index("{", system.rindex(_CONTEXT_MARKER))
     depth, end = 0, start
     for i, ch in enumerate(system[start:], start):
         depth += (ch == "{") - (ch == "}")
