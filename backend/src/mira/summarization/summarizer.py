@@ -327,6 +327,17 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                             "evidence_excerpt": {"type": "string", "minLength": 1},
                             "interpretation": {"type": "string", "minLength": 1},
                             "confidence": {"type": "string", "enum": _CONFIDENCE_ENUM},
+                            # The student revealed this belief and abandoned it in
+                            # the same session. `resolved_misconceptions` cannot
+                            # express that: it references prior misconceptions by an
+                            # id that does not exist yet for one created this pass,
+                            # so the model invented one and the resolution was
+                            # dropped. Required, like `guided` — a non-required
+                            # field under `additionalProperties: false` is one a
+                            # model obeying the schema can never send.
+                            "resolved_in_session": {"type": "boolean"},
+                            "resolution_excerpt": {"type": ["string", "null"]},
+                            "resolution_interpretation": {"type": ["string", "null"]},
                         },
                         "required": [
                             "objective_slug",
@@ -335,6 +346,7 @@ LEARNING_EVIDENCE_OUTPUT_CONFIG: dict = {
                             "evidence_excerpt",
                             "interpretation",
                             "confidence",
+                            "resolved_in_session",
                         ],
                         "additionalProperties": False,
                     },
@@ -460,6 +472,13 @@ class ExtractedMisconception(BaseModel):
     evidence_excerpt: str = Field(min_length=1)
     interpretation: str = Field(min_length=1)
     confidence: Literal["low", "medium", "high"]
+    # The student revealed this belief and abandoned it within the same session.
+    # Persisted as the misconception event plus an immediate `misconception_resolved`
+    # event against its own event_uid — the only way to express a resolution whose
+    # target did not exist when the pass began.
+    resolved_in_session: bool = False
+    resolution_excerpt: str | None = None
+    resolution_interpretation: str | None = None
 
 
 class ExtractedMisconceptionResolution(BaseModel):
@@ -1314,31 +1333,63 @@ class Summarizer:
             if key in seen_misconceptions:
                 continue
             seen_misconceptions.add(key)
-            events.append(
-                await self._evidence_repo.append_event(
-                    event_uid=f"ev_{uuid4().hex}",
-                    user_id=user_id,
-                    course_run_id=course_run_id,
-                    objective_id=objective_id,
-                    criterion_id=criterion_id,
-                    exercise_id=exercise_id,
-                    conv_id=conv_id,
-                    session_id=session_id,
-                    status="misconception",
-                    evidence_kind=item.evidence_kind,
-                    evidence_excerpt=item.evidence_excerpt,
-                    interpretation=item.interpretation,
-                    confidence=item.confidence,
-                    source_json={
-                        "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
-                        "audit_log_id": audit_id,
-                        "objective_slug": item.objective_slug,
-                        "criterion_uid": item.criterion_uid,
-                        "session_kind": session_kind,
-                        **({"assessment_mode": "test_out"} if is_testout else {}),
-                    },
-                )
+            opened = await self._evidence_repo.append_event(
+                event_uid=f"ev_{uuid4().hex}",
+                user_id=user_id,
+                course_run_id=course_run_id,
+                objective_id=objective_id,
+                criterion_id=criterion_id,
+                exercise_id=exercise_id,
+                conv_id=conv_id,
+                session_id=session_id,
+                status="misconception",
+                evidence_kind=item.evidence_kind,
+                evidence_excerpt=item.evidence_excerpt,
+                interpretation=item.interpretation,
+                confidence=item.confidence,
+                source_json={
+                    "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
+                    "audit_log_id": audit_id,
+                    "objective_slug": item.objective_slug,
+                    "criterion_uid": item.criterion_uid,
+                    "session_kind": session_kind,
+                    **({"assessment_mode": "test_out"} if is_testout else {}),
+                },
             )
+            events.append(opened)
+            if item.resolved_in_session:
+                # A belief the student revealed and abandoned in the same session.
+                # Written as a pair rather than suppressed, because the ledger is
+                # the record of what the student once believed — a misconception
+                # they worked out of is exactly the thing a mentor wants to see.
+                # Inside the dedupe guard above, so a re-run writes neither event.
+                events.append(
+                    await self._evidence_repo.append_event(
+                        event_uid=f"ev_{uuid4().hex}",
+                        user_id=user_id,
+                        course_run_id=course_run_id,
+                        objective_id=objective_id,
+                        criterion_id=criterion_id,
+                        exercise_id=exercise_id,
+                        conv_id=conv_id,
+                        session_id=session_id,
+                        status="misconception_resolved",
+                        evidence_kind="student_statement",
+                        evidence_excerpt=item.resolution_excerpt
+                        or item.evidence_excerpt,
+                        interpretation=item.resolution_interpretation
+                        or f"Resolved in the same session: {item.interpretation}",
+                        confidence="high",
+                        resolves_event_uid=opened.event_uid,
+                        source_json={
+                            "pipeline": LEARNING_EVIDENCE_PIPELINE_NAME,
+                            "audit_log_id": audit_id,
+                            "session_kind": session_kind,
+                            "resolved_in_session": True,
+                            **({"assessment_mode": "test_out"} if is_testout else {}),
+                        },
+                    )
+                )
 
         if extracted.resolved_misconceptions:
             open_by_uid = {

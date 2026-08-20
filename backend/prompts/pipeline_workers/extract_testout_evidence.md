@@ -69,7 +69,12 @@ that the assessor was asked to re-probe.
   resolves it. Conclude a misconception is unresolved only after the student reasoned about it
   incorrectly — never resolve one the assessor never substantively probed.
 - **`misconceptions`** — record any genuinely new wrong belief the HUMAN USER revealed this session,
-  with `objective_slug` set to the test-out objective (or `null` if off-topic).
+  with `objective_slug` set to the test-out objective (or `null` if off-topic). Set
+  `resolved_in_session: true` (with `resolution_excerpt` and `resolution_interpretation`) when the
+  student revealed the belief **and abandoned it in this same session** — a wrong answer they then
+  reasoned their way out of. `resolved_misconceptions` cannot express that, because a misconception
+  you are creating this pass has no `id` to reference yet; never invent one. Set
+  `resolved_in_session: false` and both resolution fields to `null` otherwise.
 
 In each `interpretation`, say whether the student demonstrated that criterion and how, so a mentor
 can review a non-pass with the student. Quote the strongest HUMAN USER excerpt for it in

@@ -279,6 +279,10 @@ open.
   - `evidence_kind`, `evidence_excerpt`, `interpretation`, `confidence` — as for objective evidence.
     Make `interpretation` a clear, self-contained statement of the wrong belief, so a future pass
     can recognise it.
+  - `resolved_in_session` — `true` when the HUMAN USER revealed this belief **and abandoned it in
+    this same session**; `false` otherwise. See "Resolved in the same session" below.
+  - `resolution_excerpt`, `resolution_interpretation` — the correct reasoning, when
+    `resolved_in_session` is `true`; `null` otherwise.
 - Emit a misconception only for a genuine, observed error in the HUMAN USER's reasoning — not AI
   PERSONA confusion, and not mere absence of evidence. One exception, per "Responding to AI
   PERSONA claims": an AI PERSONA error the HUMAN USER **endorsed** counts as the HUMAN USER's
@@ -301,6 +305,30 @@ sessions that are still open. Each entry has an `id`, an `objective_slug` (or `n
   student now reasons correctly) or leave it untouched (if the session did not revisit it).
 - If the same belief gap reappears *after* it was resolved, that is a new misconception: emit it in
   `misconceptions` (it will re-block the objective until resolved again).
+
+### Resolved in the same session
+
+A student can reveal a misconception and correct it within one session — a wrong prediction they
+then reason their way out of is the commonest shape. `resolved_misconceptions` cannot express
+that: it references misconceptions by an `id` from `prior_open_misconceptions`, and one you are
+creating in this same pass has no id yet. **Do not invent one.**
+
+- Emit the misconception in `misconceptions` as usual, and set `resolved_in_session: true` on it,
+  with `resolution_excerpt` and `resolution_interpretation` carrying the correct reasoning.
+- The bar is the bar for any resolution: one clear, correct demonstration **by the HUMAN USER**.
+  Being told the right answer by the AI PERSONA and agreeing is not resolution — apply "Responding
+  to AI PERSONA claims". Reasoning it out when asked a question *is*.
+- Record it, do not suppress it. A belief the student worked their way out of is exactly what a
+  future mentor wants to see; what must not happen is it staying open forever.
+- **Score the criterion on where they ended up.** The usual rule — a criterion the student is
+  shaky on caps at `partial`/`struggling` — describes the belief gap, not its resolution. When the
+  student corrects themselves this pass, score the corrected reasoning on its merits; a genuine
+  own-words explanation of the mechanism can reach `mastered`.
+  - Worked example: the student predicts `3 2 1 0 -1 -2` for a `while x:` loop counting down and
+    the actual output is `3 2 1`. One turn later, asked what happens when `x` is 0, they say "when
+    x becomes 0, while loop evaluates to false". Emit the misconception (believes the loop
+    continues past zero) with `resolved_in_session: true`, and score the termination criterion from
+    the explanation they gave.
 
 ## Anchors and open threads
 

@@ -81,3 +81,34 @@ def test_every_field_the_prompt_asks_for_is_emittable() -> None:
     )
     assert item["properties"]["guided"]["type"] == "boolean"
     assert "guided" in item["required"]
+
+
+# ---------------------------------------------------------------------------
+# Same-pass misconception resolution (defect 3)
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_offers_same_pass_misconception_resolution() -> None:
+    prompt = _read_prompt()
+    assert "resolved_in_session" in prompt
+    assert "resolution_excerpt" in prompt
+    assert "resolution_interpretation" in prompt
+
+
+def test_prompt_forbids_inventing_an_id_for_a_same_pass_misconception() -> None:
+    """The failure being fixed: the model invented an id and the resolution was
+    dropped on the floor."""
+    assert "Do not invent one." in _read_prompt()
+
+
+def test_prompt_frees_the_criterion_score_after_a_same_pass_resolution() -> None:
+    """Clearing the ledger while leaving the criterion capped would trade one
+    stuck state for another."""
+    prompt = _read_prompt()
+    assert "Score the criterion on where they ended up" in prompt
+
+
+def test_testout_prompt_also_offers_same_pass_resolution() -> None:
+    """Both prompts share one output schema, so a required field must be
+    documented in both or the model guesses at it."""
+    assert "resolved_in_session" in _read_testout_prompt()
