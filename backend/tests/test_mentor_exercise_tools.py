@@ -1477,3 +1477,133 @@ async def test_create_exercise_broken_code_rejects_completion_criteria() -> None
     assert llm.tool_result.startswith("Error:")
     assert "completion_criteria" in llm.tool_result
     assert len(exercise_repo.created) == 0
+
+
+# ---------------------------------------------------------------------------
+# create_exercise course-run / module scoping (defect 2)
+# ---------------------------------------------------------------------------
+
+
+async def _seed_module_objective(course_repo, run, *, slug: str, module_slug: str):
+    """An objective that lives in a real module, so a scope has something to resolve."""
+    module = await course_repo.create_module(
+        module_uid=f"mod-{module_slug}",
+        course_run_id=run.id,
+        slug=module_slug,
+        title=module_slug.replace("-", " ").title(),
+    )
+    objective = await course_repo.create_objective(
+        objective_uid=f"obj-{slug}",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug=slug,
+        label=slug.replace("-", " ").title(),
+    )
+    await course_repo.create_criterion(
+        objective.id, position=0, label=f"Criterion for {slug}"
+    )
+    return module, objective
+
+
+async def test_mentor_exercise_inherits_the_course_run_and_module(tmp_path) -> None:
+    """The chain the mentor exists to serve: student hits trouble -> mentor authors
+    targeted practice -> that practice can be scored. It could not be, because the
+    exercise landed outside the course run and `_tiered_objectives_for_exercise`
+    early-returns on a NULL `course_run_id`."""
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    module, _obj = await _seed_module_objective(
+        course_repo, run, slug="stream-redirection", module_slug="bash-1"
+    )
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Trace streams and redirections",
+            "objective_references": [{"objective_slug": "stream-redirection"}],
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-scope", ws)
+
+    try:
+        await _run_create_exercise(service, ws, "mentor-standalone-scope")
+
+        assert len(exercise_repo.created) == 1
+        created = exercise_repo.created[0]
+        assert created["course_run_id"] == run.id
+        assert created["module_id"] == module.id
+    finally:
+        await real_repo.close()
+
+
+async def test_mentor_exercise_without_objectives_still_belongs_to_the_run(
+    tmp_path,
+) -> None:
+    """No objectives means no module to inherit, but the exercise still belongs to
+    the student's course run. Filing it there costs nothing and keeps it visible to
+    every run-scoped query; only the runner-image inheritance is lost."""
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {"kind": "pair_coding", "title": "Freeform practice"},
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-noscope", ws)
+
+    try:
+        await _run_create_exercise(service, ws, "mentor-standalone-noscope")
+
+        assert len(exercise_repo.created) == 1
+        created = exercise_repo.created[0]
+        assert created["course_run_id"] == run.id
+        assert created["module_id"] is None
+    finally:
+        await real_repo.close()
+
+
+async def test_mentor_exercise_with_an_unresolvable_run_is_still_created(
+    tmp_path,
+) -> None:
+    """Scope resolution is never a failure path.
+
+    An objective always has a module in production (`course_objectives.module_id`
+    is NOT NULL), so the only way to get no scope at all is a run that does not
+    resolve. When that happens the exercise is still created — unscoreable, but a
+    student holding a link to nothing would be worse.
+    """
+    real_repo, course_repo, evidence_repo, state_service, _run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {
+            "kind": "pair_coding",
+            "title": "Orphan practice",
+            "course_run_slug": "no-such-run",
+        },
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-badrun", ws)
+
+    try:
+        await _run_create_exercise(service, ws, "mentor-standalone-badrun")
+
+        assert len(exercise_repo.created) == 1
+        created = exercise_repo.created[0]
+        assert created["course_run_id"] is None
+        assert created["module_id"] is None
+    finally:
+        await real_repo.close()

@@ -384,3 +384,41 @@ def test_truncate_blob_keeps_head_and_tail_and_elides_middle() -> None:
     assert "elided" in out
     # Default cap keeps blobs well under the old multi-KB footprint.
     assert len(_truncate_blob("X" * 50_000)) < _EVIDENCE_FIELD_CHAR_CAP + 100
+
+
+async def test_a_mentor_authored_exercise_is_scoreable(course_repo: CourseRepository) -> None:
+    """The end of the chain defect 2 broke: student hits trouble -> shares the
+    exercise into a mentor chat -> mentor authors targeted practice -> that
+    practice can score something.
+
+    `create_user_exercise` named no `course_run_id` column, so every mentor-authored
+    exercise arrived here with a NULL run and this function early-returned an empty
+    rubric. Two real exercises in the UAT corpus targeted 20 criteria between them
+    and produced zero scoreable evidence across 41 student turns.
+    """
+    run = await course_repo.create_run(
+        run_uid="run-mentor", template_id=None, slug="cs-mentor", title="CS"
+    )
+    section = await _section(course_repo, run.id, "bash")
+    module = await course_repo.create_module(
+        module_uid="mod-mentor",
+        course_run_id=run.id,
+        section_id=section.id,
+        slug="bash-1",
+        title="Bash 1",
+    )
+    await course_repo.create_objective(
+        objective_uid="obj-mentor",
+        course_run_id=run.id,
+        module_id=module.id,
+        slug="stream-redirection",
+        label="Redirect streams",
+    )
+    summarizer = _make_summarizer(course_repo)
+
+    scoped = _make_exercise(run.id, module.id, ["stream-redirection"])
+    primary, _secondary = await summarizer._tiered_objectives_for_exercise(scoped)
+    assert "stream-redirection" in primary
+
+    orphaned = _make_exercise(None, None, ["stream-redirection"])
+    assert await summarizer._tiered_objectives_for_exercise(orphaned) == ({}, {})

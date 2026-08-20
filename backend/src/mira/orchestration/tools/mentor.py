@@ -1305,14 +1305,19 @@ class MentorStandaloneToolExecutor:
             return None, f"Note: {advisory.message}"
         return None, None
 
-    async def _resolve_exercise_image(self, objective_references, run_slug):
-        """The image (id, record) a mentor-created exercise should inherit.
+    async def _resolve_exercise_scope(self, objective_references, run_slug):
+        """The ``(course_run_id, module_id)`` a mentor-created exercise belongs to.
 
-        Objectives carry a NOT NULL module_id, so the objectives the mentor
-        targets determine the module, and the module determines the image
-        through the same section → module chain the authoring form walks.
-        Returns ``(None, None)`` whenever that cannot be established, which
-        means "the deployment default" — never a failure.
+        The objectives the mentor targets determine both: they name the run, and
+        the first one that carries a module names the module. Returns ``(None,
+        None)`` whenever that cannot be established — never a failure, matching
+        the image resolution this was split out of.
+
+        The run half is not cosmetic. Every criterion an exercise targets is
+        resolved through its ``course_run_id``, and ``_tiered_objectives_for_exercise``
+        early-returns on a NULL one, so a mentor exercise created outside the run
+        could score nothing at all: the student did the targeted practice the
+        mentor built for them and accrued no evidence from it.
         """
         if self._course_repo is None or not run_slug:
             return None, None
@@ -1333,6 +1338,22 @@ class MentorStandaloneToolExecutor:
                 if objective is not None:
                     module_id = objective.module_id
                     break
+            return run.id, module_id
+        except Exception as exc:
+            logger.warning("could not resolve course scope for mentor exercise: %s", exc)
+            return None, None
+
+    async def _resolve_exercise_image(self, module_id):
+        """The image (id, record) a mentor-created exercise should inherit.
+
+        The module determines the image through the same section → module chain
+        the authoring form walks; ``_resolve_exercise_scope`` supplies the module.
+        Returns ``(None, None)`` whenever that cannot be established, which means
+        "the deployment default" — never a failure.
+        """
+        if self._course_repo is None:
+            return None, None
+        try:
             resolved = await resolve_image_for(self._course_repo, module_id=module_id)
             if resolved.image_id is None or self._image_repo is None:
                 return resolved.image_id, None
@@ -1484,9 +1505,10 @@ class MentorStandaloneToolExecutor:
             # for the model to get wrong. Resolved *before* the sandbox checks
             # below so they validate against the environment the exercise will
             # actually run in.
-            image_id, image = await self._resolve_exercise_image(
+            course_run_id, module_id = await self._resolve_exercise_scope(
                 objective_references, run_slug
             )
+            image_id, image = await self._resolve_exercise_image(module_id)
             image_tag = image.tag if image is not None and image.is_usable else None
 
             if kind == "broken_code":
@@ -1527,6 +1549,8 @@ class MentorStandaloneToolExecutor:
             exercise = await self._exercise_repo.create_user_exercise(
                 kind=kind,
                 runner_image_id=image_id,
+                course_run_id=course_run_id,
+                module_id=module_id,
                 title=tool_input.get("title", "Custom Exercise"),
                 description=description,
                 manager_prompt=tool_input.get("manager_prompt"),

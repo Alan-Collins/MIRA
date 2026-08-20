@@ -284,8 +284,16 @@ class ExerciseRepository:
         before_script: str | None = None,
         runner_image_id: int | None = None,
         prediction_items_json: str = "[]",
+        course_run_id: int | None = None,
+        module_id: int | None = None,
     ) -> Exercise:
-        """Create an exercise scoped to a specific user."""
+        """Create an exercise scoped to a specific user.
+
+        ``course_run_id`` is what makes the exercise *scoreable*: every criterion it
+        targets is resolved through the run, so a NULL one silently renders the whole
+        exercise unassessable. ``module_id`` is the weaker of the two — it selects the
+        runner image. Both default to None for callers with no course context.
+        """
         if persona_names is None:
             if kind == "ta_office_hours":
                 persona_names = assign_persona_names_for_ta_topics(ta_topics_json)
@@ -299,8 +307,8 @@ class ExerciseRepository:
             "  hidden_tests, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id, before_script, runner_image_id,"
-            "  prediction_items_json)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  prediction_items_json, course_run_id, module_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 new_exercise_uid(), kind, title, description, manager_prompt, topics,
                 ta_topics_json, objective_ids_json,
@@ -308,6 +316,7 @@ class ExerciseRepository:
                 now, now, mode, focus, starter_code,
                 starter_code_language, persona_names, created_by_user_id, target_user_id,
                 before_script, runner_image_id, prediction_items_json,
+                course_run_id, module_id,
             ),
         ) as cur:
             row_id = cur.lastrowid
