@@ -181,6 +181,17 @@ async def get_authoring_insights(
     return await _service(request).get_authoring_insights(module_id=module_id)
 
 
+@router.get("/mentor-authoring")
+async def get_mentor_authoring_insights(
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Which objectives the mentor keeps building practice for, beside the
+    course's own coverage of each. See the service method for why this is not
+    part of `objective_coverage`."""
+    return await _service(request).get_mentor_authoring_insights()
+
+
 @router.get("/exercises/{exercise_id}/exercise-history")
 async def get_exercise_history(
     exercise_id: int,

@@ -73,6 +73,24 @@ export type CustomExerciseItem = {
   /** The course exercise a manager already promoted this one into, if any. */
   promoted_to_exercise_id: number | null;
 };
+/** One objective's mentor-authored demand, beside the course's own coverage.
+ *
+ *  The two counts are the point: mentor demand says where students went looking
+ *  for extra practice, course coverage says what was already there for them.
+ *  `student_count` separates one person's difficulty from a cohort signal. */
+export type MentorAuthoringRow = {
+  objective_id: number;
+  objective_slug: string;
+  objective_label: string | null;
+  course_run_id: number | null;
+  module_id: number | null;
+  mentor_exercise_count: number;
+  course_exercise_count: number;
+  student_count: number;
+  /** Exercise kind → how many mentor exercises of that kind target the objective. */
+  by_kind: Record<string, number>;
+};
+
 /** One student behind one count on an aggregate row.
  *
  *  `detail` is the secondary line the roster reads by — a mastery status for a
@@ -218,7 +236,8 @@ export type ReportSectionId =
   | 'engagement'
   | 'system-health'
   | 'spend-usage'
-  | 'custom-exercises';
+  | 'custom-exercises'
+  | 'mentor-authoring';
 
 /** The figures Overview leads with, each derived from the section that owns it. */
 export type OverviewHeadline = {

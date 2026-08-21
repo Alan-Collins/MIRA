@@ -20,6 +20,23 @@ from fastapi.testclient import TestClient
 from .conftest import app_uid
 
 
+def _run(coro):
+    """Drive a coroutine from a sync test, on the loop the app's connection uses.
+
+    Not `asyncio.run`: that creates a loop and *closes* it on the way out, which
+    breaks the shared aiosqlite connection for every later test module. Bare
+    `get_event_loop` is no good either — it raises once some other module has
+    closed the loop, making the failure depend on collection order. So reuse the
+    running loop when there is one, and only install a new one when there is not.
+    """
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(coro)
+
+
 def _manager_token(client: TestClient) -> str:
     return client.post(
         "/auth/login",
@@ -72,11 +89,10 @@ def _course_with_objective(client: TestClient, token: str, slug: str) -> dict:
 
 def _make_custom(client: TestClient, username: str, **fields) -> tuple[int, int]:
     repo = client.app.state.exercise_repo
-    loop = asyncio.get_event_loop()
-    uid = loop.run_until_complete(app_uid(client, username))
+    uid = _run(app_uid(client, username))
     fields.setdefault("kind", "pair_coding")
     fields.setdefault("title", "Mentor exercise")
-    ex = loop.run_until_complete(
+    ex = _run(
         repo.create_user_exercise(
             created_by_user_id=str(uid), target_user_id=str(uid), **fields
         )
@@ -86,8 +102,7 @@ def _make_custom(client: TestClient, username: str, **fields) -> tuple[int, int]
 
 def _state_rows(client: TestClient, user_id: int, exercise_id: int):
     repo = client.app.state.user_exercise_state_repo
-    loop = asyncio.get_event_loop()
-    return loop.run_until_complete(repo.list_states_for_exercise(str(user_id), exercise_id))
+    return _run(repo.list_states_for_exercise(str(user_id), exercise_id))
 
 
 # --- the promoted_from link ------------------------------------------------
@@ -154,7 +169,7 @@ def test_promotion_leaves_the_students_own_exercise_untouched(client: TestClient
     assert promoted["target_user_id"] is None
 
     repo = client.app.state.exercise_repo
-    source = asyncio.get_event_loop().run_until_complete(repo.get(source_id))
+    source = _run(repo.get(source_id))
     assert source.target_user_id == uid
     assert source.status == "available"
 
@@ -191,7 +206,7 @@ def test_promoted_copy_is_not_archived_for_anybody_else(client: TestClient):
     _user_token(client, "owner_student")
     _user_token(client, "other_student")
     source_id, _ = _make_custom(client, "owner_student", title="Only mine hidden")
-    other_uid = asyncio.get_event_loop().run_until_complete(
+    other_uid = _run(
         app_uid(client, "other_student")
     )
 
@@ -213,7 +228,7 @@ def test_an_ordinary_exercise_archives_for_nobody(client: TestClient):
     """No promoted_from link ⇒ no archiving side effect at all."""
     mgr = _manager_token(client)
     _user_token(client, "plain_student")
-    uid = asyncio.get_event_loop().run_until_complete(app_uid(client, "plain_student"))
+    uid = _run(app_uid(client, "plain_student"))
 
     created = client.post(
         "/exercises",

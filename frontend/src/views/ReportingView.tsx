@@ -18,6 +18,7 @@ import { EngagementPanel } from './reporting/EngagementPanel';
 import { NeedsAttentionPanel } from './reporting/NeedsAttentionPanel';
 import { SystemHealthPanel } from './reporting/SystemHealthPanel';
 import { CustomExercisesPanel } from './reporting/CustomExercisesPanel';
+import { MentorAuthoringPanel } from './reporting/MentorAuthoringPanel';
 import { NO_REPORT_FILTERS, type ReportFilters, type SortValue } from './reporting/tableTools';
 import { useReportTable } from './reporting/useReportTable';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
@@ -30,6 +31,7 @@ import type {
   AuthoringInsights,
   Engagement,
   CustomExerciseItem,
+  MentorAuthoringRow,
   DetailTab,
   HourlyStat,
   KindStat,
@@ -91,6 +93,7 @@ const SECTION_GROUPS: { label: string; sections: { id: SectionId; label: string 
     sections: [
       { id: 'authoring-insights', label: 'Authoring insights' },
       { id: 'custom-exercises', label: 'Custom exercises' },
+      { id: 'mentor-authoring', label: 'Mentor-authored demand' },
     ],
   },
   {
@@ -123,6 +126,7 @@ const COLLAPSIBLE_SECTIONS: SectionId[] = [
   'objective-reports',
   'needs-attention',
   'authoring-insights',
+  'mentor-authoring',
   'assisted-mastery',
   'engagement',
   'system-health',
@@ -234,6 +238,7 @@ export function ReportingView() {
 
   // Custom exercises.
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[] | null>(null);
+  const [mentorAuthoring, setMentorAuthoring] = useState<MentorAuthoringRow[] | null>(null);
 
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
 
@@ -477,6 +482,21 @@ export function ReportingView() {
       cancelled = true;
     };
   }, [activeSection, trendDays]);
+
+  // Mentor-authored demand per objective.
+  useEffect(() => {
+    if (activeSection !== 'mentor-authoring' || mentorAuthoring !== null) return;
+    let cancelled = false;
+    fetch('/manager/analytics/mentor-authoring', { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: { objectives?: MentorAuthoringRow[] }) => {
+        if (!cancelled) setMentorAuthoring(data.objectives ?? []);
+      })
+      .catch(() => !cancelled && setError('Failed to load mentor-authored demand'));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, mentorAuthoring]);
 
   // Custom exercises.
   useEffect(() => {
@@ -1173,6 +1193,17 @@ export function ReportingView() {
                 </table>
               </section>
             </>
+          )}
+
+          {activeSection === 'mentor-authoring' && (
+            <section className="reporting-section">
+              <h2>Mentor-authored demand</h2>
+              <MentorAuthoringPanel
+                rows={mentorAuthoring ?? undefined}
+                filters={filters}
+                hideEmpty={hideEmpty}
+              />
+            </section>
           )}
 
           {activeSection === 'custom-exercises' && (

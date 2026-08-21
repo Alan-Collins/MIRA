@@ -16,6 +16,23 @@ from fastapi.testclient import TestClient
 from .conftest import app_uid
 
 
+def _run(coro):
+    """Drive a coroutine from a sync test, on the loop the app's connection uses.
+
+    Not `asyncio.run`: that creates a loop and *closes* it on the way out, which
+    breaks the shared aiosqlite connection for every later test module. Bare
+    `get_event_loop` is no good either — it raises once some other module has
+    closed the loop, making the failure depend on collection order. So reuse the
+    running loop when there is one, and only install a new one when there is not.
+    """
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(coro)
+
+
 def _manager_token(client: TestClient) -> str:
     return client.post(
         "/auth/login",
@@ -69,11 +86,10 @@ def _course_with_objective(client: TestClient, token: str) -> dict:
 def _make_custom(client: TestClient, username: str, **fields) -> tuple[int, int]:
     """Create a user-scoped exercise for ``username``; returns (exercise_id, uid)."""
     repo = client.app.state.exercise_repo
-    loop = asyncio.get_event_loop()
-    uid = loop.run_until_complete(app_uid(client, username))
+    uid = _run(app_uid(client, username))
     fields.setdefault("kind", "pair_coding")
     fields.setdefault("title", "Mentor exercise")
-    ex = loop.run_until_complete(
+    ex = _run(
         repo.create_user_exercise(
             created_by_user_id=str(uid),
             target_user_id=str(uid),

@@ -2547,6 +2547,84 @@ class ManagerAnalyticsService:
                     )
         return rows
 
+    async def get_mentor_authoring_insights(self) -> dict[str, Any]:
+        """Which objectives the mentor keeps building practice for, per objective.
+
+        Deliberately a separate computation from ``objective_coverage`` rather
+        than a widening of it. That function answers "what does the *course*
+        offer?", counts only manager exercises by design, and is read by the
+        mentor's own student-facing tools (`learning/mentor_tools`) — changing
+        its meaning would change what students are told.
+
+        What it cannot answer is the inverse: which objectives students keep
+        asking the mentor for extra practice on. Read beside the course's own
+        count for the same objective, that is the actionable pair — high mentor
+        demand against low course coverage is a gap the cohort is routing around
+        one student at a time, and no existing view shows it.
+
+        ``student_count`` is not redundant with ``mentor_exercise_count``: two
+        exercises for one student is one person's difficulty, two exercises for
+        two students is a cohort signal.
+
+        A mentor exercise with no ``course_run_id`` is skipped. Its slugs resolve
+        to no objective and it scores nothing whatever the student does, so
+        counting it would inflate demand with practice that taught nobody.
+        """
+        objectives = await self._objectives_by_id()
+
+        async with self._repo._conn.execute(
+            "SELECT course_run_id, kind, target_user_id, objective_ids_json"
+            " FROM exercises"
+            " WHERE COALESCE(is_test_draft, 0) = 0"
+            "   AND status != 'archived' AND archived_at IS NULL"
+            "   AND course_run_id IS NOT NULL"
+        ) as cur:
+            rows = await cur.fetchall()
+
+        mentor_counts: dict[tuple[int, str], int] = defaultdict(int)
+        course_counts: dict[tuple[int, str], int] = defaultdict(int)
+        students: dict[tuple[int, str], set[int]] = defaultdict(set)
+        kinds: dict[tuple[int, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        for course_run_id, kind, target_user_id, objective_ids_json in rows:
+            try:
+                slugs = json.loads(objective_ids_json or "[]")
+            except json.JSONDecodeError:
+                continue
+            for slug in {str(s).strip() for s in slugs if str(s).strip()}:
+                key = (course_run_id, slug)
+                if target_user_id is None:
+                    course_counts[key] += 1
+                    continue
+                mentor_counts[key] += 1
+                students[key].add(int(target_user_id))
+                kinds[key][kind] += 1
+
+        result = []
+        for objective in objectives.values():
+            key = (objective["course_run_id"], objective["slug"])
+            result.append(
+                {
+                    "objective_id": objective["id"],
+                    "objective_slug": objective["slug"],
+                    "objective_label": objective["label"],
+                    "course_run_id": objective["course_run_id"],
+                    "module_id": objective["module_id"],
+                    "mentor_exercise_count": mentor_counts.get(key, 0),
+                    "course_exercise_count": course_counts.get(key, 0),
+                    "student_count": len(students.get(key, ())),
+                    "by_kind": dict(kinds.get(key, {})),
+                }
+            )
+        # Heaviest mentor demand first: that is what the manager is here to find.
+        result.sort(
+            key=lambda row: (
+                -row["mentor_exercise_count"],
+                -row["student_count"],
+                row["objective_slug"],
+            )
+        )
+        return {"objectives": result}
+
     async def _objectives_by_id(self) -> dict[int, dict[str, Any]]:
         async with self._repo._conn.execute(
             "SELECT id, course_run_id, module_id, slug, label, description"
