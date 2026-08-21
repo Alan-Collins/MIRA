@@ -166,7 +166,15 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- that parent exercise; NULL for a brand-new exercise's own draft. Test-draft
     -- rows are excluded from the manager exercise list and all student-facing lists.
     is_test_draft INTEGER NOT NULL DEFAULT 0,
-    test_draft_source_id INTEGER
+    test_draft_source_id INTEGER,
+    -- Set on a course exercise a manager promoted from a mentor-authored one,
+    -- pointing back at that student's original. Promotion copies rather than
+    -- re-owns (the student's sessions and evidence key on their exercise's id),
+    -- so this is the only record that the two are the same exercise: it marks
+    -- the source as already adopted, and names the student whose copy of the
+    -- course version is archived on sight. Same direction as
+    -- `test_draft_source_id` — the derived row points at its origin.
+    promoted_from_exercise_id INTEGER REFERENCES exercises(id)
     -- NOTE: (course_run_id, slug) is unique for real (non-draft, non-user-scoped)
     -- exercises. That index is created in sqlite.py's post-connect setup, not
     -- here, because this file runs on every connect and a database that already

@@ -79,6 +79,11 @@ class Exercise:
     # `hidden_tests` run against — one field, as no kind uses both. Manager-only,
     # like `hidden_checks_json`: it reaches neither the student nor any persona.
     reference_solution: str | None = None
+    # On a course exercise promoted from a mentor-authored one, the student's
+    # original it was copied from. Promotion copies rather than re-owns, so this
+    # is the only link between the two: it marks the source as already adopted,
+    # and names the student for whom this copy is archived on sight.
+    promoted_from_exercise_id: int | None = None
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -116,7 +121,7 @@ _SELECT_COLS = (
     " objective_criteria_uids_json, completion_criterion_uids_json,"
     " prediction_items_json, runner_image_id,"
     " invocation_contract, decision_points_json, hidden_checks_json, submission_limit,"
-    " reference_solution"
+    " reference_solution, promoted_from_exercise_id"
 )
 
 
@@ -178,6 +183,7 @@ def _row_to_exercise(row: tuple) -> Exercise:
             row[40] if len(row) > 40 and row[40] is not None else 3
         ),
         reference_solution=row[41] if len(row) > 41 else None,
+        promoted_from_exercise_id=row[42] if len(row) > 42 else None,
     )
 
 
@@ -225,6 +231,7 @@ class ExerciseRepository:
         runner_image_id: int | None = None,
         is_test_draft: bool = False,
         test_draft_source_id: int | None = None,
+        promoted_from_exercise_id: int | None = None,
     ) -> Exercise:
         now = _now_iso()
         # Every exercise must carry a stable external uid; the manager create route
@@ -241,8 +248,8 @@ class ExerciseRepository:
             "  before_script, run_mem_limit_mb, run_timeout_s, runner_image_id,"
             "  is_test_draft, test_draft_source_id,"
             "  invocation_contract, decision_points_json, hidden_checks_json, submission_limit,"
-            "  reference_solution)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  reference_solution, promoted_from_exercise_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
@@ -253,7 +260,7 @@ class ExerciseRepository:
                 persona_names, before_script, run_mem_limit_mb, run_timeout_s,
                 runner_image_id, int(is_test_draft), test_draft_source_id,
                 invocation_contract, decision_points_json, hidden_checks_json,
-                submission_limit, reference_solution,
+                submission_limit, reference_solution, promoted_from_exercise_id,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -624,6 +631,21 @@ class ExerciseRepository:
         )
         await self._conn.execute("DELETE FROM exercises WHERE id = ?", (exercise_id,))
         await self._conn.commit()
+
+    async def promoted_targets_by_source(self) -> dict[int, int]:
+        """``source exercise id → the course exercise promoted from it``.
+
+        Read by the custom report so a manager can see at a glance which
+        mentor-authored exercises have already been adopted, and not adopt one
+        twice. Last promotion wins if an exercise was somehow promoted more than
+        once — the newest copy is the live one.
+        """
+        async with self._conn.execute(
+            "SELECT promoted_from_exercise_id, id FROM exercises"
+            " WHERE promoted_from_exercise_id IS NOT NULL"
+            " ORDER BY id"
+        ) as cur:
+            return {row[0]: row[1] for row in await cur.fetchall()}
 
     async def list_all_custom_exercises(self) -> list[CustomExerciseRecord]:
         """Return all user-scoped exercises with interacted flag for manager reporting."""

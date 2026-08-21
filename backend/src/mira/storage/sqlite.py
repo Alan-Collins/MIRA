@@ -346,6 +346,7 @@ class SqliteRepository:
             "hidden_checks_json": "TEXT NOT NULL DEFAULT '[]'",
             "submission_limit": "INTEGER NOT NULL DEFAULT 3",
             "reference_solution": "TEXT",
+            "promoted_from_exercise_id": "INTEGER",
         }
         async with self._db.execute("PRAGMA table_info(exercises)") as cur:
             existing = {row[1] for row in await cur.fetchall()}

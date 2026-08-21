@@ -619,6 +619,8 @@ class ExerciseResponse(BaseModel):
     # The sandbox image this exercise runs in. Concrete, copied down from the
     # module/section at save; None = the deployment's default image.
     runner_image_id: int | None = None
+    # The mentor-authored exercise this one was promoted from, if any.
+    promoted_from_exercise_id: int | None = None
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -666,6 +668,7 @@ class ExerciseResponse(BaseModel):
             run_mem_limit_mb=ex.run_mem_limit_mb,
             run_timeout_s=ex.run_timeout_s,
             runner_image_id=ex.runner_image_id,
+            promoted_from_exercise_id=ex.promoted_from_exercise_id,
         )
 
 
@@ -769,6 +772,9 @@ class CustomExerciseReportItem(BaseModel):
     # whatever the student does in it. That makes it a poor promotion source,
     # and it is invisible without saying so.
     scoreable: bool = True
+    # The course exercise a manager already promoted this one into, if any — so
+    # the same exercise is not adopted twice.
+    promoted_to_exercise_id: int | None = None
 
 
 class ExerciseCountsResponse(BaseModel):
@@ -815,6 +821,11 @@ class CreateExerciseRequest(BaseModel):
     # draft holding its pre-save test sessions is linked to the new row so those
     # sessions remain visible when the exercise is edited later.
     adopt_test_draft_id: int | None = None
+    # Set when this exercise is being promoted from a mentor-authored one: the
+    # student's original it was copied from. Recorded on the copy (the same
+    # direction as `test_draft_source_id`), and the trigger for archiving this
+    # copy for that one student.
+    promoted_from_exercise_id: int | None = None
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -1344,6 +1355,7 @@ async def list_custom_exercises(
     labels_by_run = await _objective_labels_by_run(request, exercises)
     image_titles = await _image_titles(request, exercises)
     usernames = await _usernames_by_id(request)
+    promoted_targets = await repo.promoted_targets_by_source()
 
     result = []
     for r in records:
@@ -1373,6 +1385,7 @@ async def list_custom_exercises(
                 image_titles.get(ex.runner_image_id) if ex.runner_image_id else None
             ),
             scoreable=ex.course_run_id is not None,
+            promoted_to_exercise_id=promoted_targets.get(ex.id),
         ))
     return result
 
@@ -1409,6 +1422,122 @@ async def draft_exercise(
         )
     except DraftError as exc:
         raise HTTPException(status_code=502, detail=f"Drafting failed: {exc}") from exc
+
+
+# Statuses from which students can reach an exercise. `draft` and `archived` are
+# the two that keep it away from them, and are the two the publish guard lets
+# through unchecked.
+_STUDENT_REACHABLE_STATUSES = {"available", "scheduled"}
+
+
+def _unscoreable_reason(
+    *, status: str | None, course_run_id: int | None, objective_ids_json: str
+) -> str | None:
+    """Why an exercise in this state would bank no evidence, or None.
+
+    Two things make an exercise unscoreable, and both are invisible until a
+    student has already spent a session on it:
+
+    - **No course run.** Every criterion an exercise targets is resolved through
+      ``course_run_id``, and ``_tiered_objectives_for_exercise`` early-returns on
+      a NULL one. The student does the work and banks nothing.
+    - **No targeted objectives.** Nothing to resolve, so the same outcome by a
+      different route.
+
+    Only ever a problem for an exercise students can *reach*: a draft may lack
+    both for as long as its author needs — that is what a draft is for — and an
+    archived one has been taken away from students already.
+    """
+    if status not in _STUDENT_REACHABLE_STATUSES:
+        return None
+    if course_run_id is None:
+        return (
+            "An exercise students can reach must belong to a course run — without "
+            "one it targets no criteria and records no mastery evidence, however "
+            "well a student does in it. Set a course run, or leave it as a draft."
+        )
+    try:
+        slugs = [s for s in json.loads(objective_ids_json or "[]") if str(s).strip()]
+    except json.JSONDecodeError:
+        slugs = []
+    if not slugs:
+        return (
+            "An exercise students can reach must target at least one objective — "
+            "otherwise it records no mastery evidence. Add an objective, or leave "
+            "it as a draft."
+        )
+    return None
+
+
+def _publish_guard_error(
+    *,
+    status: str | None,
+    course_run_id: int | None,
+    objective_ids_json: str,
+    existing: Exercise | None = None,
+) -> str | None:
+    """Refuse an edit that would newly expose an unscoreable exercise to students.
+
+    Deliberately "do not make it worse" rather than "must be valid". An exercise
+    that is *already* published without a course run predates this rule, and a
+    flat validity check would freeze it solid: the manager could not rename it,
+    fix its description, or edit it toward compliance, because every save would
+    re-fail on a state the save did not introduce. Refusing only *new* violations
+    keeps those exercises editable — including editable into a state that passes
+    — while closing the transition that creates the problem.
+
+    ``existing`` is None on the create path, where there is no prior state and
+    every violation is therefore new.
+    """
+    reason = _unscoreable_reason(
+        status=status,
+        course_run_id=course_run_id,
+        objective_ids_json=objective_ids_json,
+    )
+    if reason is None:
+        return None
+    if existing is not None and _unscoreable_reason(
+        status=existing.status,
+        course_run_id=existing.course_run_id,
+        objective_ids_json=existing.objective_ids_json,
+    ):
+        return None
+    return reason
+
+
+async def _archive_promoted_copy_for_source_student(
+    request: Request, *, promoted: Exercise, source_id: int
+) -> None:
+    """Hide a freshly promoted exercise from the student it was promoted from.
+
+    That student already has this exercise — the mentor built it for them, and
+    they have progress on it. Handing them a second, identical copy reading
+    `not_started` is noise at best, and at worst it splits their practice across
+    two exercise ids, double-counting the same work against the same criteria.
+
+    Only their copy is hidden, only for them, and reversibly: this is the same
+    per-user archive behind the student's own "archive" button, so the exercise
+    lands in their Archived list rather than vanishing, and they can pull it back
+    if they want it. Their original is left completely alone.
+
+    Best-effort — a promotion that succeeded must not be reported as failed
+    because the tidy-up did not.
+    """
+    repo = _exercise_repo(request)
+    source = await repo.get(source_id)
+    if source is None or source.target_user_id is None:
+        return
+    try:
+        await _user_state_repo(request).archive_for_user(
+            str(source.target_user_id), promoted.id
+        )
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(
+            "could not archive promoted exercise %s for student %s: %s",
+            promoted.id,
+            source.target_user_id,
+            exc,
+        )
 
 
 @router.post("", status_code=201, response_model=ExerciseResponse)
@@ -1508,7 +1637,12 @@ async def create_exercise(
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
         runner_image_id=body.runner_image_id,
+        promoted_from_exercise_id=body.promoted_from_exercise_id,
     )
+    if body.promoted_from_exercise_id is not None:
+        await _archive_promoted_copy_for_source_student(
+            request, promoted=ex, source_id=body.promoted_from_exercise_id
+        )
     if body.adopt_test_draft_id is not None:
         draft = await repo.get(body.adopt_test_draft_id)
         if draft is not None and draft.is_test_draft:
@@ -1675,6 +1809,22 @@ async def update_exercise(
         # Last, so it overrides whatever the completion-criteria reconciliation
         # above decided: for this kind the checks are the completion definition.
         _pin_ai_assisted_dev_fields(fields)
+    # Guarded against the *merged* result rather than the submitted fields:
+    # publishing is usually a lone `status` edit, and what matters is whether the
+    # exercise ends up reachable while unscoreable — not which half of that
+    # arrived in this request. Placed after the objective-reference conversions
+    # above, which are what populate `objective_ids_json` when the manager edits
+    # the targets and publishes in one save.
+    guard_error = _publish_guard_error(
+        status=fields.get("status", existing.status),
+        course_run_id=fields.get("course_run_id", existing.course_run_id),
+        objective_ids_json=fields.get(
+            "objective_ids_json", existing.objective_ids_json
+        ),
+        existing=existing,
+    )
+    if guard_error is not None:
+        raise HTTPException(status_code=422, detail=guard_error)
     ex = await repo.update(exercise_id, **fields)
     conv_repo = _conv_repo(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
