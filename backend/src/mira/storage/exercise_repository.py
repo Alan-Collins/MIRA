@@ -647,6 +647,25 @@ class ExerciseRepository:
         ) as cur:
             return {row[0]: row[1] for row in await cur.fetchall()}
 
+    async def list_mentor_authored_for_run(self, course_run_id: int) -> list[Exercise]:
+        """Mentor-authored exercises belonging to one course run.
+
+        The counterpart to ``list_by_course_run``, which excludes them by design.
+        Archived ones are skipped: a package carries what the course offers, and
+        an exercise its own student stopped using is not a candidate for
+        anybody else.
+        """
+        async with self._conn.execute(
+            f"SELECT {_SELECT_COLS} FROM exercises"
+            " WHERE course_run_id = ? AND target_user_id IS NOT NULL"
+            "   AND COALESCE(is_test_draft, 0) = 0"
+            "   AND status != 'archived' AND archived_at IS NULL"
+            " ORDER BY id",
+            (course_run_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_exercise(row) for row in rows]
+
     async def list_all_custom_exercises(self) -> list[CustomExerciseRecord]:
         """Return all user-scoped exercises with interacted flag for manager reporting."""
         async with self._conn.execute(

@@ -482,8 +482,15 @@ async def create_course(
 async def export_course_package(
     run_slug: str,
     request: Request,
+    include_mentor_exercises: bool = False,
     _user: User = Depends(require_role("manager")),
 ) -> Response:
+    """The course as a portable package.
+
+    ``include_mentor_exercises`` carries the exercises the mentor built for
+    individual students along with it, as course exercises that arrive as drafts.
+    Opt-in: a package is the course, and those belong to one student each.
+    """
     exporter = CoursePackageExporter(
         course_repo=_repo(request),
         exercise_repo=_exercise_repo(request),
@@ -491,7 +498,9 @@ async def export_course_package(
         image_repo=getattr(request.app.state, "runner_image_repo", None),
     )
     try:
-        payload = await exporter.build_package(run_slug)
+        payload = await exporter.build_package(
+            run_slug, include_mentor_exercises=include_mentor_exercises
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(

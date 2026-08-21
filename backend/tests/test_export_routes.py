@@ -193,6 +193,54 @@ def test_export_me_zip_contains_custom_exercises(client: TestClient):
         assert data["ta_topics"][0]["uid"] == "recursion"
 
 
+def test_export_me_custom_exercise_carries_the_whole_design(client: TestClient):
+    """The archive is a record of what the student was actually set.
+
+    It used to drop everything that decides what the exercise *does*: the
+    objectives it targets, the hidden tests, the completion criteria, the setup
+    script, a predict_run exercise's snippets. An archive missing those cannot
+    answer what a student was asked to do, and cannot be read back by anything.
+    """
+    username = "designuser"
+    _seed_user_data(client, username)
+    exercise_repo = client.app.state.exercise_repo
+
+    async def _setup():
+        uid = await _ensure_uid(client, username)
+        await exercise_repo.create_user_exercise(
+            kind="predict_run",
+            title="Trace these",
+            description="Predict each snippet.",
+            objective_ids_json=json.dumps(["loop-invariants"]),
+            completion_criteria="Predicts every snippet before running it.",
+            hidden_tests="assert True",
+            before_script="echo seed > data.txt",
+            prediction_items_json=json.dumps(
+                [{"item_uid": "a", "language": "python", "code": "print(1 + 1)"}]
+            ),
+            created_by_user_id=uid,
+            target_user_id=uid,
+        )
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_setup())
+    loop.close()
+
+    token = _user_token(client, username)
+    resp = client.get("/export/me", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200
+
+    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+        path = [n for n in zf.namelist() if "custom_exercises/" in n][0]
+        data = json.loads(zf.read(path).decode())
+
+    assert data["objective_slugs"] == ["loop-invariants"]
+    assert data["completion_criteria"] == "Predicts every snippet before running it."
+    assert data["hidden_tests"] == "assert True"
+    assert data["before_script"] == "echo seed > data.txt"
+    assert data["prediction_items"][0]["code"] == "print(1 + 1)"
+
+
 def test_export_me_no_custom_exercises_when_none_exist(client: TestClient):
     username = "testuser"
     _seed_user_data(client, username)

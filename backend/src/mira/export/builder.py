@@ -20,6 +20,18 @@ def _format_timestamp(ts: str) -> str:
         return ts
 
 
+def _decode_json(raw: str | None, fallback):
+    """Decode a JSON-typed column, falling back rather than failing the export.
+
+    A malformed value is a defect in one exercise; refusing to build the whole
+    archive over it would deny the student every other thing in it.
+    """
+    try:
+        return json.loads(raw or "null") or fallback
+    except json.JSONDecodeError:
+        return fallback
+
+
 def _date_prefix(ts: str) -> str:
     try:
         dt = datetime.fromisoformat(ts)
@@ -151,27 +163,52 @@ async def _write_user_data(
     *,
     privileged: bool = False,
 ) -> None:
-    # Custom exercises created for this user
+    # Custom exercises created for this user.
+    #
+    # The whole design, not a summary of it. This is an archive of record: what
+    # a student was actually set is decided by the objectives it targets, the
+    # hidden tests and completion criteria it is graded on, the setup script its
+    # sandbox runs, and — for predict_run — the snippets, which *are* the
+    # exercise. A payload without those cannot answer what the student was asked
+    # to do, and is not enough for anything to read the exercise back.
     async with conn.execute(
-        "SELECT id, kind, title, description, manager_prompt, topics, ta_topics_json, mode, focus,"
-        "       starter_code, starter_code_language, created_at"
+        "SELECT id, exercise_uid, kind, title, description, manager_prompt, topics,"
+        "       ta_topics_json, mode, focus, starter_code, starter_code_language,"
+        "       objective_ids_json, objective_criteria_uids_json,"
+        "       completion_criterion_uids_json, completion_criteria, hidden_tests,"
+        "       before_script, prediction_items_json, run_mem_limit_mb, run_timeout_s,"
+        "       course_run_id, module_id, created_at"
         " FROM exercises WHERE target_user_id = ? ORDER BY id",
         (user_id,),
     ) as cur:
         custom_exercises = await cur.fetchall()
 
     for row in custom_exercises:
-        ex_id, kind, title, description, manager_prompt, topics, ta_topics_json, mode, focus, \
-            starter_code, starter_code_language, created_at = row
-        try:
-            ta_topics = json.loads(ta_topics_json or "[]")
-        except json.JSONDecodeError:
-            ta_topics = []
+        (
+            ex_id, exercise_uid, kind, title, description, manager_prompt, topics,
+            ta_topics_json, mode, focus, starter_code, starter_code_language,
+            objective_ids_json, objective_criteria_uids_json,
+            completion_criterion_uids_json, completion_criteria, hidden_tests,
+            before_script, prediction_items_json, run_mem_limit_mb, run_timeout_s,
+            course_run_id, module_id, created_at,
+        ) = row
         payload = json.dumps({
-            "id": ex_id, "kind": kind, "title": title, "description": description,
-            "manager_prompt": manager_prompt, "topics": topics, "ta_topics": ta_topics, "mode": mode,
+            "id": ex_id, "exercise_uid": exercise_uid, "kind": kind, "title": title,
+            "description": description,
+            "manager_prompt": manager_prompt, "topics": topics,
+            "ta_topics": _decode_json(ta_topics_json, []), "mode": mode,
             "focus": focus, "starter_code": starter_code,
-            "starter_code_language": starter_code_language, "created_at": created_at,
+            "starter_code_language": starter_code_language,
+            "objective_slugs": _decode_json(objective_ids_json, []),
+            "objective_criteria_uids": _decode_json(objective_criteria_uids_json, {}),
+            "completion_criterion_uids": _decode_json(completion_criterion_uids_json, []),
+            "completion_criteria": completion_criteria,
+            "hidden_tests": hidden_tests,
+            "before_script": before_script,
+            "prediction_items": _decode_json(prediction_items_json, []),
+            "run_mem_limit_mb": run_mem_limit_mb, "run_timeout_s": run_timeout_s,
+            "course_run_id": course_run_id, "module_id": module_id,
+            "created_at": created_at,
         }, indent=2)
         safe_title = "".join(c if c.isalnum() or c in "-_ " else "_" for c in (title or ""))[:40]
         zf.writestr(f"{prefix}custom_exercises/{ex_id}_{safe_title}.json", payload)

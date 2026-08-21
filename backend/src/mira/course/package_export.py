@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import io
+import re
 import json
 import posixpath
 import zipfile
@@ -14,6 +15,23 @@ from mira.storage.exercise_repository import ExerciseRepository
 
 
 FORMAT_VERSION = 1
+
+
+def _slugify(text: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9]+", "-", (text or "").strip().lower()).strip("-")
+    return cleaned or "mentor-exercise"
+
+
+def _unique_slug(candidate: str, taken: set[str]) -> str:
+    """`candidate`, suffixed until free. Records the result so a second call in
+    the same package cannot hand out the same slug twice."""
+    result = candidate
+    n = 2
+    while result in taken:
+        result = f"{candidate}-{n}"
+        n += 1
+    taken.add(result)
+    return result
 
 
 def _data_file_path(slug: str, filename: str) -> str:
@@ -61,7 +79,9 @@ class CoursePackageExporter:
         self._file_store = file_store
         self._image_repo = image_repo
 
-    async def build_package(self, run_slug: str) -> bytes:
+    async def build_package(
+        self, run_slug: str, *, include_mentor_exercises: bool = False
+    ) -> bytes:
         run = await self._course_repo.get_run_by_slug(run_slug)
         if run is None:
             raise ValueError(f"Course run not found: {run_slug}")
@@ -74,6 +94,24 @@ class CoursePackageExporter:
         assignments = await self._course_repo.list_assignments(run.id)
         objectives = await self._course_repo.list_objectives(run.id)
         exercises = await self._exercise_repo.list_by_course_run(run.id)
+
+        # Mentor-authored exercises are opt-in, and travel as *course* exercises.
+        #
+        # Off by default because a package is the course, and these belong to one
+        # student. Opted in, they are carried the way promotion carries them: the
+        # student is not part of the exercise and does not travel (they do not
+        # exist on the receiving deployment, and inventing them would be worse
+        # than useless), and each arrives as a draft for the receiving manager to
+        # review. A synthesised slug is what lets them travel at all — the
+        # manifest addresses exercises by slug, and a mentor exercise has none.
+        mentor_exercises: list = []
+        if include_mentor_exercises:
+            taken_slugs = {ex.slug for ex in exercises if ex.slug}
+            for record in await self._exercise_repo.list_mentor_authored_for_run(run.id):
+                slug = _unique_slug(_slugify(record.title), taken_slugs)
+                mentor_exercises.append(replace(record, slug=slug, status="draft"))
+            exercises = [*exercises, *mentor_exercises]
+        mentor_ids = {ex.id for ex in mentor_exercises}
 
         # Runner images travel as *recipes*, not bytes: an image tarball is
         # GB-scale, a Dockerfile is a few hundred bytes, and building on the
@@ -278,6 +316,10 @@ class CoursePackageExporter:
                         {"filename": filename, "path": _data_file_path(exercise.slug, filename)}
                         for filename, _ in data_files_by_exercise.get(exercise.id, [])
                     ],
+                    # So a manager reading the package can tell which exercises
+                    # were a mentor's work rather than the course's own. Purely
+                    # informational: on import they are ordinary exercises.
+                    **({"mentor_authored": True} if exercise.id in mentor_ids else {}),
                 }
                 for exercise in exercises
                 if exercise.slug

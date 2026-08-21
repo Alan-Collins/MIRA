@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+import base64
 import logging
 import secrets
 from datetime import datetime, timezone
@@ -44,6 +45,12 @@ from ..storage.user_exercise_state_repository import (
 )
 from .drafter import DraftError
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
+from .custom_package import (
+    PackageError,
+    build_package,
+    plan_import,
+    read_package,
+)
 from .prediction_items import first_duplicate_code, serialize_prediction_items
 from .sandbox_files_service import refresh_exercise_listing
 from .utils import (
@@ -1388,6 +1395,219 @@ async def list_custom_exercises(
             promoted_to_exercise_id=promoted_targets.get(ex.id),
         ))
     return result
+
+
+class CustomPackageImportRequest(BaseModel):
+    package_base64: str
+    course_run_id: int
+    # Optional: the module the imported drafts belong to, which is what selects
+    # their sandbox image. Left unset they inherit the deployment default, which
+    # a manager can change in the form before publishing.
+    module_id: int | None = None
+
+
+def _package_bytes_or_422(raw: str) -> bytes:
+    try:
+        return base64.b64decode(raw, validate=True)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422, detail="package_base64 must be valid base64"
+        ) from exc
+
+
+async def _custom_package_plan(request: Request, body: CustomPackageImportRequest):
+    """The shared read-validate-plan half of preview and import.
+
+    One code path so the preview cannot promise something the import then does
+    differently — the two would otherwise drift precisely where it matters, in
+    renames and unmatched objectives.
+    """
+    course_repo = _course_repo(request)
+    run = await course_repo.get_run(body.course_run_id) if course_repo else None
+    if run is None:
+        raise HTTPException(status_code=404, detail="Course run not found")
+    try:
+        manifest = read_package(_package_bytes_or_422(body.package_base64))
+    except PackageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    repo = _exercise_repo(request)
+    run_slugs = {o.slug for o in await course_repo.list_objectives(run.id)}
+    taken_titles: dict[str, set[str]] = {}
+    for existing in await repo.list_by_course_run(run.id):
+        taken_titles.setdefault(existing.kind, set())
+    # Titles are unique per kind across the whole deployment, not per run.
+    for kind in {str(e.get("kind")) for e in manifest["exercises"]}:
+        taken_titles[kind] = {
+            ex.title.strip().casefold() for ex in await repo.list_by_kind(kind)
+        }
+    taken_slugs = {
+        ex.slug for ex in await repo.list_by_course_run(run.id) if ex.slug
+    }
+    plan = plan_import(
+        manifest,
+        run_objective_slugs=run_slugs,
+        taken_titles_by_kind=taken_titles,
+        taken_slugs=taken_slugs,
+    )
+    return run, plan
+
+
+@router.get("/custom-package")
+async def export_custom_package(
+    request: Request,
+    exercise_ids: str,
+    _user: User = Depends(require_role("manager")),
+) -> Response:
+    """Export mentor-authored exercises as a package another deployment can read."""
+    try:
+        ids = [int(part) for part in exercise_ids.split(",") if part.strip()]
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="exercise_ids must be a comma-separated list of ids"
+        ) from exc
+    if not ids:
+        raise HTTPException(status_code=422, detail="No exercises selected")
+
+    repo = _exercise_repo(request)
+    exercises = []
+    for exercise_id in ids:
+        exercise = await repo.get(exercise_id)
+        if exercise is None:
+            raise HTTPException(
+                status_code=404, detail=f"Exercise not found: {exercise_id}"
+            )
+        if exercise.target_user_id is None:
+            # A course exercise already travels in the course package, which
+            # carries its data files and images too. Sending it through this one
+            # would silently drop both.
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Exercise {exercise_id} is a course exercise, not a "
+                    "mentor-authored one — export it in the course package."
+                ),
+            )
+        exercises.append(exercise)
+
+    source_run_slug = None
+    course_repo = _course_repo(request)
+    run_ids = {ex.course_run_id for ex in exercises if ex.course_run_id is not None}
+    if course_repo is not None and len(run_ids) == 1:
+        run = await course_repo.get_run(next(iter(run_ids)))
+        source_run_slug = run.slug if run is not None else None
+
+    payload = build_package(exercises, source_run_slug=source_run_slug)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="mentor-exercises.zip"'
+        },
+    )
+
+
+@router.post("/custom-package/preview")
+async def preview_custom_package_import(
+    body: CustomPackageImportRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """What importing this package into the run would produce. Creates nothing."""
+    _run, plan = await _custom_package_plan(request, body)
+    return {
+        "exercises": [
+            {key: value for key, value in item.items() if key != "payload"}
+            for item in plan
+        ]
+    }
+
+
+@router.post("/custom-package/import")
+async def execute_custom_package_import(
+    body: CustomPackageImportRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> dict:
+    """Adopt the packaged exercises into an existing run, as drafts.
+
+    Drafts because this is promotion across a deployment boundary: the receiving
+    manager did not author these and should see them in the form before a cohort
+    does — and because an exercise whose objectives did not all match must be
+    scoped before it can be published at all.
+    """
+    run, plan = await _custom_package_plan(request, body)
+    repo = _exercise_repo(request)
+    imported = []
+    for item in plan:
+        payload = item["payload"]
+        created = await repo.create(
+            kind=item["kind"],
+            title=item["title"],
+            slug=item["slug"],
+            course_run_id=run.id,
+            module_id=body.module_id,
+            description=payload.get("description"),
+            manager_prompt=payload.get("manager_prompt"),
+            topics=payload.get("topics"),
+            ta_topics_json=json.dumps(
+                payload.get("ta_topics") or [], separators=(",", ":")
+            ),
+            mode=payload.get("mode"),
+            focus=payload.get("focus"),
+            starter_code=payload.get("starter_code"),
+            starter_code_language=payload.get("starter_code_language"),
+            allow_student_reset=bool(payload.get("allow_student_reset", True)),
+            # Always a draft, never the source's status — see the docstring.
+            status="draft",
+            objective_ids_json=json.dumps(
+                item["objective_slugs"], separators=(",", ":")
+            ),
+            objective_criteria_uids_json=json.dumps(
+                {
+                    slug: uids
+                    for slug, uids in (payload.get("objective_criteria_uids") or {}).items()
+                    if slug in item["objective_slugs"]
+                },
+                separators=(",", ":"),
+                sort_keys=True,
+            ),
+            completion_criterion_uids_json=json.dumps(
+                payload.get("completion_criterion_uids") or [], separators=(",", ":")
+            ),
+            completion_criteria=payload.get("completion_criteria"),
+            hidden_tests=payload.get("hidden_tests"),
+            before_script=payload.get("before_script"),
+            prediction_items_json=json.dumps(
+                payload.get("prediction_items") or [], separators=(",", ":")
+            ),
+            invocation_contract=payload.get("invocation_contract"),
+            decision_points_json=json.dumps(
+                payload.get("decision_points") or [], separators=(",", ":")
+            ),
+            hidden_checks_json=json.dumps(
+                payload.get("hidden_checks") or [], separators=(",", ":")
+            ),
+            submission_limit=(
+                payload["submission_limit"]
+                if isinstance(payload.get("submission_limit"), int)
+                else 3
+            ),
+            reference_solution=payload.get("reference_solution"),
+            run_mem_limit_mb=payload.get("run_mem_limit_mb"),
+            run_timeout_s=payload.get("run_timeout_s"),
+        )
+        imported.append(
+            {
+                "exercise_id": created.id,
+                "title": created.title,
+                "slug": created.slug,
+                "kind": created.kind,
+                "renamed_from": item["renamed_from"],
+                "unmatched_objective_slugs": item["unmatched_objective_slugs"],
+            }
+        )
+    return {"imported": imported}
 
 
 class DraftExerciseRequest(BaseModel):

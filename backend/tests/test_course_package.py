@@ -978,3 +978,111 @@ async def test_import_rejects_ai_dev_without_contract_or_checks(
     messages = " ".join(e["message"] for e in result["errors"])
     assert "invocation contract" in messages
     assert "completion check" in messages
+
+
+
+# --- mentor-authored exercises travelling with a course ---------------------
+
+
+async def _mentor_exercise(
+    exercise_repo: ExerciseRepository, run_id: int, *, title: str
+):
+    """An exercise the mentor built for one student, scoped to this run."""
+    return await exercise_repo.create_user_exercise(
+        kind="pair_coding",
+        title=title,
+        course_run_id=run_id,
+        starter_code="def f():\n    ...\n",
+        hidden_tests="assert True",
+        created_by_user_id="1",
+        target_user_id="1",
+    )
+
+
+async def test_course_package_omits_mentor_exercises_by_default(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository
+) -> None:
+    """A course package is the course. A mentor exercise belongs to one student,
+    so carrying it is a deliberate choice, not the default."""
+    run = await _seed_course(course_repo, exercise_repo)
+    await _mentor_exercise(exercise_repo, run.id, title="Mentor extra")
+
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug)
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+
+    assert "Mentor extra" not in {e["title"] for e in manifest["exercises"]}
+
+
+async def test_course_package_can_carry_mentor_exercises(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository
+) -> None:
+    run = await _seed_course(course_repo, exercise_repo)
+    await _mentor_exercise(exercise_repo, run.id, title="Mentor extra")
+
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug, include_mentor_exercises=True)
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+
+    match = [e for e in manifest["exercises"] if e["title"] == "Mentor extra"]
+    assert len(match) == 1
+    # It has no slug of its own — one is synthesised, or it could not travel at
+    # all: the whole manifest addresses exercises by slug.
+    assert match[0]["slug"]
+    # Arrives as a draft: the receiving manager did not author it.
+    assert match[0]["status"] == "draft"
+    assert match[0]["mentor_authored"] is True
+
+
+async def test_carried_mentor_exercise_never_names_the_student(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository
+) -> None:
+    run = await _seed_course(course_repo, exercise_repo)
+    await _mentor_exercise(exercise_repo, run.id, title="Private extra")
+
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug, include_mentor_exercises=True)
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        manifest = json.loads(zf.read("course.json"))
+
+    match = [e for e in manifest["exercises"] if e["title"] == "Private extra"][0]
+    assert "target_user_id" not in match
+    assert "alice" not in json.dumps(match)
+
+
+async def test_carried_mentor_exercise_round_trips_as_a_course_exercise(
+    course_repo: CourseRepository, exercise_repo: ExerciseRepository, tmp_path: Path
+) -> None:
+    """Imported it is an ordinary course exercise: no student owns it, and its
+    design survived the trip."""
+    run = await _seed_course(course_repo, exercise_repo)
+    await _mentor_exercise(exercise_repo, run.id, title="Adopted extra")
+    package = await CoursePackageExporter(
+        course_repo=course_repo, exercise_repo=exercise_repo
+    ).build_package(run.slug, include_mentor_exercises=True)
+
+    target = SqliteRepository(tmp_path / "target.sqlite")
+    await target.connect()
+    try:
+        await seed_users(target._conn, (1, "alice"))
+        target_course = CourseRepository(target._conn)
+        target_exercises = ExerciseRepository(target._conn)
+        result = await CoursePackageImporter(
+            course_repo=target_course, exercise_repo=target_exercises
+        ).execute(package, ImportOptions(mode="fresh_run", target_slug="adopted-run"))
+        assert not result.get("errors")
+
+        imported_run = await target_course.get_run_by_slug("adopted-run")
+        exercises = await target_exercises.list_by_course_run(imported_run.id)
+        match = [e for e in exercises if e.title == "Adopted extra"]
+        assert len(match) == 1
+        assert match[0].target_user_id is None
+        assert match[0].status == "draft"
+        assert match[0].hidden_tests == "assert True"
+    finally:
+        await target.close()
