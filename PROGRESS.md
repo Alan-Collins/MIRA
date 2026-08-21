@@ -1,5 +1,42 @@
 # Progress
 
+## ✅ Any exercise can be exported and imported individually (2026-08-21)
+
+Widens the transfer work below, which only carried mentor-authored exercises. Commit 2755e20.
+
+**The refusal was the wrong trade.** The export endpoint 422'd on course exercises, pointing at
+the course package instead. But the need is identical either way — *this one is good, take it* —
+and the course package cannot serve it: importing one always calls `create_run`, so it migrates a
+whole course and can never add an exercise to a live one.
+
+**The guard's reason was real, and is now fixed rather than deflected.** A manager-authored
+exercise carries two things a mentor's cannot, and shipping it without them would break only when
+a student ran it:
+
+- **Data files** travel as bytes in the zip, keyed by *position* rather than slug — a mentor
+  exercise has no slug, and two exercises in one package can share a title. Setup scripts and
+  hidden tests are routinely written against them.
+- **Runner images** travel as recipes, never images (a tarball is GB-scale and single-architecture;
+  a Dockerfile is a few hundred bytes and builds for the receiving host). Reused by slug on
+  arrival, **never overwritten**, so a second package cannot reset a working build to draft or
+  replace a locally edited Dockerfile.
+
+The only thing still refused is a **test draft** — a scratch row holding in-progress config, not an
+exercise anyone can adopt.
+
+**Slugs.** A course exercise's own slug is carried and kept wherever the destination run leaves it
+free; re-deriving from the title would rename it for no reason. Mentor exercises, having none, get
+one derived.
+
+**Renamed throughout** — `/exercises/package`, `exercise_package.py`, `ExercisePackageImport` —
+since "custom" now names only half of what travels. Export sits on every card in Exercise
+Configuration alongside Edit/Test/Delete, and still on each row of the custom-exercise report.
+
+Also dropped `test_out` from the exercise-kind labels: it is a *session* kind, and no exercise row
+can hold it.
+
+3528 backend tests and 2240 frontend tests pass, with no failures at all; `tsc -b` clean.
+
 ## ✅ Mentor-authored exercises can be carried between deployments (2026-08-21)
 
 Follows the adoption work below, which made a mentor exercise reviewable and promotable *within*
