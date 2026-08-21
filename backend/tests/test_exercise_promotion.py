@@ -314,6 +314,36 @@ def test_publishing_a_fully_scoped_exercise_is_allowed(client: TestClient):
     assert resp.json()["status"] == "available"
 
 
+def test_creating_an_exercise_already_published_is_guarded_too(client: TestClient):
+    """The guard is about what students can reach, not about the draft
+    transition — an exercise created straight into `available` never passes
+    through that transition, and the authoring form's Status select offers
+    exactly that on a brand-new exercise."""
+    mgr = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Born published",
+            "status": "available",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert resp.status_code == 422
+    assert "course run" in resp.json()["detail"].lower()
+
+
+def test_creating_a_draft_without_a_run_is_still_allowed(client: TestClient):
+    """A draft is exactly where an unfinished exercise belongs."""
+    mgr = _manager_token(client)
+    resp = client.post(
+        "/exercises",
+        json={"kind": "pair_coding", "title": "Unfinished", "status": "draft"},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert resp.status_code == 201
+
+
 def test_editing_a_draft_that_lacks_a_run_is_still_allowed(client: TestClient):
     """The guard must not trap a half-finished draft: a manager has to be able to
     keep saving one while they fill in what it needs."""

@@ -7,6 +7,8 @@ import json
 
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 
 def _manager_token(client: TestClient) -> str:
     resp = client.post(
@@ -76,7 +78,11 @@ def test_pair_transcript_renders_visible_messages_and_code_without_terminal_outp
     mgr = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Pair Drill", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "Pair Drill", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, mgr),
+        },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
     user = _user_token(client)
@@ -178,7 +184,11 @@ def test_transcript_returns_empty_markdown_when_no_session_exists(client: TestCl
     mgr = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Empty Drill", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "Empty Drill", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, mgr),
+        },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
     user = _user_token(client)

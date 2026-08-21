@@ -20,6 +20,8 @@ from mira.orchestration.chat_service import ChatService
 from mira.personas.prompt_loader import PromptLoader
 from mira.personas.registry import build_default_registry, kind_for_conv_id
 from mira.storage.base import Message, Session
+
+from .conftest import publishable_scope
 from mira.storage.exercise_repository import Exercise
 from mira.ws.connection_manager import ConnectionManager
 
@@ -458,7 +460,7 @@ async def test_maybe_run_pipeline_accepts_broken_code(tmp_path):
 
     repo = SqliteRepository(tmp_path / "bc.sqlite")
     await repo.connect()
-    from .conftest import seed_users
+    from .conftest import seed_users, publishable_scope
     await seed_users(repo._conn, (1, "alice"), (42, "u42"))
     try:
         conv_id = "broken-code-pipe"
@@ -529,15 +531,25 @@ _BROKEN_PAYLOAD = {
 }
 
 
+def _broken_payload(client: TestClient, token: str, **extra) -> dict:
+    """`_BROKEN_PAYLOAD` plus the scope a student-reachable exercise must carry.
+
+    Merged at the call site rather than baked into the constant: the course run
+    and objective have to be created against a live client, which a module-level
+    dict has no access to.
+    """
+    return {**_BROKEN_PAYLOAD, **publishable_scope(client, token), **extra}
+
+
 def test_create_broken_code_requires_starter_code_and_hidden_tests(client: TestClient):
     token = _manager_token(client)
     headers = {"Authorization": f"Bearer {token}"}
 
-    missing_code = {**_BROKEN_PAYLOAD, "starter_code": None}
+    missing_code = _broken_payload(client, token, starter_code=None)
     resp = client.post("/exercises", json=missing_code, headers=headers)
     assert resp.status_code == 422
 
-    missing_tests = {**_BROKEN_PAYLOAD, "hidden_tests": None, "title": "Other"}
+    missing_tests = _broken_payload(client, token, hidden_tests=None, title="Other")
     resp = client.post("/exercises", json=missing_tests, headers=headers)
     assert resp.status_code == 422
 
@@ -545,7 +557,7 @@ def test_create_broken_code_requires_starter_code_and_hidden_tests(client: TestC
 def test_create_broken_code_succeeds_with_required_fields(client: TestClient):
     token = _manager_token(client)
     resp = client.post(
-        "/exercises", json=_BROKEN_PAYLOAD,
+        "/exercises", json=_broken_payload(client, token),
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 201, resp.text
@@ -554,7 +566,7 @@ def test_create_broken_code_succeeds_with_required_fields(client: TestClient):
 
 def test_student_view_hides_diagnosis_rubric_fields(client: TestClient):
     mgr = _manager_token(client)
-    client.post("/exercises", json=_BROKEN_PAYLOAD, headers={"Authorization": f"Bearer {mgr}"})
+    client.post("/exercises", json=_broken_payload(client, mgr), headers={"Authorization": f"Bearer {mgr}"})
     user = _user_token(client)
 
     resp = client.get(
@@ -584,7 +596,7 @@ def test_create_conversation_broken_code_kind(client: TestClient):
 def test_update_broken_code_cannot_blank_required_fields(client: TestClient):
     token = _manager_token(client)
     headers = {"Authorization": f"Bearer {token}"}
-    ex_id = client.post("/exercises", json=_BROKEN_PAYLOAD, headers=headers).json()["id"]
+    ex_id = client.post("/exercises", json=_broken_payload(client, token), headers=headers).json()["id"]
 
     resp = client.put(f"/exercises/{ex_id}", json={"starter_code": ""}, headers=headers)
     assert resp.status_code == 422

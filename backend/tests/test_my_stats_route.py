@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from mira.learning.student_stats import summarize_objective_mastery
 
-from .conftest import app_uid
+from .conftest import app_uid, publishable_scope
 
 
 def _run(coro):
@@ -48,7 +48,11 @@ def _user_token(client: TestClient, username: str = "regular") -> str:
 def _make_pair(client: TestClient, mgr: str, title: str, status: str = "available") -> int:
     return client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": title, "status": status},
+        json={
+            "kind": "pair_coding", "title": title, "status": status,
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, mgr),
+        },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
 

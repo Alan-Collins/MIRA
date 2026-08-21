@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 
 def _manager_token(client: TestClient) -> str:
     resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
@@ -157,6 +159,8 @@ def test_active_list_never_carries_the_reference_solution(client: TestClient):
             "status": "available",
             "hidden_tests": "assert True",
             "reference_solution": SOLUTION,
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
         },
         headers={"Authorization": f"Bearer {token}"},
     )

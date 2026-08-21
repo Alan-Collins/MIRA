@@ -6,6 +6,8 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 
 def _manager_token(client: TestClient) -> str:
     return client.post(
@@ -45,7 +47,11 @@ def test_today_counts_active_users_messages_and_completed(client: TestClient):
     mgr = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "T", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "T", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, mgr),
+        },
         headers=_auth(mgr),
     ).json()["id"]
 

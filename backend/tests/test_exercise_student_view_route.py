@@ -6,7 +6,7 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
-from .conftest import app_uid
+from .conftest import app_uid, publishable_scope
 
 
 def _manager_token(client: TestClient) -> str:
@@ -30,10 +30,11 @@ def _user_token(client: TestClient, username: str = "regular") -> str:
 
 
 def _make_pair(client: TestClient, mgr: str, *, title: str, status: str = "available") -> int:
+    body = {"kind": "pair_coding", "title": title, "status": status}
+    # A student-reachable exercise must carry a course run and an objective.
+    body.update(publishable_scope(client, mgr))
     return client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": title, "status": status},
-        headers={"Authorization": f"Bearer {mgr}"},
+        "/exercises", json=body, headers={"Authorization": f"Bearer {mgr}"}
     ).json()["id"]
 
 

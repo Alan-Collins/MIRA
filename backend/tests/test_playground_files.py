@@ -11,6 +11,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 
 def _manager_token(client: TestClient) -> str:
     resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
@@ -183,6 +185,8 @@ def test_load_from_exercise_copies_files_and_returns_setup_script(client: TestCl
             "title": "Data exercise",
             "status": "available",
             "before_script": "echo seeded > seed.txt",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
         },
         headers=_auth(token),
     ).json()["id"]
@@ -204,7 +208,11 @@ def test_load_from_exercise_overwrites_a_same_named_scratch_file(client: TestCli
     token = _manager_token(client)
     ex_id = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Data exercise", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "Data exercise", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
+        },
         headers=_auth(token),
     ).json()["id"]
     client.post(

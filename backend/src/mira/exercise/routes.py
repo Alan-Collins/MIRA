@@ -1598,6 +1598,18 @@ async def create_exercise(
             refs=body.objective_references,
             completion_uids=body.completion_criterion_uids,
         )
+    # No `existing` to compare against: on create every violation is new, so an
+    # exercise cannot be born straight into a student-reachable status while
+    # unscoreable. Without this the guard is trivially bypassed — the authoring
+    # form's Status select offers "Available" on a brand-new exercise, which
+    # never passes through the draft transition at all.
+    guard_error = _publish_guard_error(
+        status=body.status,
+        course_run_id=body.course_run_id,
+        objective_ids_json=objective_ids_json,
+    )
+    if guard_error is not None:
+        raise HTTPException(status_code=422, detail=guard_error)
     ex = await repo.create(
         kind=body.kind,
         title=body.title,

@@ -7,6 +7,8 @@ import json
 
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 
 def _manager_token(client: TestClient) -> str:
     resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
@@ -279,6 +281,8 @@ def test_student_active_list_never_exposes_before_script(client: TestClient):
             "status": "available",
             "starter_code_language": "python",
             "before_script": "echo SECRET-SETUP\n",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
         },
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -590,6 +594,8 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
             "status": "available",
             "hidden_tests": "assert secret()",
             "starter_code_language": "python",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, mgr),
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -602,6 +608,8 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
             "title": "Future",
             "status": "scheduled",
             "available_from": (now + timedelta(days=1)).isoformat(),
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, mgr),
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -617,6 +625,8 @@ def test_active_list_uses_scheduled_availability_and_hides_private_fields(client
             "title": "Expired",
             "status": "available",
             "available_until": (now - timedelta(days=1)).isoformat(),
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, mgr),
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -1574,6 +1584,7 @@ def test_debug_hidden_tests_does_not_persist_run(client: TestClient):
 
 def test_debug_availability_returns_reason_and_private_summary(client: TestClient):
     token = _manager_token(client)
+    refs = _create_course_with_objective(client, token)
     ex_id = client.post(
         "/exercises",
         json={
@@ -1581,6 +1592,8 @@ def test_debug_availability_returns_reason_and_private_summary(client: TestClien
             "title": "Future",
             "status": "scheduled",
             "available_from": "2026-05-10T13:00:00+00:00",
+            # A student-reachable exercise must name the run its objective is in.
+            "course_run_id": refs["course"]["id"],
             "objective_references": [
                 {"objective_slug": "tuple-mutability"}
             ],
@@ -1716,7 +1729,12 @@ def test_active_list_returns_all_available_exercises(client: TestClient):
     for i in range(3):
         resp = client.post(
             "/exercises",
-            json={"kind": "pair_coding", "title": f"Ex{i}", "status": "available" if i < 2 else "draft"},
+            json={
+                "kind": "pair_coding", "title": f"Ex{i}",
+                "status": "available" if i < 2 else "draft",
+                # A student-reachable exercise must carry a run and objective.
+                **publishable_scope(client, token),
+            },
             headers={"Authorization": f"Bearer {token}"},
         )
         ids.append(resp.json()["id"])
@@ -2004,7 +2022,11 @@ def test_counts_active_exercise_no_sessions_needed(client: TestClient):
     mgr = _manager_token(client)
     client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Ex", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "Ex", "status": "available",
+            # A student-reachable exercise must carry a run and objective.
+            **publishable_scope(client, mgr),
+        },
         headers={"Authorization": f"Bearer {mgr}"},
     )
 
@@ -2025,7 +2047,7 @@ def test_counts_user_scoped_exercise_excluded_for_other_user(client: TestClient)
         from mira.storage.sqlite import SqliteRepository
         repo = SqliteRepository(db_path)
         await repo.connect()
-        from .conftest import seed_users
+        from .conftest import seed_users, publishable_scope
         await seed_users(repo._conn, (900, "ex-manager"), (901, "ex-other"))
         ex_repo = ExerciseRepository(repo._conn)
         await ex_repo.create_user_exercise(

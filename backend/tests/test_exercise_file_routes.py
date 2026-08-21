@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 
 def _manager_token(client: TestClient) -> str:
     resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
@@ -28,11 +30,10 @@ def _auth(token: str) -> dict:
 
 
 def _create_exercise(client: TestClient, token: str, *, status: str = "available") -> int:
-    resp = client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": "Data exercise", "status": status},
-        headers=_auth(token),
-    )
+    body = {"kind": "pair_coding", "title": "Data exercise", "status": status}
+    # A student-reachable exercise must carry a course run and an objective.
+    body.update(publishable_scope(client, token))
+    resp = client.post("/exercises", json=body, headers=_auth(token))
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
 

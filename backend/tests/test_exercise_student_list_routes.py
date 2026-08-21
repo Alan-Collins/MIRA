@@ -36,10 +36,23 @@ def _user_token(client: TestClient, username: str = "regular") -> str:
 
 
 def _create_course_with_objective(client: TestClient, token: str) -> dict:
+    """Idempotent: `_make_pair` calls it to scope every exercise it publishes, so
+    a test that also builds the course itself must not end up with two runs.
+
+    Reads before writing rather than POSTing and tolerating the failure: a
+    duplicate slug raises IntegrityError inside the app and leaves the write
+    transaction open, which locks the database for every later test's reset.
+    """
+    headers = {"Authorization": f"Bearer {token}"}
+    existing = client.get("/courses/intro-python", headers=headers)
+    if existing.status_code < 400:
+        body = existing.json()
+        modules = body.get("modules") or [{}]
+        return {"course": body["run"], "module": modules[0]}
     course = client.post(
         "/courses",
         json={"slug": "intro-python", "title": "Intro Python"},
-        headers={"Authorization": f"Bearer {token}"},
+        headers=headers,
     ).json()
     section = client.post(
         f"/courses/{course['slug']}/sections",
@@ -86,6 +99,15 @@ def _make_pair(
     allow_student_reset: bool | None = None,
 ) -> int:
     body = {"kind": "pair_coding", "title": title, "status": status}
+    # A student-reachable exercise must carry a course run and an objective.
+    if status in ("available", "scheduled"):
+        refs = _create_course_with_objective(client, mgr_token)
+        body["course_run_id"] = refs["course"]["id"]
+        # Deliberately no module_id: the guard does not need one, and setting it
+        # makes every save probe the module's sandbox for its file listing.
+        body["objective_references"] = [
+            {"objective_slug": "lists-objective", "criterion_uids": []}
+        ]
     if available_until is not None:
         body["available_until"] = available_until
     if allow_student_reset is not None:
@@ -148,6 +170,9 @@ def test_student_list_includes_module_metadata(client: TestClient):
             "status": "available",
             "course_run_id": refs["course"]["id"],
             "module_id": refs["module"]["id"],
+            "objective_references": [
+                {"objective_slug": "lists-objective", "criterion_uids": []}
+            ],
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -928,7 +953,33 @@ def test_student_list_reports_not_applicable_without_a_completion_definition(
     client: TestClient,
 ):
     mgr = _manager_token(client)
-    _make_pair(client, mgr, title="Ex1")
+    refs = _create_course_with_objective(client, mgr)
+    # An objective with *no* mastery criteria. A published exercise must target
+    # an objective, but targeting one that defines nothing to assess still leaves
+    # the pipeline with no verdict to give — which is what not_applicable means.
+    client.post(
+        f"/courses/{refs['course']['slug']}/objectives",
+        json={
+            "module_id": refs["module"]["id"],
+            "slug": "uncriteriaed",
+            "label": "Nothing to assess",
+            "description": "Targeted, but defines no mastery criteria.",
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Ex1",
+            "status": "available",
+            "course_run_id": refs["course"]["id"],
+            "objective_references": [
+                {"objective_slug": "uncriteriaed", "criterion_uids": []}
+            ],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
     user = _user_token(client)
 
     item = _first_active(client, user)
@@ -942,6 +993,7 @@ def test_student_list_completion_is_independent_of_the_student_state(
     """The two axes must not overwrite each other: a student who marks an
     exercise Finished still shows an unmet assessed signal."""
     mgr = _manager_token(client)
+    scope = _create_course_with_objective(client, mgr)
     ex_id = client.post(
         "/exercises",
         json={
@@ -949,6 +1001,10 @@ def test_student_list_completion_is_independent_of_the_student_state(
             "title": "Tested",
             "status": "available",
             "hidden_tests": "assert True",
+            "course_run_id": scope["course"]["id"],
+            "objective_references": [
+                {"objective_slug": "lists-objective", "criterion_uids": []}
+            ],
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -968,6 +1024,7 @@ def test_student_list_reports_met_when_the_pipeline_recorded_completion(
     client: TestClient,
 ):
     mgr = _manager_token(client)
+    scope = _create_course_with_objective(client, mgr)
     ex_id = client.post(
         "/exercises",
         json={
@@ -975,6 +1032,10 @@ def test_student_list_reports_met_when_the_pipeline_recorded_completion(
             "title": "Tested",
             "status": "available",
             "hidden_tests": "assert True",
+            "course_run_id": scope["course"]["id"],
+            "objective_references": [
+                {"objective_slug": "lists-objective", "criterion_uids": []}
+            ],
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -1060,6 +1121,7 @@ def test_student_list_completion_ignores_another_students_evidence(
     client: TestClient,
 ):
     mgr = _manager_token(client)
+    scope = _create_course_with_objective(client, mgr)
     ex_id = client.post(
         "/exercises",
         json={
@@ -1067,6 +1129,10 @@ def test_student_list_completion_ignores_another_students_evidence(
             "title": "Tested",
             "status": "available",
             "hidden_tests": "assert True",
+            "course_run_id": scope["course"]["id"],
+            "objective_references": [
+                {"objective_slug": "lists-objective", "criterion_uids": []}
+            ],
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
@@ -1135,6 +1201,7 @@ def test_student_list_falls_back_to_targeted_criteria_when_nothing_else_is_set(
 
 def test_student_list_exposes_the_latest_attempt_conversation(client: TestClient):
     mgr = _manager_token(client)
+    scope = _create_course_with_objective(client, mgr)
     ex_id = client.post(
         "/exercises",
         json={
@@ -1142,6 +1209,10 @@ def test_student_list_exposes_the_latest_attempt_conversation(client: TestClient
             "title": "Tested",
             "status": "available",
             "hidden_tests": "assert True",
+            "course_run_id": scope["course"]["id"],
+            "objective_references": [
+                {"objective_slug": "lists-objective", "criterion_uids": []}
+            ],
         },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]

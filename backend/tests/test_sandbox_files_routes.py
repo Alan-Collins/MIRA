@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 from mira.execution.sandbox_listing import LISTING_MARKER
 from mira.execution.types import RunResult
 
@@ -61,6 +63,8 @@ def _create(client: TestClient, token: str, **extra) -> int:
         "title": f"Sandbox files {extra.pop('n', 1)}",
         "status": "available",
     }
+    # A student-reachable exercise must carry a course run and an objective.
+    body.update(publishable_scope(client, token))
     body.update(extra)
     resp = client.post("/exercises", json=body, headers=_auth(token))
     assert resp.status_code == 201, resp.text

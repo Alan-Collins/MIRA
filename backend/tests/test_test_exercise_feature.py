@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 from mira.storage.sqlite import SqliteRepository
 
 
@@ -97,7 +99,11 @@ def test_existing_exercise_uses_clone_and_lists_by_real_id(client: TestClient) -
     token = _manager_token(client)
     real = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Real Exercise", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "Real Exercise", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
+        },
         headers=_auth(token),
     ).json()
     real_id = real["id"]
@@ -128,7 +134,11 @@ def test_clone_draft_lists_the_source_exercises_data_files(client: TestClient) -
     token = _manager_token(client)
     real_id = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "With Files", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "With Files", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
+        },
         headers=_auth(token),
     ).json()["id"]
     up = client.post(
@@ -169,7 +179,11 @@ def test_delete_exercise_cascades_test_sessions_and_clone(client: TestClient) ->
     token = _manager_token(client)
     real_id = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "To Delete", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "To Delete", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
+        },
         headers=_auth(token),
     ).json()["id"]
     clone_id = client.post(
@@ -196,7 +210,7 @@ def test_delete_exercise_cascades_test_sessions_and_clone(client: TestClient) ->
 async def test_create_list_and_hard_delete_test_sessions(tmp_path) -> None:
     repo = SqliteRepository(tmp_path / "t.sqlite")
     await repo.connect()
-    from .conftest import seed_users
+    from .conftest import seed_users, publishable_scope
     await seed_users(repo._conn, (1, "alice"))
     try:
         s1 = await repo.create_test_session("pair-a", kind="pair_coder", user_id=1, exercise_id=7)

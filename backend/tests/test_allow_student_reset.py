@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from .conftest import publishable_scope
+
 
 def _manager_token(client: TestClient) -> str:
     resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
@@ -114,7 +116,11 @@ def test_active_list_includes_allow_student_reset_true(client: TestClient):
     token = _manager_token(client)
     client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Live", "status": "available"},
+        json={
+            "kind": "pair_coding", "title": "Live", "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
+        },
         headers={"Authorization": f"Bearer {token}"},
     )
     resp = client.get(
@@ -134,6 +140,8 @@ def test_active_list_includes_allow_student_reset_false(client: TestClient):
         json={
             "kind": "pair_coding", "title": "Locked",
             "allow_student_reset": False, "status": "available",
+            # A student-reachable exercise must carry a course run and objective.
+            **publishable_scope(client, token),
         },
         headers={"Authorization": f"Bearer {token}"},
     )

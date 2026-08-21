@@ -28,6 +28,86 @@ async def app_uid(client, username: str, role: str = "user") -> int:
     return user.id
 
 
+# The scope every student-reachable exercise must now carry. An exercise that
+# students can reach has to belong to a course run and target at least one
+# objective, or every criterion resolution early-returns and the student banks no
+# evidence from it (see `_publish_guard_error`). Most tests create an `available`
+# exercise as scaffolding for testing something else entirely, so this gives them
+# the minimum valid scope in one call rather than fifteen lines of course setup
+# each.
+PUBLISHABLE_OBJECTIVE_SLUG = "publishable-objective"
+
+
+def publishable_scope(client: TestClient, token: str) -> dict:
+    """Create (idempotently) a course run + module + objective an exercise can be
+    published against, and return the ids an exercise payload needs.
+
+    Idempotent because the per-test database reset means most callers create it
+    fresh, but a module that already built its own course must not get a second
+    one: a duplicate slug answers 4xx, and the existing run is then looked up and
+    reused.
+    """
+    headers = {"Authorization": f"Bearer {token}"}
+    slug = "publishable-run"
+    # Read before writing: POSTing a duplicate slug raises IntegrityError inside
+    # the app and leaves the write transaction open, which locks the database for
+    # every later test's reset.
+    existing = client.get(f"/courses/{slug}", headers=headers)
+    if existing.status_code < 400:
+        body = existing.json()
+        modules = body.get("modules") or [{}]
+        objectives = body.get("objectives") or []
+        return {
+            "course_run_id": body["run"]["id"],
+            "module_id": modules[0].get("id"),
+            "objective_references": [
+                {"objective_slug": PUBLISHABLE_OBJECTIVE_SLUG, "criterion_uids": []}
+            ] if objectives else [],
+        }
+    course = client.post(
+        "/courses", json={"slug": slug, "title": "Publishable Run"}, headers=headers
+    ).json()
+
+    section = client.post(
+        f"/courses/{slug}/sections",
+        json={"slug": "publishable-unit", "title": "Publishable Unit"},
+        headers=headers,
+    )
+    section_id = section.json()["id"] if section.status_code < 400 else None
+    module_id = None
+    if section_id is not None:
+        module = client.post(
+            f"/courses/{slug}/modules",
+            json={
+                "section_id": section_id,
+                "slug": "publishable-module",
+                "title": "Publishable Module",
+                "position": 1,
+            },
+            headers=headers,
+        )
+        if module.status_code < 400:
+            module_id = module.json()["id"]
+            client.post(
+                f"/courses/{slug}/objectives",
+                json={
+                    "module_id": module_id,
+                    "slug": PUBLISHABLE_OBJECTIVE_SLUG,
+                    "label": "Publishable objective",
+                    "description": "Scope for an exercise students can reach.",
+                    "criteria": [{"label": "Student demonstrates the objective"}],
+                },
+                headers=headers,
+            )
+    return {
+        "course_run_id": course["id"],
+        "module_id": module_id,
+        "objective_references": [
+            {"objective_slug": PUBLISHABLE_OBJECTIVE_SLUG, "criterion_uids": []}
+        ],
+    }
+
+
 async def seed_users(conn, *users: tuple[int, str], role: str = "user") -> None:
     """Insert (id, username) rows so A1's user_id foreign keys are satisfiable.
 
