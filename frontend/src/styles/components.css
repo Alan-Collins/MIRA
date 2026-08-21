@@ -88,6 +88,7 @@
 
 .badge--active   { color: var(--success); background: var(--success-bg); border: 1px solid var(--success-border); }
 .badge--draft    { color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); }
+.badge--warning  { color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); }
 .badge--archived { color: var(--text-muted); background: var(--surface2); border: 1px solid var(--border); }
 
 /* Per-student progress labels (and matching button variants below) */

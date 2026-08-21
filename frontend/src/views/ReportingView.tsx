@@ -17,6 +17,7 @@ import { AssistedMasteryPanel } from './reporting/AssistedMasteryPanel';
 import { EngagementPanel } from './reporting/EngagementPanel';
 import { NeedsAttentionPanel } from './reporting/NeedsAttentionPanel';
 import { SystemHealthPanel } from './reporting/SystemHealthPanel';
+import { CustomExercisesPanel } from './reporting/CustomExercisesPanel';
 import { NO_REPORT_FILTERS, type ReportFilters, type SortValue } from './reporting/tableTools';
 import { useReportTable } from './reporting/useReportTable';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
@@ -233,7 +234,6 @@ export function ReportingView() {
 
   // Custom exercises.
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[] | null>(null);
-  const [selectedExercise, setSelectedExercise] = useState<CustomExerciseItem | null>(null);
 
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
 
@@ -490,6 +490,16 @@ export function ReportingView() {
       cancelled = true;
     };
   }, [activeSection, customExercises]);
+
+  /** Jump from a custom exercise to the transcripts of the student working it.
+   *
+   *  Exercise history already serves any exercise id, mentor-authored ones
+   *  included — it was only ever unreachable from here, so this is a link
+   *  rather than a new surface. */
+  async function openExerciseSessions(exerciseId: number) {
+    setActiveSection('exercise-history');
+    await loadExerciseHistory(exerciseId);
+  }
 
   async function loadExerciseHistory(exerciseId: number) {
     setHistoryExerciseId(exerciseId);
@@ -1154,84 +1164,11 @@ export function ReportingView() {
           )}
 
           {activeSection === 'custom-exercises' && (
-            <section className="reporting-section">
-              <h2>Custom Exercises</h2>
-              <table className="reporting-table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Type</th>
-                    <th>Mode</th>
-                    <th>User</th>
-                    <th>Interacted</th>
-                    <th>Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(customExercises ?? []).map((row) => (
-                    <React.Fragment key={row.exercise_id}>
-                      <tr
-                        className={`reporting-row reporting-row--clickable ${
-                          selectedExercise?.exercise_id === row.exercise_id ? 'reporting-row--selected' : ''
-                        }`}
-                        onClick={() =>
-                          setSelectedExercise(selectedExercise?.exercise_id === row.exercise_id ? null : row)
-                        }
-                      >
-                        <td>{formatDate(row.created_at, courseTimeZone)}</td>
-                        <td>{row.kind === 'ta_office_hours' ? 'TA Office Hours' : 'Pair Coding'}</td>
-                        <td>{row.mode ?? '—'}</td>
-                        <td>{row.user_id}</td>
-                        <td>{row.interacted ? 'Yes' : 'No'}</td>
-                        <td>{row.details ?? '—'}</td>
-                      </tr>
-                      {selectedExercise?.exercise_id === row.exercise_id && (
-                        <tr className="reporting-detail-row">
-                          <td colSpan={6}>
-                            <div className="custom-exercise-detail">
-                              <h4>{row.title}</h4>
-                              {row.description && (
-                                <p>
-                                  <strong>Description:</strong> {row.description}
-                                </p>
-                              )}
-                              {row.topics && (
-                                <div>
-                                  <strong>Topics:</strong>
-                                  <pre className="profile-text">{row.topics}</pre>
-                                </div>
-                              )}
-                              {row.manager_prompt && (
-                                <div>
-                                  <strong>Persona guidance:</strong>
-                                  <pre className="profile-text">{row.manager_prompt}</pre>
-                                </div>
-                              )}
-                              {row.focus && (
-                                <p>
-                                  <strong>Interaction focus:</strong> {row.focus}
-                                </p>
-                              )}
-                              {row.starter_code && (
-                                <div>
-                                  <strong>Starter code:</strong>
-                                  <pre className="profile-text">{row.starter_code}</pre>
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  ))}
-                  {customExercises !== null && customExercises.length === 0 && (
-                    <tr>
-                      <td colSpan={6}>No custom exercises yet.</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </section>
+            <CustomExercisesPanel
+              items={customExercises}
+              courseTimeZone={courseTimeZone}
+              onViewSessions={openExerciseSessions}
+            />
           )}
         </main>
       </div>

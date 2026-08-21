@@ -27,50 +27,8 @@ import {
   listTestSessions,
   type TestSessionItem,
 } from '../lib/testExercise';
+import type { Exercise } from '../lib/exerciseTypes';
 
-
-type Exercise = {
-  id: number;
-  kind: string;
-  title: string;
-  description: string | null;
-  manager_prompt: string | null;
-  topics: string | null;
-  ta_topics: TaTopic[];
-  persona_names: string | null;
-  mode: string | null;
-  focus: string | null;
-  starter_code: string | null;
-  starter_code_language: string | null;
-  before_script?: string | null;
-  allow_student_reset: boolean;
-  created_at: string;
-  updated_at: string;
-  slug: string | null;
-  course_run_id: number | null;
-  module_id: number | null;
-  status: string;
-  available_from: string | null;
-  available_until: string | null;
-  archived_at: string | null;
-  objective_references: ObjectiveReference[];
-  completion_criterion_uids?: string[];
-  completion_criteria: string | null;
-  hidden_tests?: string | null;
-  // The manager's worked solution, kept so the form's own test runs survive a
-  // reopen: the ai_assisted_dev candidate tool, or the candidate the hidden
-  // tests run against. Manager-only — it is never in a student response.
-  reference_solution?: string | null;
-  prediction_items?: PredictionItemDraft[];
-  run_mem_limit_mb?: number | null;
-  runner_image_id?: number | null;
-  run_timeout_s?: number | null;
-  // ai_assisted_dev only.
-  invocation_contract?: string | null;
-  decision_points?: { point_uid?: string; text: string; hint?: string }[];
-  hidden_checks?: { check_uid?: string; label: string; code: string }[];
-  submission_limit?: number;
-};
 
 type PredictionItemDraft = {
   // Client-side identity, editor-only: it keys which snippet is expanded and its
@@ -124,11 +82,6 @@ type CourseDetail = {
   sections: CourseSection[];
   modules: CourseModule[];
   objectives: CourseObjective[];
-};
-
-type ObjectiveReference = {
-  objective_slug: string;
-  criterion_uids: string[];
 };
 
 // While editing, an objective reference holds the selected mastery-criterion uids

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+import logging
 import secrets
 from datetime import datetime, timezone
 from typing import Annotated, Literal
@@ -51,6 +52,8 @@ from .utils import (
 )
 
 router = APIRouter(prefix="/exercises")
+
+logger = logging.getLogger(__name__)
 
 # Testable exercise kinds → (session kind, conv_id prefix). Mirrors the relevant
 # rows of conversations.routes._KIND_MAP; kept local to avoid importing a private
@@ -730,19 +733,42 @@ class StudentExerciseResponse(BaseModel):
 
 
 class CustomExerciseReportItem(BaseModel):
+    """One mentor-authored exercise, as its manager meets it.
+
+    ``exercise`` is the *whole* authoring payload — the same ``ExerciseResponse``
+    the manager form edits, not a summary of it. Two reasons it is embedded whole
+    rather than flattened into named fields here: a manager cannot judge an
+    exercise they can only half see (the hidden tests and completion criteria are
+    exactly what decides whether it is any good), and the promote flow prefills
+    the authoring form straight from this, so a field missing here is a field
+    that cannot cross over. A flattened copy would drift from the form's shape
+    the first time a kind gains a column.
+
+    The rest is what the report knows and the exercise row does not: who it was
+    built for, whether they ever opened it, and whether it can score at all.
+    """
+
     exercise_id: int
     created_at: str
     kind: str
     mode: str | None
     user_id: str
+    # The target student's username. The column showed a bare numeric id, which
+    # is not something a manager deciding whether to promote can act on.
+    username: str | None
     interacted: bool
     details: str | None
-    title: str
-    description: str | None
-    manager_prompt: str | None
-    topics: str | None
-    focus: str | None
-    starter_code: str | None
+    exercise: ExerciseResponse
+    # Targeted objective slug → label, resolved through the exercise's own run.
+    # Slugs are the storage key; labels are what a manager reads.
+    objective_labels: dict[str, str] = Field(default_factory=dict)
+    runner_image_title: str | None = None
+    # False when the exercise has no course run. Every criterion an exercise
+    # targets is resolved through ``course_run_id``, and the resolver
+    # early-returns on a NULL one — so such an exercise banks no evidence
+    # whatever the student does in it. That makes it a poor promotion source,
+    # and it is invisible without saying so.
+    scoreable: bool = True
 
 
 class ExerciseCountsResponse(BaseModel):
@@ -1253,13 +1279,72 @@ async def get_topic_progress(
     ]
 
 
+async def _usernames_by_id(request: Request) -> dict[int, str]:
+    """``user_id → username`` for resolving the student a custom exercise targets."""
+    user_repo = getattr(request.app.state, "user_repo", None)
+    if user_repo is None:
+        return {}
+    try:
+        return {user.id: user.username for user in await user_repo.list_users()}
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("could not load usernames for the custom report: %s", exc)
+        return {}
+
+
+async def _objective_labels_by_run(
+    request: Request, exercises: list[Exercise]
+) -> dict[tuple[int, str], str]:
+    """``(course_run_id, slug) → label`` for every objective these exercises target.
+
+    Batched one query per distinct run rather than one per targeted slug: the
+    report is a whole-deployment listing, and a per-slug lookup would issue a
+    query per objective per exercise.
+    """
+    course_repo = _course_repo(request)
+    if course_repo is None:
+        return {}
+    run_ids = {ex.course_run_id for ex in exercises if ex.course_run_id is not None}
+    labels: dict[tuple[int, str], str] = {}
+    for run_id in run_ids:
+        try:
+            for objective in await course_repo.list_objectives(run_id):
+                labels[(run_id, objective.slug)] = objective.label
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("could not load objectives for run %s: %s", run_id, exc)
+    return labels
+
+
+async def _image_titles(request: Request, exercises: list[Exercise]) -> dict[int, str]:
+    """``runner_image_id → title`` for the images these exercises run in."""
+    image_repo = _runner_image_repo(request)
+    if image_repo is None:
+        return {}
+    titles: dict[int, str] = {}
+    for image_id in {ex.runner_image_id for ex in exercises if ex.runner_image_id}:
+        try:
+            image = await image_repo.get(image_id)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.warning("could not load runner image %s: %s", image_id, exc)
+            continue
+        if image is not None:
+            titles[image_id] = image.title
+    return titles
+
+
 @router.get("/custom-report", response_model=list[CustomExerciseReportItem])
 async def list_custom_exercises(
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> list[CustomExerciseReportItem]:
+    """Every mentor-authored exercise, with the full design a manager needs to
+    judge it — and, via ``ExerciseResponse``, to promote it."""
     repo = _exercise_repo(request)
     records = await repo.list_all_custom_exercises()
+    exercises = [r.exercise for r in records]
+    labels_by_run = await _objective_labels_by_run(request, exercises)
+    image_titles = await _image_titles(request, exercises)
+    usernames = await _usernames_by_id(request)
+
     result = []
     for r in records:
         ex = r.exercise
@@ -1267,20 +1352,27 @@ async def list_custom_exercises(
             details = "\n".join(topic.question for topic in _ta_topics_from_storage(ex.ta_topics_json))
         else:
             details = ex.description
+        objective_labels = {}
+        if ex.course_run_id is not None:
+            for ref in _references_from_exercise(ex):
+                label = labels_by_run.get((ex.course_run_id, ref.objective_slug))
+                if label is not None:
+                    objective_labels[ref.objective_slug] = label
         result.append(CustomExerciseReportItem(
             exercise_id=ex.id,
             created_at=ex.created_at,
             kind=ex.kind,
             mode=ex.mode,
-            user_id=ex.target_user_id or "",
+            user_id=str(ex.target_user_id or ""),
+            username=usernames.get(ex.target_user_id) if ex.target_user_id else None,
             interacted=r.interacted,
             details=details,
-            title=ex.title,
-            description=ex.description,
-            manager_prompt=ex.manager_prompt,
-            topics=ex.topics,
-            focus=ex.focus,
-            starter_code=ex.starter_code,
+            exercise=ExerciseResponse.from_exercise(ex),
+            objective_labels=objective_labels,
+            runner_image_title=(
+                image_titles.get(ex.runner_image_id) if ex.runner_image_id else None
+            ),
+            scoreable=ex.course_run_id is not None,
         ))
     return result
 

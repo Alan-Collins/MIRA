@@ -1128,3 +1128,54 @@
 .latency-events {
   margin-top: 20px;
 }
+
+/* Custom (mentor-authored) exercise report — the expanded design of one
+   exercise. Sectioned rather than run together: a manager reads this to decide
+   whether the exercise is worth adopting, so the private half (answer keys,
+   hidden tests) has to be visually separable from what the student sees. */
+.custom-exercise-detail {
+  padding: 12px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.custom-exercise-detail h4 {
+  margin: 0;
+}
+
+.custom-exercise-field {
+  margin: 0;
+}
+
+.custom-exercise-field pre {
+  margin-top: 4px;
+}
+
+.custom-exercise-topics,
+.custom-exercise-snippets {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.custom-exercise-topics p,
+.custom-exercise-snippets p {
+  margin: 0 0 4px;
+}
+
+/* The expected answers the persona listens for — subordinate to the question
+   they belong to, and never shown to the student. */
+.custom-exercise-answers {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+}
+
+.custom-exercise-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+}

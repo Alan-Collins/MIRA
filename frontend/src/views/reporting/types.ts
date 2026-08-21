@@ -1,5 +1,7 @@
 // Shared types for the manager Reporting & Statistics view and its extracted panels.
 
+import type { Exercise } from '../../lib/exerciseTypes';
+
 export type KindStat = { kind: string; session_count: number; message_count: number };
 export type UserStat = {
   user_id: string;
@@ -47,20 +49,27 @@ export type UserRecord = {
   preferred_name?: string | null;
 };
 export type DetailTab = 'overview' | 'sessions' | 'tokens' | 'trend';
+/** One mentor-authored exercise in the manager's report.
+ *
+ *  `exercise` is the whole authoring payload — the same shape the exercise form
+ *  edits — because a manager judging whether to adopt an exercise needs to read
+ *  the half that decides whether it is any good (hidden tests, completion
+ *  criteria, per-topic answers), and because Promote prefills the form from it. */
 export type CustomExerciseItem = {
   exercise_id: number;
   created_at: string;
   kind: string;
   mode: string | null;
   user_id: string;
+  username: string | null;
   interacted: boolean;
   details: string | null;
-  title: string;
-  description: string | null;
-  manager_prompt: string | null;
-  topics: string | null;
-  focus: string | null;
-  starter_code: string | null;
+  exercise: Exercise;
+  /** Targeted objective slug → label, resolved through the exercise's own run. */
+  objective_labels: Record<string, string>;
+  runner_image_title: string | null;
+  /** False when the exercise has no course run, so it can bank no evidence at all. */
+  scoreable: boolean;
 };
 /** One student behind one count on an aggregate row.
  *
