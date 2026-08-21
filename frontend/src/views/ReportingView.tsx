@@ -23,6 +23,7 @@ import { NO_REPORT_FILTERS, type ReportFilters, type SortValue } from './reporti
 import { useReportTable } from './reporting/useReportTable';
 import { parseEvidenceLinkHref, type EvidenceLinkTarget } from '../lib/evidenceLinks';
 import { navigate } from '../lib/navigate';
+import { downloadBlob } from '../lib/packageTransfer';
 import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
 import type {
@@ -510,6 +511,21 @@ export function ReportingView() {
       cancelled = true;
     };
   }, [activeSection, customExercises]);
+
+  /** Download a mentor-authored exercise as a package another deployment can
+   *  import. Independent of promoting it here — the two are different moves. */
+  async function exportCustomExercise(item: CustomExerciseItem) {
+    try {
+      const resp = await fetch(
+        `/exercises/custom-package?exercise_ids=${item.exercise_id}`,
+        { headers: authHeaders() },
+      );
+      if (!resp.ok) throw new Error(`Export failed (${resp.status})`);
+      downloadBlob(await resp.blob(), `mentor-exercise-${item.exercise_id}.zip`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   /** Adopt a mentor-authored exercise for the course.
    *
@@ -1212,6 +1228,7 @@ export function ReportingView() {
               courseTimeZone={courseTimeZone}
               onViewSessions={openExerciseSessions}
               onPromote={promoteCustomExercise}
+              onExport={exportCustomExercise}
             />
           )}
         </main>

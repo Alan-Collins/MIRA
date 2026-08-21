@@ -72,6 +72,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     expect(screen.getByText('Broken code')).toBeInTheDocument();
@@ -87,6 +88,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     expect(screen.getByText('ada')).toBeInTheDocument();
@@ -99,6 +101,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     expect(screen.getByText('7')).toBeInTheDocument();
@@ -111,6 +114,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     expect(screen.getByText(/not scoreable/i)).toBeInTheDocument();
@@ -132,6 +136,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -159,6 +164,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -191,6 +197,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -218,6 +225,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -234,6 +242,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={onViewSessions}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -249,6 +258,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -262,6 +272,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     expect(screen.getByText(/no custom exercises yet/i)).toBeInTheDocument();
@@ -276,6 +287,7 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={onPromote}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -292,10 +304,46 @@ describe('CustomExercisesPanel', () => {
         courseTimeZone={null}
         onViewSessions={noop}
         onPromote={noop}
+        onExport={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
     expect(screen.queryByRole('button', { name: /promote to course exercise/i })).toBeNull();
     expect(screen.getByText(/already promoted/i)).toBeInTheDocument();
+  });
+  it('offers to export a mentor-authored exercise for another deployment', async () => {
+    const user = userEvent.setup();
+    const onExport = vi.fn();
+    const item = makeItem();
+    render(
+      <CustomExercisesPanel
+        items={[item]}
+        courseTimeZone={null}
+        onViewSessions={noop}
+        onPromote={noop}
+        onExport={onExport}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /invariant drill/i }));
+    await user.click(screen.getByRole('button', { name: /export/i }));
+    expect(onExport).toHaveBeenCalledWith(item);
+  });
+
+  it('still offers export for an exercise already promoted', async () => {
+    // Promotion is local to this deployment; carrying the exercise elsewhere is
+    // a separate thing and stays available either way.
+    const user = userEvent.setup();
+    render(
+      <CustomExercisesPanel
+        items={[makeItem({ promoted_to_exercise_id: 99 })]}
+        courseTimeZone={null}
+        onViewSessions={noop}
+        onPromote={noop}
+        onExport={noop}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /invariant drill/i }));
+    expect(screen.getByText(/already promoted/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /export/i })).toBeInTheDocument();
   });
 });

@@ -30,6 +30,8 @@ type Props = {
   onViewSessions: (exerciseId: number) => void;
   /** Adopt this exercise for the whole course, via the authoring form. */
   onPromote: (item: CustomExerciseItem) => void;
+  /** Download this exercise as a package another deployment can import. */
+  onExport: (item: CustomExerciseItem) => void;
 };
 
 /** A private, manager-only block of the design (answer key, hidden tests). */
@@ -54,10 +56,12 @@ function ExerciseDesign({
   item,
   onViewSessions,
   onPromote,
+  onExport,
 }: {
   item: CustomExerciseItem;
   onViewSessions: (exerciseId: number) => void;
   onPromote: (item: CustomExerciseItem) => void;
+  onExport: (item: CustomExerciseItem) => void;
 }) {
   const ex = item.exercise;
   const objectives = ex.objective_references ?? [];
@@ -160,6 +164,12 @@ function ExerciseDesign({
           // course, so the action is replaced by what happened to it.
           <span className="badge badge--active">Already promoted</span>
         )}
+        {/* Independent of promotion: adopting the exercise here and carrying it
+            to another deployment are different things, and doing one does not
+            settle the other. */}
+        <button className="btn-secondary" onClick={() => onExport(item)}>
+          Export
+        </button>
       </div>
     </div>
   );
@@ -170,6 +180,7 @@ export function CustomExercisesPanel({
   courseTimeZone,
   onViewSessions,
   onPromote,
+  onExport,
 }: Props) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
@@ -234,6 +245,7 @@ export function CustomExercisesPanel({
                       item={row}
                       onViewSessions={onViewSessions}
                       onPromote={onPromote}
+                      onExport={onExport}
                     />
                   </td>
                 </tr>

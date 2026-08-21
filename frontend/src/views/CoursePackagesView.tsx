@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getToken, authedFetch } from '../lib/auth';
+import { downloadBlob, fileToBase64 } from '../lib/packageTransfer';
+import { MentorExerciseImport } from '../components/manager/MentorExerciseImport';
 
 type CourseRun = {
   id: number;
@@ -33,27 +35,6 @@ const EMPTY_PACKAGE_FORM = {
 
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
-}
-
-async function fileToBase64(file: File): Promise<string> {
-  if (typeof file.arrayBuffer !== 'function') {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = String(reader.result ?? '');
-        resolve(result.includes(',') ? result.split(',')[1] : result);
-      };
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(file);
-    });
-  }
-  const buffer = await file.arrayBuffer();
-  let binary = '';
-  const bytes = new Uint8Array(buffer);
-  for (let index = 0; index < bytes.byteLength; index += 1) {
-    binary += String.fromCharCode(bytes[index]);
-  }
-  return btoa(binary);
 }
 
 // A package is posted as base64 inside a JSON body, so a course of any size
@@ -99,6 +80,7 @@ function FieldId({ label, value }: { label: string; value: string | number | nul
 
 export function CoursePackagesView() {
   const [courses, setCourses] = useState<CourseRun[]>([]);
+  const [includeMentorExercises, setIncludeMentorExercises] = useState(false);
   const [packageBase64, setPackageBase64] = useState('');
   const [packageFileName, setPackageFileName] = useState('');
   const [packageForm, setPackageForm] = useState(EMPTY_PACKAGE_FORM);
@@ -123,20 +105,15 @@ export function CoursePackagesView() {
   }
 
   async function exportPackage(slug: string) {
-    const resp = await authedFetch(`/courses/${slug}/package`, {
+    const query = includeMentorExercises ? '?include_mentor_exercises=true' : '';
+    const resp = await authedFetch(`/courses/${slug}/package${query}`, {
       headers: { Authorization: `Bearer ${getToken()}` },
     });
     if (!resp.ok) {
       setError(`Export package failed (${resp.status})`);
       return;
     }
-    const blob = await resp.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${slug}-course-package.zip`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(await resp.blob(), `${slug}-course-package.zip`);
   }
 
   async function handlePackageFile(file: File | undefined) {
@@ -240,6 +217,19 @@ export function CoursePackagesView() {
 
         <section className="course-panel course-debug-panel">
           <h2>Export an existing course</h2>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={includeMentorExercises}
+              onChange={(e) => setIncludeMentorExercises(e.target.checked)}
+            />
+            Include mentor-authored exercises
+          </label>
+          <p className="text-muted">
+            Exercises the mentor built for individual students travel as course
+            exercises and arrive as drafts. Off by default: a package is the course,
+            and these belong to one student each.
+          </p>
           {courses.length === 0 ? (
             <p className="empty-state">No course runs available to export.</p>
           ) : (
@@ -384,6 +374,8 @@ export function CoursePackagesView() {
             </div>
           )}
         </section>
+
+        <MentorExerciseImport courses={courses} onImported={() => void loadCourses()} />
       </main>
     </div>
   );
