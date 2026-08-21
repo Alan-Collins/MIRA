@@ -1,5 +1,46 @@
 # Progress
 
+## ✅ Mentor-authored exercises can be carried between deployments (2026-08-21)
+
+Follows the adoption work below, which made a mentor exercise reviewable and promotable *within*
+a deployment. It could still not leave one. Commits 8a73601, 6032b86.
+
+**The archive was lossy.** `GET /export/me` and `/export/all` wrote a custom-exercise JSON that
+dropped everything deciding what the exercise *does*: targeted objectives, hidden tests,
+completion criteria, setup script, and a `predict_run` exercise's snippets — which are the entire
+exercise. An archive of record that cannot say what a student was asked to do is not one. It now
+carries the full design.
+
+**A mentor-exercise package** (`/exercises/custom-package`, plus `/preview` and `/import`) moves
+chosen exercises between deployments. Deliberately *not* the course package: `CoursePackageImporter`
+always calls `create_run`, so it can migrate a whole course but cannot adopt one good exercise into
+a **live** one — which is the actual use case. Code travels inline rather than as zip paths, since
+a mentor exercise has no data files to justify a path scheme that could dangle.
+
+**Import is promotion across a deployment boundary** and follows the same rules: the student never
+travels (they do not exist on the far side, and inventing them would be worse than useless), and
+each exercise lands as a draft. Objectives match by slug against the destination run; unmatched
+slugs are **dropped and reported** rather than failing the transfer or being kept as references
+resolving to nothing. The manager gets a draft they must scope — and the publish guard already
+refuses to publish an exercise targeting no objective, so a half-matched import cannot reach
+students unscoreable. Preview and import share one planning function, so they cannot disagree about
+renames or unmatched objectives.
+
+**The course package also gains `?include_mentor_exercises=true`** for whole-course migration.
+They travel as course exercises arriving as drafts, with a synthesised slug (the manifest addresses
+exercises by slug and a mentor exercise has none) and a `mentor_authored` marker so a manager
+reading the package can tell whose work it was.
+
+**Surfaces.** Export is a per-row action on the custom-exercise report, independent of Promote —
+adopting locally and carrying elsewhere are different moves. Import is its own section on the
+Course Import / Export page, since it adds to an existing run where the section above it creates a
+new one. `fileToBase64` and the blob download moved to `lib/packageTransfer` rather than being
+copied.
+
+3520 backend tests and 2238 frontend tests pass; `tsc -b` clean. The one red
+(`test_build_log_polling_honours_since`) is a pre-existing ordering flake in runner-image build-log
+polling — it passes in isolation and is unrelated to this work.
+
 ## ✅ Managers can review and adopt mentor-authored exercises (2026-08-21)
 
 Students can already ask the mentor to build them an exercise; managers could see that it
