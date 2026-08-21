@@ -1,11 +1,11 @@
 /**
- * Adopting mentor-authored exercises exported from another deployment.
+ * Adopting exercises exported from another deployment.
  *
- * Distinct from a course package, and on purpose: this imports into an
+ * Any exercise: one a mentor built for a student, or one a manager authored for
+ * a course. Distinct from a course package, and on purpose: this imports into an
  * **existing** run. A course package always creates a new run, which is right
  * for migrating a course and useless for the thing a manager actually wants
- * here — taking one good exercise another deployment's mentor built and putting
- * it into a live course.
+ * here — taking one good exercise and putting it into a live course.
  *
  * Everything lands as a draft, and the preview is worth reading before
  * importing: it names the exercises that had to be renamed (titles are unique
@@ -46,7 +46,7 @@ function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
 }
 
-export function MentorExerciseImport({ courses, onImported }: Props) {
+export function ExercisePackageImport({ courses, onImported }: Props) {
   const [base64, setBase64] = useState('');
   const [fileName, setFileName] = useState('');
   const [runId, setRunId] = useState<string>(courses[0] ? String(courses[0].id) : '');
@@ -75,7 +75,7 @@ export function MentorExerciseImport({ courses, onImported }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const resp = await authedFetch(`/exercises/custom-package/${path}`, {
+      const resp = await authedFetch(`/exercises/package/${path}`, {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
@@ -114,10 +114,11 @@ export function MentorExerciseImport({ courses, onImported }: Props) {
 
   return (
     <section className="course-panel course-debug-panel">
-      <h2>Import mentor-authored exercises</h2>
+      <h2>Import exercises</h2>
       <p className="text-muted">
-        Adopt exercises a mentor built on another deployment. They arrive in the run
-        you choose as drafts, targeting whichever of their objectives that run has.
+        Adopt exercises exported from another deployment, whoever authored them. They
+        arrive in the run you choose as drafts, with their data files, targeting
+        whichever of their objectives that run has.
       </p>
       <div className="debug-toolbar">
         <label>

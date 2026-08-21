@@ -1,22 +1,31 @@
-"""Moving mentor-authored exercises between deployments.
+"""Moving individual exercises between deployments.
 
-A mentor exercise is built for one student, on one deployment. Carrying it
-somewhere else can only mean one thing: it arrives as a **course** exercise,
-because the student it was built for does not exist there and inventing them
-would be worse than useless. Import is therefore promotion across a deployment
-boundary, and it lands a *draft* — the receiving manager scopes and publishes it,
-exactly as they would an exercise promoted in place.
+Any exercise travels: one the mentor built for a student, or one a manager
+authored for the course. The need is the same either way — *this one is good,
+take it* — and the course package cannot serve it, because
+``CoursePackageImporter`` always calls ``create_run`` and so can migrate a whole
+course but never add an exercise to a live one. That is what this imports into:
+an **existing** run.
 
-Two things distinguish this from ``course/package_export`` and its importer:
+Whatever the source, an exercise arrives as a **draft course exercise**. For a
+mentor-authored one that also means the student does not travel: they do not
+exist on the receiving deployment, and inventing them would be worse than
+useless. So import is promotion across a deployment boundary, landing something
+the receiving manager scopes and publishes themselves.
 
-- It imports into an **existing** run. ``CoursePackageImporter`` always calls
-  ``create_run``, so it cannot adopt one good exercise into a live course, which
-  is the whole use case here.
-- Code travels **inline** rather than as files in the zip. The course package
-  uses paths because it carries data files and materials; a mentor exercise has
-  neither (there is no tool for the mentor to attach one), so inlining a few
-  small text blobs avoids a path scheme with nothing to gain and a dangling
-  reference to lose.
+What travels how:
+
+- **Code** (starter, hidden tests, setup script, reference solution) is inline in
+  the manifest. These are small text blobs, and a path scheme buys nothing here
+  except a reference that can dangle.
+- **Data files** are bytes, so they travel as files in the zip — a manager
+  exercise's setup script and hidden tests are frequently written against them,
+  and an exercise that arrives without them is broken in a way that only shows up
+  when a student runs it.
+- **Runner images** travel as *recipes*, never as images: a tarball is GB-scale
+  and built for one host's architecture, while a Dockerfile is a few hundred
+  bytes and builds for whatever host receives it. Same reasoning, and the same
+  reuse-by-slug rule, as the course package.
 
 Objectives travel as **slugs**, matched against the destination run. A slug that
 does not exist there is dropped and reported rather than either failing the
@@ -30,6 +39,7 @@ from __future__ import annotations
 
 import io
 import json
+import posixpath
 import re
 import zipfile
 from datetime import datetime, timezone
@@ -37,8 +47,8 @@ from typing import Any
 
 from ..storage.exercise_repository import Exercise
 
-MANIFEST_NAME = "mentor-exercises.json"
-PACKAGE_FORMAT = "mira-mentor-exercises"
+MANIFEST_NAME = "exercises.json"
+PACKAGE_FORMAT = "mira-exercises"
 PACKAGE_VERSION = 1
 
 # Fields carried verbatim. Deliberately enumerated rather than derived from the
@@ -106,21 +116,64 @@ def serialize_exercise(exercise: Exercise) -> dict[str, Any]:
     # The exercise's own worked solution travels: it is what the hidden tests
     # were last proved against, and re-deriving it on the far side is guesswork.
     payload["reference_solution"] = exercise.reference_solution
+    # A manager-authored exercise already has a slug, and it is what its course
+    # package and any external reference call it. Carried so the importer can
+    # keep it where the destination run leaves it free; a mentor exercise has
+    # none and gets one derived from its title instead.
+    payload["slug"] = exercise.slug
     return payload
 
 
-def build_package(exercises: list[Exercise], *, source_run_slug: str | None = None) -> bytes:
-    """A zip carrying these mentor-authored exercises."""
+def data_file_path(exercise_index: int, filename: str) -> str:
+    """Where one exercise's data file sits in the zip.
+
+    Keyed by position rather than slug: a mentor-authored exercise has no slug,
+    and two exercises in one package can share a title.
+    """
+    return posixpath.join("data", str(exercise_index), filename)
+
+
+def build_package(
+    exercises: list[Exercise],
+    *,
+    source_run_slug: str | None = None,
+    data_files: dict[int, list[tuple[str, bytes]]] | None = None,
+    runner_images: list[dict[str, Any]] | None = None,
+    image_slug_by_id: dict[int, str] | None = None,
+) -> bytes:
+    """A zip carrying these exercises, their data files, and their image recipes.
+
+    ``data_files`` and ``runner_images`` are supplied by the caller rather than
+    read here: this module has no repository or filesystem access, which keeps it
+    testable as pure serialisation and keeps the I/O in the route that already
+    holds those handles.
+    """
+    files = data_files or {}
+    slugs = image_slug_by_id or {}
+    serialized = []
+    for index, exercise in enumerate(exercises):
+        payload = serialize_exercise(exercise)
+        payload["runner_image_slug"] = slugs.get(exercise.runner_image_id)
+        payload["data_files"] = [
+            {"filename": filename, "path": data_file_path(index, filename)}
+            for filename, _ in files.get(exercise.id, [])
+        ]
+        serialized.append(payload)
+
     manifest = {
         "format": PACKAGE_FORMAT,
         "version": PACKAGE_VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "source_run_slug": source_run_slug,
-        "exercises": [serialize_exercise(exercise) for exercise in exercises],
+        "runner_images": runner_images or [],
+        "exercises": serialized,
     }
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(MANIFEST_NAME, json.dumps(manifest, indent=2, sort_keys=True))
+        for index, exercise in enumerate(exercises):
+            for filename, raw in files.get(exercise.id, []):
+                zf.writestr(data_file_path(index, filename), raw)
     return buf.getvalue()
 
 
@@ -187,7 +240,8 @@ def plan_import(
         kind = str(exercise.get("kind"))
         original_title = str(exercise.get("title"))
         title = _unique(original_title, titles.setdefault(kind, set()))
-        slug = _unique_slug(slugify(original_title), slugs)
+        preferred = str(exercise.get("slug") or "").strip() or slugify(original_title)
+        slug = _unique_slug(preferred, slugs)
 
         wanted = [str(s) for s in exercise.get("objective_slugs") or [] if str(s).strip()]
         matched = [s for s in wanted if s in run_objective_slugs]

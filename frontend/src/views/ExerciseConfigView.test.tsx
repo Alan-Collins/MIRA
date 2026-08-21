@@ -3937,3 +3937,58 @@ describe('ExerciseConfigView — promoting a mentor-authored exercise', () => {
     });
   });
 });
+
+describe('ExerciseConfigView — exporting an exercise', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  it('downloads a package for a manager-authored exercise', async () => {
+    // Course exercises used to be refused by this endpoint: the package could
+    // not carry their data files or image, so it now does both.
+    const user = userEvent.setup();
+    const blob = new Blob(['zip'], { type: 'application/zip' });
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse(EXERCISES);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (String(url).startsWith('/exercises/package')) {
+        return Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(blob) });
+      }
+      return makeResponse([]);
+    });
+    const createObjectURL = vi.fn(() => 'blob:url');
+    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /export intro python/i }));
+
+    await waitFor(() => {
+      expect(
+        mockFetch.mock.calls.some(([url]) =>
+          String(url).startsWith('/exercises/package?exercise_ids=1'),
+        ),
+      ).toBe(true);
+    });
+    expect(createObjectURL).toHaveBeenCalled();
+  });
+
+  it('surfaces a failed export rather than silently doing nothing', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockImplementation((url: string) => {
+      if (url === '/exercises?kind=ta_office_hours') return makeResponse(EXERCISES);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (String(url).startsWith('/exercises/package')) {
+        return Promise.resolve({ ok: false, status: 500, blob: () => Promise.resolve(new Blob()) });
+      }
+      return makeResponse([]);
+    });
+
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /export intro python/i }));
+
+    expect(await screen.findByText(/export failed \(500\)/i)).toBeInTheDocument();
+  });
+});

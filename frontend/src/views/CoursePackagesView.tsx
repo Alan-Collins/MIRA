@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getToken, authedFetch } from '../lib/auth';
 import { downloadBlob, fileToBase64 } from '../lib/packageTransfer';
-import { MentorExerciseImport } from '../components/manager/MentorExerciseImport';
+import { ExercisePackageImport } from '../components/manager/ExercisePackageImport';
 
 type CourseRun = {
   id: number;
@@ -375,7 +375,7 @@ export function CoursePackagesView() {
           )}
         </section>
 
-        <MentorExerciseImport courses={courses} onImported={() => void loadCourses()} />
+        <ExercisePackageImport courses={courses} onImported={() => void loadCourses()} />
       </main>
     </div>
   );

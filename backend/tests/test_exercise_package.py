@@ -98,7 +98,7 @@ def _make_custom(client: TestClient, username: str, **fields) -> int:
 
 def _export(client: TestClient, token: str, ids: list[int]) -> bytes:
     resp = client.get(
-        "/exercises/custom-package",
+        "/exercises/package",
         params={"exercise_ids": ",".join(str(i) for i in ids)},
         headers={"Authorization": f"Bearer {token}"},
     )
@@ -108,12 +108,12 @@ def _export(client: TestClient, token: str, ids: list[int]) -> bytes:
 
 def _manifest(package: bytes) -> dict:
     with zipfile.ZipFile(io.BytesIO(package)) as zf:
-        return json.loads(zf.read("mentor-exercises.json").decode())
+        return json.loads(zf.read("exercises.json").decode())
 
 
 def _import(client: TestClient, token: str, package: bytes, run_id: int, **extra) -> dict:
     resp = client.post(
-        "/exercises/custom-package/import",
+        "/exercises/package/import",
         json={
             "package_base64": base64.b64encode(package).decode(),
             "course_run_id": run_id,
@@ -147,7 +147,7 @@ def test_package_carries_the_whole_design(client: TestClient):
     )
 
     manifest = _manifest(_export(client, mgr, [ex_id]))
-    assert manifest["format"] == "mira-mentor-exercises"
+    assert manifest["format"] == "mira-exercises"
     exercise = manifest["exercises"][0]
     assert exercise["title"] == "Invariant drill"
     assert exercise["manager_prompt"] == "Nudge, never state."
@@ -188,28 +188,36 @@ def test_package_never_carries_the_student(client: TestClient):
     assert "created_by_user_id" not in exercise
 
 
-def test_export_refuses_an_exercise_that_is_not_mentor_authored(client: TestClient):
-    """The endpoint exports mentor-authored exercises; a course exercise already
-    travels in the course package."""
+def test_exports_a_manager_authored_exercise_too(client: TestClient):
+    """Any exercise travels, not just a mentor's. A course exercise moving on its
+    own is the same need — this one is good, take it — and the course package
+    cannot serve it: importing one always creates a whole new run."""
     mgr = _manager_token(client)
+    course = _course(client, mgr, "mgr-export-run")
     course_ex = client.post(
         "/exercises",
-        json={"kind": "pair_coding", "title": "Course drill"},
+        json={
+            "kind": "pair_coding",
+            "title": "Course drill",
+            "course_run_id": course["course"]["id"],
+            "hidden_tests": "assert True",
+            "objective_references": [
+                {"objective_slug": "loop-invariants", "criterion_uids": []}
+            ],
+        },
         headers={"Authorization": f"Bearer {mgr}"},
     ).json()["id"]
 
-    resp = client.get(
-        "/exercises/custom-package",
-        params={"exercise_ids": str(course_ex)},
-        headers={"Authorization": f"Bearer {mgr}"},
-    )
-    assert resp.status_code == 422
+    exercise = _manifest(_export(client, mgr, [course_ex]))["exercises"][0]
+    assert exercise["title"] == "Course drill"
+    assert exercise["hidden_tests"] == "assert True"
+    assert exercise["objective_slugs"] == ["loop-invariants"]
 
 
 def test_export_requires_a_manager(client: TestClient):
     student = _user_token(client, "nosy")
     resp = client.get(
-        "/exercises/custom-package",
+        "/exercises/package",
         params={"exercise_ids": "1"},
         headers={"Authorization": f"Bearer {student}"},
     )
@@ -343,7 +351,7 @@ def test_preview_reports_what_import_would_do_without_creating_it(client: TestCl
     target = _course(client, mgr, "dst-preview-run")
 
     resp = client.post(
-        "/exercises/custom-package/preview",
+        "/exercises/package/preview",
         json={
             "package_base64": base64.b64encode(package).decode(),
             "course_run_id": target["course"]["id"],
@@ -363,7 +371,7 @@ def test_import_rejects_a_package_that_is_not_a_zip(client: TestClient):
     mgr = _manager_token(client)
     target = _course(client, mgr, "dst-badzip-run")
     resp = client.post(
-        "/exercises/custom-package/import",
+        "/exercises/package/import",
         json={
             "package_base64": base64.b64encode(b"not a zip").decode(),
             "course_run_id": target["course"]["id"],
@@ -380,7 +388,7 @@ def test_import_rejects_an_unknown_course_run(client: TestClient):
     package = _export(client, mgr, [ex_id])
 
     resp = client.post(
-        "/exercises/custom-package/import",
+        "/exercises/package/import",
         json={
             "package_base64": base64.b64encode(package).decode(),
             "course_run_id": 999999,
@@ -393,7 +401,7 @@ def test_import_rejects_an_unknown_course_run(client: TestClient):
 def test_import_requires_a_manager(client: TestClient):
     student = _user_token(client, "nosy2")
     resp = client.post(
-        "/exercises/custom-package/import",
+        "/exercises/package/import",
         json={"package_base64": "", "course_run_id": 1},
         headers={"Authorization": f"Bearer {student}"},
     )
@@ -433,3 +441,227 @@ def test_round_trip_preserves_the_design(client: TestClient):
     assert match["starter_code_language"] == "python"
     assert match["hidden_tests"] == "assert f() == 1"
     assert match["before_script"] == "echo setup"
+
+
+# --- what a manager-authored exercise carries that a mentor's cannot --------
+
+
+def _upload(client: TestClient, token: str, exercise_id: int, name: str, data: bytes):
+    return client.post(
+        f"/exercises/{exercise_id}/files",
+        files={"file": (name, data, "text/csv")},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+def test_package_carries_data_files(client: TestClient):
+    """A course exercise's data files are part of what it *is* — its setup script
+    and hidden tests are written against them. The mentor path never needed this
+    (there is no tool for a mentor to attach one), which is why the guard used to
+    refuse course exercises rather than drop their files silently."""
+    mgr = _manager_token(client)
+    course = _course(client, mgr, "files-run")
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Data drill",
+            "course_run_id": course["course"]["id"],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    assert _upload(client, mgr, ex_id, "data.csv", b"a,b\n1,2\n").status_code in (200, 201)
+
+    package = _export(client, mgr, [ex_id])
+    exercise = _manifest(package)["exercises"][0]
+    assert [f["filename"] for f in exercise["data_files"]] == ["data.csv"]
+    with zipfile.ZipFile(io.BytesIO(package)) as zf:
+        assert zf.read(exercise["data_files"][0]["path"]) == b"a,b\n1,2\n"
+
+
+def test_import_restores_data_files(client: TestClient):
+    mgr = _manager_token(client)
+    course = _course(client, mgr, "files-src")
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Data round trip",
+            "course_run_id": course["course"]["id"],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    _upload(client, mgr, ex_id, "data.csv", b"payload")
+    package = _export(client, mgr, [ex_id])
+
+    target = _course(client, mgr, "files-dst")
+    result = _import(client, mgr, package, target["course"]["id"])
+    imported_id = result["imported"][0]["exercise_id"]
+
+    listed = client.get(
+        f"/exercises/{imported_id}/files", headers={"Authorization": f"Bearer {mgr}"}
+    ).json()
+    assert [f["filename"] for f in listed] == ["data.csv"]
+
+
+def test_package_carries_the_runner_image_as_a_recipe(client: TestClient):
+    """An image tarball is GB-scale and host-specific; the Dockerfile is a few
+    hundred bytes and builds for whatever host receives it. Same reasoning as the
+    course package."""
+    mgr = _manager_token(client)
+    image = client.post(
+        "/manager/runner-images",
+        json={
+            "title": "Pandas image",
+            "dockerfile": "FROM mira-runner:1\nRUN pip install pandas\n",
+            "packages": ["pandas"],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert image.status_code == 201, image.text
+    image_id = image.json()["id"]
+    course = _course(client, mgr, "image-run")
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Image drill",
+            "course_run_id": course["course"]["id"],
+            "runner_image_id": image_id,
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+
+    manifest = _manifest(_export(client, mgr, [ex_id]))
+    assert manifest["exercises"][0]["runner_image_slug"]
+    recipe = manifest["runner_images"][0]
+    assert "pip install pandas" in recipe["dockerfile"]
+    assert recipe["packages"] == ["pandas"]
+
+
+def test_import_reuses_an_existing_image_of_the_same_slug(client: TestClient):
+    """Never overwritten: a second package sharing an image must not reset a
+    working build back to draft or replace a Dockerfile edited locally."""
+    mgr = _manager_token(client)
+    created = client.post(
+        "/manager/runner-images",
+        json={
+            "title": "Shared image",
+            "dockerfile": "FROM mira-runner:1\n",
+            "packages": [],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()
+    course = _course(client, mgr, "image-src")
+    ex_id = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Shared image drill",
+            "course_run_id": course["course"]["id"],
+            "runner_image_id": created["id"],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    ).json()["id"]
+    package = _export(client, mgr, [ex_id])
+
+    target = _course(client, mgr, "image-dst")
+    result = _import(client, mgr, package, target["course"]["id"])
+    imported = client.get(
+        f"/exercises?kind=pair_coding", headers={"Authorization": f"Bearer {mgr}"}
+    ).json()
+    match = [
+        e for e in imported if e["id"] == result["imported"][0]["exercise_id"]
+    ][0]
+    assert match["runner_image_id"] == created["id"]
+
+    images = client.get(
+        "/manager/runner-images", headers={"Authorization": f"Bearer {mgr}"}
+    ).json()["images"]
+    assert len([i for i in images if i["slug"] == created["slug"]]) == 1
+
+
+def test_export_refuses_a_test_draft(client: TestClient):
+    """A scratch row holding a manager's in-progress config, not an exercise."""
+    mgr = _manager_token(client)
+    draft = client.post(
+        "/exercises/test-draft",
+        json={"kind": "pair_coding", "title": "Scratch", "course_run_id": None},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert draft.status_code == 200, draft.text
+    draft_id = draft.json()["draft_exercise_id"]
+
+    resp = client.get(
+        "/exercises/package",
+        params={"exercise_ids": str(draft_id)},
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_import_keeps_the_source_slug_when_it_is_free(client: TestClient):
+    """A course exercise already has a slug, and it is what its course package
+    and any external reference call it. Re-deriving one from the title would
+    rename it for no reason."""
+    mgr = _manager_token(client)
+    course = _course(client, mgr, "slug-src-run")
+    client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": "Slugged drill",
+            "slug": "week-03-drill",
+            "course_run_id": course["course"]["id"],
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    listed = client.get(
+        "/exercises?kind=pair_coding", headers={"Authorization": f"Bearer {mgr}"}
+    ).json()
+    ex_id = [e for e in listed if e["title"] == "Slugged drill"][0]["id"]
+
+    package = _export(client, mgr, [ex_id])
+    target = _course(client, mgr, "slug-dst-run")
+    result = _import(client, mgr, package, target["course"]["id"])
+    assert result["imported"][0]["slug"] == "week-03-drill"
+
+
+def test_import_of_an_ai_assisted_dev_exercise_round_trips(client: TestClient):
+    """The kind a mentor cannot author, and the one with the most authoring state."""
+    mgr = _manager_token(client)
+    course = _course(client, mgr, "aidev-src")
+    client.post(
+        "/exercises",
+        json={
+            "kind": "ai_assisted_dev",
+            "title": "Build a tool",
+            "course_run_id": course["course"]["id"],
+            "invocation_contract": "wordcount FILE",
+            "decision_points": [{"text": "How are ties broken?"}],
+            # A check must invoke the tool the contract names.
+            "hidden_checks": [
+                {"label": "counts words", "code": "wordcount sample.txt"}
+            ],
+            "submission_limit": 0,
+        },
+        headers={"Authorization": f"Bearer {mgr}"},
+    )
+    listed = client.get(
+        "/exercises?kind=ai_assisted_dev", headers={"Authorization": f"Bearer {mgr}"}
+    ).json()
+    ex_id = [e for e in listed if e["title"] == "Build a tool"][0]["id"]
+
+    package = _export(client, mgr, [ex_id])
+    target = _course(client, mgr, "aidev-dst")
+    _import(client, mgr, package, target["course"]["id"])
+
+    after = client.get(
+        "/exercises?kind=ai_assisted_dev", headers={"Authorization": f"Bearer {mgr}"}
+    ).json()
+    match = [e for e in after if e["course_run_id"] == target["course"]["id"]][0]
+    assert match["invocation_contract"] == "wordcount FILE"
+    assert match["decision_points"][0]["text"] == "How are ties broken?"
+    assert match["hidden_checks"][0]["label"] == "counts words"
+    # 0 means unlimited and must not be coerced into the default of 3.
+    assert match["submission_limit"] == 0

@@ -11,7 +11,6 @@ export const EXERCISE_KIND_LABELS: Record<string, string> = {
   broken_code: 'Broken code',
   predict_run: 'Predict & run',
   ai_assisted_dev: 'AI-assisted development',
-  test_out: 'Test out',
 };
 
 /** The label for an exercise kind, falling back to the raw value so an

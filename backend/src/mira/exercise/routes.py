@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import asyncio
+import zipfile
+import io
 import base64
 import logging
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
@@ -30,6 +33,7 @@ from ..execution.types import is_setup_failure, strip_setup_marker
 from ..learning.debrief_service import ExerciseDebrief, build_exercise_debrief
 from ..storage.course_repository import CourseRepository
 from ..storage.exercise_repository import Exercise
+from ..storage.runner_image_repository import BUILTIN_IMAGE_SLUG
 from .completion_service import (
     ExerciseCompletionResolver,
     completion_uids_from_exercise as _completion_uids_from_exercise,
@@ -45,7 +49,7 @@ from ..storage.user_exercise_state_repository import (
 )
 from .drafter import DraftError
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
-from .custom_package import (
+from .exercise_package import (
     PackageError,
     build_package,
     plan_import,
@@ -1397,13 +1401,95 @@ async def list_custom_exercises(
     return result
 
 
-class CustomPackageImportRequest(BaseModel):
+class ExercisePackageImportRequest(BaseModel):
     package_base64: str
     course_run_id: int
     # Optional: the module the imported drafts belong to, which is what selects
     # their sandbox image. Left unset they inherit the deployment default, which
     # a manager can change in the form before publishing.
     module_id: int | None = None
+
+
+async def _image_recipes(
+    request: Request, exercises: list[Exercise]
+) -> tuple[list[dict], dict[int, str]]:
+    """The image recipes these exercises need, and ``image_id -> slug``.
+
+    Recipes, never images: a tarball is GB-scale and built for one host's
+    architecture, a Dockerfile is a few hundred bytes and builds for whatever
+    host receives it. The built-in image is referenced by slug but never
+    exported — every deployment already has it.
+    """
+    image_repo = _runner_image_repo(request)
+    recipes: list[dict] = []
+    slug_by_id: dict[int, str] = {}
+    if image_repo is None:
+        return recipes, slug_by_id
+    for image_id in sorted(
+        {ex.runner_image_id for ex in exercises if ex.runner_image_id is not None}
+    ):
+        image = await image_repo.get(image_id)
+        if image is None:
+            continue
+        slug_by_id[image.id] = image.slug
+        if image.is_builtin:
+            continue
+        recipes.append(
+            {
+                "slug": image.slug,
+                "title": image.title,
+                "description": image.description,
+                "packages": image.packages,
+                "dockerfile": image.dockerfile,
+                "default_mem_limit_mb": image.default_mem_limit_mb,
+                "platform": image.platform,
+                "tool_checks": image.tool_checks,
+            }
+        )
+    return recipes, slug_by_id
+
+
+async def _import_image_recipes(request: Request, manifest: dict) -> dict[str, int]:
+    """Create rows for the package's images; return ``{slug: id}``.
+
+    Imported images arrive as drafts — the package carries a Dockerfile, not an
+    image, so nothing is runnable until the receiving manager builds it. An
+    exercise pointing at an unbuilt image falls back to the default at run time
+    rather than failing, so it is usable immediately and gets its real
+    environment once the build is done.
+
+    An image whose slug already exists is **reused, never overwritten**: a second
+    package sharing an image must not reset a working build back to draft or
+    replace a Dockerfile the local manager has since edited. Same rule as the
+    course importer, for the same reasons.
+    """
+    image_repo = _runner_image_repo(request)
+    by_slug: dict[str, int] = {}
+    if image_repo is None:
+        return by_slug
+    for payload in manifest.get("runner_images") or []:
+        slug = str(payload.get("slug") or "").strip()
+        if not slug:
+            continue
+        existing = await image_repo.get_by_slug(slug)
+        if existing is not None:
+            by_slug[slug] = existing.id
+            continue
+        image = await image_repo.create(
+            slug=slug,
+            title=payload.get("title") or slug,
+            dockerfile=payload.get("dockerfile") or "",
+            description=payload.get("description") or "",
+            packages=list(payload.get("packages") or []),
+            default_mem_limit_mb=payload.get("default_mem_limit_mb"),
+            platform=payload.get("platform"),
+            tool_checks=list(payload.get("tool_checks") or []),
+        )
+        by_slug[slug] = image.id
+    builtin = await image_repo.get_by_slug(BUILTIN_IMAGE_SLUG)
+    if builtin is not None:
+        by_slug.setdefault(BUILTIN_IMAGE_SLUG, builtin.id)
+    return by_slug
 
 
 def _package_bytes_or_422(raw: str) -> bytes:
@@ -1415,7 +1501,7 @@ def _package_bytes_or_422(raw: str) -> bytes:
         ) from exc
 
 
-async def _custom_package_plan(request: Request, body: CustomPackageImportRequest):
+async def _exercise_package_plan(request: Request, body: ExercisePackageImportRequest):
     """The shared read-validate-plan half of preview and import.
 
     One code path so the preview cannot promise something the import then does
@@ -1453,8 +1539,8 @@ async def _custom_package_plan(request: Request, body: CustomPackageImportReques
     return run, plan
 
 
-@router.get("/custom-package")
-async def export_custom_package(
+@router.get("/package")
+async def export_exercise_package(
     request: Request,
     exercise_ids: str,
     _user: User = Depends(require_role("manager")),
@@ -1477,16 +1563,12 @@ async def export_custom_package(
             raise HTTPException(
                 status_code=404, detail=f"Exercise not found: {exercise_id}"
             )
-        if exercise.target_user_id is None:
-            # A course exercise already travels in the course package, which
-            # carries its data files and images too. Sending it through this one
-            # would silently drop both.
+        if exercise.is_test_draft:
+            # A scratch row holding a manager's in-progress config so a test
+            # session can run against it — not an exercise anyone can adopt.
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    f"Exercise {exercise_id} is a course exercise, not a "
-                    "mentor-authored one — export it in the course package."
-                ),
+                detail=f"Exercise {exercise_id} is a test draft, not an exercise.",
             )
         exercises.append(exercise)
 
@@ -1497,7 +1579,35 @@ async def export_custom_package(
         run = await course_repo.get_run(next(iter(run_ids)))
         source_run_slug = run.slug if run is not None else None
 
-    payload = build_package(exercises, source_run_slug=source_run_slug)
+    # Data files are bytes and travel in the zip; the image travels as a recipe.
+    # Both are read here rather than in the package module, which has no
+    # repository or filesystem handles by design.
+    file_store = _exercise_file_store(request)
+    data_files: dict[int, list[tuple[str, bytes]]] = {}
+    for exercise in exercises:
+        carried: list[tuple[str, bytes]] = []
+        for filename, host_path in await file_store.files_for_run(exercise.id):
+            try:
+                carried.append((filename, Path(host_path).read_bytes()))
+            except OSError as exc:  # pragma: no cover - defensive
+                logger.warning(
+                    "skipping unreadable data file %s for exercise %s: %s",
+                    filename,
+                    exercise.id,
+                    exc,
+                )
+        if carried:
+            data_files[exercise.id] = carried
+
+    runner_images, image_slug_by_id = await _image_recipes(request, exercises)
+
+    payload = build_package(
+        exercises,
+        source_run_slug=source_run_slug,
+        data_files=data_files,
+        runner_images=runner_images,
+        image_slug_by_id=image_slug_by_id,
+    )
     return Response(
         content=payload,
         media_type="application/zip",
@@ -1507,14 +1617,14 @@ async def export_custom_package(
     )
 
 
-@router.post("/custom-package/preview")
-async def preview_custom_package_import(
-    body: CustomPackageImportRequest,
+@router.post("/package/preview")
+async def preview_exercise_package_import(
+    body: ExercisePackageImportRequest,
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> dict:
     """What importing this package into the run would produce. Creates nothing."""
-    _run, plan = await _custom_package_plan(request, body)
+    _run, plan = await _exercise_package_plan(request, body)
     return {
         "exercises": [
             {key: value for key, value in item.items() if key != "payload"}
@@ -1523,9 +1633,9 @@ async def preview_custom_package_import(
     }
 
 
-@router.post("/custom-package/import")
-async def execute_custom_package_import(
-    body: CustomPackageImportRequest,
+@router.post("/package/import")
+async def execute_exercise_package_import(
+    body: ExercisePackageImportRequest,
     request: Request,
     _user: User = Depends(require_role("manager")),
 ) -> dict:
@@ -1536,8 +1646,12 @@ async def execute_custom_package_import(
     does — and because an exercise whose objectives did not all match must be
     scoped before it can be published at all.
     """
-    run, plan = await _custom_package_plan(request, body)
+    run, plan = await _exercise_package_plan(request, body)
     repo = _exercise_repo(request)
+    package = _package_bytes_or_422(body.package_base64)
+    manifest = read_package(package)
+    image_id_by_slug = await _import_image_recipes(request, manifest)
+    file_store = _exercise_file_store(request)
     imported = []
     for item in plan:
         payload = item["payload"]
@@ -1596,7 +1710,31 @@ async def execute_custom_package_import(
             reference_solution=payload.get("reference_solution"),
             run_mem_limit_mb=payload.get("run_mem_limit_mb"),
             run_timeout_s=payload.get("run_timeout_s"),
+            runner_image_id=(
+                image_id_by_slug.get(payload.get("runner_image_slug"))
+                if body.module_id is None
+                else None
+            ),
         )
+        # Data files are part of what the exercise *is* — its setup script and
+        # hidden tests are often written against them, and one that arrives
+        # without them breaks only when a student runs it.
+        with zipfile.ZipFile(io.BytesIO(package)) as zf:
+            for data_file in payload.get("data_files") or []:
+                filename = data_file.get("filename")
+                path = data_file.get("path")
+                if not filename or not path:
+                    continue
+                try:
+                    raw = zf.read(path)
+                except KeyError:
+                    logger.warning(
+                        "package names a data file it does not contain: %s", path
+                    )
+                    continue
+                await file_store.add(
+                    exercise_id=created.id, filename=filename, data=raw
+                )
         imported.append(
             {
                 "exercise_id": created.id,

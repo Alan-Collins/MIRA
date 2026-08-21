@@ -517,7 +517,7 @@ export function ReportingView() {
   async function exportCustomExercise(item: CustomExerciseItem) {
     try {
       const resp = await fetch(
-        `/exercises/custom-package?exercise_ids=${item.exercise_id}`,
+        `/exercises/package?exercise_ids=${item.exercise_id}`,
         { headers: authHeaders() },
       );
       if (!resp.ok) throw new Error(`Export failed (${resp.status})`);

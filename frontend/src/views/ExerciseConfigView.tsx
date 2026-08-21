@@ -17,6 +17,7 @@ import { verbFitWarnings } from '../lib/verbFit';
 import { summarizeTaTopic } from '../lib/taTopicSummary';
 import { summarizePredictionSnippet } from '../lib/predictSnippetSummary';
 import { slugify } from '../lib/slugify';
+import { downloadBlob } from '../lib/packageTransfer';
 import { errorDetail } from '../lib/errorDetail';
 import { DraftExerciseModal } from '../components/DraftExerciseModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
@@ -1104,6 +1105,24 @@ export function ExerciseConfigView({
     }
     excludeConfirm.apply();
     setExcludeConfirm(null);
+  }
+
+  /** Download one exercise as a package another deployment can import.
+   *
+   *  The same package the custom-exercise report exports, because it is the same
+   *  need: this one is good, take it. A course package cannot serve it — it
+   *  always creates a new run on the far side rather than adding to a live one. */
+  async function exportExercise(ex: Exercise) {
+    try {
+      const resp = await authedFetch(
+        `/exercises/package?exercise_ids=${ex.id}`,
+        { headers: authHeaders() },
+      );
+      if (!resp || !resp.ok) throw new Error(`Export failed (${resp?.status ?? 'no response'})`);
+      downloadBlob(await resp.blob(), `${ex.slug || slugify(ex.title)}-exercise.zip`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
   }
 
   function openCreate() {
@@ -3331,6 +3350,13 @@ export function ExerciseConfigView({
                 <div className="exercise-card__actions">
                   <button className="btn-secondary" onClick={() => openEdit(ex)}>Edit</button>
                   <button className="btn-secondary" onClick={() => startTestFromCard(ex)}>Test</button>
+                  <button
+                    className="btn-secondary"
+                    onClick={() => void exportExercise(ex)}
+                    aria-label={`Export ${ex.title}`}
+                  >
+                    Export
+                  </button>
                   <button className="btn-danger" onClick={() => setDeleteTarget(ex)}>Delete</button>
                 </div>
               </li>

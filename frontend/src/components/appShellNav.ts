@@ -199,7 +199,7 @@ export const MANAGER_SECTIONS: NavSection[] = [
       {
         label: 'Course Import / Export',
         route: 'course-packages',
-        description: 'Export a course as a portable package, or import a package to clone a course run.',
+        description: 'Export or import a course as a portable package, or import individual exercises into an existing run.',
       },
     ],
   },
