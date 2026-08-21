@@ -1,5 +1,61 @@
 # Progress
 
+## ✅ Managers can review and adopt mentor-authored exercises (2026-08-21)
+
+Students can already ask the mentor to build them an exercise; managers could see that it
+happened and nothing more. Five commits close that: 73b0f39, 3b74df8, 7b64748, 4435420, 564c257.
+
+**The report showed a fraction of the design.** `custom-report` carried title, description,
+topics, persona guidance and starter code — everything that decides whether an exercise is any
+*good* stayed in the database: targeted objectives, hidden tests, completion criteria, a
+`predict_run` exercise's snippets (which are the whole exercise), a TA topic's expected answers.
+The row now embeds the whole `ExerciseResponse`, the same payload the authoring form edits, so the
+two cannot drift and promotion has something complete to prefill from. Plus the target student's
+username rather than a numeric id, objectives resolved to labels, the sandbox image, and a
+`scoreable` flag for the defect that makes an exercise worthless as a source (a NULL
+`course_run_id` stops every criterion resolution). Fixed the Type column, which read
+`ta_office_hours ? … : 'Pair Coding'` and so labelled every `broken_code` and `predict_run`
+exercise Pair Coding.
+
+**Promotion copies, it does not re-own.** Sessions, evidence events and exercise state all key on
+the student's exercise id, so nulling `target_user_id` would pull their private practice into
+cohort denominators and let a later manager edit rewrite the artifact under a transcript already
+recorded against it. `promoted_from_exercise_id` on the copy (the `test_draft_source_id`
+direction) is the only link, and does two jobs: marking the source adopted, and naming the student
+whose copy is archived on sight. **Archiving the copy, not their original** — they already have
+the exercise and have worked on it, so a second `not_started` duplicate is noise and would
+double-count practice against the same criteria. That also removes the timing question: it happens
+once, at creation, whatever availability the copy is later given.
+
+**Nothing is written until Save.** Promote prefills the authoring form in create mode rather than
+creating a draft server-side, so an abandoned promotion is an unsaved form and the gaps a mentor
+exercise may have (no slug, possibly no run) are filled in *in the form* rather than refused with
+nowhere to go. `openEdit` gained a `promote` mode instead of a near-copy of its hundred lines of
+field population.
+
+**Publish guard**, on both the draft transition and create: an exercise students can reach must
+have a course run and at least one objective, since either gap makes every criterion resolution
+early-return. Deliberately "do not make it worse" rather than "must be valid" — a flat check froze
+already-published unscoped exercises solid, failing every rename and every edit toward compliance
+on a state the save did not introduce. Closing the create path cost ~70 test fixtures, since that
+many tests create a bare `available` exercise as scaffolding for testing something else;
+`publishable_scope` in conftest is the one-call fix.
+
+**Mentor-authored demand** (`GET /manager/analytics/mentor-authoring`) is a separate computation
+from `objective_coverage`, not a widening of it: that function answers what the *course* offers,
+and the mentor's own student-facing tools read it, so changing its meaning would change what
+students are told. Per objective: mentor exercises, distinct students (two exercises for one
+student is one person's difficulty; two for two is a cohort signal), kind breakdown, and the
+course's own count beside it — heavy mentor demand against no course exercise is flagged as a gap.
+
+**Two traps worth remembering.** A test helper that POSTs a duplicate course slug to be idempotent
+raises IntegrityError inside the app and leaves the write transaction open, locking the database
+for every later test's reset (38 errors, 200-second file). And setting `module_id` on a fixture
+exercise makes every save probe the module's sandbox for its file listing — same 200 seconds. Both
+now read before writing and omit the module.
+
+3501 backend tests and 2230 frontend tests pass; `tsc -b` clean.
+
 ## ✅ The twelve UAT defects, fixed forward (2026-08-20)
 
 Twelve defects found by auditing the BIOL7200 test-run database (`.scratch/UAT/DEFECTS.md`),
