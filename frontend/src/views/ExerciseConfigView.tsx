@@ -560,7 +560,17 @@ function formatStashTime(iso: string): string {
   return d.toLocaleString();
 }
 
-export function ExerciseConfigView() {
+export type ExerciseConfigRouteState = {
+  /** A mentor-authored exercise to adopt: opens the form prefilled, in create
+   *  mode, so nothing is written until the manager saves. */
+  promoteFrom?: Exercise;
+};
+
+export function ExerciseConfigView({
+  routeState,
+}: {
+  routeState?: ExerciseConfigRouteState;
+} = {}) {
   const restoredStash = useRef<StashEntry | null>(readActiveStash()).current;
   const restored = restoredStash?.snapshot ?? null;
   const [activeTab, setActiveTab] = useState<TabKind>(restored?.activeTab ?? 'ta_office_hours');
@@ -574,6 +584,16 @@ export function ExerciseConfigView() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(restored != null);
   const [editingId, setEditingId] = useState<number | null>(restored?.editingId ?? null);
+  // When promoting a mentor-authored exercise, the student's original this form
+  // was prefilled from. Sent with the POST so the new row records where it came
+  // from — which marks the source as adopted and archives the copy for that one
+  // student. Null for every ordinary create.
+  const [promotedFromId, setPromotedFromId] = useState<number | null>(null);
+  // The exercise this view was navigated to in order to promote, held until the
+  // tab matches its kind (see the effect below). Cleared once the form is open.
+  const [pendingPromote, setPendingPromote] = useState<Exercise | null>(
+    routeState?.promoteFrom ?? null,
+  );
   const [taForm, setTaForm] = useState<TaFormState>(() => restored?.taForm ?? emptyTaForm());
   // Which TA topic is expanded. Each topic's editor runs to a screenful (the
   // objective tree alone is one), so only one is open at a time. `undefined`
@@ -929,6 +949,21 @@ export function ExerciseConfigView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingTestId, showForm, editingId]);
 
+  // Arriving from the custom-exercise report to adopt a mentor-authored
+  // exercise. Two passes on purpose: `openEdit` populates whichever form the
+  // active tab names, so the tab has to become the source's kind before the
+  // prefill runs, and a `setActiveTab` in the same pass would not be visible yet.
+  useEffect(() => {
+    if (pendingPromote === null) return;
+    if (activeTab !== pendingPromote.kind) {
+      setActiveTab(pendingPromote.kind as TabKind);
+      return;
+    }
+    setPendingPromote(null);
+    openEdit(pendingPromote, { promote: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingPromote, activeTab]);
+
   // Card "Test" button: load the saved exercise into the form, then test it.
   function startTestFromCard(ex: Exercise) {
     openEdit(ex);
@@ -1073,6 +1108,7 @@ export function ExerciseConfigView() {
 
   function openCreate() {
     setEditingId(null);
+    setPromotedFromId(null);
     setSaveError(null);
     setLangOverridden(false);
     setImageOverridden(false);
@@ -1113,14 +1149,26 @@ export function ExerciseConfigView() {
     void loadCourseData(prefillModule ? Number(filterCourseRunId) : undefined);
   }
 
-  function openEdit(ex: Exercise) {
-    setEditingId(ex.id);
+  /** Open the form on an existing exercise.
+   *
+   *  `promote` reuses the whole prefill to *adopt* a mentor-authored exercise
+   *  rather than edit it: the form opens in create mode, so nothing exists until
+   *  the manager's ordinary Save passes ordinary validation. An abandoned
+   *  promotion is therefore an unsaved form, not a half-formed row — and the
+   *  gaps a mentor exercise may have (no slug, no course run) are filled in here,
+   *  in the authoring form, rather than rejected with nowhere to go.
+   */
+  function openEdit(ex: Exercise, { promote = false }: { promote?: boolean } = {}) {
+    setEditingId(promote ? null : ex.id);
+    setPromotedFromId(promote ? ex.id : null);
     setOpenTopicUid(undefined);
     setOpenSnippetUid(undefined);
     // An existing exercise's stored language is authoritative — never copy-down over it.
     setLangOverridden(true);
-    // An existing exercise keeps its stored slug — never auto-derive over it.
-    setSlugEdited(true);
+    // An existing exercise keeps its stored slug — never auto-derive over it. A
+    // promoted copy has none to keep (mentor exercises carry no slug) and needs a
+    // fresh one anyway, since (course_run_id, slug) is unique per run.
+    setSlugEdited(!promote);
     // The stored solution wins over the starter code: it is the thing the tests
     // were last proved against, where the starter code is only a starting point.
     setHiddenTestsCandidate(ex.reference_solution ?? ex.starter_code ?? '');
@@ -1135,10 +1183,13 @@ export function ExerciseConfigView() {
     // The stash is NOT cleared on open — reopening an exercise with unsaved work
     // offers to restore it rather than silently discarding it. Load the server
     // copy below; the write effect stays suspended while the offer is pending.
-    setEditBaseUpdatedAt(ex.updated_at);
-    const existingStash = readStashEntry(formStashKey(ex.id));
+    // All three are about the row being edited, and a promotion is editing no
+    // row: there is no stored version to detect a concurrent edit against, no
+    // stash of its own, and the source's test sessions belong to the source.
+    setEditBaseUpdatedAt(promote ? null : ex.updated_at);
+    const existingStash = promote ? null : readStashEntry(formStashKey(ex.id));
     setStashOffer(existingStash ? { key: formStashKey(ex.id), savedAt: existingStash.savedAt } : null);
-    void loadTestSessions(ex.id);
+    if (!promote) void loadTestSessions(ex.id);
     // ai_assisted_dev fields live outside pairForm, so load them explicitly.
     // Uids are carried through so the debrief and reveal references an existing
     // session already holds stay valid across an edit.
@@ -1200,10 +1251,13 @@ export function ExerciseConfigView() {
       );
     }
     setMetaForm({
-      slug: ex.slug ?? '',
+      slug: promote ? '' : (ex.slug ?? ''),
       course_run_id: ex.course_run_id ? String(ex.course_run_id) : '',
       module_id: ex.module_id ? String(ex.module_id) : '',
-      status: ex.status ?? 'draft',
+      // A promotion always lands as a draft, whatever the source's status: the
+      // manager is adopting someone else's exercise and should see it in the
+      // form before a cohort does.
+      status: promote ? 'draft' : (ex.status ?? 'draft'),
       available_from: toInputDateTime(ex.available_from),
       available_until: toInputDateTime(ex.available_until),
       archived_at: toInputDateTime(ex.archived_at),
@@ -1372,6 +1426,12 @@ export function ExerciseConfigView() {
     if (editingId === null && testDraftId !== null) {
       shared.adopt_test_draft_id = testDraftId;
     }
+    // Only ever on the create path: promotion produces a new exercise, and the
+    // link is what marks the mentor's original as adopted and hides this copy
+    // from the one student who already has it.
+    if (editingId === null && promotedFromId !== null) {
+      shared.promoted_from_exercise_id = promotedFromId;
+    }
     const url = editingId === null ? '/exercises' : `/exercises/${editingId}`;
     const method = editingId === null ? 'POST' : 'PUT';
     const resp = await authedFetch(url, { method, headers: authHeaders(), body: JSON.stringify(shared) });
@@ -1419,6 +1479,7 @@ export function ExerciseConfigView() {
     setTestError(null);
     setStashOffer(null);
     setEditBaseUpdatedAt(null);
+    setPromotedFromId(null);
     resetDraftState();
   }
 

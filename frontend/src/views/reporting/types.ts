@@ -70,6 +70,8 @@ export type CustomExerciseItem = {
   runner_image_title: string | null;
   /** False when the exercise has no course run, so it can bank no evidence at all. */
   scoreable: boolean;
+  /** The course exercise a manager already promoted this one into, if any. */
+  promoted_to_exercise_id: number | null;
 };
 /** One student behind one count on an aggregate row.
  *

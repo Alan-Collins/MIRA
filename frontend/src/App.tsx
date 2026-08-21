@@ -12,7 +12,7 @@ import { MentorStandaloneView } from './views/MentorStandaloneView';
 import { ObjectivesView } from './views/ObjectivesView';
 import { ExerciseHistoryView } from './views/ExerciseHistoryView';
 import { AssessorView } from './views/AssessorView';
-import { ExerciseConfigView } from './views/ExerciseConfigView';
+import { ExerciseConfigView, type ExerciseConfigRouteState } from './views/ExerciseConfigView';
 import { CourseConfigView } from './views/CourseConfigView';
 import { CoursePackagesView } from './views/CoursePackagesView';
 import { PairCodingView } from './views/PairCodingView';
@@ -151,7 +151,10 @@ function renderRoute(route: AppRoute, routeState: unknown): ReactElement {
       const s = routeState as Parameters<typeof AiAssistedDevView>[0]['routeState'];
       return <AiAssistedDevView routeState={s} />;
     }
-    case 'exercise-config': return <ExerciseConfigView />;
+    case 'exercise-config': {
+      const s = routeState as ExerciseConfigRouteState | undefined;
+      return <ExerciseConfigView routeState={s} />;
+    }
     case 'course-config': return <CourseConfigView />;
     case 'course-packages': return <CoursePackagesView />;
     case 'user-management': return <UserManagementView />;

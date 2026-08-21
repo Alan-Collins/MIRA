@@ -3827,3 +3827,113 @@ describe('ExerciseConfigView — AI-assisted development authoring', () => {
     });
   });
 });
+
+describe('ExerciseConfigView — promoting a mentor-authored exercise', () => {
+  // A mentor-authored exercise as the custom-exercise report hands it over:
+  // no slug, `available` to its one student, and carrying the whole design.
+  const MENTOR_EXERCISE = {
+    id: 77,
+    kind: 'pair_coding',
+    title: 'Invariant drill',
+    description: 'Work out what holds each time round.',
+    manager_prompt: 'Nudge toward the invariant; never state it.',
+    topics: null,
+    ta_topics: [],
+    persona_names: null,
+    mode: 'driver',
+    focus: 'medium',
+    starter_code: 'def total(xs):\n    ...\n',
+    starter_code_language: 'python',
+    before_script: null,
+    allow_student_reset: true,
+    created_at: '2026-08-01T10:00:00Z',
+    updated_at: '2026-08-01T10:00:00Z',
+    slug: null,
+    course_run_id: COURSE_RUN.id,
+    module_id: 20,
+    status: 'available',
+    available_from: null,
+    available_until: null,
+    archived_at: null,
+    objective_references: [{ objective_slug: 'tuple-mutability', criterion_uids: [] }],
+    completion_criteria: 'States the invariant unprompted.',
+    hidden_tests: 'def test_ok():\n    assert True\n',
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises?kind=pair_coding') return makeResponse([]);
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(COURSE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse(COVERAGE);
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return makeResponse({ ...MENTOR_EXERCISE, id: 78 }, true, 201);
+      }
+      return makeResponse([]);
+    });
+  });
+
+  async function renderPromoting() {
+    vi.resetModules();
+    const { ExerciseConfigView } = await import('./ExerciseConfigView');
+    return render(<ExerciseConfigView routeState={{ promoteFrom: MENTOR_EXERCISE }} />);
+  }
+
+  it('opens the authoring form prefilled with the mentor’s design', async () => {
+    await renderPromoting();
+    expect(await screen.findByDisplayValue('Invariant drill')).toBeInTheDocument();
+    expect(
+      screen.getByDisplayValue('Work out what holds each time round.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByDisplayValue('Nudge toward the invariant; never state it.'),
+    ).toBeInTheDocument();
+  });
+
+  it('lands the copy as a draft, whatever the source’s status', async () => {
+    // The manager is adopting someone else's exercise; they should see it in
+    // the form before a cohort does.
+    await renderPromoting();
+    await screen.findByDisplayValue('Invariant drill');
+    const status = screen.getByLabelText(/status/i) as HTMLSelectElement;
+    expect(status.value).toBe('draft');
+  });
+
+  it('creates a new exercise rather than editing the student’s own', async () => {
+    const user = userEvent.setup();
+    await renderPromoting();
+    await screen.findByDisplayValue('Invariant drill');
+
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const posted = mockFetch.mock.calls.find(
+        ([url, opts]) => url === '/exercises' && opts?.method === 'POST',
+      );
+      expect(posted).toBeTruthy();
+    });
+    // Never a PUT against the source exercise.
+    expect(
+      mockFetch.mock.calls.some(([url]) => String(url) === '/exercises/77'),
+    ).toBe(false);
+  });
+
+  it('records which mentor exercise the copy came from', async () => {
+    const user = userEvent.setup();
+    await renderPromoting();
+    await screen.findByDisplayValue('Invariant drill');
+
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => {
+      const posted = mockFetch.mock.calls.find(
+        ([url, opts]) => url === '/exercises' && opts?.method === 'POST',
+      );
+      const body = JSON.parse((posted![1] as RequestInit).body as string);
+      expect(body.promoted_from_exercise_id).toBe(77);
+      expect(body.status).toBe('draft');
+    });
+  });
+});

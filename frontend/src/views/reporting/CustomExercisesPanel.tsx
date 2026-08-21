@@ -28,6 +28,8 @@ type Props = {
   courseTimeZone: string | undefined | null;
   /** Open this exercise's sessions — the transcripts of the student working it. */
   onViewSessions: (exerciseId: number) => void;
+  /** Adopt this exercise for the whole course, via the authoring form. */
+  onPromote: (item: CustomExerciseItem) => void;
 };
 
 /** A private, manager-only block of the design (answer key, hidden tests). */
@@ -51,9 +53,11 @@ function TextField({ label, value }: { label: string; value: string }) {
 function ExerciseDesign({
   item,
   onViewSessions,
+  onPromote,
 }: {
   item: CustomExerciseItem;
   onViewSessions: (exerciseId: number) => void;
+  onPromote: (item: CustomExerciseItem) => void;
 }) {
   const ex = item.exercise;
   const objectives = ex.objective_references ?? [];
@@ -141,18 +145,32 @@ function ExerciseDesign({
         <TextField label="Sandbox image" value={item.runner_image_title} />
       )}
 
-      {item.interacted && (
-        <div className="custom-exercise-actions">
+      <div className="custom-exercise-actions">
+        {item.interacted && (
           <button className="btn-secondary" onClick={() => onViewSessions(item.exercise_id)}>
             View sessions
           </button>
-        </div>
-      )}
+        )}
+        {item.promoted_to_exercise_id === null ? (
+          <button className="btn-primary" onClick={() => onPromote(item)}>
+            Promote to course exercise
+          </button>
+        ) : (
+          // Adopting the same exercise twice would put two copies of it in the
+          // course, so the action is replaced by what happened to it.
+          <span className="badge badge--active">Already promoted</span>
+        )}
+      </div>
     </div>
   );
 }
 
-export function CustomExercisesPanel({ items, courseTimeZone, onViewSessions }: Props) {
+export function CustomExercisesPanel({
+  items,
+  courseTimeZone,
+  onViewSessions,
+  onPromote,
+}: Props) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   return (
@@ -212,7 +230,11 @@ export function CustomExercisesPanel({ items, courseTimeZone, onViewSessions }: 
               {selectedId === row.exercise_id && (
                 <tr className="reporting-detail-row">
                   <td colSpan={6}>
-                    <ExerciseDesign item={row} onViewSessions={onViewSessions} />
+                    <ExerciseDesign
+                      item={row}
+                      onViewSessions={onViewSessions}
+                      onPromote={onPromote}
+                    />
                   </td>
                 </tr>
               )}

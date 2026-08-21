@@ -50,6 +50,7 @@ function makeItem(over: Partial<CustomExerciseItem> = {}): CustomExerciseItem {
     objective_labels: {},
     runner_image_title: null,
     scoreable: true,
+    promoted_to_exercise_id: null,
     ...over,
   };
 }
@@ -70,6 +71,7 @@ describe('CustomExercisesPanel', () => {
         ]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     expect(screen.getByText('Broken code')).toBeInTheDocument();
@@ -84,6 +86,7 @@ describe('CustomExercisesPanel', () => {
         items={[makeItem({ username: 'ada', user_id: '7' })]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     expect(screen.getByText('ada')).toBeInTheDocument();
@@ -95,6 +98,7 @@ describe('CustomExercisesPanel', () => {
         items={[makeItem({ username: null, user_id: '7' })]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     expect(screen.getByText('7')).toBeInTheDocument();
@@ -106,6 +110,7 @@ describe('CustomExercisesPanel', () => {
         items={[makeItem({ scoreable: false })]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     expect(screen.getByText(/not scoreable/i)).toBeInTheDocument();
@@ -126,6 +131,7 @@ describe('CustomExercisesPanel', () => {
         ]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -152,6 +158,7 @@ describe('CustomExercisesPanel', () => {
         ]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -183,6 +190,7 @@ describe('CustomExercisesPanel', () => {
         ]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -209,6 +217,7 @@ describe('CustomExercisesPanel', () => {
         ]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -224,6 +233,7 @@ describe('CustomExercisesPanel', () => {
         items={[makeItem({ interacted: true })]}
         courseTimeZone={null}
         onViewSessions={onViewSessions}
+        onPromote={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -238,6 +248,7 @@ describe('CustomExercisesPanel', () => {
         items={[makeItem({ interacted: false })]}
         courseTimeZone={null}
         onViewSessions={noop}
+        onPromote={noop}
       />,
     );
     await user.click(screen.getByRole('button', { name: /invariant drill/i }));
@@ -246,8 +257,45 @@ describe('CustomExercisesPanel', () => {
 
   it('reports an empty report rather than rendering a bare table', () => {
     render(
-      <CustomExercisesPanel items={[]} courseTimeZone={null} onViewSessions={noop} />,
+      <CustomExercisesPanel
+        items={[]}
+        courseTimeZone={null}
+        onViewSessions={noop}
+        onPromote={noop}
+      />,
     );
     expect(screen.getByText(/no custom exercises yet/i)).toBeInTheDocument();
+  });
+  it('offers to promote a mentor-authored exercise into the course', async () => {
+    const user = userEvent.setup();
+    const onPromote = vi.fn();
+    const item = makeItem();
+    render(
+      <CustomExercisesPanel
+        items={[item]}
+        courseTimeZone={null}
+        onViewSessions={noop}
+        onPromote={onPromote}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /invariant drill/i }));
+    await user.click(screen.getByRole('button', { name: /promote to course exercise/i }));
+    expect(onPromote).toHaveBeenCalledWith(item);
+  });
+
+  it('does not offer to promote an exercise already adopted', async () => {
+    // Adopting the same exercise twice would put two copies of it in the course.
+    const user = userEvent.setup();
+    render(
+      <CustomExercisesPanel
+        items={[makeItem({ promoted_to_exercise_id: 99 })]}
+        courseTimeZone={null}
+        onViewSessions={noop}
+        onPromote={noop}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /invariant drill/i }));
+    expect(screen.queryByRole('button', { name: /promote to course exercise/i })).toBeNull();
+    expect(screen.getByText(/already promoted/i)).toBeInTheDocument();
   });
 });

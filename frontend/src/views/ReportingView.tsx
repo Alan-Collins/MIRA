@@ -491,6 +491,18 @@ export function ReportingView() {
     };
   }, [activeSection, customExercises]);
 
+  /** Adopt a mentor-authored exercise for the course.
+   *
+   *  Hands the whole design to the authoring form rather than creating anything:
+   *  the manager lands in the ordinary form with the mentor's work filled in,
+   *  and nothing exists until their Save passes the ordinary validation. An
+   *  abandoned promotion is an unsaved form, and the gaps a mentor exercise may
+   *  have — no slug, and possibly no course run — are filled in there rather
+   *  than refused here with nowhere to go. */
+  function promoteCustomExercise(item: CustomExerciseItem) {
+    navigate('exercise-config', { promoteFrom: item.exercise });
+  }
+
   /** Jump from a custom exercise to the transcripts of the student working it.
    *
    *  Exercise history already serves any exercise id, mentor-authored ones
@@ -1168,6 +1180,7 @@ export function ReportingView() {
               items={customExercises}
               courseTimeZone={courseTimeZone}
               onViewSessions={openExerciseSessions}
+              onPromote={promoteCustomExercise}
             />
           )}
         </main>
