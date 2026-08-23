@@ -44,6 +44,53 @@ def test_ta_office_hours_writes_and_predicts_yields_block_then_advisory() -> Non
     assert severities == ["blocking", "advisory"]
 
 
+def test_predict_run_authoring_verbs_are_blocking() -> None:
+    """Predict-and-run shows read-only source: the student has no editor at all, so an
+    authoring verb is exactly as unreachable there as in a talk-only session."""
+    issues = evaluate_verb_kind_fit(
+        "predict_run", None, {"writes_implements", "debugs_corrects"}
+    )
+    assert [i.severity for i in issues] == ["blocking"]
+    assert issues[0].code == "read_only_authoring"
+    # Both named in the one message, as the talk-only rule does.
+    assert "debugs_corrects, writes_implements" in issues[0].message
+
+
+def test_predict_run_authoring_verbs_reported_singly() -> None:
+    issues = evaluate_verb_kind_fit("predict_run", None, {"debugs_corrects"})
+    assert [(i.severity, i.verbs) for i in issues] == [("blocking", ("debugs_corrects",))]
+
+
+def test_predict_run_predicts_is_its_natural_verb() -> None:
+    """The verb the kind exists for must never be flagged in it."""
+    assert evaluate_verb_kind_fit("predict_run", None, {"predicts_traces"}) == []
+    assert evaluate_verb_kind_fit("predict_run", None, {"interprets"}) == []
+
+
+def test_broken_code_writes_is_advisory_not_blocking() -> None:
+    """A broken-code student edits code that is already there. That is real authoring,
+    so it is not ruled out — but it is repair rather than composition, so a
+    writes/implements criterion asking for code written from nothing caps at partial."""
+    issues = evaluate_verb_kind_fit("broken_code", None, {"writes_implements"})
+    assert [(i.severity, i.code) for i in issues] == [("advisory", "repair_only_writes")]
+
+
+def test_broken_code_debugs_is_its_natural_verb() -> None:
+    assert evaluate_verb_kind_fit("broken_code", None, {"debugs_corrects"}) == []
+
+
+def test_ai_assisted_dev_has_no_authoring_rule() -> None:
+    """The student writes probe scripts and directs the repair of a tool they cannot
+    see. Neither authoring verb is ruled out here (a deliberate authoring decision —
+    see PROGRESS.md), so the kind carries no rule at all."""
+    assert (
+        evaluate_verb_kind_fit(
+            "ai_assisted_dev", "cli", {"writes_implements", "debugs_corrects"}
+        )
+        == []
+    )
+
+
 def test_benign_verbs_produce_no_issues() -> None:
     assert evaluate_verb_kind_fit("pair_coding", "driver", {"states_defines"}) == []
     assert evaluate_verb_kind_fit("ta_office_hours", None, {"explains_justifies"}) == []

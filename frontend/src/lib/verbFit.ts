@@ -45,6 +45,20 @@ export function verbFitWarnings(
         'code — the student authors nothing, so that criterion caps at partial. Use driver mode.',
     );
   }
+  if (kind === 'predict_run' && AUTHORING_VERBS.some((v) => verbs.has(v))) {
+    warnings.push(
+      'A targeted criterion needs the student to author or fix code, but a predict-and-run ' +
+        'exercise shows the snippet read-only, so it caps at partial. Use a pair_coding or ' +
+        'broken_code exercise.',
+    );
+  }
+  if (kind === 'broken_code' && verbs.has('writes_implements')) {
+    warnings.push(
+      'A targeted writes/implements criterion in a broken-code session is evidenced by ' +
+        'editing code that is already written. If the criterion asks for code composed from ' +
+        'nothing it caps at partial — use a pair_coding exercise for it.',
+    );
+  }
   if (kind === 'ta_office_hours') {
     if (AUTHORING_VERBS.some((v) => verbs.has(v))) {
       warnings.push(
@@ -68,9 +82,12 @@ export function verbFitWarnings(
 // "which of the criteria in front of me can this kind even reach", which is what the
 // objectives reference panel needs while the author is still choosing a kind.
 //
-// Deliberately partial: the rules only ever *rule out* (talk-only sessions, and the
-// navigator who never touches the keyboard). Nothing here distinguishes broken_code from
-// predict_run, so a `null` means "no known misfit", not "this is the right kind".
+// Deliberately partial, and `null` means "no known misfit", not "this is the right kind".
+// Four of the five kinds carry a rule; `ai_assisted_dev` carries none on purpose, since its
+// student authors probe scripts and directs the repair of a tool they cannot read. The six
+// discursive verbs (states/identifies/interprets/distinguishes/explains/literal) are
+// reachable everywhere, so this matrix stays sparse by nature — see
+// `backend/src/mira/course/verb_kind_fit.py`, which is authoritative and which this mirrors.
 
 export type KindFit = { severity: 'blocking' | 'advisory'; message: string };
 
@@ -89,6 +106,30 @@ export function criterionKindFit(
       message:
         'In navigator mode the AI writes the code, so the student authors nothing — a ' +
         'writes/implements criterion can never reach mastery here. Use driver mode.',
+    };
+  }
+
+  // Predict-and-run renders the snippet through a read-only SourceView — the view has
+  // no editor at all — so an authoring verb is as unreachable as in a talk-only session.
+  if (kind === 'predict_run' && AUTHORING_VERBS.includes(v)) {
+    return {
+      severity: 'blocking',
+      message:
+        'This criterion needs the student to author or fix code, but a predict-and-run ' +
+        'exercise shows the snippet read-only — there is nothing for them to edit. Use a ' +
+        'pair coding or broken code exercise.',
+    };
+  }
+
+  // Advisory, not blocking: the student really does edit code here, so the verb is
+  // evidenced — but only ever as a repair to something already written.
+  if (kind === 'broken_code' && v === 'writes_implements') {
+    return {
+      severity: 'advisory',
+      message:
+        'A broken-code student edits code that is already written, so this criterion is ' +
+        'evidenced as a repair rather than composition. If it asks for code written from ' +
+        'nothing it caps at partial — use a pair coding exercise for it.',
     };
   }
 

@@ -1,5 +1,42 @@
 # Progress
 
+## ✅ Verb × kind fit rules extended to four kinds, and the targetability filter offered on all five (2026-08-23)
+
+Follows the objectives-panel work below, where the new "Targetable here only" filter turned out to
+fire on `ta_office_hours` alone. That was the filter faithfully reporting how little was specified:
+`course/verb_kind_fit.py` — the single source of truth, mirrored by `lib/verbFit.ts` — held **three
+cells of a possible forty-five** (5 kinds × 9 verbs).
+
+**Two rules added, in the backend where they are authoritative.** So the mentor tool's creation
+check and the module-review `verb_kind_fit` check agree with the panel rather than diverging from
+it; both callers iterate issues generically, so neither needed a change.
+
+- **`predict_run` + `writes_implements`/`debugs_corrects` → blocking.** Derived from the code, not
+  from taste: `PredictRunView` renders the snippet through a read-only `SourceView`, so the view has
+  no editor at all and an authoring verb is exactly as unreachable as in a talk-only session.
+- **`broken_code` + `writes_implements` → advisory.** A broken-code student really does edit code,
+  so the verb is evidenced — but only ever as a repair to something already written. A criterion
+  asking for code composed from nothing caps at partial.
+
+**`ai_assisted_dev` deliberately carries no rule**, for either authoring verb. The student writes
+probe scripts, and establishing a fault from behaviour alone and directing its repair is debugging
+in substance if not in keystrokes. Recorded in the module docstring so it reads as a decision rather
+than an omission.
+
+**The matrix stays sparse by nature, and that is the finding.** The six discursive verbs
+(`states_defines`, `identifies_locates`, `interprets`, `distinguishes_chooses`, `explains_justifies`,
+`literal`) are reachable in every kind — they are all "talk about an artifact" — so only the two
+authoring verbs and `predicts_traces` can ever misfit. Driver-mode `pair_coding` genuinely rules
+nothing out.
+
+**Which is why the filter is now offered on every kind, disabled where it would be inert**, naming
+the kind that can grade everything instead of presenting a dead checkbox. A checked filter is read
+through `targetableFilterActive`, so switching to a kind with no blocking rule restores the full
+list while remembering the choice for the switch back — the alternative leaves criteria hidden by a
+filter whose effect the author can no longer see.
+
+3639 backend tests and 2317 frontend tests pass; `tsc -b` clean.
+
 ## ✅ Editing a live exercise keeps student sessions, with a changelog (2026-08-23)
 
 Saving an available exercise archived every session in it — so fixing a typo a student reported

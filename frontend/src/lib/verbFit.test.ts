@@ -25,6 +25,16 @@ describe('verbFitWarnings', () => {
     expect(verbFitWarnings('pair_coding', 'driver', allRefs, objectives)).toEqual([]);
   });
 
+  it('warns when predict-and-run targets writes/debugs criteria', () => {
+    const w = verbFitWarnings('predict_run', null, allRefs, objectives);
+    expect(w.some((m) => m.includes('read-only'))).toBe(true);
+  });
+
+  it('warns that broken code only ever edits code already written', () => {
+    const w = verbFitWarnings('broken_code', null, allRefs, objectives);
+    expect(w.some((m) => m.includes('already written'))).toBe(true);
+  });
+
   it('warns when ta_office_hours targets writes/debugs criteria', () => {
     const w = verbFitWarnings('ta_office_hours', null, allRefs, objectives);
     expect(w.some((m) => m.includes('author or fix code'))).toBe(true);
@@ -66,9 +76,33 @@ describe('criterionKindFit', () => {
     expect(criterionKindFit('pair_coding', null, 'writes_implements')).toBeNull();
   });
 
-  it('reports no misfit for kinds with no rules', () => {
-    expect(criterionKindFit('broken_code', null, 'writes_implements')).toBeNull();
+  it('blocks an authoring verb in read-only predict-and-run', () => {
+    expect(criterionKindFit('predict_run', null, 'writes_implements')?.severity).toBe('blocking');
+    expect(criterionKindFit('predict_run', null, 'debugs_corrects')?.severity).toBe('blocking');
+  });
+
+  it('leaves predict-and-run’s own verbs alone', () => {
     expect(criterionKindFit('predict_run', null, 'predicts_traces')).toBeNull();
+    expect(criterionKindFit('predict_run', null, 'interprets')).toBeNull();
+  });
+
+  // A broken-code student edits code that is already written: real authoring, but
+  // repair rather than composition.
+  it('flags a writes criterion in broken code as advisory, not blocking', () => {
+    expect(criterionKindFit('broken_code', null, 'writes_implements')?.severity).toBe('advisory');
+    expect(criterionKindFit('broken_code', null, 'debugs_corrects')).toBeNull();
+  });
+
+  // Deliberate: the student authors probe scripts, and directs the repair of a tool
+  // they cannot read. Neither authoring verb is ruled out.
+  it('leaves ai_assisted_dev unruled for both authoring verbs', () => {
+    expect(criterionKindFit('ai_assisted_dev', 'cli', 'writes_implements')).toBeNull();
+    expect(criterionKindFit('ai_assisted_dev', 'cli', 'debugs_corrects')).toBeNull();
+  });
+
+  it('reports no misfit for kinds with no rules', () => {
+    expect(criterionKindFit('broken_code', null, 'states_defines')).toBeNull();
+    expect(criterionKindFit('pair_coding', 'driver', 'debugs_corrects')).toBeNull();
   });
 
   it('treats a missing verb as literal, which never misfits', () => {

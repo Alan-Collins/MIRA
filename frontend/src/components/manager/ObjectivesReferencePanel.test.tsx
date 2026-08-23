@@ -292,11 +292,53 @@ describe('ObjectivesReferencePanel', () => {
       expect(screen.getByText('Trace a while loop')).toBeInTheDocument();
     });
 
-    // A checkbox that cannot change the list reads as a filter already applied,
-    // so it is offered only on a kind that actually rules something out.
-    it('is not offered on a kind that can grade everything in the module', () => {
-      renderPanel({ activeKind: 'broken_code', activeKindLabel: 'Broken Code' });
-      expect(screen.queryByLabelText('Targetable here only')).not.toBeInTheDocument();
+    // Offered on every kind, so the control set does not shift under the author as
+    // they move between tabs. Where the kind rules nothing out it is disabled and
+    // says so, rather than being an enabled checkbox that silently does nothing.
+    it('is offered on every kind, disabled where the kind rules nothing out', () => {
+      renderPanel({ activeKind: 'pair_coding', activeKindLabel: 'Pair Coding' });
+      const box = screen.getByLabelText(/Targetable here only/);
+      expect(box).toBeInTheDocument();
+      expect(box).toBeDisabled();
+    });
+
+    it('enables the filter on a kind that does rule something out', () => {
+      renderPanel({ activeKind: 'ta_office_hours', activeKindLabel: 'TA Office Hours' });
+      expect(screen.getByLabelText(/Targetable here only/)).toBeEnabled();
+    });
+
+    it('says why the filter is inert rather than leaving it unexplained', () => {
+      renderPanel({ activeKind: 'pair_coding', activeKindLabel: 'Pair Coding' });
+      expect(screen.getByTestId('objectives-ref-targetable')).toHaveTextContent(
+        /Pair Coding can grade every verb here/i,
+      );
+    });
+
+    // Switching to a kind that rules nothing out must not leave criteria hidden by a
+    // filter the author can no longer see the effect of.
+    it('shows every criterion again on a kind with nothing to rule out', async () => {
+      const { rerender } = renderPanel({
+        activeKind: 'ta_office_hours',
+        activeKindLabel: 'TA Office Hours',
+      });
+      await userEvent.click(screen.getByLabelText(/Targetable here only/));
+      expect(screen.queryByText('writes a loop over a list')).not.toBeInTheDocument();
+
+      rerender(
+        <ObjectivesReferencePanel
+          moduleTitle="Loops and Iteration"
+          objectives={OBJECTIVES}
+          activeKind="pair_coding"
+          activeKindLabel="Pair Coding"
+          activeMode="driver"
+          open
+          onToggleOpen={() => {}}
+          width={320}
+          onResize={() => {}}
+          onResizeStart={() => {}}
+        />,
+      );
+      expect(screen.getByText('writes a loop over a list')).toBeInTheDocument();
     });
 
     it('combines with the gaps-only filter', async () => {
@@ -320,9 +362,24 @@ describe('ObjectivesReferencePanel', () => {
     expect(screen.getByTestId('objectives-ref-fit-note')).toHaveTextContent('TA Office Hours');
   });
 
-  it('reports no misfit for a kind with no rules', () => {
+  it('rules nothing out on a kind that can grade every verb', () => {
+    renderPanel({ activeKind: 'pair_coding', activeKindLabel: 'Pair Coding' });
+    expect(screen.queryByText(/not gradable here/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/may cap at partial/i)).not.toBeInTheDocument();
+  });
+
+  // Broken code carries an advisory, not a block: the student does edit code there,
+  // but only ever code that is already written.
+  it('advises rather than blocks a writes criterion in broken code', () => {
     renderPanel({ activeKind: 'broken_code', activeKindLabel: 'Broken Code' });
     expect(screen.queryByText(/not gradable here/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('criterion-ref-c-write').textContent).toMatch(/may cap at partial/i);
+  });
+
+  it('blocks an authoring criterion in read-only predict-and-run', () => {
+    renderPanel({ activeKind: 'predict_run', activeKindLabel: 'Predict & Run' });
+    expect(within(screen.getByTestId('criterion-ref-c-write')).getByText(/not gradable here/i))
+      .toBeInTheDocument();
   });
 
   it('holds targeting exercises behind a toggle so long titles do not flood the panel', async () => {

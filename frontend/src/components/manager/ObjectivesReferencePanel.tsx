@@ -159,12 +159,21 @@ export function ObjectivesReferencePanel({
   );
 
   // Computed over the unfiltered set, so applying the filter never removes the
-  // control that applied it. Most kinds have no blocking rule at all, and a
-  // checkbox that cannot change the list reads as a filter already in force.
+  // control that applied it. False on a kind that can grade every verb this module
+  // uses — which is the common case, since the six discursive verbs are reachable
+  // everywhere and the fit rules only ever rule out.
   const hasBlockingFit = useMemo(
     () => rows.some((row) => row.criteria.some((c) => c.fit?.severity === 'blocking')),
     [rows],
   );
+
+  // The filter is offered on every kind so the control set does not shift under the
+  // author as they move between tabs, but it can only *do* anything where the kind
+  // rules something out. Rather than let a checked box quietly hide nothing — or,
+  // worse, keep hiding criteria after a tab change made it inapplicable — the state
+  // is read through this, so switching to a kind with no rule restores the full list
+  // while remembering the author's choice for when they switch back.
+  const targetableFilterActive = targetableOnly && hasBlockingFit;
 
   const visible = useMemo(
     () =>
@@ -177,7 +186,7 @@ export function ObjectivesReferencePanel({
           criteria: row.criteria.filter(
             (c) =>
               (!gapsOnly || c.state !== 'targeted') &&
-              (!targetableOnly || c.fit?.severity !== 'blocking') &&
+              (!targetableFilterActive || c.fit?.severity !== 'blocking') &&
               (verbFilter.size === 0 || verbFilter.has(normalizeVerb(c.criterion.verb))),
           ),
         }))
@@ -186,10 +195,10 @@ export function ObjectivesReferencePanel({
           // An objective with no criteria at all is still a gap worth showing, but only
           // when no per-criterion filter is active — it has nothing for one to match.
           if ((row.obj.criteria ?? []).length > 0) return false;
-          if (verbFilter.size > 0 || targetableOnly) return false;
+          if (verbFilter.size > 0 || targetableFilterActive) return false;
           return !gapsOnly || (row.state !== 'targeted' && row.state !== 'excluded');
         }),
-    [rows, gapsOnly, targetableOnly, verbFilter, showExcluded],
+    [rows, gapsOnly, targetableFilterActive, verbFilter, showExcluded],
   );
 
   // Built from the same `visible` list the panel renders, so the copy is exactly
@@ -305,21 +314,30 @@ export function ObjectivesReferencePanel({
                 />
                 Gaps only
               </label>
-              {/* Only offered where it can do something: on a kind with no blocking
-                  rule it would be a checkbox that never changes the list. */}
-              {hasBlockingFit && (
-                <label
-                  className="checkbox-label"
-                  title={`Hide criteria a ${activeKindLabel} exercise could never grade`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={targetableOnly}
-                    onChange={(e) => setTargetableOnly(e.target.checked)}
-                  />
-                  Targetable here only
-                </label>
-              )}
+              <label
+                className="checkbox-label"
+                data-testid="objectives-ref-targetable"
+                title={
+                  hasBlockingFit
+                    ? `Hide criteria a ${activeKindLabel} exercise could never grade`
+                    : `${activeKindLabel} can grade every verb in this module, so there is nothing to hide`
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={targetableFilterActive}
+                  disabled={!hasBlockingFit}
+                  onChange={(e) => setTargetableOnly(e.target.checked)}
+                />
+                Targetable here only
+                {/* Named rather than left as a disabled box with no reason: the
+                    author's next question is always "why can't I click this?". */}
+                {!hasBlockingFit && (
+                  <span className="objectives-ref__inert-note">
+                    — {activeKindLabel} can grade every verb here
+                  </span>
+                )}
+              </label>
               <div className="objectives-ref__verb-filter">
                 <button
                   type="button"

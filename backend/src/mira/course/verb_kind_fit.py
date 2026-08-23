@@ -49,6 +49,14 @@ def evaluate_verb_kind_fit(
     - ``ta_office_hours`` + ``writes_implements``/``debugs_corrects`` -> blocking (talk-only).
     - ``ta_office_hours`` + ``predicts_traces`` -> advisory (only counts with a committed
       prediction).
+    - ``predict_run`` + ``writes_implements``/``debugs_corrects`` -> blocking (read-only
+      source; the view has no editor).
+    - ``broken_code`` + ``writes_implements`` -> advisory (repair, not composition).
+
+    Kinds not named here carry no rule, and that is not a claim of good fit: ``[]`` means
+    "no known misfit". ``ai_assisted_dev`` is deliberately absent even for the authoring
+    verbs — the student writes probe scripts, and directs the repair of a tool they cannot
+    read, which is debugging in substance if not in keystrokes.
     """
     present = set(verbs)
     issues: list[VerbKindFitIssue] = []
@@ -64,6 +72,45 @@ def evaluate_verb_kind_fit(
                     "navigator-mode pair exercise has the AI write the code — the student "
                     "authors nothing, so that criterion can never reach mastery. Use driver "
                     "mode, or target it with a different exercise."
+                ),
+            )
+        )
+
+    # Predict-and-run renders the snippet through a read-only ``SourceView`` — there is
+    # no editor in the view at all — so the authoring verbs are unreachable for exactly
+    # the reason they are in a talk-only session.
+    if kind == "predict_run":
+        blocking = present.intersection(_AUTHORING_VERBS)
+        if blocking:
+            names = ", ".join(sorted(blocking))
+            issues.append(
+                VerbKindFitIssue(
+                    severity="blocking",
+                    code="read_only_authoring",
+                    verbs=tuple(sorted(blocking)),
+                    message=(
+                        f"this exercise targets a {names} criterion, which requires the "
+                        "student to author or fix code. A predict-and-run exercise shows "
+                        "the snippet read-only, so that criterion can never reach mastery "
+                        "here. Use a pair_coding or broken_code exercise for it."
+                    ),
+                )
+            )
+
+    # Advisory, not blocking: a broken-code student really does edit code, so the verb is
+    # evidenced — but only ever as a repair to something already written. A criterion
+    # asking for code composed from nothing will cap at partial.
+    if kind == "broken_code" and "writes_implements" in present:
+        issues.append(
+            VerbKindFitIssue(
+                severity="advisory",
+                code="repair_only_writes",
+                verbs=("writes_implements",),
+                message=(
+                    "this exercise targets a writes/implements criterion in a broken-code "
+                    "session, where the student edits code that is already written. That "
+                    "can work, but if the criterion asks for code composed from nothing it "
+                    "will cap at partial — use a pair_coding exercise for it."
                 ),
             )
         )

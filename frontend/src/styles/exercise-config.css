@@ -1083,10 +1083,25 @@
 .objectives-ref__controls .checkbox-label,
 .objectives-ref__verb-list .checkbox-label {
   display: flex;
-  align-items: center;
+  /* flex-start, not center: these labels wrap in a narrow panel, and a centred
+     box floats to the middle of a two-line label. */
+  align-items: flex-start;
+  flex-wrap: wrap;
   gap: 6px;
   color: var(--text);
   cursor: pointer;
+}
+
+/* The filter is offered on every tab, so on a kind that rules nothing out it is
+   disabled and says why — a dead checkbox with no explanation reads as broken. */
+.objectives-ref__controls .checkbox-label:has(input:disabled) {
+  cursor: default;
+  color: var(--text-muted);
+}
+
+.objectives-ref__inert-note {
+  font-style: italic;
+  color: var(--text-muted);
 }
 
 /* The verb filter is a disclosure, not a dropdown: nine checkboxes always open
