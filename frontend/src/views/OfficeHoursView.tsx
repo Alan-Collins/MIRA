@@ -33,7 +33,7 @@ type Exercise = { id: number; kind: string; title: string; updated_at: string; a
 
 type RouteState = {
   exerciseId?: number;
-  topicIndex?: number;
+  topicUid?: string;
   convId?: string;
   exercise?: Exercise & { [key: string]: unknown };
 };
@@ -58,7 +58,7 @@ export function OfficeHoursView({ routeState }: Props) {
   const loadState: 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
-  const topicIndexRef = useRef<number | null>(routeState?.topicIndex ?? null);
+  const topicUidRef = useRef<string | null>(routeState?.topicUid ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
 
   const description = routeState?.exercise?.description ?? null;
@@ -226,7 +226,7 @@ export function OfficeHoursView({ routeState }: Props) {
       is_popup: false,
       user_id: getUsername(),
       ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
-      ...(topicIndexRef.current !== null ? { topic_index: topicIndexRef.current } : {}),
+      ...(topicUidRef.current !== null ? { topic_uid: topicUidRef.current } : {}),
     }));
   }, [onOpen, convId, send]);
 
@@ -298,7 +298,7 @@ export function OfficeHoursView({ routeState }: Props) {
       is_popup: false,
       user_id: getUsername(),
       ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
-      ...(topicIndexRef.current !== null ? { topic_index: topicIndexRef.current } : {}),
+      ...(topicUidRef.current !== null ? { topic_uid: topicUidRef.current } : {}),
     });
   };
 
@@ -321,7 +321,7 @@ export function OfficeHoursView({ routeState }: Props) {
       is_popup: false,
       user_id: getUsername(),
       ...(exerciseIdRef.current !== null ? { exercise_id: exerciseIdRef.current } : {}),
-      ...(topicIndexRef.current !== null ? { topic_index: topicIndexRef.current } : {}),
+      ...(topicUidRef.current !== null ? { topic_uid: topicUidRef.current } : {}),
     });
   };
 

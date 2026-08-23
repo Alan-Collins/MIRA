@@ -6,16 +6,16 @@ const mockNavigate = vi.fn();
 vi.mock('../lib/navigate', () => ({ navigate: mockNavigate }));
 vi.mock('../lib/auth', () => ({ getToken: () => 'test-token' }));
 
-const mockGetOrCreate = vi.fn((_e: number, _t: number, _u: string): string => 'office_hours_1_0-testid');
-const mockFreshForPersona = vi.fn((_e: number, _t: number, _u: string): Promise<string> => Promise.resolve('office_hours_1_0-fresh'));
-const mockPeekForPersona = vi.fn((_e: number, _t: number, _u: string): string | null => 'office_hours_1_0-current');
+const mockGetOrCreate = vi.fn((_e: number, _t: string, _u: string): string => 'office_hours_1_0-testid');
+const mockFreshForPersona = vi.fn((_e: number, _t: string, _u: string): Promise<string> => Promise.resolve('office_hours_1_0-fresh'));
+const mockPeekForPersona = vi.fn((_e: number, _t: string, _u: string): string | null => 'office_hours_1_0-current');
 vi.mock('../lib/convId', () => ({
-  getOrCreateConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
-    mockGetOrCreate(exerciseId, topicIndex, updatedAt),
-  freshConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
-    mockFreshForPersona(exerciseId, topicIndex, updatedAt),
-  peekConvIdForPersona: (exerciseId: number, topicIndex: number, updatedAt: string) =>
-    mockPeekForPersona(exerciseId, topicIndex, updatedAt),
+  getOrCreateConvIdForPersona: (exerciseId: number, topicUid: string, updatedAt: string) =>
+    mockGetOrCreate(exerciseId, topicUid, updatedAt),
+  freshConvIdForPersona: (exerciseId: number, topicUid: string, updatedAt: string) =>
+    mockFreshForPersona(exerciseId, topicUid, updatedAt),
+  peekConvIdForPersona: (exerciseId: number, topicUid: string, updatedAt: string) =>
+    mockPeekForPersona(exerciseId, topicUid, updatedAt),
 }));
 
 const mockFetch = vi.fn();
@@ -111,23 +111,23 @@ describe('PersonaSelectView — navigation', () => {
     defaultFetch();
   });
 
-  it('clicking first persona navigates to ta-office-hours with topicIndex 0', async () => {
+  it('clicking first persona navigates to ta-office-hours with its topic uid', async () => {
     mockGetOrCreate.mockReturnValue('office_hours_1_0-abc');
     await renderView();
     await userEvent.click(screen.getByText('Kai').closest('[role="button"]')!);
     expect(mockNavigate).toHaveBeenCalledWith(
       'ta-office-hours',
-      expect.objectContaining({ topicIndex: 0, exerciseId: 1 })
+      expect.objectContaining({ topicUid: 'lists', exerciseId: 1 })
     );
   });
 
-  it('clicking second persona navigates with topicIndex 1', async () => {
+  it('clicking second persona navigates with its own topic uid', async () => {
     mockGetOrCreate.mockReturnValue('office_hours_1_1-abc');
     await renderView();
     await userEvent.click(screen.getByText('Aisha').closest('[role="button"]')!);
     expect(mockNavigate).toHaveBeenCalledWith(
       'ta-office-hours',
-      expect.objectContaining({ topicIndex: 1, exerciseId: 1 })
+      expect.objectContaining({ topicUid: 'tuples', exerciseId: 1 })
     );
   });
 
@@ -172,7 +172,7 @@ describe('PersonaSelectView — manager test mode', () => {
     expect(mockGetOrCreate).not.toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith(
       'ta-office-hours',
-      expect.objectContaining({ exerciseId: 99, topicIndex: 1, convId: 'office_hours-test1' }),
+      expect.objectContaining({ exerciseId: 99, topicUid: 'tuples', convId: 'office_hours-test1' }),
     );
   });
 
@@ -391,8 +391,8 @@ describe('PersonaSelectView — topic actions', () => {
     expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({
       conv_id: 'office_hours_1_0-current',
     });
-    expect(mockPeekForPersona).toHaveBeenCalledWith(1, 0, '2026-01-01T00:00:00Z');
-    expect(mockFreshForPersona).toHaveBeenCalledWith(1, 0, '2026-01-01T00:00:00Z');
+    expect(mockPeekForPersona).toHaveBeenCalledWith(1, 'lists', '2026-01-01T00:00:00Z');
+    expect(mockFreshForPersona).toHaveBeenCalledWith(1, 'lists', '2026-01-01T00:00:00Z');
   });
 
   it('topic restart silently no-ops when there is no existing conv_id', async () => {

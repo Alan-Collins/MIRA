@@ -39,6 +39,11 @@ class JoinMessage(BaseModel):
     parent_conv_id: str | None = None
     user_id: str | None = None
     exercise_id: int | None = None
+    # TA office hours: which topic this session is for. `topic_uid` is
+    # authoritative; `topic_index` is the pre-uid fallback, still accepted so
+    # a tab that joined before a deploy keeps working (see
+    # `ChatService._resolve_topic_uid`).
+    topic_uid: str | None = None
     topic_index: int | None = None
     mode: str | None = None
     # Snapshot of the student's live editor buffer at the moment the mentor popup

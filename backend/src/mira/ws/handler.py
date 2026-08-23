@@ -85,6 +85,7 @@ class WSHandler:
                 user=user,
                 ws=ws,
                 exercise_id=msg.exercise_id,
+                topic_uid=msg.topic_uid,
                 topic_index=msg.topic_index,
                 mode=msg.mode,
                 parent_code=msg.parent_code,

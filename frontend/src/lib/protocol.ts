@@ -9,6 +9,10 @@ export interface JoinMessage {
   parent_conv_id?: string | null;
   user_id?: string | null;
   exercise_id?: number | null;
+  // TA office hours: which topic this session is for. `topic_uid` is
+  // authoritative; `topic_index` is the pre-uid fallback the server still
+  // accepts for a tab that joined before a deploy.
+  topic_uid?: string | null;
   topic_index?: number | null;
   mode?: string | null;
   // Snapshot of the student's live editor buffer at the moment the mentor popup

@@ -326,7 +326,10 @@ class ChatService:
         # Overridable in tests so a run's marker is predictable.
         self._aidev_marker: str | None = None
         # conv_id → topic index for student persona (None means all topics).
-        self._session_topic_index: dict[str, int | None] = {}
+        # The TA topic a session is bound to, by **uid**. Resolved once at
+        # join (see `_resolve_topic_uid`) so a manager reordering the topic
+        # list cannot move a live session onto a different topic.
+        self._session_topic_uid: dict[str, str | None] = {}
         # conv_id → the exercise's cached sandbox file listing, read once at join
         # time so rendering a system prompt never touches the DB (or a container).
         self._session_sandbox_listing: dict[str, Any] = {}
@@ -395,6 +398,7 @@ class ChatService:
         user: UserRef | None,
         ws: Any,
         exercise_id: int | None = None,
+        topic_uid: str | None = None,
         topic_index: int | None = None,
         mode: str | None = None,
         parent_code: str | None = None,
@@ -418,11 +422,14 @@ class ChatService:
                 if exercise_id is not None else None
             )
             self._session_exercise[conv_id] = exercise
-            self._session_topic_index[conv_id] = topic_index
+            resolved_topic_uid = self._resolve_topic_uid(
+                exercise, topic_uid, topic_index
+            )
+            self._session_topic_uid[conv_id] = resolved_topic_uid or None
             if exercise is not None:
                 await self._repo.set_session_exercise(conv_id, exercise.id)
                 await self._repo.set_session_topic(
-                    conv_id, self._resolve_topic_uid(exercise, topic_index) or None
+                    conv_id, resolved_topic_uid or None
                 )
         elif (
             kind in ("pair_coder", "broken_code", "ai_assisted_dev")
@@ -651,21 +658,36 @@ class ChatService:
         return True
 
     def _resolve_topic_uid(
-        self, exercise: Exercise | None, topic_index: int | None
+        self,
+        exercise: Exercise | None,
+        topic_uid: str | None = None,
+        topic_index: int | None = None,
     ) -> str:
-        """Return the topic_uid for the given (exercise, topic_index), or '' for parent."""
-        if exercise is None or topic_index is None or exercise.kind != "ta_office_hours":
+        """The topic this session is bound to, or '' for the parent row.
+
+        A uid is honoured only when it names a topic the exercise still has: one
+        left over from a topic the manager deleted must not silently bind the
+        session to a neighbour. ``topic_index`` is the pre-uid fallback, used
+        only when no uid is supplied — a tab that joined before a deploy still
+        sends one.
+        """
+        if exercise is None or exercise.kind != "ta_office_hours":
             return ""
         try:
             topics = json.loads(exercise.ta_topics_json or "[]")
         except json.JSONDecodeError:
             return ""
-        if not isinstance(topics, list) or topic_index < 0 or topic_index >= len(topics):
+        if not isinstance(topics, list):
             return ""
-        topic = topics[topic_index]
-        if not isinstance(topic, dict):
+        entries = [item for item in topics if isinstance(item, dict)]
+        if topic_uid:
+            for topic in entries:
+                if str(topic.get("uid", "")) == topic_uid:
+                    return topic_uid
             return ""
-        return str(topic.get("uid", ""))
+        if topic_index is None or topic_index < 0 or topic_index >= len(entries):
+            return ""
+        return str(entries[topic_index].get("uid", ""))
 
     async def _record_progress(
         self, conv_id: str, user_id: int | None, status: str
@@ -681,7 +703,7 @@ class ChatService:
         if exercise is None:
             return
         topic_uid = self._resolve_topic_uid(
-            exercise, self._session_topic_index.get(conv_id)
+            exercise, self._session_topic_uid.get(conv_id)
         )
         await self._user_state_repo.set_status(
             user_id, exercise.id, status=status, topic_uid=topic_uid
@@ -700,7 +722,7 @@ class ChatService:
         if exercise is None:
             return
         topic_uid = self._resolve_topic_uid(
-            exercise, self._session_topic_index.get(conv_id)
+            exercise, self._session_topic_uid.get(conv_id)
         )
         await self._user_state_repo.promote_to_in_progress(
             user_id, exercise.id, topic_uid=topic_uid
@@ -1179,7 +1201,7 @@ class ChatService:
         """
         self._code_state.pop(conv_id, None)
         self._session_exercise.pop(conv_id, None)
-        self._session_topic_index.pop(conv_id, None)
+        self._session_topic_uid.pop(conv_id, None)
         self._session_mode.pop(conv_id, None)
         self._session_parent_code.pop(conv_id, None)
         self._session_user.pop(conv_id, None)
@@ -2136,8 +2158,10 @@ class ChatService:
         try:
             persona = self._personas.resolve(conv_id)
             exercise = self._session_exercise.get(conv_id)
-            topic_index = self._session_topic_index.get(conv_id)
-            system = self._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
+            topic_uid = self._session_topic_uid.get(conv_id)
+            system = self._prompts.render(
+                persona.prompt_template, topics=format_topics(exercise, topic_uid)
+            )
             if exercise and exercise.manager_prompt:
                 system += "\n\n" + manager_prompt_block(exercise.manager_prompt)
             raw = await self._run_greeting_llm(conv_id, lambda: self._llm.complete(

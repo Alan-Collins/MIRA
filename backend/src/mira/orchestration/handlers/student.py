@@ -18,8 +18,10 @@ class StudentHandler(PersonaHandler):
         history = ctx.history
         persona = svc._personas.resolve(conv_id)
         exercise = svc._session_exercise.get(conv_id)
-        topic_index = svc._session_topic_index.get(conv_id)
-        system = svc._prompts.render(persona.prompt_template, topics=format_topics(exercise, topic_index))
+        topic_uid = svc._session_topic_uid.get(conv_id)
+        system = svc._prompts.render(
+            persona.prompt_template, topics=format_topics(exercise, topic_uid)
+        )
         if exercise and exercise.manager_prompt:
             system += "\n\n" + manager_prompt_block(exercise.manager_prompt)
         criteria = criteria_block(exercise)

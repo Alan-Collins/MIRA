@@ -211,36 +211,36 @@ describe('getOrCreateConvIdForPersona', () => {
 
   it('returns a server conv_id on first call starting with "office_hours-"', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const id = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const id = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
     expect(id).toMatch(/^office_hours-/);
   });
 
-  it('is stable on repeated calls for same exerciseId+topicIndex+updatedAt', async () => {
+  it('is stable on repeated calls for same exerciseId+topicUid+updatedAt', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const a = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const b = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const a = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
+    const b = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
     expect(a).toBe(b);
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it('returns a different conv_id for a different topicIndex', async () => {
+  it('returns a different conv_id for a different topicUid', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const t0 = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const t1 = await getOrCreateConvIdForPersona(1, 1, '2026-01-01T00:00:00Z');
+    const t0 = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
+    const t1 = await getOrCreateConvIdForPersona(1, 'tuples', '2026-01-01T00:00:00Z');
     expect(t0).not.toBe(t1);
   });
 
   it('returns a different conv_id for a different exerciseId', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const ex1 = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const ex2 = await getOrCreateConvIdForPersona(2, 0, '2026-01-01T00:00:00Z');
+    const ex1 = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
+    const ex2 = await getOrCreateConvIdForPersona(2, 'lists', '2026-01-01T00:00:00Z');
     expect(ex1).not.toBe(ex2);
   });
 
   it('returns a different conv_id for a different updatedAt (exercise updated)', async () => {
     const { getOrCreateConvIdForPersona } = await import('./convId');
-    const v1 = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const v2 = await getOrCreateConvIdForPersona(1, 0, '2026-02-01T00:00:00Z');
+    const v1 = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
+    const v2 = await getOrCreateConvIdForPersona(1, 'lists', '2026-02-01T00:00:00Z');
     expect(v1).not.toBe(v2);
   });
 });
@@ -254,17 +254,17 @@ describe('freshConvIdForPersona', () => {
 
   it('always calls the server (generates a new id each call)', async () => {
     const { freshConvIdForPersona } = await import('./convId');
-    const a = await freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const b = await freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const a = await freshConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
+    const b = await freshConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
     expect(a).not.toBe(b);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('overwrites stored id so getOrCreateConvIdForPersona returns the fresh one', async () => {
     const { getOrCreateConvIdForPersona, freshConvIdForPersona } = await import('./convId');
-    await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const fresh = await freshConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
-    const restored = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
+    const fresh = await freshConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
+    const restored = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
     expect(restored).toBe(fresh);
   });
 });
@@ -278,16 +278,16 @@ describe('peekConvIdForPersona', () => {
 
   it('returns null without calling the server when no id is stored', async () => {
     const { peekConvIdForPersona } = await import('./convId');
-    expect(peekConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toBeNull();
+    expect(peekConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z')).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('returns the stored persona conv_id without creating one', async () => {
     const { getOrCreateConvIdForPersona, peekConvIdForPersona } = await import('./convId');
-    const id = await getOrCreateConvIdForPersona(1, 0, '2026-01-01T00:00:00Z');
+    const id = await getOrCreateConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z');
     vi.mocked(fetch).mockClear();
 
-    expect(peekConvIdForPersona(1, 0, '2026-01-01T00:00:00Z')).toBe(id);
+    expect(peekConvIdForPersona(1, 'lists', '2026-01-01T00:00:00Z')).toBe(id);
     expect(fetch).not.toHaveBeenCalled();
   });
 });
@@ -473,13 +473,13 @@ describe('cross-user isolation', () => {
   it('two different users get independent persona conv_ids for the same exercise', async () => {
     localStorage.setItem('mira:username', 'alice');
     const { getOrCreateConvIdForPersona: getA } = await import('./convId');
-    const aliceId = await getA(2, 0, '2026-01-01T00:00:00Z');
+    const aliceId = await getA(2, 'lists', '2026-01-01T00:00:00Z');
 
     vi.resetModules();
     mockFetch();
     localStorage.setItem('mira:username', 'bob');
     const { getOrCreateConvIdForPersona: getB } = await import('./convId');
-    const bobId = await getB(2, 0, '2026-01-01T00:00:00Z');
+    const bobId = await getB(2, 'lists', '2026-01-01T00:00:00Z');
 
     expect(aliceId).not.toBe(bobId);
   });
@@ -487,7 +487,7 @@ describe('cross-user isolation', () => {
   it('bob does not reuse a conv_id stored by alice after she logs out', async () => {
     localStorage.setItem('mira:username', 'alice');
     const { getOrCreateConvIdForPersona: getA } = await import('./convId');
-    const aliceId = await getA(2, 0, '2026-01-01T00:00:00Z');
+    const aliceId = await getA(2, 'lists', '2026-01-01T00:00:00Z');
 
     localStorage.removeItem('mira:username');
     localStorage.removeItem('mira:token');
@@ -496,7 +496,7 @@ describe('cross-user isolation', () => {
     mockFetch();
     localStorage.setItem('mira:username', 'bob');
     const { getOrCreateConvIdForPersona: getB } = await import('./convId');
-    const bobId = await getB(2, 0, '2026-01-01T00:00:00Z');
+    const bobId = await getB(2, 'lists', '2026-01-01T00:00:00Z');
 
     expect(bobId).not.toBe(aliceId);
   });

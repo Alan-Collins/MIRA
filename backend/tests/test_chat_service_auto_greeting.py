@@ -184,8 +184,8 @@ async def test_auto_greeting_not_sent_on_reconnect() -> None:
     llm.complete.assert_not_called()
 
 
-async def test_auto_greeting_uses_topic_index_in_system_prompt() -> None:
-    """Auto-greeting must use topic_index so only one topic appears in the LLM prompt."""
+async def test_auto_greeting_uses_topic_uid_in_system_prompt() -> None:
+    """Auto-greeting must use the session's topic so only one appears in the prompt."""
     from mira.storage.exercise_repository import Exercise
 
     service, repo, ws, llm = _make_service()
@@ -223,7 +223,7 @@ async def test_auto_greeting_uses_topic_index_in_system_prompt() -> None:
         created_at="t", updated_at="t",
     )
     service._session_exercise["office_hours-abc"] = ex
-    service._session_topic_index["office_hours-abc"] = 1
+    service._session_topic_uid["office_hours-abc"] = "tuples"
 
     await repo.ensure_session("office_hours-abc", kind="student")
     await service._send_auto_greeting("office_hours-abc")

@@ -195,7 +195,7 @@ describe('OfficeHoursView — routeState', () => {
   async function renderWithRouteState(routeState: {
     convId: string;
     exerciseId?: number;
-    topicIndex?: number;
+    topicUid?: string;
     exercise?: { allow_student_reset?: boolean };
   }) {
     const { OfficeHoursView } = await import('./OfficeHoursView');
@@ -219,10 +219,10 @@ describe('OfficeHoursView — routeState', () => {
     );
   });
 
-  it('includes topic_index in join message when provided', async () => {
-    await renderWithRouteState({ convId: 'office_hours-route-id', exerciseId: 42, topicIndex: 1 });
+  it('includes topic_uid in join message when provided', async () => {
+    await renderWithRouteState({ convId: 'office_hours-route-id', exerciseId: 42, topicUid: 'tuples' });
     expect(mockSend).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'join', topic_index: 1 })
+      expect.objectContaining({ type: 'join', topic_uid: 'tuples' })
     );
   });
 
@@ -376,10 +376,10 @@ describe('OfficeHoursView — handleClearChat', () => {
     vi.unstubAllGlobals();
   });
 
-  it('includes exercise_id and topic_index in every fresh join after Start Again', async () => {
+  it('includes exercise_id and topic_uid in every fresh join after Start Again', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('confirm', () => true);
-    await renderOfficeHoursView({ exerciseId: 42, topicIndex: 2 });
+    await renderOfficeHoursView({ exerciseId: 42, topicUid: 'dicts' });
     mockFetch.mockReturnValueOnce(makeExerciseResponse());
     mockSend.mockClear();
     await user.click(screen.getByText('Start Again'));
@@ -398,7 +398,7 @@ describe('OfficeHoursView — handleClearChat', () => {
       .filter((m) => m.type === 'join' && m.conv_id === 'office_hours-test-id-fresh');
     freshJoins.forEach((j) => {
       expect(j.exercise_id).toBe(42);
-      expect(j.topic_index).toBe(2);
+      expect(j.topic_uid).toBe('dicts');
     });
     vi.unstubAllGlobals();
   });
@@ -506,7 +506,7 @@ describe('OfficeHoursView — Leave Session', () => {
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     const { OfficeHoursView } = await import('./OfficeHoursView');
-    render(<OfficeHoursView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
+    render(<OfficeHoursView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicUid: 'lists', exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));
@@ -863,7 +863,7 @@ describe("OfficeHoursView — I'm finished button", () => {
     const listener = (e: Event) => events.push(e as CustomEvent);
     window.addEventListener('mira:navigate', listener);
     const { OfficeHoursView } = await import('./OfficeHoursView');
-    render(<OfficeHoursView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicIndex: 0, exercise }} />);
+    render(<OfficeHoursView routeState={{ convId: 'office_hours-route-id', exerciseId: 5, topicUid: 'lists', exercise }} />);
     await waitFor(() => screen.getByRole('textbox'));
     mockSend.mockClear();
     await user.click(screen.getByRole('button', { name: /leave session/i }));

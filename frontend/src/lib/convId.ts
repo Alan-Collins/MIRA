@@ -186,10 +186,13 @@ export async function freshMentorStandaloneConvId(index: number): Promise<string
 
 // ---------------------------------------------------------------------------
 // Per-persona (TA office hours): one conv_id per exercise × topic × version
+//
+// Keyed on the topic's **uid**, never its position: reordering the topic list
+// in the authoring form used to hand every session to a different topic.
 // ---------------------------------------------------------------------------
 
-function personaKey(exerciseId: number, topicIndex: number, updatedAt: string): string {
-  return `${exerciseId}_${topicIndex}_${updatedAt}`;
+function personaKey(exerciseId: number, topicUid: string, updatedAt: string): string {
+  return `${exerciseId}_${topicUid}_${updatedAt}`;
 }
 
 function loadPersonaMap(): Record<string, string> {
@@ -206,9 +209,9 @@ function savePersonaMap(map: Record<string, string>): void {
   } catch { /* storage unavailable */ }
 }
 
-export async function getOrCreateConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): Promise<string> {
+export async function getOrCreateConvIdForPersona(exerciseId: number, topicUid: string, updatedAt: string): Promise<string> {
   const map = loadPersonaMap();
-  const key = personaKey(exerciseId, topicIndex, updatedAt);
+  const key = personaKey(exerciseId, topicUid, updatedAt);
   if (map[key]) return map[key];
   const id = await createConversation('ta_office_hours');
   map[key] = id;
@@ -216,14 +219,14 @@ export async function getOrCreateConvIdForPersona(exerciseId: number, topicIndex
   return id;
 }
 
-export function peekConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): string | null {
+export function peekConvIdForPersona(exerciseId: number, topicUid: string, updatedAt: string): string | null {
   const map = loadPersonaMap();
-  return map[personaKey(exerciseId, topicIndex, updatedAt)] ?? null;
+  return map[personaKey(exerciseId, topicUid, updatedAt)] ?? null;
 }
 
-export async function freshConvIdForPersona(exerciseId: number, topicIndex: number, updatedAt: string): Promise<string> {
+export async function freshConvIdForPersona(exerciseId: number, topicUid: string, updatedAt: string): Promise<string> {
   const map = loadPersonaMap();
-  const key = personaKey(exerciseId, topicIndex, updatedAt);
+  const key = personaKey(exerciseId, topicUid, updatedAt);
   const id = await createConversation('ta_office_hours');
   map[key] = id;
   savePersonaMap(map);

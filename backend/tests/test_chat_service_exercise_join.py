@@ -1,4 +1,4 @@
-"""Chat service — exercise_id/topic_index routing in on_join and on_chat_message."""
+"""Chat service — exercise_id/topic routing in on_join and on_chat_message."""
 
 from __future__ import annotations
 
@@ -183,8 +183,28 @@ async def test_on_join_without_exercise_id_caches_no_exercise():
     assert service._session_exercise["office_hours-abc"] is None
 
 
-async def test_on_join_stores_topic_index():
-    """topic_index from join message is stored for use in subsequent chat messages."""
+async def test_on_join_stores_topic_uid():
+    """topic_uid from the join message is stored for subsequent chat messages."""
+    ex = _ta_exercise(exercise_id=1)
+    exercise_repo = FakeExerciseRepo({1: ex})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="office_hours-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user=None,
+        ws=ws,
+        exercise_id=1,
+        topic_uid="dicts",
+        mode=None,
+    )
+
+    assert service._session_topic_uid["office_hours-abc"] == "dicts"
+
+
+async def test_on_join_resolves_legacy_topic_index_to_a_uid():
+    """A tab that joined before uids shipped still sends an index."""
     ex = _ta_exercise(exercise_id=1)
     exercise_repo = FakeExerciseRepo({1: ex})
     service, _, ws, _ = _make_service(exercise_repo)
@@ -200,10 +220,30 @@ async def test_on_join_stores_topic_index():
         mode=None,
     )
 
-    assert service._session_topic_index["office_hours-abc"] == 2
+    assert service._session_topic_uid["office_hours-abc"] == "dicts"
 
 
-async def test_on_join_stores_none_topic_index_when_not_given():
+async def test_on_join_drops_a_topic_uid_the_exercise_no_longer_has():
+    """A topic deleted under a live session must not bind it to a neighbour."""
+    ex = _ta_exercise(exercise_id=1)
+    exercise_repo = FakeExerciseRepo({1: ex})
+    service, _, ws, _ = _make_service(exercise_repo)
+
+    await service.on_join(
+        conv_id="office_hours-abc",
+        is_popup=False,
+        parent_conv_id=None,
+        user=None,
+        ws=ws,
+        exercise_id=1,
+        topic_uid="deleted-topic",
+        mode=None,
+    )
+
+    assert service._session_topic_uid.get("office_hours-abc") is None
+
+
+async def test_on_join_stores_none_topic_uid_when_not_given():
     exercise_repo = FakeExerciseRepo({})
     service, _, ws, _ = _make_service(exercise_repo)
 
@@ -214,11 +254,11 @@ async def test_on_join_stores_none_topic_index_when_not_given():
         user=None,
         ws=ws,
         exercise_id=None,
-        topic_index=None,
+        topic_uid=None,
         mode=None,
     )
 
-    assert service._session_topic_index.get("office_hours-abc") is None
+    assert service._session_topic_uid.get("office_hours-abc") is None
 
 
 # ---------------------------------------------------------------------------
@@ -264,12 +304,12 @@ async def test_on_join_mode_none_when_not_given():
 
 
 # ---------------------------------------------------------------------------
-# on_chat_message: topic_index used in system prompt
+# on_chat_message: topic_uid used in system prompt
 # ---------------------------------------------------------------------------
 
 
-async def test_on_chat_message_student_uses_topic_index():
-    """Student prompt contains only the topic at topic_index, not all topics."""
+async def test_on_chat_message_student_uses_topic_uid():
+    """Student prompt contains only the named topic, not all topics."""
     ex = _ta_exercise(exercise_id=1)
     exercise_repo = FakeExerciseRepo({1: ex})
     llm_reply = '{"response_message": "I need help", "code": {"language": "none", "content": "", "args": ""}}'
@@ -281,9 +321,9 @@ async def test_on_chat_message_student_uses_topic_index():
     await repo.append_message("office_hours-abc", "user", "Hi, how can I help?", hidden=True)
     await repo.append_message("office_hours-abc", "assistant", llm_reply)
 
-    # Set session state as if on_join was already called with topic_index=1
+    # Set session state as if on_join was already called for the tuples topic
     service._session_exercise["office_hours-abc"] = ex
-    service._session_topic_index["office_hours-abc"] = 1
+    service._session_topic_uid["office_hours-abc"] = "tuples"
 
     await service.on_chat_message(conv_id="office_hours-abc", content="Hello")
 
@@ -295,8 +335,8 @@ async def test_on_chat_message_student_uses_topic_index():
     assert "Never reveal" in system_prompt
 
 
-async def test_on_chat_message_student_no_topic_index_uses_all_topics():
-    """Without a topic_index, student prompt includes all topics."""
+async def test_on_chat_message_student_no_topic_uid_uses_all_topics():
+    """Without a topic, the student prompt includes all of them."""
     ex = _ta_exercise(exercise_id=1)
     exercise_repo = FakeExerciseRepo({1: ex})
     llm_reply = '{"response_message": "Hi", "code": {"language": "none", "content": "", "args": ""}}'
@@ -308,7 +348,7 @@ async def test_on_chat_message_student_no_topic_index_uses_all_topics():
     await repo.append_message("office_hours-abc", "assistant", llm_reply)
 
     service._session_exercise["office_hours-abc"] = ex
-    service._session_topic_index["office_hours-abc"] = None
+    service._session_topic_uid["office_hours-abc"] = None
 
     await service.on_chat_message(conv_id="office_hours-abc", content="Hello")
 

@@ -47,7 +47,7 @@ export function PersonaSelectView({ exercise }: Props) {
   const [reportTitle, setReportTitle] = useState('');
   const [reportDescription, setReportDescription] = useState('');
   const [reportError, setReportError] = useState<string | null>(null);
-  const [restartTopic, setRestartTopic] = useState<{ topic: TaTopic; topicIndex: number } | null>(null);
+  const [restartTopic, setRestartTopic] = useState<TaTopic | null>(null);
   const [shareNotice, setShareNotice] = useState<ShareNotice | null>(null);
   const [debriefTopic, setDebriefTopic] = useState<TaTopic | null>(null);
   const [debriefData, setDebriefData] = useState<Debrief | null>(null);
@@ -102,20 +102,21 @@ export function PersonaSelectView({ exercise }: Props) {
   }, [refreshProgress]);
 
   async function handlePersonaClick(topicIndex: number) {
+    const topicUid = topics[topicIndex]?.uid ?? '';
     if (testDraftId !== null) {
       const session = await createTestSession(testDraftId, topicIndex);
       navigate('ta-office-hours', {
         exerciseId: testDraftId,
-        topicIndex,
+        topicUid,
         convId: session.conv_id,
         exercise,
       });
       return;
     }
-    const convId = await getOrCreateConvIdForPersona(exercise.id, topicIndex, exercise.updated_at);
+    const convId = await getOrCreateConvIdForPersona(exercise.id, topicUid, exercise.updated_at);
     navigate('ta-office-hours', {
       exerciseId: exercise.id,
-      topicIndex,
+      topicUid,
       convId,
       exercise,
     });
@@ -176,11 +177,11 @@ export function PersonaSelectView({ exercise }: Props) {
     window.setTimeout(() => setShareNotice(null), 4000);
   }
 
-  async function shareWithMentor(topic: TaTopic, topicIndex: number) {
+  async function shareWithMentor(topic: TaTopic) {
     const token = getToken();
     if (!token) return;
     const body: Record<string, string> = { topic_uid: topic.uid };
-    const convId = peekConvIdForPersona(exercise.id, topicIndex, exercise.updated_at);
+    const convId = peekConvIdForPersona(exercise.id, topic.uid, exercise.updated_at);
     if (convId) body.conv_id = convId;
     try {
       const resp = await fetch(`/exercises/${exercise.id}/share-with-mentor`, {
@@ -201,15 +202,15 @@ export function PersonaSelectView({ exercise }: Props) {
     }
   }
 
-  function requestRestart(topic: TaTopic, topicIndex: number) {
-    setRestartTopic({ topic, topicIndex });
+  function requestRestart(topic: TaTopic) {
+    setRestartTopic(topic);
   }
 
   async function confirmRestart() {
     if (!restartTopic) return;
     const target = restartTopic;
     setRestartTopic(null);
-    const convId = peekConvIdForPersona(exercise.id, target.topicIndex, exercise.updated_at);
+    const convId = peekConvIdForPersona(exercise.id, target.uid, exercise.updated_at);
     if (!convId) return;
     const token = getToken();
     if (!token) return;
@@ -222,7 +223,7 @@ export function PersonaSelectView({ exercise }: Props) {
       body: JSON.stringify({ conv_id: convId }),
     });
     if (!resp.ok) return;
-    await freshConvIdForPersona(exercise.id, target.topicIndex, exercise.updated_at);
+    await freshConvIdForPersona(exercise.id, target.uid, exercise.updated_at);
   }
 
   async function openDebrief(topic: TaTopic) {
@@ -251,7 +252,7 @@ export function PersonaSelectView({ exercise }: Props) {
     }
   }
 
-  function menuItemsFor(topic: TaTopic, topicIndex: number): CardMenuItem[] {
+  function menuItemsFor(topic: TaTopic): CardMenuItem[] {
     const items: CardMenuItem[] = [
       {
         label: 'Set Status',
@@ -264,9 +265,9 @@ export function PersonaSelectView({ exercise }: Props) {
     ];
     items.push({ label: 'Session Debrief', onClick: () => { void openDebrief(topic); } });
     if (exercise.allow_student_reset !== false) {
-      items.push({ label: 'Restart Conversation', onClick: () => requestRestart(topic, topicIndex) });
+      items.push({ label: 'Restart Conversation', onClick: () => requestRestart(topic) });
     }
-    items.push({ label: 'Share with my mentor', onClick: () => { void shareWithMentor(topic, topicIndex); } });
+    items.push({ label: 'Share with my mentor', onClick: () => { void shareWithMentor(topic); } });
     items.push({ label: 'Report a Problem', onClick: () => requestReport(topic) });
     return items;
   }
@@ -308,7 +309,7 @@ export function PersonaSelectView({ exercise }: Props) {
                   {testDraftId === null && (
                     <>
                       <ProgressDots state={status} completion={completions[topic.uid]} />
-                      <CardMenu items={menuItemsFor(topic, i)} ariaLabel={`Open menu for ${personaName}`} />
+                      <CardMenu items={menuItemsFor(topic)} ariaLabel={`Open menu for ${personaName}`} />
                     </>
                   )}
                 </div>

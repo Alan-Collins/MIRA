@@ -25,14 +25,33 @@ TOPICS: list[str] = [
 ]
 
 
-def format_topics(exercise: "Exercise | None" = None, topic_index: int | None = None) -> str:
+def format_topics(
+    exercise: "Exercise | None" = None,
+    topic_uid: str | None = None,
+    topic_index: int | None = None,
+) -> str:
+    """The topic block for the student persona's system prompt.
+
+    Resolution is **by uid**. Topics have always carried one, but this resolved
+    by position, so a manager reordering the list in the authoring form silently
+    changed which topic every live session was playing. An unknown uid (the
+    topic was deleted) falls back to the whole set rather than to whatever now
+    occupies that position.
+
+    ``topic_index`` is the pre-uid fallback, honoured only when no uid is given
+    — a browser tab that joined before a deploy still sends one.
+    """
     if exercise:
         try:
             raw_topics = json.loads(exercise.ta_topics_json or "[]")
         except json.JSONDecodeError:
             raw_topics = []
         topics = [item for item in raw_topics if isinstance(item, dict)]
-        if topic_index is not None and 0 <= topic_index < len(topics):
+        if topic_uid:
+            for topic in topics:
+                if str(topic.get("uid", "")) == topic_uid:
+                    return _format_ta_topic(topic)
+        elif topic_index is not None and 0 <= topic_index < len(topics):
             return _format_ta_topic(topics[topic_index])
         if topics:
             return "\n\n".join(_format_ta_topic(topic) for topic in topics)

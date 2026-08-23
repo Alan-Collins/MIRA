@@ -149,3 +149,59 @@ def test_format_topics_invalid_topic_records_skipped():
     result = format_topics(ex)
     assert "Why use lists?" in result
     assert "Why use tuples?" in result
+
+
+# ---------------------------------------------------------------------------
+# Topic resolution by uid
+#
+# Topics carry uids but were resolved by position, so reordering them in the
+# authoring form silently changed which topic a live session was playing.
+# ---------------------------------------------------------------------------
+
+
+def test_format_topics_with_uid_returns_that_topic():
+    ex = _ex([
+        _topic("lists", "Why use lists?", "Lists are mutable."),
+        _topic("tuples", "Why use tuples?", "Tuples are immutable."),
+    ])
+    result = format_topics(ex, topic_uid="tuples")
+    assert "Why use tuples?" in result
+    assert "Why use lists?" not in result
+
+
+def test_format_topics_uid_survives_a_reorder():
+    """The whole point: the same uid must resolve to the same topic after the
+    manager reorders the list."""
+    before = _ex([
+        _topic("lists", "Why use lists?", "Lists are mutable."),
+        _topic("tuples", "Why use tuples?", "Tuples are immutable."),
+        _topic("dicts", "Why use dicts?", "Dicts map keys to values."),
+    ])
+    after = _ex([
+        _topic("dicts", "Why use dicts?", "Dicts map keys to values."),
+        _topic("tuples", "Why use tuples?", "Tuples are immutable."),
+        _topic("lists", "Why use lists?", "Lists are mutable."),
+    ])
+    assert format_topics(before, topic_uid="lists") == format_topics(after, topic_uid="lists")
+
+
+def test_format_topics_unknown_uid_returns_all_topics():
+    """A topic deleted out from under a live session falls back to the whole
+    set rather than to whatever now sits at its old position."""
+    ex = _ex([
+        _topic("lists", "Why use lists?", "Lists are mutable."),
+        _topic("tuples", "Why use tuples?", "Tuples are immutable."),
+    ])
+    result = format_topics(ex, topic_uid="deleted")
+    assert "Why use lists?" in result
+    assert "Why use tuples?" in result
+
+
+def test_format_topics_uid_wins_over_index():
+    ex = _ex([
+        _topic("lists", "Why use lists?", "Lists are mutable."),
+        _topic("tuples", "Why use tuples?", "Tuples are immutable."),
+    ])
+    result = format_topics(ex, topic_uid="tuples", topic_index=0)
+    assert "Why use tuples?" in result
+    assert "Why use lists?" not in result
