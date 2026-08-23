@@ -3159,6 +3159,76 @@ describe('ExerciseConfigView — objectives reference panel', () => {
     expect(screen.queryByTestId('objectives-ref-summary')).not.toBeInTheDocument();
     expect(localStorage.getItem('mira_objectives_panel_open')).toBe('0');
   });
+
+  // Targeting is exactly what a save changes, so a panel that only reloads on a
+  // page load misreports every objective the author has just covered — and an
+  // author writing several exercises in one sitting is the case this panel is for.
+  describe('refreshing targeting after a mutation', () => {
+    // Coverage answers "untargeted" until the exercise is saved, "targeted" after.
+    function stubCoverageFlip(mutation: (url: string, opts?: RequestInit) => boolean) {
+      let saved = false;
+      mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+        if (mutation(String(url), opts)) {
+          saved = true;
+          return makeResponse({ id: 99 });
+        }
+        // Module 20, so the list filter the panel follows still shows them.
+        if (String(url).startsWith('/exercises?kind='))
+          return makeResponse(EXERCISES.map((e) => ({ ...e, module_id: 20 })));
+        if (url === '/courses') return makeResponse([COURSE_RUN]);
+        if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(TWO_MODULE_DETAIL);
+        if (url === `/courses/${COURSE_RUN.slug}/coverage`) {
+          if (!saved) return makeResponse(PANEL_COVERAGE);
+          return makeResponse({
+            objectives: PANEL_COVERAGE.objectives.map((o) => ({
+              ...o,
+              covered: true,
+              untargeted_criteria: [],
+            })),
+          });
+        }
+        return makeResponse([]);
+      });
+    }
+
+    it('re-reads coverage after an exercise is saved', async () => {
+      stubCoverageFlip((url, opts) => url === '/exercises' && opts?.method === 'POST');
+      const user = userEvent.setup();
+      await renderView();
+      await waitFor(() => screen.getByLabelText(/filter by module/i));
+      await user.click(screen.getByRole('button', { name: /^objectives/i }));
+      await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+      await waitFor(() => screen.getByTestId('objectives-ref-summary'));
+      expect(screen.getByTestId('objectives-ref-summary')).toHaveTextContent('0 of 2 criteria targeted');
+
+      await user.click(screen.getByRole('button', { name: /new exercise/i }));
+      await user.type(screen.getByLabelText(/title/i), 'Tuple drill');
+      await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+      await waitFor(() =>
+        expect(screen.getByTestId('objectives-ref-summary')).toHaveTextContent('2 of 2 criteria targeted'),
+      );
+    });
+
+    it('re-reads coverage after an exercise is deleted', async () => {
+      stubCoverageFlip((url, opts) => url === '/exercises/1' && opts?.method === 'DELETE');
+      const user = userEvent.setup();
+      await renderView();
+      await waitFor(() => screen.getByLabelText(/filter by module/i));
+      await user.click(screen.getByRole('button', { name: /^objectives/i }));
+      await user.selectOptions(screen.getByLabelText(/filter by module/i), '20');
+      await waitFor(() => screen.getByTestId('objectives-ref-summary'));
+      expect(screen.getByTestId('objectives-ref-summary')).toHaveTextContent('0 of 2 criteria targeted');
+
+      await user.click(screen.getAllByRole('button', { name: /delete/i })[0]);
+      const dialog = screen.getByRole('dialog');
+      await user.click(within(dialog).getByRole('button', { name: /^delete$/i }));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('objectives-ref-summary')).toHaveTextContent('2 of 2 criteria targeted'),
+      );
+    });
+  });
 });
 
 

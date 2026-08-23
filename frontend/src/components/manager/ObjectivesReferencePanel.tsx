@@ -24,6 +24,13 @@ import { LITERAL_VERB, VERB_OPTIONS, normalizeVerb, verbShortLabel } from '../..
 //
 // Read-only on purpose. Targeting is *selected* in the form's ObjectivePicker; duplicating
 // checkboxes here would give an author two places to express the same intent.
+//
+// Its filters compose, and each answers one question an author asks while choosing what to
+// build next: gaps only (what is still untargeted), targetable here only (what this tab
+// could grade), and a verb *set* (what kind of evidence). The targeting it reports is
+// re-read after every save and delete — see `refreshCoverage` in ExerciseConfigView — so an
+// author writing several exercises in one sitting is not told their own last exercise is
+// still a gap.
 
 export type PanelCriterion = {
   criterion_uid: string;
@@ -59,7 +66,11 @@ type Props = {
   onResizeStart: () => void;
 };
 
-const ALL_VERBS = 'all';
+// A verb's label in the filter list. The literal verb is spelled out, because
+// "literal" alone reads as a criterion property rather than the absence of one.
+function verbFilterLabel(verb: string): string {
+  return verb === LITERAL_VERB ? 'literal (no controlled verb)' : verbShortLabel(verb);
+}
 
 export function ObjectivesReferencePanel({
   moduleTitle,
@@ -74,7 +85,19 @@ export function ObjectivesReferencePanel({
   onResizeStart,
 }: Props) {
   const [gapsOnly, setGapsOnly] = useState(false);
-  const [verbFilter, setVerbFilter] = useState<string>(ALL_VERBS);
+  // Hides criteria the active kind could never grade. Blocking misfits only: a
+  // criterion that merely caps at partial is still targetable here, so filtering
+  // it out would hide a real option rather than an impossible one.
+  const [targetableOnly, setTargetableOnly] = useState(false);
+  // A *set* of verbs, not one: an exercise routinely targets criteria of several
+  // verbs at once, and a single-choice dropdown made the author re-read the panel
+  // once per verb to assemble one exercise's target list. Empty means no filter,
+  // which is also what unchecking the last verb returns to — the alternative,
+  // an empty set meaning "show nothing", is a dead end reached by one click.
+  const [verbFilter, setVerbFilter] = useState<ReadonlySet<string>>(new Set());
+  // The nine verbs would push the objective list off a 320px panel, so the list
+  // is disclosed rather than always on.
+  const [verbsOpen, setVerbsOpen] = useState(false);
   // Off by default: exercise titles are long enough to bury the criteria they annotate.
   const [showExercises, setShowExercises] = useState(false);
   // Excluding an objective from practice *is* the decision not to build an exercise
@@ -135,6 +158,14 @@ export function ObjectivesReferencePanel({
     [rows],
   );
 
+  // Computed over the unfiltered set, so applying the filter never removes the
+  // control that applied it. Most kinds have no blocking rule at all, and a
+  // checkbox that cannot change the list reads as a filter already in force.
+  const hasBlockingFit = useMemo(
+    () => rows.some((row) => row.criteria.some((c) => c.fit?.severity === 'blocking')),
+    [rows],
+  );
+
   const visible = useMemo(
     () =>
       rows
@@ -146,18 +177,19 @@ export function ObjectivesReferencePanel({
           criteria: row.criteria.filter(
             (c) =>
               (!gapsOnly || c.state !== 'targeted') &&
-              (verbFilter === ALL_VERBS || normalizeVerb(c.criterion.verb) === verbFilter),
+              (!targetableOnly || c.fit?.severity !== 'blocking') &&
+              (verbFilter.size === 0 || verbFilter.has(normalizeVerb(c.criterion.verb))),
           ),
         }))
         .filter((row) => {
           if (row.criteria.length > 0) return true;
           // An objective with no criteria at all is still a gap worth showing, but only
-          // when no verb filter is active — it has no verb to match.
+          // when no per-criterion filter is active — it has nothing for one to match.
           if ((row.obj.criteria ?? []).length > 0) return false;
-          if (verbFilter !== ALL_VERBS) return false;
+          if (verbFilter.size > 0 || targetableOnly) return false;
           return !gapsOnly || (row.state !== 'targeted' && row.state !== 'excluded');
         }),
-    [rows, gapsOnly, verbFilter, showExcluded],
+    [rows, gapsOnly, targetableOnly, verbFilter, showExcluded],
   );
 
   // Built from the same `visible` list the panel renders, so the copy is exactly
@@ -180,6 +212,14 @@ export function ObjectivesReferencePanel({
       })),
     [visible, showExercises],
   );
+
+  function toggleVerb(verb: string) {
+    setVerbFilter((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(verb)) next.add(verb);
+      return next;
+    });
+  }
 
   async function copyMarkdown() {
     try {
@@ -265,17 +305,61 @@ export function ObjectivesReferencePanel({
                 />
                 Gaps only
               </label>
-              <label className="objectives-ref__verb-filter">
-                Verb
-                <select value={verbFilter} onChange={(e) => setVerbFilter(e.target.value)}>
-                  <option value={ALL_VERBS}>All verbs</option>
-                  {VERB_OPTIONS.map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.value === LITERAL_VERB ? 'literal (no controlled verb)' : verbShortLabel(o.value)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {/* Only offered where it can do something: on a kind with no blocking
+                  rule it would be a checkbox that never changes the list. */}
+              {hasBlockingFit && (
+                <label
+                  className="checkbox-label"
+                  title={`Hide criteria a ${activeKindLabel} exercise could never grade`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={targetableOnly}
+                    onChange={(e) => setTargetableOnly(e.target.checked)}
+                  />
+                  Targetable here only
+                </label>
+              )}
+              <div className="objectives-ref__verb-filter">
+                <button
+                  type="button"
+                  className="objectives-ref__verb-summary"
+                  aria-expanded={verbsOpen}
+                  onClick={() => setVerbsOpen((v) => !v)}
+                >
+                  <span aria-hidden="true">{verbsOpen ? '▾' : '▸'}</span> Verbs
+                  <span className="objectives-ref__verb-count">
+                    {verbFilter.size === 0
+                      ? 'All verbs'
+                      : `${verbFilter.size} verb${verbFilter.size === 1 ? '' : 's'}`}
+                  </span>
+                </button>
+                {verbsOpen && (
+                  <div className="objectives-ref__verb-list">
+                    {VERB_OPTIONS.map((o) => (
+                      <label key={o.value} className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          checked={verbFilter.has(o.value)}
+                          onChange={() => toggleVerb(o.value)}
+                        />
+                        {verbFilterLabel(o.value)}
+                      </label>
+                    ))}
+                    {/* Absent while nothing is checked: an enabled control that
+                        cannot change anything reads as a filter already applied. */}
+                    {verbFilter.size > 0 && (
+                      <button
+                        type="button"
+                        className="btn-link objectives-ref__verb-clear"
+                        onClick={() => setVerbFilter(new Set())}
+                      >
+                        Clear verbs
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
               <label className="checkbox-label">
                 <input
                   type="checkbox"

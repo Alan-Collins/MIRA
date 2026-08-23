@@ -1080,7 +1080,8 @@
 
 /* `.checkbox-label` is only styled inside .exercise-form / .config-field, so the
    panel supplies its own box-to-text spacing. */
-.objectives-ref__controls .checkbox-label {
+.objectives-ref__controls .checkbox-label,
+.objectives-ref__verb-list .checkbox-label {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1088,16 +1089,58 @@
   cursor: pointer;
 }
 
+/* The verb filter is a disclosure, not a dropdown: nine checkboxes always open
+   would push the objective list off the bottom of a 320px panel. */
 .objectives-ref__verb-filter {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.objectives-ref__verb-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-muted);
   font-family: var(--font-code);
+}
+
+.objectives-ref__verb-summary:hover {
+  color: var(--text);
+}
+
+/* Pushed to the trailing edge so the count reads as the filter's state rather
+   than as part of the label — it is what the author checks without opening. */
+.objectives-ref__verb-count {
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+.objectives-ref__verb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--border);
+  margin-left: 4px;
+}
+
+.objectives-ref__verb-clear {
+  align-self: flex-start;
+  font-size: 11px;
+  margin-top: 2px;
 }
 
 .objectives-ref__fit-note {

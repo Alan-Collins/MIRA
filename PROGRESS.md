@@ -1,5 +1,33 @@
 # Progress
 
+## ✅ The objectives panel filters by targetability and by a set of verbs, and refreshes on save (2026-08-23)
+
+Three changes to the exercise-authoring objectives sidebar, all in service of the same workflow:
+an author writing several exercises in one sitting, deciding what to build next.
+
+**Targeting is re-read after every save and delete.** The panel loaded coverage once, at mount, so
+the second exercise of a session was authored against a reading that still called the first one's
+criteria untargeted — the exact reading the panel exists to give. `refreshCoverage` in
+`ExerciseConfigView` now re-fetches after both mutations (a delete frees criteria as surely as a
+save claims them), for the list filter's run *and* the open form's run, deduplicated because they
+are usually the same one. Failures are swallowed: the save already succeeded, and a panel one
+mutation out of date beats blanking one the author is reading.
+
+**A "Targetable here only" filter.** The verb × kind fit rules already dimmed criteria the active
+tab could never grade; there was no way to filter by them. Blocking misfits only — a criterion
+that merely caps at partial is still targetable, so hiding it would conceal a real option. The
+checkbox is offered only on a kind that actually rules something out, since most kinds have no
+blocking rule and a checkbox that cannot change the list reads as a filter already in force.
+
+**The verb dropdown is now a checkbox set.** One exercise routinely targets criteria of several
+verbs, and single-choice forced the author to re-read the panel once per verb to assemble one
+exercise's target list. Nine checkboxes always open would push the objective list off a 320px
+panel, so they sit behind a disclosure whose summary carries the state ("All verbs" / "2 verbs").
+An empty set means no filter — the same place "Clear verbs" returns to — rather than "show
+nothing", which would be a dead end one click away.
+
+2256 frontend tests pass (41 in the panel's own file, up from 30); `tsc -b` clean.
+
 ## ✅ Any exercise can be exported and imported individually (2026-08-21)
 
 Widens the transfer work below, which only carried mentor-authored exercises. Commit 2755e20.

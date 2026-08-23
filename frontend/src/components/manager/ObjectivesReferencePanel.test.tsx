@@ -153,26 +153,163 @@ describe('ObjectivesReferencePanel', () => {
     vi.unstubAllGlobals();
   });
 
-  it('filters criteria down to a single verb', async () => {
-    renderPanel();
-    await userEvent.selectOptions(screen.getByLabelText('Verb'), 'writes_implements');
-    expect(screen.getByText('writes a loop over a list')).toBeInTheDocument();
-    expect(screen.queryByText('states the accumulator')).not.toBeInTheDocument();
-    // An objective with no matching criterion drops out entirely.
-    expect(screen.queryByText('Trace a while loop')).not.toBeInTheDocument();
+  // The verb filter is a checkbox set, not a single-choice dropdown: one exercise
+  // routinely targets criteria of several verbs, so picking one at a time forced the
+  // author to re-read the panel once per verb to assemble a single exercise's targets.
+  describe('the verb filter', () => {
+    async function openVerbs() {
+      await userEvent.click(screen.getByRole('button', { name: /^verbs/i }));
+    }
+
+    it('starts with every verb showing and says so', () => {
+      renderPanel();
+      expect(screen.getByRole('button', { name: /^verbs/i })).toHaveTextContent('All verbs');
+      expect(screen.getByText('states the accumulator')).toBeInTheDocument();
+      expect(screen.getByText('writes a loop over a list')).toBeInTheDocument();
+    });
+
+    it('keeps the checkbox list closed until asked for', async () => {
+      renderPanel();
+      expect(screen.queryByLabelText('writes / implements')).not.toBeInTheDocument();
+      await openVerbs();
+      expect(screen.getByLabelText('writes / implements')).toBeInTheDocument();
+    });
+
+    it('filters criteria down to a single checked verb', async () => {
+      renderPanel();
+      await openVerbs();
+      await userEvent.click(screen.getByLabelText('writes / implements'));
+      expect(screen.getByText('writes a loop over a list')).toBeInTheDocument();
+      expect(screen.queryByText('states the accumulator')).not.toBeInTheDocument();
+      // An objective with no matching criterion drops out entirely.
+      expect(screen.queryByText('Trace a while loop')).not.toBeInTheDocument();
+    });
+
+    it('shows the union of several checked verbs', async () => {
+      renderPanel();
+      await openVerbs();
+      await userEvent.click(screen.getByLabelText('writes / implements'));
+      await userEvent.click(screen.getByLabelText('predicts / traces'));
+      expect(screen.getByText('writes a loop over a list')).toBeInTheDocument();
+      expect(screen.getByText('states the accumulator')).toBeInTheDocument();
+      // Still filtered — a verb nobody checked stays hidden.
+      expect(screen.queryByText('explains why the loop terminates')).not.toBeInTheDocument();
+    });
+
+    it('counts the checked verbs on the summary button', async () => {
+      renderPanel();
+      await openVerbs();
+      await userEvent.click(screen.getByLabelText('writes / implements'));
+      expect(screen.getByRole('button', { name: /^verbs/i })).toHaveTextContent('1 verb');
+      await userEvent.click(screen.getByLabelText('predicts / traces'));
+      expect(screen.getByRole('button', { name: /^verbs/i })).toHaveTextContent('2 verbs');
+    });
+
+    it('unchecks a verb again', async () => {
+      renderPanel();
+      await openVerbs();
+      await userEvent.click(screen.getByLabelText('writes / implements'));
+      await userEvent.click(screen.getByLabelText('writes / implements'));
+      expect(screen.getByRole('button', { name: /^verbs/i })).toHaveTextContent('All verbs');
+      expect(screen.getByText('states the accumulator')).toBeInTheDocument();
+    });
+
+    it('clears every verb back to showing all', async () => {
+      renderPanel();
+      await openVerbs();
+      await userEvent.click(screen.getByLabelText('writes / implements'));
+      await userEvent.click(screen.getByRole('button', { name: /clear verbs/i }));
+      expect(screen.getByRole('button', { name: /^verbs/i })).toHaveTextContent('All verbs');
+      expect(screen.getByText('states the accumulator')).toBeInTheDocument();
+    });
+
+    it('offers no clear button while every verb is showing', async () => {
+      renderPanel();
+      await openVerbs();
+      expect(screen.queryByRole('button', { name: /clear verbs/i })).not.toBeInTheDocument();
+    });
+
+    it('filters to criteria carrying no controlled verb', async () => {
+      renderPanel();
+      await openVerbs();
+      await userEvent.click(screen.getByLabelText('literal (no controlled verb)'));
+      expect(screen.getByText('uses a sensible variable name')).toBeInTheDocument();
+      expect(screen.queryByText('writes a loop over a list')).not.toBeInTheDocument();
+    });
+
+    it('explains when the filters match nothing', async () => {
+      renderPanel();
+      await openVerbs();
+      await userEvent.click(screen.getByLabelText('debugs / corrects'));
+      expect(screen.getByText(/No criteria match/)).toBeInTheDocument();
+    });
   });
 
-  it('filters to criteria carrying no controlled verb', async () => {
-    renderPanel();
-    await userEvent.selectOptions(screen.getByLabelText('Verb'), 'literal');
-    expect(screen.getByText('uses a sensible variable name')).toBeInTheDocument();
-    expect(screen.queryByText('writes a loop over a list')).not.toBeInTheDocument();
-  });
+  // The panel already dims criteria the active kind cannot grade; the filter lets an
+  // author reduce the list to what this kind could actually target.
+  describe('the "targetable here" filter', () => {
+    it('hides criteria the active kind can never grade', async () => {
+      renderPanel({ activeKind: 'ta_office_hours', activeKindLabel: 'TA Office Hours' });
+      expect(screen.getByText('writes a loop over a list')).toBeInTheDocument();
+      await userEvent.click(screen.getByLabelText('Targetable here only'));
+      expect(screen.queryByText('writes a loop over a list')).not.toBeInTheDocument();
+    });
 
-  it('explains when the filters match nothing', async () => {
-    renderPanel();
-    await userEvent.selectOptions(screen.getByLabelText('Verb'), 'debugs_corrects');
-    expect(screen.getByText(/No criteria match/)).toBeInTheDocument();
+    it('keeps criteria that merely cap at partial', async () => {
+      renderPanel({ activeKind: 'ta_office_hours', activeKindLabel: 'TA Office Hours' });
+      await userEvent.click(screen.getByLabelText('Targetable here only'));
+      // Advisory, not blocking: still targetable here, just imperfectly.
+      expect(screen.getByText('states the accumulator')).toBeInTheDocument();
+    });
+
+    it('keeps an objective whose other criteria survive', async () => {
+      renderPanel({ activeKind: 'ta_office_hours', activeKindLabel: 'TA Office Hours' });
+      await userEvent.click(screen.getByLabelText('Targetable here only'));
+      // Only one of "Write a for loop"'s two criteria is an authoring verb, so
+      // the objective stays for the sake of the one that is still reachable.
+      expect(screen.getByText('Write a for loop')).toBeInTheDocument();
+      expect(screen.getByText('uses a sensible variable name')).toBeInTheDocument();
+    });
+
+    it('drops an objective whose every criterion is out of reach', async () => {
+      const allBlocked: PanelObjective = {
+        slug: 'debug-loop',
+        label: 'Debug a loop',
+        covered: false,
+        practice_excluded: false,
+        criteria: [
+          { criterion_uid: 'c-fix', label: 'fixes an off-by-one', position: 1, verb: 'debugs_corrects' },
+        ],
+      };
+      renderPanel({
+        objectives: [...OBJECTIVES, allBlocked],
+        activeKind: 'ta_office_hours',
+        activeKindLabel: 'TA Office Hours',
+      });
+      expect(screen.getByText('Debug a loop')).toBeInTheDocument();
+      await userEvent.click(screen.getByLabelText('Targetable here only'));
+      expect(screen.queryByText('Debug a loop')).not.toBeInTheDocument();
+      expect(screen.getByText('Trace a while loop')).toBeInTheDocument();
+    });
+
+    // A checkbox that cannot change the list reads as a filter already applied,
+    // so it is offered only on a kind that actually rules something out.
+    it('is not offered on a kind that can grade everything in the module', () => {
+      renderPanel({ activeKind: 'broken_code', activeKindLabel: 'Broken Code' });
+      expect(screen.queryByLabelText('Targetable here only')).not.toBeInTheDocument();
+    });
+
+    it('combines with the gaps-only filter', async () => {
+      renderPanel({ activeKind: 'ta_office_hours', activeKindLabel: 'TA Office Hours' });
+      await userEvent.click(screen.getByLabelText('Targetable here only'));
+      await userEvent.click(screen.getByLabelText('Gaps only'));
+      // Untargeted *and* gradable here.
+      expect(screen.getByText('states the accumulator')).toBeInTheDocument();
+      // Untargeted but not gradable here.
+      expect(screen.queryByText('writes a loop over a list')).not.toBeInTheDocument();
+      // Gradable here but already targeted.
+      expect(screen.queryByText('explains why the loop terminates')).not.toBeInTheDocument();
+    });
   });
 
   it('flags criteria the active exercise kind cannot grade', () => {
@@ -228,7 +365,8 @@ describe('ObjectivesReferencePanel', () => {
     it('respects the verb filter', async () => {
       const writeText = stubClipboard();
       renderPanel();
-      await userEvent.selectOptions(screen.getByLabelText('Verb'), 'writes_implements');
+      await userEvent.click(screen.getByRole('button', { name: /^verbs/i }));
+      await userEvent.click(screen.getByLabelText('writes / implements'));
       await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
       const md = lastCopy(writeText);
       expect(md).toContain('writes a loop over a list');
@@ -269,7 +407,8 @@ describe('ObjectivesReferencePanel', () => {
       renderPanel();
       // Only the untargeted criterion of a *partially* targeted objective survives;
       // the objective must still read as partial, not as untargeted.
-      await userEvent.selectOptions(screen.getByLabelText('Verb'), 'predicts_traces');
+      await userEvent.click(screen.getByRole('button', { name: /^verbs/i }));
+      await userEvent.click(screen.getByLabelText('predicts / traces'));
       await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
       expect(lastCopy(writeText)).toContain('## ◐ Trace a while loop');
       vi.unstubAllGlobals();
@@ -277,8 +416,20 @@ describe('ObjectivesReferencePanel', () => {
 
     it('cannot be copied when the filters leave nothing', async () => {
       renderPanel();
-      await userEvent.selectOptions(screen.getByLabelText('Verb'), 'debugs_corrects');
+      await userEvent.click(screen.getByRole('button', { name: /^verbs/i }));
+      await userEvent.click(screen.getByLabelText('debugs / corrects'));
       expect(screen.getByRole('button', { name: /^cop/i })).toBeDisabled();
+    });
+
+    it('respects the targetable-here filter', async () => {
+      const writeText = stubClipboard();
+      renderPanel({ activeKind: 'ta_office_hours', activeKindLabel: 'TA Office Hours' });
+      await userEvent.click(screen.getByLabelText('Targetable here only'));
+      await userEvent.click(screen.getByRole('button', { name: /^cop/i }));
+      const md = lastCopy(writeText);
+      expect(md).toContain('states the accumulator');
+      expect(md).not.toContain('writes a loop over a list');
+      vi.unstubAllGlobals();
     });
   });
 

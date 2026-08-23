@@ -1091,6 +1091,37 @@ export function ExerciseConfigView({
     return run?.slug ?? null;
   }
 
+  /** Re-read targeting after an exercise is created, edited or deleted.
+   *
+   *  Saving an exercise is precisely what changes which criteria are targeted, so
+   *  a panel that only loaded at mount told an author authoring their second
+   *  exercise of the session that the first one's criteria were still gaps —
+   *  which is the reading this panel exists to give. Both copies are refreshed:
+   *  `filterCoverage` backs the reference panel (the exercise list's run) and
+   *  `coverage` backs the open form's objective picker (the form's run). They are
+   *  usually the same run, and the fetch is answered from one round trip when so.
+   *
+   *  Failures are swallowed on purpose — the save itself already succeeded, and a
+   *  stale panel is not worth an error banner that implies otherwise. */
+  async function refreshCoverage() {
+    const filterSlug = filterRuns.find((r) => String(r.id) === filterCourseRunId)?.slug ?? null;
+    const formSlug = currentRunSlug();
+    // Deduplicated: the two selections are usually the same run, and re-reading
+    // it twice would only invite the second answer to overwrite the first.
+    const slugs = [...new Set([filterSlug, formSlug].filter((s): s is string => !!s))];
+    if (slugs.length === 0) return;
+    try {
+      const bySlug = new Map(
+        await Promise.all(slugs.map(async (s) => [s, await fetchCoverage(s)] as const)),
+      );
+      if (filterSlug) setFilterCoverage(bySlug.get(filterSlug) ?? []);
+      if (formSlug) setCoverage(bySlug.get(formSlug) ?? []);
+    } catch {
+      // Keep the coverage already on screen: it is one mutation out of date,
+      // which beats blanking a panel the author is reading.
+    }
+  }
+
   // Un-excludes an objective (manager confirmed), then applies the pending select.
   async function confirmUnexclude() {
     if (!excludeConfirm) return;
@@ -1466,6 +1497,9 @@ export function ExerciseConfigView({
       setSaveError(errorDetail(body, `Save failed (${resp.status})`));
       return;
     }
+    // Before closeForm(), which clears the form's course-run selection that
+    // tells refreshCoverage which run the picker was pointing at.
+    void refreshCoverage();
     closeForm();
     setEditWarningCount(null);
     try {
@@ -1819,6 +1853,9 @@ export function ExerciseConfigView({
       return;
     }
     setDeleteTarget(null);
+    // A deletion frees its criteria exactly as a save claims them, so the panel
+    // has to be told about both or it reports gaps that are no longer gaps.
+    void refreshCoverage();
     try {
       setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
