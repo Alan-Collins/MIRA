@@ -1,5 +1,70 @@
 # Progress
 
+## ✅ Editing a live exercise keeps student sessions, with a changelog (2026-08-23)
+
+Saving an available exercise archived every session in it — so fixing a typo a student reported
+cost every student their conversation. It no longer does. Design notes in
+`.scratch/live_edits/scoping.md`.
+
+**Two mechanisms ended sessions, and both had to go.** The route archived every active session
+unconditionally; separately, the localStorage conv_id keys embedded the exercise's `updated_at`, so
+even with the archive gone the next entry would have minted a fresh conversation and left the
+student's own work unreachable. The second was invisible from the server and would have quietly
+defeated the whole feature.
+
+**An edit-impact classifier decides what a save actually does.** `exercise/edit_impact.py` scores
+the pending change per `(kind, field)` against the *stored* row — silent, cosmetic, divergent or
+breaking — and only for fields whose value really changes, since the form submits everything on
+every save. A field nobody classified counts as divergent, never silent: an unnoticed breakage is
+worth more than an unnecessary warning. `POST /exercises/{id}/edit-impact` runs the same validation
+and conversions the save does, so a preview cannot promise something the save then does
+differently.
+
+**The manager chooses; keeping is the default.** The save dialog names the fields that changed and
+what each does to an open session, worst first, rather than announcing a consequence. A reset is
+preselected only for a breaking change, and cannot be saved without a note to students — they
+return to a blank conversation and that note is all they get to read.
+
+**Two note fields.** The entry most worth writing is often about an answer key or a hidden check
+("a student's answer should have counted, so I broadened the rubric"), and one student-visible
+field forces a choice between leaking it and saying nothing. `student_note` is rendered to
+students, `internal_note` never is, and an edit touching concealed content starts with the student
+note empty and opt-in. Entries are append-only and *redacted* rather than edited: students were
+shown that note, and a log that can lose a row is not a record of what they were told.
+
+**Students see it gated on what they have worked in.** A badge — text-first "Updated" /
+"Session reset", pill family so it can never be confused with the completion circles, blue against
+amber because green collapses against amber for red-green CVD and the dots own it anyway. No
+read/unread styling: the badge *is* the unread signal and the changelog stays in the card menu
+afterwards. In-session, a kept session gets a dismissible notice offering a restart it does not
+impose; a reset one gets a modal framed as *replaced* — the transcript is still on screen behind it
+— that links straight to the changelog.
+
+**TA office hours is scoped per topic throughout.** Resets, changelog entries, badges and read
+watermarks all key on the topic, because a badge on a topic the manager never touched asserts
+something false — and because office hours withholds each question until the student opens it, so
+an entry about an unstarted topic would pre-empt the exercise.
+
+**Three bugs found and fixed on the way.** A manager edit archived sessions *without* running the
+summarisation pipeline, and the backstop sweep excludes archived sessions — so every save against a
+live exercise silently destroyed that session's unextracted learning evidence. TA topics carried
+uids but were resolved by *position* everywhere (prompt, progress row, stored conv_id), so
+reordering the list moved every live session onto a different topic; the forced reset had been
+hiding it. And nothing consulted `archived` on join, so a student returning to a reset session
+rejoined it and was told nothing — now the join announces it, gated on their having actually said
+something.
+
+**Read watermarks are per scope, not per exercise.** One save writes entries across several topics
+at once, so a single watermark let reading the started topic silence an entry for a topic the
+student had not opened — the unseen entry's id is often the lower of the two.
+
+Card layout changed with it: notice badges moved to their own row. The two progress dots were
+already inseparable, but sharing a wrapping row with the badges moved their *position* between
+cards, which on a grid scanned for "which have I finished" costs more than anything else on it.
+
+3633 backend tests and 2306 frontend tests pass; `tsc -b` clean. Commits 330bc83, e409437, 395a6dd,
+beafc23, a7dc7d2, 78fa8f5, 0f66dda, aa82112.
+
 ## ✅ The objectives panel filters by targetability and by a set of verbs, and refreshes on save (2026-08-23)
 
 Three changes to the exercise-authoring objectives sidebar, all in service of the same workflow:

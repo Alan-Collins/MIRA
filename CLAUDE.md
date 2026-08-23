@@ -165,6 +165,47 @@ Managers author three required pieces — the invocation contract, the decision 
 deliberately leaves open, and the completion checks. Submitting for checking is budgeted
 (0 = unlimited); running your own probe script never is.
 
+### Editing an exercise students are already using
+
+Saving a live exercise **keeps** the sessions running in it. It used to archive every one, which
+meant fixing a typo a student reported cost every student their conversation.
+
+`exercise/edit_impact.py` classifies the pending save per `(kind, field)` — **silent**, **cosmetic**
+(visible, transcript still coherent), **divergent** (works, but earlier turns or verdicts no longer
+agree with the exercise) or **breaking** (the session is left unusable). It compares against the
+stored row, so a field resubmitted unchanged is not an edit; a field nobody classified counts as
+divergent, never silent. `POST /exercises/{id}/edit-impact` runs the *same* validation and
+conversions the save does (`_prepare_update_fields`), so a preview cannot promise something the save
+then does differently.
+
+The manager decides whether to reset, and the default is to keep. A reset is scoped to the sessions
+the edit actually reaches — for TA office hours that is one topic — and cannot be saved without a
+note to students, who return to a blank conversation with only that note to read.
+
+**`exercise_changelog` carries two notes.** The entry most worth writing is often about an answer
+key ("a student's answer should have counted, so I broadened the rubric"), and one student-visible
+field forces a choice between leaking it and saying nothing. `student_note` renders to students;
+`internal_note` never leaves the manager UI. Entries are append-only and *redacted* rather than
+edited — students were shown that note, and a log that can lose a row is not a record of what they
+were told.
+
+**Students see a changelog only for scopes they have worked in**, gated per TA topic: office hours
+withholds each question until the student opens it, so an entry about an unstarted topic would
+pre-empt the exercise. Read watermarks are therefore **per scope**
+(`exercise-changelog:<id>[:<topic_uid>]` in `user_ui_state`): one save writes entries across several
+topics at once, so a single watermark let reading a started topic silence an unstarted one whose id
+happened to be lower.
+
+Two WS frames, opposite outcomes: `exercise_updated` (kept — a dismissible notice offering a restart
+it does not impose) and `exercise_reset` (ended — a modal framed as *replaced*, since the transcript
+is still on screen and still in history). A join to an archived session sends `exercise_reset` too,
+which is the common case: the edit lands while the student is away, and nothing consults `archived`
+on join.
+
+**TA topics resolve by uid everywhere** — prompt, progress row, stored conv_id. They always carried
+one but were resolved by *position*, so reordering the list moved every live session onto a
+different topic; the old forced reset was hiding it.
+
 ### Orienting students in an exercise
 
 Every exercise kind has **two** help surfaces, and they are not the same document. In-session,
