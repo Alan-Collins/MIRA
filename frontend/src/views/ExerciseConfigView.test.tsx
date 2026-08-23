@@ -1075,94 +1075,290 @@ describe('ExerciseConfigView — error handling', () => {
 
 });
 
-describe('ExerciseConfigView — edit warning modal', () => {
+describe('ExerciseConfigView — saving a live exercise', () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockNavigate.mockReset();
   });
 
-  it('skips warning modal and saves immediately when session-count is 0', async () => {
-    const user = userEvent.setup();
+  function impact(over: Record<string, unknown> = {}) {
+    return {
+      severity: 'cosmetic',
+      fields: [
+        {
+          field: 'description',
+          label: 'Description',
+          severity: 'cosmetic',
+          reason: 'Students see the new brief.',
+          topic_uid: null,
+          concealed: false,
+        },
+      ],
+      topic_uids: [],
+      exercise_scoped: true,
+      conceals_content: false,
+      active_session_count: 2,
+      affected_session_count: 2,
+      students_touched: true,
+      ...over,
+    };
+  }
+
+  async function openEditForm(user: ReturnType<typeof userEvent.setup>) {
     mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
     await renderView();
     await waitFor(() => screen.getByText('Intro Python'));
-    const editButtons = screen.getAllByRole('button', { name: /edit/i });
-    await user.click(editButtons[0]);
-    // session-count returns 0
-    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 0 }));
-    const updatedExercise = { ...EXERCISES[0], title: 'Updated Title' };
-    mockFetch.mockReturnValueOnce(makeResponse(updatedExercise));
-    mockFetch.mockReturnValueOnce(makeResponse([updatedExercise, EXERCISES[1]]));
-    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+  }
+
+  it('saves straight through when no student has ever touched the exercise', async () => {
+    // Pre-release iteration should write no history and interrupt nobody.
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(
+      makeResponse(impact({ students_touched: false, affected_session_count: 0 })),
+    );
+    const updated = { ...EXERCISES[0], title: 'Updated Title' };
+    mockFetch.mockReturnValueOnce(makeResponse(updated));
+    mockFetch.mockReturnValueOnce(makeResponse([updated, EXERCISES[1]]));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+
     await waitFor(() => {
-      expect(screen.queryByText(/student.*active session/i)).toBeNull();
+      const put = mockFetch.mock.calls.find(
+        (args) =>
+          (args[0] as string).includes('/exercises/') &&
+          (args[1] as RequestInit).method === 'PUT',
+      );
+      expect(put).toBeDefined();
     });
-    const putCall = mockFetch.mock.calls.find((args) =>
-      (args[0] as string).includes('/exercises/') && (args[1] as RequestInit).method === 'PUT'
-    );
-    expect(putCall).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('shows warning modal when session-count > 0 for an edit', async () => {
+  it('saves straight through when nothing student-facing changed', async () => {
     const user = userEvent.setup();
-    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
-    await renderView();
-    await waitFor(() => screen.getByText('Intro Python'));
-    const editButtons = screen.getAllByRole('button', { name: /edit/i });
-    await user.click(editButtons[0]);
-    // session-count returns 2
-    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 2 }));
-    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
-    await waitFor(() =>
-      expect(screen.getByText(/2 student/i)).toBeInTheDocument()
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(
+      makeResponse(impact({ severity: 'silent', fields: [] })),
     );
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const updated = { ...EXERCISES[0] };
+    mockFetch.mockReturnValueOnce(makeResponse(updated));
+    mockFetch.mockReturnValueOnce(makeResponse([updated, EXERCISES[1]]));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+
+    await waitFor(() => {
+      expect(
+        mockFetch.mock.calls.some((args) => (args[1] as RequestInit)?.method === 'PUT'),
+      ).toBe(true);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('does NOT call PUT when warning modal is cancelled', async () => {
+  it('names the fields that changed and what each does to an open session', async () => {
     const user = userEvent.setup();
-    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
-    await renderView();
-    await waitFor(() => screen.getByText('Intro Python'));
-    const editButtons = screen.getAllByRole('button', { name: /edit/i });
-    await user.click(editButtons[0]);
-    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 1 }));
-    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact()));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+
     await waitFor(() => screen.getByRole('dialog'));
-    // Cancel the modal (scope to dialog to avoid matching the form's Cancel button)
+    expect(screen.getByText('Description')).toBeInTheDocument();
+    expect(screen.getByText(/students see the new brief/i)).toBeInTheDocument();
+  });
+
+  it('defaults to keeping sessions, so a typo fix costs nobody their work', async () => {
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact()));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('checkbox')).not.toBeChecked();
+    expect(
+      screen.getByRole('button', { name: /save, keeping sessions/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('preselects a reset for a breaking change', async () => {
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact({ severity: 'breaking' })));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('checkbox')).toBeChecked();
+    expect(
+      screen.getByRole('button', { name: /save and reset sessions/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('blocks a reset until a note to students is written', async () => {
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact({ severity: 'breaking' })));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+
+    expect(screen.getByRole('button', { name: /save and reset sessions/i })).toBeDisabled();
+    await user.type(screen.getByLabelText(/note to students/i), 'Please start again.');
+    expect(screen.getByRole('button', { name: /save and reset sessions/i })).toBeEnabled();
+  });
+
+  it('needs no note when sessions are being kept', async () => {
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact()));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+
+    expect(screen.getByRole('button', { name: /save, keeping sessions/i })).toBeEnabled();
+  });
+
+  it('sends both notes and the reset decision with the save', async () => {
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact()));
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+
+    await user.type(screen.getByLabelText(/note to students/i), 'Fixed a typo.');
+    await user.type(screen.getByLabelText(/internal note/i), 'It read ambiguously.');
+    const updated = { ...EXERCISES[0] };
+    mockFetch.mockReturnValueOnce(makeResponse(updated));
+    mockFetch.mockReturnValueOnce(makeResponse([updated, EXERCISES[1]]));
+
+    await user.click(screen.getByRole('button', { name: /save, keeping sessions/i }));
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        (args) => (args[1] as RequestInit)?.method === 'PUT',
+      );
+      expect(put).toBeDefined();
+      const body = JSON.parse((put![1] as RequestInit).body as string);
+      expect(body.changelog_student_note).toBe('Fixed a typo.');
+      expect(body.changelog_internal_note).toBe('It read ambiguously.');
+      expect(body.reset_sessions).toBe(false);
+    });
+  });
+
+  it('leaves the student note empty for a change students never see', async () => {
+    // The field a manager most wants to describe is the one they most must not
+    // quote, so the student-visible note is opt-in here.
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact({ conceals_content: true })));
+
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+
+    const note = screen.getByLabelText(/note to students/i) as HTMLTextAreaElement;
+    expect(note.value).toBe('');
+    expect(note.placeholder).toMatch(/students never see/i);
+  });
+
+  it('does not call PUT when the dialog is cancelled', async () => {
+    const user = userEvent.setup();
+    await openEditForm(user);
+    mockFetch.mockReturnValueOnce(makeResponse(impact()));
+    await user.click(screen.getAllByRole('button', { name: /^save$/i })[0]);
+    await waitFor(() => screen.getByRole('dialog'));
+
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
+
     expect(screen.queryByRole('dialog')).toBeNull();
-    // Only the initial GET and session-count calls — no PUT
-    const putCalls = mockFetch.mock.calls.filter((args) =>
-      (args[1] as RequestInit)?.method === 'PUT'
-    );
-    expect(putCalls).toHaveLength(0);
+    expect(
+      mockFetch.mock.calls.filter((args) => (args[1] as RequestInit)?.method === 'PUT'),
+    ).toHaveLength(0);
   });
 
-  it('calls PUT when warning modal is confirmed', async () => {
+  it('opens the changelog from the form, with Public and Internal tabs', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
     await renderView();
     await waitFor(() => screen.getByText('Intro Python'));
-    const editButtons = screen.getAllByRole('button', { name: /edit/i });
-    await user.click(editButtons[0]);
-    mockFetch.mockReturnValueOnce(makeResponse({ active_count: 1 }));
-    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
-    await waitFor(() => screen.getByRole('dialog'));
-    const updatedExercise = { ...EXERCISES[0], title: 'Intro Python' };
-    mockFetch.mockReturnValueOnce(makeResponse(updatedExercise));
-    mockFetch.mockReturnValueOnce(makeResponse([updatedExercise, EXERCISES[1]]));
-    await user.click(screen.getByRole('button', { name: /save and reset/i }));
-    await waitFor(() => {
-      const putCall = mockFetch.mock.calls.find((args) =>
-        (args[0] as string).includes('/exercises/') && (args[1] as RequestInit).method === 'PUT'
-      );
-      expect(putCall).toBeDefined();
-    });
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        timezone: 'UTC',
+        entries: [
+          {
+            id: 3,
+            created_at: '2026-08-21T14:00:00Z',
+            severity: 'divergent',
+            sessions_reset: false,
+            topic_uid: '',
+            student_note: 'Broadened the criteria.',
+            redacted: false,
+            internal_note: 'The rubric was too narrow.',
+          },
+        ],
+      }),
+    );
+    await user.click(screen.getAllByRole('button', { name: /^changelog$/i })[0]);
+
+    expect(await screen.findByText('Broadened the criteria.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Internal' })).toBeInTheDocument();
   });
 
-  it('does not show warning modal for a new exercise (no session-count check)', async () => {
+  it('offers no changelog button on an unsaved exercise', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+
+    expect(screen.queryByRole('button', { name: /^changelog$/i })).toBeNull();
+  });
+
+  it('withdraws a note that leaked, keeping the entry', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+
+    const entry = {
+      id: 3,
+      created_at: '2026-08-21T14:00:00Z',
+      severity: 'divergent',
+      sessions_reset: false,
+      topic_uid: '',
+      student_note: 'The answer is 42',
+      redacted: false,
+      internal_note: '',
+    };
+    mockFetch.mockReturnValueOnce(makeResponse({ timezone: 'UTC', entries: [entry] }));
+    await user.click(screen.getAllByRole('button', { name: /^changelog$/i })[0]);
+    await screen.findByText('The answer is 42');
+
+    mockFetch.mockReturnValueOnce(makeResponse({ ...entry, student_note: '', redacted: true }));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        timezone: 'UTC',
+        entries: [{ ...entry, student_note: '', redacted: true }],
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: /withdraw this note/i }));
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find((args) =>
+        (args[0] as string).includes('/changelog/3/redact'),
+      );
+      expect(call).toBeDefined();
+    });
+    expect(await screen.findByText(/withdrawn/i)).toBeInTheDocument();
+  });
+
+  it('asks about no impact for a new exercise — there are no sessions to affect', async () => {
     const user = userEvent.setup();
     mockFetch.mockReturnValueOnce(makeResponse([]));
     await renderView();

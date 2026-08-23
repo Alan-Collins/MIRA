@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { getToken, getUsername, authedFetch } from '../lib/auth';
 import { navigate } from '../lib/navigate';
 import { HelpIcon } from '../components/HelpIcon';
+import { ChangelogModal, type ChangelogEntry } from '../components/ChangelogModal';
 import { fetchSelectableImages, type RunnerImageSummary } from '../lib/runnerImages';
 import { CodeField } from '../components/code/CodeField';
 import type { Language } from '../lib/protocol';
@@ -567,6 +568,27 @@ export type ExerciseConfigRouteState = {
   promoteFrom?: Exercise;
 };
 
+/** What saving the current payload would do to the sessions running in the exercise. */
+type EditImpact = {
+  severity: 'silent' | 'cosmetic' | 'divergent' | 'breaking';
+  fields: Array<{
+    field: string;
+    label: string;
+    severity: string;
+    reason: string;
+    topic_uid: string | null;
+    concealed: boolean;
+  }>;
+  topic_uids: string[];
+  exercise_scoped: boolean;
+  conceals_content: boolean;
+  active_session_count: number;
+  affected_session_count: number;
+  students_touched: boolean;
+};
+
+type ManagerChangelog = { timezone: string; entries: ChangelogEntry[] };
+
 export function ExerciseConfigView({
   routeState,
 }: {
@@ -670,7 +692,12 @@ export function ExerciseConfigView({
   const [debugExerciseId, setDebugExerciseId] = useState<string>('');
   const [debugAt, setDebugAt] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
-  const [editWarningCount, setEditWarningCount] = useState<number | null>(null);
+  const [editImpact, setEditImpact] = useState<EditImpact | null>(null);
+  const [resetSessions, setResetSessions] = useState(false);
+  const [studentNote, setStudentNote] = useState('');
+  const [internalNote, setInternalNote] = useState('');
+  const [changelogOpen, setChangelogOpen] = useState(false);
+  const [changelog, setChangelog] = useState<ManagerChangelog>({ timezone: 'UTC', entries: [] });
   const [hiddenTestsCandidate, setHiddenTestsCandidate] = useState(
     restored?.hiddenTestsCandidate ?? '',
   );
@@ -1336,6 +1363,38 @@ export function ExerciseConfigView({
     }
   }
 
+  async function openChangelog() {
+    setChangelogOpen(true);
+    if (editingId === null) return;
+    const resp = await authedFetch(`/exercises/${editingId}/changelog`, {
+      headers: authHeaders(),
+    });
+    if (!resp?.ok) return;
+    const body = await resp.json() as Partial<ManagerChangelog>;
+    setChangelog({
+      timezone: body.timezone ?? 'UTC',
+      entries: Array.isArray(body.entries) ? body.entries : [],
+    });
+  }
+
+  /**
+   * Withdraw a note that should not have been shown.
+   *
+   * Blanks it in place rather than deleting the entry: students were shown that
+   * note, and a changelog that can lose a row stops being a record of what they
+   * were told. The escape hatch exists because the note most worth writing is
+   * often about an answer key, and one that quotes it cannot be undone by
+   * writing another entry.
+   */
+  async function redactChangelogEntry(entryId: number) {
+    if (editingId === null) return;
+    const resp = await authedFetch(
+      `/exercises/${editingId}/changelog/${entryId}/redact`,
+      { method: 'POST', headers: authHeaders() },
+    );
+    if (resp?.ok) await openChangelog();
+  }
+
   async function handleSave() {
     setSaveError(null);
     if (activeTab === 'ai_assisted_dev') {
@@ -1346,12 +1405,26 @@ export function ExerciseConfigView({
       }
     }
     if (editingId !== null) {
-      // Check active session count before saving an edit
-      const countResp = await authedFetch(`/exercises/${editingId}/session-count`, { headers: authHeaders() });
-      if (countResp.ok) {
-        const { active_count } = await countResp.json() as { active_count: number };
-        if (active_count > 0) {
-          setEditWarningCount(active_count);
+      // Ask the server what this save would do to the sessions running in the
+      // exercise. It runs the same validation and conversions the save does, so
+      // the answer cannot promise something the save then does differently.
+      const resp = await authedFetch(`/exercises/${editingId}/edit-impact`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(buildExercisePayload()),
+      });
+      if (resp?.ok) {
+        const impact = await resp.json() as EditImpact;
+        // Nobody has ever worked on it, so there is nobody to warn and no
+        // history worth keeping — pre-release iteration saves silently.
+        if (impact.students_touched && impact.severity !== 'silent') {
+          setEditImpact(impact);
+          setResetSessions(impact.severity === 'breaking' && impact.affected_session_count > 0);
+          // A concealed-content edit is the one the two-note split exists for:
+          // the field the manager most wants to describe is the one they most
+          // must not quote, so the student note starts empty and opt-in.
+          setStudentNote('');
+          setInternalNote('');
           return;
         }
       }
@@ -1471,6 +1544,13 @@ export function ExerciseConfigView({
 
   async function doSave() {
     const shared = buildExercisePayload();
+    // The changelog rides on the save rather than being posted separately, so
+    // the entry and the edit it describes can never diverge.
+    if (editingId !== null && editImpact !== null) {
+      shared.reset_sessions = resetSessions;
+      if (studentNote.trim()) shared.changelog_student_note = studentNote.trim();
+      if (internalNote.trim()) shared.changelog_internal_note = internalNote.trim();
+    }
     // A brand-new exercise that was test-driven before its first save links its
     // pre-save test sessions to the new row, so they remain visible on re-edit.
     if (editingId === null && testDraftId !== null) {
@@ -1501,7 +1581,7 @@ export function ExerciseConfigView({
     // tells refreshCoverage which run the picker was pointing at.
     void refreshCoverage();
     closeForm();
-    setEditWarningCount(null);
+    setEditImpact(null);
     try {
       setExercises(await fetchExercises(activeTab));
     } catch (e: unknown) {
@@ -2258,6 +2338,17 @@ export function ExerciseConfigView({
   const cancelButton = (
     <button className="btn-secondary" type="button" onClick={cancelForm}>Cancel</button>
   );
+  // Only on an exercise that exists: a changelog is a record of edits, and an
+  // unsaved form has none.
+  const changelogButton = editingId !== null && (
+    <button
+      className="btn-secondary"
+      type="button"
+      onClick={() => { void openChangelog(); }}
+    >
+      Changelog
+    </button>
+  );
   // Repeated with each button row. Whatever blocked the save has to be readable
   // from wherever the manager clicked Save — the page-level error paragraph sits
   // above the tab bar, which on a long form is well off-screen.
@@ -2335,6 +2426,8 @@ export function ExerciseConfigView({
               <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
               <div className="form-actions form-actions--header" data-testid="form-header-actions">
                 {saveButton}
+              {changelogButton}
+                {changelogButton}
                 {testButton}
                 {cancelButton}
               </div>
@@ -3319,20 +3412,113 @@ export function ExerciseConfigView({
           />
         )}
 
-        {editWarningCount !== null && (
+        {editImpact !== null && (
           <div className="modal-overlay">
-            <div className="modal" role="dialog" aria-modal="true">
-              <p>
-                <strong>{editWarningCount} student(s)</strong> have active sessions for this exercise.
-                Saving your changes will archive their current sessions and they will start a new session
-                next time they open the exercise. Do you want to continue?
+            <div className="modal modal--edit-impact" role="dialog" aria-modal="true" aria-label="Saving a live exercise">
+              <div className="modal-header">
+                <h3>This exercise is in use</h3>
+              </div>
+              <p className="edit-impact__summary">
+                {editImpact.affected_session_count > 0
+                  ? `${editImpact.affected_session_count} student session${editImpact.affected_session_count === 1 ? ' is' : 's are'} open in the part of this exercise you changed.`
+                  : 'Students have worked on this exercise, so they will see that it changed.'}
               </p>
+
+              {/* What actually changed and why it matters, worst first — the
+                  manager decides on the specifics, not on a severity word. */}
+              <ul className="edit-impact__fields">
+                {editImpact.fields.map((f) => (
+                  <li key={`${f.field}:${f.topic_uid ?? ''}`} className={`edit-impact__field edit-impact__field--${f.severity}`}>
+                    <strong>{f.label}</strong>
+                    <span className="edit-impact__severity"> — {f.severity}</span>
+                    <div className="edit-impact__reason">{f.reason}</div>
+                  </li>
+                ))}
+              </ul>
+
+              {editImpact.affected_session_count > 0 && (
+                <label className="edit-impact__reset">
+                  <input
+                    type="checkbox"
+                    checked={resetSessions}
+                    onChange={(e) => setResetSessions(e.target.checked)}
+                  />
+                  {' '}End those sessions and start students over
+                  <span className="edit-impact__hint">
+                    {editImpact.severity === 'breaking'
+                      ? ' Recommended: this change leaves an open session inconsistent with the exercise.'
+                      : ' Not usually needed: a session can carry on and will pick up your changes.'}
+                  </span>
+                </label>
+              )}
+
+              <label className="form-field">
+                <span>
+                  Note to students{resetSessions ? ' (required)' : ' (optional)'}
+                  <HelpIcon text={
+                    'Shown to students on the exercise card, as markdown. Say what changed and — '
+                    + 'especially when you are ending their sessions — whether they should start over. '
+                    + 'Never quote a question, an answer key or a hidden test here: students can read this.'
+                  } />
+                </span>
+                <textarea
+                  rows={3}
+                  value={studentNote}
+                  onChange={(e) => setStudentNote(e.target.value)}
+                  placeholder={
+                    editImpact.conceals_content
+                      ? 'This change touched content students never see — a note may not be needed.'
+                      : 'e.g. Fixed a typo in the brief. No need to start over.'
+                  }
+                />
+              </label>
+
+              <label className="form-field">
+                <span>
+                  Internal note (optional)
+                  <HelpIcon text={
+                    'Manager-only, and never sent to a student. The right home for why you made the '
+                    + 'change — including the parts you must not tell them, like a rubric that was '
+                    + 'too narrow.'
+                  } />
+                </span>
+                <textarea
+                  rows={2}
+                  value={internalNote}
+                  onChange={(e) => setInternalNote(e.target.value)}
+                  placeholder="e.g. A student's answer should have counted — broadened the criterion."
+                />
+              </label>
+
+              {resetSessions && !studentNote.trim() && (
+                <p className="edit-impact__blocked">
+                  A note is required when you end students' sessions — they will
+                  return to a blank conversation and this is all they get to read.
+                </p>
+              )}
+
               <div className="modal-actions">
-                <button className="btn-primary" onClick={doSave}>Save and Reset Sessions</button>
-                <button className="btn-secondary" onClick={() => setEditWarningCount(null)}>Cancel</button>
+                <button className="btn-secondary" onClick={() => setEditImpact(null)}>Cancel</button>
+                <button
+                  className="btn-primary"
+                  disabled={resetSessions && !studentNote.trim()}
+                  onClick={() => { void doSave(); }}
+                >
+                  {resetSessions ? 'Save and reset sessions' : 'Save, keeping sessions'}
+                </button>
               </div>
             </div>
           </div>
+        )}
+        {changelogOpen && (
+          <ChangelogModal
+            title={(activeTab === 'ta_office_hours' ? taForm.title : pairForm.title) || 'this exercise'}
+            entries={changelog.entries}
+            timeZone={changelog.timezone}
+            manager
+            onRedact={(entryId) => { void redactChangelogEntry(entryId); }}
+            onClose={() => setChangelogOpen(false)}
+          />
         )}
 
         {deleteTarget && (

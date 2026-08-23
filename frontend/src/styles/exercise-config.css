@@ -1239,3 +1239,68 @@
   color: var(--text-muted);
   font-style: italic;
 }
+
+/* --------------------------------------------------------------------------
+   "This exercise is in use" — the save dialog for a live exercise.
+
+   It leads with the specific fields that changed and what each does to an open
+   session, not a severity word: the manager is deciding whether to end someone's
+   work, and that decision turns on the specifics.
+   -------------------------------------------------------------------------- */
+.modal--edit-impact {
+  width: min(620px, 94vw);
+  max-height: 85vh;
+  overflow: auto;
+}
+
+.edit-impact__summary {
+  margin: 0 0 12px;
+}
+
+.edit-impact__fields {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.edit-impact__field {
+  font-size: 13px;
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+
+/* Severity tints the rule, never the text: the label and its reason carry the
+   meaning on their own, in greyscale and for every kind of colour vision. */
+.edit-impact__field--breaking { border-left-color: var(--danger); }
+.edit-impact__field--divergent { border-left-color: var(--warning); }
+.edit-impact__field--cosmetic { border-left-color: var(--info); }
+
+.edit-impact__severity {
+  opacity: 0.75;
+}
+
+.edit-impact__reason {
+  margin-top: 2px;
+  opacity: 0.85;
+}
+
+.edit-impact__reset {
+  display: block;
+  margin-bottom: 16px;
+  font-size: 13px;
+}
+
+.edit-impact__hint {
+  display: block;
+  margin-left: 22px;
+  opacity: 0.75;
+}
+
+.edit-impact__blocked {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--warning);
+}
