@@ -633,23 +633,23 @@ describe('OfficeHoursView — exercise_reset modal', () => {
     );
   });
 
-  it('reset modal contains a Start New Session button', async () => {
+  it('reset modal offers Start fresh and a way to read what changed', async () => {
     await renderOfficeHoursView();
     injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /start new session/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /start fresh/i })).toBeInTheDocument()
     );
   });
 
-  it('clicking Start New Session fetches fresh exercise and sends join with new conv_id', async () => {
+  it('clicking Start fresh fetches a fresh exercise and joins the new conv_id', async () => {
     const user = userEvent.setup();
     await renderOfficeHoursView();
     injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
     // Mock the fresh exercise fetch
     mockFetch.mockReturnValueOnce(makeExerciseResponse({ ...MOCK_EXERCISE, updated_at: '2026-02-01T00:00:00Z' }));
     mockSend.mockClear();
-    await waitFor(() => screen.getByRole('button', { name: /start new session/i }));
-    await user.click(screen.getByRole('button', { name: /start new session/i }));
+    await waitFor(() => screen.getByRole('button', { name: /start fresh/i }));
+    await user.click(screen.getByRole('button', { name: /start fresh/i }));
     await waitFor(() =>
       expect(mockSend).toHaveBeenCalledWith(
         expect.objectContaining({ type: 'join' })

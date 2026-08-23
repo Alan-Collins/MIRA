@@ -94,6 +94,7 @@ from ..ws.protocol import (
     CodeUpdate,
     ConversationTitleUpdated,
     DiffUpdate,
+    ExerciseReset,
     HistoryMessage,
     HistorySnapshot,
     PopupMarker,
@@ -550,6 +551,23 @@ class ChatService:
             editor_unlocked=any(m.content == EDITOR_UNLOCKED_MARKER for m in stored),
         )
         await ws.send_json(snapshot.model_dump())
+
+        # A session the manager reset while the student was away. Nothing stops
+        # a client rejoining an archived conversation — the flag governs listing
+        # and summarisation, not the socket — so without this the student comes
+        # back to a session that has quietly left the world and is told nothing.
+        # The transcript above is still delivered, which is what lets the client
+        # offer to read it rather than implying the work is gone.
+        #
+        # Gated on the student having actually said something: a session holding
+        # only the AI's auto-greeting is one they opened and left, and telling
+        # them it was reset would claim they lost work they never did. A
+        # student-initiated restart never lands here either, because it re-mints
+        # the stored conv_id and so never rejoins the archived one.
+        if session.archived and any(
+            m.role == "user" and not m.hidden for m in stored
+        ):
+            await ws.send_json(ExerciseReset().model_dump())
 
         if kind == "predict_run":
             state = await self._build_predict_run_state(conv_id)
@@ -1344,7 +1362,6 @@ class ChatService:
         office-hours edit is scoped to one topic, and the sessions in the other
         topics must hear nothing at all.
         """
-        from ..ws.protocol import ExerciseReset
         msg = ExerciseReset()
         for conv_id in conv_ids:
             await self._broadcast(conv_id, msg)

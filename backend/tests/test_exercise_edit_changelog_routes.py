@@ -480,3 +480,143 @@ def test_entries_accumulate_rather_than_replace(client: TestClient):
         "Second fix.",
         "First fix.",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Rejoining a session the manager reset while the student was away
+# ---------------------------------------------------------------------------
+
+
+def _drain_until_rejoin(ws, conv_id: str, exercise_id: int) -> list[str]:
+    """Frame types pending on the socket, using a second join as the sync point.
+
+    A websocket read blocks, so "read N frames" hangs whenever fewer than N are
+    waiting — which is exactly the case a test asserting *absence* is in. A join
+    always answers with a history_snapshot, so re-joining gives a terminator to
+    read up to.
+    """
+    ws.send_json({
+        "type": "join",
+        "conv_id": conv_id,
+        "is_popup": False,
+        "exercise_id": exercise_id,
+    })
+    types: list[str] = []
+    for _ in range(20):
+        frame = ws.receive_json()
+        if frame["type"] == "history_snapshot":
+            break
+        types.append(frame["type"])
+    return types
+
+
+def _join_reading_frames(
+    client: TestClient, conv_id: str, token: str, exercise_id: int
+) -> list[str]:
+    ticket = _ws_ticket(client, token)
+    with client.websocket_connect(
+        f"/ws?ticket={ticket}", headers={"Origin": "http://localhost:5173"}
+    ) as ws:
+        ws.send_json({
+            "type": "join",
+            "conv_id": conv_id,
+            "is_popup": False,
+            "exercise_id": exercise_id,
+        })
+        assert ws.receive_json()["type"] == "history_snapshot"
+        return _drain_until_rejoin(ws, conv_id, exercise_id)
+
+
+def _seed_message(client: TestClient, conv_id: str) -> None:
+    asyncio.get_event_loop().run_until_complete(
+        client.app.state.conv_repo.append_message(conv_id, "user", "Hello")
+    )
+
+
+def test_rejoining_a_reset_session_is_told_it_was_reset(client: TestClient):
+    """The common case: the edit lands while the student is away, so nothing
+    reaches them live. Without this they return to a session that has quietly
+    left the world and are told nothing."""
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-away", user, ex_id)
+    _seed_message(client, "pair-away")
+
+    client.put(
+        f"/exercises/{ex_id}",
+        json={
+            "before_script": "echo hi",
+            "reset_sessions": True,
+            "changelog_student_note": "The sandbox changed — please start again.",
+        },
+        headers=_headers(token),
+    )
+
+    assert "exercise_reset" in _join_reading_frames(client, "pair-away", user, ex_id)
+
+
+def test_rejoining_an_empty_reset_session_says_nothing(client: TestClient):
+    """A student who opened the exercise and left lost nothing, and should not
+    be told they did."""
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-empty", user, ex_id)
+
+    client.put(
+        f"/exercises/{ex_id}",
+        json={
+            "before_script": "echo hi",
+            "reset_sessions": True,
+            "changelog_student_note": "Please start again.",
+        },
+        headers=_headers(token),
+    )
+
+    assert "exercise_reset" not in _join_reading_frames(client, "pair-empty", user, ex_id)
+
+
+def test_rejoining_a_kept_session_says_nothing(client: TestClient):
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-kept", user, ex_id)
+    _seed_message(client, "pair-kept")
+
+    client.put(
+        f"/exercises/{ex_id}",
+        json={"description": "Clearer", "changelog_student_note": "Typo fix."},
+        headers=_headers(token),
+    )
+
+    assert "exercise_reset" not in _join_reading_frames(client, "pair-kept", user, ex_id)
+
+
+def test_a_kept_session_is_told_live_that_the_exercise_changed(client: TestClient):
+    """The counterpart to a reset: a notice, not an eviction."""
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    ticket = _ws_ticket(client, user)
+
+    with client.websocket_connect(
+        f"/ws?ticket={ticket}", headers={"Origin": "http://localhost:5173"}
+    ) as ws:
+        ws.send_json({
+            "type": "join",
+            "conv_id": "pair-live",
+            "is_popup": False,
+            "exercise_id": ex_id,
+        })
+        assert ws.receive_json()["type"] == "history_snapshot"
+
+        client.put(
+            f"/exercises/{ex_id}",
+            json={"description": "Clearer", "changelog_student_note": "Typo fix."},
+            headers=_headers(token),
+        )
+
+        types = _drain_until_rejoin(ws, "pair-live", ex_id)
+
+    assert "exercise_updated" in types

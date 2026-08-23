@@ -34,6 +34,10 @@ import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ManagerBanner } from '../components/ManagerBanner';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
+import { SessionResetModal } from '../components/SessionResetModal';
+import { ExerciseUpdatedNotice } from '../components/ExerciseUpdatedNotice';
+import { ChangelogModal } from '../components/ChangelogModal';
+import { useExerciseChangelog } from '../hooks/useExerciseChangelog';
 import { useExerciseAbout } from '../hooks/useExerciseAbout';
 import { Tooltip } from '../components/Tooltip';
 import { PanelToggle } from '../components/PanelToggle';
@@ -113,7 +117,10 @@ export function AiAssistedDevView({ routeState }: Props) {
   const loadState: 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
+  const { changelogOpen, changelog, openChangelog, closeChangelog } =
+    useExerciseChangelog(routeState?.exerciseId ?? routeState?.exercise?.id ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [showUpdatedNotice, setShowUpdatedNotice] = useState(false);
   const [aidev, setAidev] = useState<AidevState>(EMPTY_STATE);
   // Collapsed by default so the chat has room; the "interface changed"
   // breadcrumb is what pulls the student back to it.
@@ -298,6 +305,11 @@ export function AiAssistedDevView({ routeState }: Props) {
       case 'exercise_reset':
         setShowResetModal(true);
         break;
+      case 'exercise_updated':
+        // The session was kept: a notice the student may ignore, not an
+        // eviction. It will pick up the new exercise at its next join.
+        setShowUpdatedNotice(true);
+        break;
       case 'rate_limited':
         noteRunFinished();
         noteTurnFinished();
@@ -437,14 +449,19 @@ export function AiAssistedDevView({ routeState }: Props) {
         <PopupTranscriptModal convId={viewerPopupConvId} onClose={() => setViewerPopupConvId(null)} />
       )}
       {showResetModal && (
-        <div className="modal-overlay">
-          <div className="modal" role="dialog" aria-modal="true">
-            <p>This exercise has been updated by your manager. Your current session has been archived.</p>
-            <div className="modal-actions">
-              <button className="btn-primary" onClick={handleStartNewSession}>Start New Session</button>
-            </div>
-          </div>
-        </div>
+        <SessionResetModal
+          onWhatChanged={() => { void openChangelog(); }}
+          onStartFresh={handleStartNewSession}
+        />
+      )}
+      {changelogOpen && (
+        <ChangelogModal
+          title={routeState?.exercise?.title ?? 'this exercise'}
+          entries={changelog.entries}
+          unreadIds={changelog.unread_ids}
+          timeZone={changelog.timezone}
+          onClose={closeChangelog}
+        />
       )}
       {about.open && description && (
         <ExerciseDescriptionModal
@@ -488,6 +505,17 @@ export function AiAssistedDevView({ routeState }: Props) {
         <div style={{ flex: 1 }} />
         <KindIntroButton kind="ai_assisted_dev" suppressed={showResetModal || isTest} onBusyChange={setKindIntroBusy} />
       </TopBar>
+      {showUpdatedNotice && (
+        <ExerciseUpdatedNotice
+          onWhatChanged={() => { void openChangelog(); }}
+          onDismiss={() => setShowUpdatedNotice(false)}
+          onRestart={
+            routeState?.exercise?.allow_student_reset === false
+              ? undefined
+              : () => { setShowUpdatedNotice(false); void handleStartAgain(); }
+          }
+        />
+      )}
       {isPhone && (
         <div className="phone-panel-bar">
           <PanelToggle

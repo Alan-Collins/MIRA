@@ -15,6 +15,10 @@ import { NavigatorCodePanel } from '../components/code/NavigatorCodePanel';
 import { TerminalPanel } from '../components/terminal/TerminalPanel';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ExerciseDescriptionModal } from '../components/ExerciseDescriptionModal';
+import { SessionResetModal } from '../components/SessionResetModal';
+import { ExerciseUpdatedNotice } from '../components/ExerciseUpdatedNotice';
+import { ChangelogModal } from '../components/ChangelogModal';
+import { useExerciseChangelog } from '../hooks/useExerciseChangelog';
 import { useExerciseAbout } from '../hooks/useExerciseAbout';
 import { MentorButton } from '../components/mentor/MentorButton';
 import { ExerciseDataFileList } from '../components/ExerciseDataFileList';
@@ -58,8 +62,11 @@ export function OfficeHoursView({ routeState }: Props) {
   const loadState: 'ready' | 'no-exercise' = hasRouteConvId ? 'ready' : 'no-exercise';
   const [convId, setConvId] = useState(routeState?.convId ?? '');
   const exerciseIdRef = useRef<number | null>(routeState?.exerciseId ?? null);
+  const { changelogOpen, changelog, openChangelog, closeChangelog } =
+    useExerciseChangelog(routeState?.exerciseId ?? routeState?.exercise?.id ?? null);
   const topicUidRef = useRef<string | null>(routeState?.topicUid ?? null);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [showUpdatedNotice, setShowUpdatedNotice] = useState(false);
 
   const description = routeState?.exercise?.description ?? null;
   // The About window opens itself on a student's first entry to this exercise —
@@ -200,6 +207,11 @@ export function OfficeHoursView({ routeState }: Props) {
         break;
       case 'exercise_reset':
         setShowResetModal(true);
+        break;
+      case 'exercise_updated':
+        // The session was kept: a notice the student may ignore, not an
+        // eviction. It will pick up the new exercise at its next join.
+        setShowUpdatedNotice(true);
         break;
       case 'rate_limited':
         appendSystem(
@@ -362,14 +374,19 @@ export function OfficeHoursView({ routeState }: Props) {
         <PopupTranscriptModal convId={viewerPopupConvId} onClose={() => setViewerPopupConvId(null)} />
       )}
       {showResetModal && (
-        <div className="modal-overlay">
-          <div className="modal" role="dialog" aria-modal="true">
-            <p>This exercise has been updated by your manager. Your current session has been archived.</p>
-            <div className="modal-actions">
-              <button className="btn-primary" onClick={handleStartNewSession}>Start New Session</button>
-            </div>
-          </div>
-        </div>
+        <SessionResetModal
+          onWhatChanged={() => { void openChangelog(); }}
+          onStartFresh={handleStartNewSession}
+        />
+      )}
+      {changelogOpen && (
+        <ChangelogModal
+          title={routeState?.exercise?.title ?? 'this exercise'}
+          entries={changelog.entries}
+          unreadIds={changelog.unread_ids}
+          timeZone={changelog.timezone}
+          onClose={closeChangelog}
+        />
       )}
       {about.open && description && (
         <ExerciseDescriptionModal
@@ -401,6 +418,17 @@ export function OfficeHoursView({ routeState }: Props) {
         <div style={{ flex: 1 }} />
         <KindIntroButton kind="ta_office_hours" suppressed={showResetModal || isTest} onBusyChange={setKindIntroBusy} />
       </TopBar>
+      {showUpdatedNotice && (
+        <ExerciseUpdatedNotice
+          onWhatChanged={() => { void openChangelog(); }}
+          onDismiss={() => setShowUpdatedNotice(false)}
+          onRestart={
+            routeState?.exercise?.allow_student_reset === false
+              ? undefined
+              : () => { setShowUpdatedNotice(false); void handleClearChat(); }
+          }
+        />
+      )}
       {isPhone && (
         <div className="phone-panel-bar">
           <PanelToggle

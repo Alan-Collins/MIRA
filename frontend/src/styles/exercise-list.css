@@ -497,3 +497,33 @@
   margin: 0;
   opacity: 0.75;
 }
+
+/* In-session notice that the exercise changed under a *kept* session. Sits
+   under the top bar, ahead of the panels, because it is about the session as a
+   whole rather than any one of them. */
+.exercise-updated-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--info);
+  background: var(--info-bg);
+  border-bottom: 1px solid var(--info-border);
+}
+
+.exercise-updated-notice__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.exercise-updated-notice__dismiss {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  padding: 2px 4px;
+}

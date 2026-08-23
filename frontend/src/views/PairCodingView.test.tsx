@@ -729,12 +729,72 @@ describe('PairCodingView — exercise_reset modal', () => {
     );
   });
 
-  it('reset modal contains a Start New Session button', async () => {
+  it('reset modal offers Start fresh and a way to read what changed', async () => {
     await renderView();
     injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /start new session/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /start fresh/i })).toBeInTheDocument()
     );
+    expect(screen.getByRole('button', { name: /read what changed/i })).toBeInTheDocument();
+  });
+
+  it('frames the reset as replaced rather than deleted', async () => {
+    // The transcript is still on screen behind the modal and still in the
+    // student's history; calling it "archived" reads as a deletion.
+    await renderView();
+    injectMessage({ type: 'exercise_reset', message: 'Exercise updated.' });
+    await waitFor(() => screen.getByRole('dialog'));
+    expect(screen.getByRole('dialog')).toHaveTextContent(/still saved/i);
+  });
+});
+
+describe('PairCodingView — exercise_updated notice', () => {
+  beforeEach(() => {
+    mockFetch.mockClear();
+    mockSend.mockClear();
+    vi.resetModules();
+  });
+
+  it('shows a notice, not a modal, when the session is kept', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_updated', severity: 'cosmetic' });
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(/updated this exercise/i)
+    );
+    // Crucially not an eviction: the student is not stopped from carrying on.
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says the conversation is unaffected', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_updated', severity: 'divergent' });
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(/conversation is unaffected/i)
+    );
+  });
+
+  it('lets the student dismiss it, since nothing here needs acting on', async () => {
+    const user = userEvent.setup();
+    await renderView();
+    injectMessage({ type: 'exercise_updated', severity: 'cosmetic' });
+    await waitFor(() => screen.getByRole('status'));
+
+    await user.click(screen.getByLabelText('Dismiss this notice'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('offers a restart the student may decline', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_updated', severity: 'breaking' });
+    await waitFor(() => screen.getByRole('status'));
+    expect(screen.getByRole('button', { name: /start over/i })).toBeInTheDocument();
+  });
+
+  it('offers What changed', async () => {
+    await renderView();
+    injectMessage({ type: 'exercise_updated', severity: 'cosmetic' });
+    await waitFor(() => screen.getByRole('status'));
+    expect(screen.getByRole('button', { name: /what changed/i })).toBeInTheDocument();
   });
 });
 

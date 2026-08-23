@@ -207,6 +207,18 @@ export interface ExerciseReset {
   message: string;
 }
 
+/**
+ * The exercise changed underneath a session that is being *kept*.
+ *
+ * The counterpart to `exercise_reset`: same trigger, opposite outcome. The
+ * session carries on and picks up the new exercise at its next join, so this is
+ * a notice rather than an eviction — the student decides whether to start over.
+ */
+export interface ExerciseUpdated {
+  type: 'exercise_updated';
+  severity: string;
+}
+
 export interface ExerciseCreated {
   type: 'exercise_created';
   conv_id: string;
@@ -352,6 +364,7 @@ export type ServerMessage =
   | CodeClear
   | SystemMessage
   | ExerciseReset
+  | ExerciseUpdated
   | ExerciseCreated
   | RateLimitedMessage
   | ConversationTitleUpdated
