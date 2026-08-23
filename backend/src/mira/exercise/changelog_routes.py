@@ -30,8 +30,38 @@ router = APIRouter(prefix="/exercises")
 SEEN_KEY_PREFIX = "exercise-changelog"
 
 
-def seen_key(exercise_id: int) -> str:
-    return f"{SEEN_KEY_PREFIX}:{exercise_id}"
+def seen_key(exercise_id: int, topic_uid: str = "") -> str:
+    """The read watermark for one *scope*, not one exercise.
+
+    A single per-exercise watermark cannot work: entries are written in one
+    batch across several TA topics, so a student who reads the topic they have
+    started would silence an entry for a topic they have not — the unseen
+    entry's id can perfectly well be lower than the seen one's. Per-scope keys
+    also give the behaviour you would want anyway: reading one topic's
+    changelog leaves the other topics' badges alone.
+    """
+    return (
+        f"{SEEN_KEY_PREFIX}:{exercise_id}:{topic_uid}"
+        if topic_uid
+        else f"{SEEN_KEY_PREFIX}:{exercise_id}"
+    )
+
+
+def _seen_id(ui_state: dict[str, str], exercise_id: int, topic_uid: str) -> int:
+    raw = ui_state.get(seen_key(exercise_id, topic_uid))
+    try:
+        return int(raw) if raw else 0
+    except ValueError:
+        return 0
+
+
+def unread_entries(
+    entries: list[ChangelogEntry], ui_state: dict[str, str], exercise_id: int
+) -> list[ChangelogEntry]:
+    """The entries this student has not read, each judged against its own scope."""
+    return [
+        e for e in entries if e.id > _seen_id(ui_state, exercise_id, e.topic_uid)
+    ]
 
 
 def _changelog_repo(request: Request):
@@ -67,9 +97,9 @@ class ManagerChangelogEntryResponse(ChangelogEntryResponse):
 
 class StudentChangelogResponse(BaseModel):
     entries: list[ChangelogEntryResponse]
-    # The newest entry id the student has read. The client marks the whole list
-    # read when it opens, so the badge clears without a second round trip.
-    last_seen_id: int
+    # Ids of the entries this student has not read yet, so the modal can mark
+    # them out from the ones they have already seen.
+    unread_ids: list[int]
     unread_count: int
 
 
@@ -99,7 +129,7 @@ def _student_entry(e: ChangelogEntry) -> ChangelogEntryResponse:
     )
 
 
-async def started_scopes(request: Request, user_id: str, exercise: Exercise) -> set[str]:
+def started_scopes_from_rows(rows: list) -> set[str]:
     """The scopes this student may read a changelog for.
 
     ``''`` (the whole exercise) once they have started the exercise at all, plus
@@ -107,12 +137,16 @@ async def started_scopes(request: Request, user_id: str, exercise: Exercise) -> 
     exercise gets nothing — a changelog they have no context for is noise at
     best, and for TA office hours it gives away the question.
     """
-    rows = await _user_state_repo(request).list_states_for_exercise(user_id, exercise.id)
     started = {r.topic_uid for r in rows if r.status != "not_started"}
     if not started:
         return set()
     # Any topic started implies the exercise itself was.
     return started | {""}
+
+
+async def started_scopes(request: Request, user_id: str, exercise: Exercise) -> set[str]:
+    rows = await _user_state_repo(request).list_states_for_exercise(user_id, exercise.id)
+    return started_scopes_from_rows(rows)
 
 
 def visible_entries(
@@ -121,12 +155,6 @@ def visible_entries(
     return [e for e in entries if e.student_visible and e.topic_uid in scopes]
 
 
-async def last_seen_id(request: Request, user_id: int, exercise_id: int) -> int:
-    raw = (await _ui_state_repo(request).get_all(user_id)).get(seen_key(exercise_id))
-    try:
-        return int(raw) if raw else 0
-    except ValueError:
-        return 0
 
 
 @router.get("/{exercise_id}/changelog", response_model=list[ManagerChangelogEntryResponse])
@@ -183,33 +211,53 @@ async def get_student_changelog(
     entries = visible_entries(
         await _changelog_repo(request).list_for_exercise(exercise_id), scopes
     )
-    seen = await last_seen_id(request, user.id, exercise_id)
+    ui_state = await _ui_state_repo(request).get_all(user.id)
+    unread = unread_entries(entries, ui_state, exercise_id)
     return StudentChangelogResponse(
         entries=[_student_entry(e) for e in entries],
-        last_seen_id=seen,
-        unread_count=sum(1 for e in entries if e.id > seen),
+        unread_ids=[e.id for e in unread],
+        unread_count=len(unread),
     )
+
+
+class MarkChangelogReadRequest(BaseModel):
+    # Clear one TA topic's badge only. Omitted from the exercise card, whose
+    # modal shows every scope the student can read and so clears all of them.
+    topic_uid: str | None = None
 
 
 @router.post("/{exercise_id}/changelog/mark-read", status_code=204)
 async def mark_changelog_read(
     exercise_id: int,
     request: Request,
+    body: MarkChangelogReadRequest | None = None,
     user: User = Depends(require_auth),
 ) -> None:
-    """Clear the badge, up to the newest entry this student can actually see.
+    """Clear the badge for the scopes this student can actually see.
 
-    Deliberately not "the newest entry": marking read past an entry scoped to a
-    topic they have not started would silence a badge they were never shown.
+    Each scope advances to its own newest visible entry. Marking read past an
+    entry scoped to a topic they have not started would silence a badge they
+    were never shown — and since the entries for one save are written across
+    several topics at once, the unseen one's id is often the lower of the two.
     """
     exercise = await _exercise_repo(request).get(exercise_id)
     if exercise is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
     scopes = await started_scopes(request, user.id, exercise)
+    if body is not None and body.topic_uid is not None:
+        scopes = scopes & {body.topic_uid}
     entries = visible_entries(
         await _changelog_repo(request).list_for_exercise(exercise_id), scopes
     )
-    newest = max((e.id for e in entries), default=0)
-    current = await last_seen_id(request, user.id, exercise_id)
-    if newest > current:
-        await _ui_state_repo(request).set(user.id, seen_key(exercise_id), str(newest))
+    ui_state_repo = _ui_state_repo(request)
+    ui_state = await ui_state_repo.get_all(user.id)
+    newest_by_scope: dict[str, int] = {}
+    for entry in entries:
+        newest_by_scope[entry.topic_uid] = max(
+            newest_by_scope.get(entry.topic_uid, 0), entry.id
+        )
+    for topic_uid, newest in newest_by_scope.items():
+        if newest > _seen_id(ui_state, exercise_id, topic_uid):
+            await ui_state_repo.set(
+                user.id, seen_key(exercise_id, topic_uid), str(newest)
+            )

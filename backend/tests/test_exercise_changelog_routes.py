@@ -32,15 +32,13 @@ def _headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _make_pair(client: TestClient, token: str, title: str = "Pairing") -> int:
-    return client.post(
-        "/exercises",
-        json={"kind": "pair_coding", "title": title, "description": "Original"},
-        headers=_headers(token),
-    ).json()["id"]
-
-
 def _course(client: TestClient, token: str) -> dict:
+    """Create the run/section/module/objective an exercise needs to be publishable,
+    reusing them when a test builds more than one exercise."""
+    existing = client.get("/courses/run-a", headers=_headers(token))
+    if existing.status_code == 200:
+        detail = existing.json()
+        return {"course": detail["run"], "module": detail["modules"][0]}
     course = client.post(
         "/courses", json={"slug": "run-a", "title": "Run A"}, headers=_headers(token)
     ).json()
@@ -65,6 +63,30 @@ def _course(client: TestClient, token: str) -> dict:
         headers=_headers(token),
     )
     return {"course": course, "module": module}
+
+
+def _make_pair(client: TestClient, token: str, title: str = "Pairing") -> int:
+    """A *published* pair-coding exercise — an unpublished one is invisible to
+    students, so no badge could ever reach the list."""
+    refs = _course(client, token)
+    resp = client.post(
+        "/exercises",
+        json={
+            "kind": "pair_coding",
+            "title": title,
+            "description": "Original",
+            "course_run_id": refs["course"]["id"],
+            "module_id": refs["module"]["id"],
+            "slug": title.lower().replace(" ", "-"),
+            "status": "available",
+            "objective_references": [
+                {"objective_slug": "obj-1", "criterion_uids": []}
+            ],
+        },
+        headers=_headers(token),
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
 
 
 def _topics(lists_q: str = "Why lists?", tuples_q: str = "Why tuples?") -> list[dict]:
@@ -93,6 +115,8 @@ def _make_ta(client: TestClient, token: str) -> int:
             "title": "Office Hours",
             "course_run_id": refs["course"]["id"],
             "module_id": refs["module"]["id"],
+            "slug": "office-hours",
+            "status": "available",
             "ta_topics": _topics(),
         },
         headers=_headers(token),
@@ -404,3 +428,134 @@ def test_marking_read_requires_a_known_exercise(client: TestClient):
         "/exercises/9999/changelog/mark-read", headers=_headers(_user_token(client))
     )
     assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Badge data on the student list
+# ---------------------------------------------------------------------------
+
+
+def _list_item(client: TestClient, token: str, kind: str, exercise_id: int) -> dict:
+    body = client.get(
+        f"/exercises/student-list?kind={kind}", headers=_headers(token)
+    ).json()
+    for item in body["active"] + body["archived"]:
+        if item["exercise"]["id"] == exercise_id:
+            return item
+    raise AssertionError(f"exercise {exercise_id} not in the student list")
+
+
+def test_no_badge_before_a_student_has_started(client: TestClient):
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _save(client, token, ex_id, description="New", changelog_student_note="Reworded.")
+
+    assert _list_item(client, user, "pair_coding", ex_id)["changelog"] is None
+
+
+def test_badge_appears_once_the_student_has_started(client: TestClient):
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-badge", user, ex_id)
+    _save(client, token, ex_id, description="New", changelog_student_note="Reworded.")
+
+    badge = _list_item(client, user, "pair_coding", ex_id)["changelog"]
+    assert badge["unread_count"] == 1
+    assert badge["latest_at"]
+    assert badge["sessions_reset"] is False
+
+
+def test_badge_says_when_the_newest_entry_reset_sessions(client: TestClient):
+    """A reset badge is a different message with a different urgency."""
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-reset-badge", user, ex_id)
+    _save(
+        client, token, ex_id, before_script="echo hi", reset_sessions=True,
+        changelog_student_note="The sandbox changed — please start again.",
+    )
+
+    badge = _list_item(client, user, "pair_coding", ex_id)["changelog"]
+    assert badge["sessions_reset"] is True
+
+
+def test_badge_clears_once_read(client: TestClient):
+    """The badge *is* the unread signal — there is no read/unread styling."""
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-clear", user, ex_id)
+    _save(client, token, ex_id, description="New", changelog_student_note="Reworded.")
+
+    client.post(f"/exercises/{ex_id}/changelog/mark-read", headers=_headers(user))
+
+    assert _list_item(client, user, "pair_coding", ex_id)["changelog"] is None
+
+
+def test_an_entry_with_no_student_note_raises_no_badge(client: TestClient):
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-silent", user, ex_id)
+    _save(
+        client, token, ex_id, reference_solution="print(1)",
+        changelog_internal_note="For my own notes.",
+    )
+
+    assert _list_item(client, user, "pair_coding", ex_id)["changelog"] is None
+
+
+def test_ta_badge_counts_only_topics_the_student_started(client: TestClient):
+    """The parent card must say "1 topic updated", not a bare "Updated" that
+    only one of two topics would bear out."""
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_ta(client, token)
+    _join(client, "office_hours-lists", user, ex_id, topic_uid="lists")
+    _save(
+        client, token, ex_id,
+        ta_topics=_topics(lists_q="Why lists, really?", tuples_q="Why tuples, really?"),
+        changelog_student_note="Reworded the question.",
+    )
+
+    item = _list_item(client, user, "ta_office_hours", ex_id)
+    assert item["changelog"]["unread_count"] == 1
+    assert item["changelog_topic_count"] == 1
+
+
+def test_ta_topic_badge_lands_only_on_the_changed_topic(client: TestClient):
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_ta(client, token)
+    _join(client, "office_hours-lists", user, ex_id, topic_uid="lists")
+    _join(client, "office_hours-tuples", user, ex_id, topic_uid="tuples")
+    _save(
+        client, token, ex_id,
+        ta_topics=_topics(tuples_q="Why tuples, really?"),
+        changelog_student_note="Reworded the tuples question.",
+    )
+
+    item = _list_item(client, user, "ta_office_hours", ex_id)
+    by_uid = {t["topic_uid"]: t["changelog"] for t in item["topic_states"]}
+    assert by_uid["tuples"] is not None
+    assert by_uid["lists"] is None
+    assert item["changelog_topic_count"] == 1
+
+
+def test_an_exercise_wide_ta_edit_raises_no_topic_badges(client: TestClient):
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_ta(client, token)
+    _join(client, "office_hours-lists", user, ex_id, topic_uid="lists")
+    _save(
+        client, token, ex_id, manager_prompt="Be brief.",
+        changelog_student_note="Changed how the TA answers.",
+    )
+
+    item = _list_item(client, user, "ta_office_hours", ex_id)
+    assert item["changelog"] is not None
+    assert item["changelog_topic_count"] == 0
+    assert all(t["changelog"] is None for t in item["topic_states"])

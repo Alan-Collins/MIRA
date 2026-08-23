@@ -47,6 +47,7 @@ from ..storage.user_exercise_state_repository import (
     UserExerciseState,
     UserExerciseStateRepository,
 )
+from .changelog_routes import started_scopes_from_rows, unread_entries
 from .drafter import DraftError
 from .edit_impact import EditImpact, classify_edit
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
@@ -927,6 +928,10 @@ def _course_repo(request: Request):
     return request.app.state.course_repo
 
 
+def _ui_state_repo(request: Request):
+    return getattr(request.app.state, "ui_state_repo", None)
+
+
 def _changelog_repo(request: Request):
     """Optional so route tests that build a partial app still save."""
     return getattr(request.app.state, "exercise_changelog_repo", None)
@@ -1000,6 +1005,27 @@ async def _clear_review_flag(request: Request, exercise_id: int, user_id: str) -
 class TopicStateResponse(BaseModel):
     topic_uid: str
     status: str
+    # Per-topic changelog badge. TA edits are almost always about one topic, and
+    # a badge on the topics that did not change would assert something false.
+    changelog: "ChangelogBadge | None" = None
+
+
+class ChangelogBadge(BaseModel):
+    """What the "Updated" / "Session reset" badge should say, or None for no badge.
+
+    Computed here rather than in the client because the answer depends on rows
+    the client cannot see: entries scoped to TA topics this student has never
+    opened are withheld entirely, so a count taken client-side would badge a
+    change the student is not allowed to read.
+    """
+
+    unread_count: int
+    # The newest unread entry's timestamp (UTC). The client renders it in the
+    # course run's zone; it is what answers "since I last worked on this?".
+    latest_at: str
+    # The newest unread entry ended sessions, so the badge reads "Session reset"
+    # rather than "Updated" — a different message with a different urgency.
+    sessions_reset: bool
 
 
 class DebriefSummaryResponse(BaseModel):
@@ -1040,6 +1066,14 @@ class StudentExerciseListItem(BaseModel):
     manager_archived: bool = False
     student_archived: bool = False
     debrief: DebriefSummaryResponse | None = None
+    # Exercise-level changelog badge. For TA office hours this counts only the
+    # entries scoped to topics this student has started, plus exercise-wide
+    # ones — see `_changelog_badges`.
+    changelog: ChangelogBadge | None = None
+    # TA office hours: how many of this student's started topics carry an unread
+    # entry, so the parent card can say "2 topics updated" rather than a bare
+    # "Updated" that none of the topics would bear out.
+    changelog_topic_count: int = 0
     # Module the exercise belongs to, for grouping the student list. None for
     # custom (mentor-created) exercises, which carry no module_id.
     module_title: str | None = None
@@ -1078,6 +1112,69 @@ class StudentRestartRequest(BaseModel):
 class StudentShareWithMentorRequest(BaseModel):
     topic_uid: Annotated[str | None, Field(max_length=120)] = None
     conv_id: Annotated[str | None, Field(max_length=200)] = None
+
+
+def _badge_from(unread: list) -> ChangelogBadge | None:
+    """The badge for a set of unread entries, or None when there are none.
+
+    The badge *is* the unread signal — there is deliberately no read/unread
+    styling, because encoding "already read" as a paler pill puts real meaning
+    back onto colour. Once read the badge goes; the changelog stays reachable
+    from the card menu.
+    """
+    if not unread:
+        return None
+    newest = max(unread, key=lambda e: e.id)
+    return ChangelogBadge(
+        unread_count=len(unread),
+        latest_at=newest.created_at,
+        sessions_reset=newest.sessions_reset,
+    )
+
+
+async def _changelog_badges(
+    request: Request,
+    *,
+    user_id: str,
+    exercises: list[Exercise],
+    started_by_exercise: dict[int, set[str]],
+) -> dict[int, tuple[ChangelogBadge | None, dict[str, ChangelogBadge], int]]:
+    """Badge data for a whole list of exercises, in two queries rather than 2N.
+
+    Returns, per exercise id: the parent-card badge, a badge per TA topic, and
+    how many started topics carry one. The topic count is what keeps the parent
+    card honest — "1 topic updated" instead of an "Updated" that only one of
+    four topics would bear out.
+    """
+    repo = _changelog_repo(request)
+    if repo is None or not exercises:
+        return {}
+    ui_state_repo = _ui_state_repo(request)
+    ui_state = await ui_state_repo.get_all(user_id) if ui_state_repo else {}
+    grouped = await repo.list_for_exercises([ex.id for ex in exercises])
+
+    result: dict[int, tuple[ChangelogBadge | None, dict[str, ChangelogBadge], int]] = {}
+    for ex in exercises:
+        started = started_by_exercise.get(ex.id, set())
+        if not started:
+            # Never worked on it: a changelog would be noise, and for TA office
+            # hours it would give away a question they have not been asked yet.
+            continue
+        entries = [
+            e for e in grouped.get(ex.id, [])
+            if e.student_visible and e.topic_uid in started
+        ]
+        if not entries:
+            continue
+        unread = unread_entries(entries, ui_state, ex.id)
+        parent = _badge_from(unread)
+        by_topic: dict[str, ChangelogBadge] = {}
+        for topic_uid in {e.topic_uid for e in unread if e.topic_uid}:
+            badge = _badge_from([e for e in unread if e.topic_uid == topic_uid])
+            if badge is not None:
+                by_topic[topic_uid] = badge
+        result[ex.id] = (parent, by_topic, len(by_topic))
+    return result
 
 
 @router.get("/student-list", response_model=StudentListResponse)
@@ -1120,6 +1217,23 @@ async def get_student_list(
         user_id=str(user.id),
     )
 
+    # Hoisted out of the loop below so the changelog badges can be computed for
+    # the whole list at once — a query per card would be one per exercise on
+    # every list load.
+    state_by_exercise = {
+        r.exercise.id: await state_repo.list_states_for_exercise(user.id, r.exercise.id)
+        for r in visibility_records
+    }
+    badges = await _changelog_badges(
+        request,
+        user_id=user.id,
+        exercises=[r.exercise for r in visibility_records],
+        started_by_exercise={
+            ex_id: started_scopes_from_rows(rows)
+            for ex_id, rows in state_by_exercise.items()
+        },
+    )
+
     active: list[StudentExerciseListItem] = []
     archived: list[StudentExerciseListItem] = []
     for record in visibility_records:
@@ -1127,7 +1241,8 @@ async def get_student_list(
         meta = module_meta.get(ex.module_id) if ex.module_id else None
         section_id = module_section.get(ex.module_id) if ex.module_id else None
         sec_meta = section_meta.get(section_id) if section_id is not None else None
-        state_rows = await state_repo.list_states_for_exercise(user.id, ex.id)
+        state_rows = state_by_exercise[ex.id]
+        parent_badge, topic_badges, topic_badge_count = badges.get(ex.id, (None, {}, 0))
         parent = next((r for r in state_rows if r.topic_uid == ""), None)
         student_archived = parent is not None and parent.archived_at is not None
         manager_archived = not record.visible
@@ -1158,9 +1273,15 @@ async def get_student_list(
                 manual_status=parent.manual_status if parent is not None else None,
                 pinned=parent.pinned if parent is not None else False,
                 topic_states=[
-                    TopicStateResponse(topic_uid=r.topic_uid, status=r.status)
+                    TopicStateResponse(
+                        topic_uid=r.topic_uid,
+                        status=r.status,
+                        changelog=topic_badges.get(r.topic_uid),
+                    )
                     for r in state_rows if r.topic_uid
                 ],
+                changelog=parent_badge,
+                changelog_topic_count=topic_badge_count,
                 archived_at=archived_at,
                 manager_archived=manager_archived,
                 student_archived=student_archived,

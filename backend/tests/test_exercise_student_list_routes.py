@@ -335,7 +335,9 @@ def test_student_state_sets_individual_ta_topic_status(client: TestClient):
         headers={"Authorization": f"Bearer {user}"},
     ).json()["active"][0]
     assert item["state"] == "in_progress"
-    assert item["topic_states"] == [{"topic_uid": "tuples", "status": "finished"}]
+    assert item["topic_states"] == [
+        {"topic_uid": "tuples", "status": "finished", "changelog": None}
+    ]
 
 
 def test_student_state_rejects_unknown_ta_topic_status(client: TestClient):
