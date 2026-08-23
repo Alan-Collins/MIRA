@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -197,6 +197,54 @@ def test_session_count_returns_404_for_unknown_exercise(client: TestClient):
 # ---------------------------------------------------------------------------
 # PUT /exercises/{id} — archives active sessions on save
 # ---------------------------------------------------------------------------
+
+
+def test_put_exercise_summarises_sessions_it_archives(client: TestClient):
+    """A manager edit must not silently destroy a session's learning evidence.
+
+    Archiving removes the session from the backstop sweep's window
+    (`list_sessions_with_unsummarised_messages` filters on `archived = 0`), so
+    whatever the pipeline had not yet extracted is unreachable for good. The
+    student's own restart already summarises before archiving; the manager's
+    edit must do the same.
+    """
+    token = _manager_token(client)
+    user_token = _user_token(client)
+    ex = _create_exercise(client, token)
+
+    _join_ws(client, "office_hours-needs-summary", user_token, ex["id"])
+
+    with patch.object(
+        client.app.state.chat_service, "maybe_run_pipeline", new=AsyncMock()
+    ) as pipeline:
+        resp = client.put(
+            f"/exercises/{ex['id']}",
+            json={"title": "Updated Title"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    pipeline.assert_called_once()
+    assert pipeline.call_args.args[0] == "office_hours-needs-summary"
+    assert pipeline.call_args.args[2] is client.app.state.summarizer
+
+
+def test_put_exercise_with_no_active_sessions_runs_no_pipeline(client: TestClient):
+    token = _manager_token(client)
+    ex = _create_exercise(client, token)
+
+    with patch.object(
+        client.app.state.chat_service, "maybe_run_pipeline", new=AsyncMock()
+    ) as pipeline:
+        resp = client.put(
+            f"/exercises/{ex['id']}",
+            json={"title": "Updated Title"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    pipeline.assert_not_called()
+
 
 
 def test_put_exercise_archives_active_sessions(client: TestClient):

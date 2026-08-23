@@ -2197,10 +2197,20 @@ async def update_exercise(
         raise HTTPException(status_code=422, detail=guard_error)
     ex = await repo.update(exercise_id, **fields)
     conv_repo = _conv_repo(request)
+    chat_service = _chat_service(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
     for session in sessions:
+        # Summarise before archiving. An archived session drops out of the
+        # backstop sweep's window (`list_sessions_with_unsummarised_messages`
+        # filters on `archived = 0`), so whatever the pipeline has not yet
+        # extracted becomes unreachable for good. The student's own restart
+        # already does this — see `restart_student_conversation`.
+        asyncio.create_task(
+            chat_service.maybe_run_pipeline(
+                session.conv_id, session.user_id, request.app.state.summarizer
+            )
+        )
         await conv_repo.archive_session(session.conv_id)
-    chat_service = _chat_service(request)
     await chat_service.notify_exercise_reset(exercise_id)
     await _refresh_sandbox_listing(request, exercise_id)
     return ExerciseResponse.from_exercise(ex)
