@@ -113,7 +113,7 @@ export function PersonaSelectView({ exercise }: Props) {
       });
       return;
     }
-    const convId = await getOrCreateConvIdForPersona(exercise.id, topicUid, exercise.updated_at);
+    const convId = await getOrCreateConvIdForPersona(exercise.id, topicUid);
     navigate('ta-office-hours', {
       exerciseId: exercise.id,
       topicUid,
@@ -181,7 +181,7 @@ export function PersonaSelectView({ exercise }: Props) {
     const token = getToken();
     if (!token) return;
     const body: Record<string, string> = { topic_uid: topic.uid };
-    const convId = peekConvIdForPersona(exercise.id, topic.uid, exercise.updated_at);
+    const convId = peekConvIdForPersona(exercise.id, topic.uid);
     if (convId) body.conv_id = convId;
     try {
       const resp = await fetch(`/exercises/${exercise.id}/share-with-mentor`, {
@@ -210,7 +210,7 @@ export function PersonaSelectView({ exercise }: Props) {
     if (!restartTopic) return;
     const target = restartTopic;
     setRestartTopic(null);
-    const convId = peekConvIdForPersona(exercise.id, target.uid, exercise.updated_at);
+    const convId = peekConvIdForPersona(exercise.id, target.uid);
     if (!convId) return;
     const token = getToken();
     if (!token) return;
@@ -223,7 +223,7 @@ export function PersonaSelectView({ exercise }: Props) {
       body: JSON.stringify({ conv_id: convId }),
     });
     if (!resp.ok) return;
-    await freshConvIdForPersona(exercise.id, target.uid, exercise.updated_at);
+    await freshConvIdForPersona(exercise.id, target.uid);
   }
 
   async function openDebrief(topic: TaTopic) {

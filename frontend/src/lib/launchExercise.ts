@@ -24,31 +24,22 @@ export async function launchExercise(exercise: LaunchableExercise): Promise<void
     return;
   }
   if (exercise.kind === 'broken_code') {
-    const convId = await getOrCreateConvId('broken_code', {
-      id: exercise.id,
-      updated_at: exercise.updated_at as string,
-    });
+    const convId = await getOrCreateConvId('broken_code', { id: exercise.id });
     navigate('broken-code', { exerciseId: exercise.id, convId, exercise });
     return;
   }
   if (exercise.kind === 'ai_assisted_dev') {
-    const convId = await getOrCreateConvId('ai_assisted_dev', {
-      id: exercise.id,
-      updated_at: exercise.updated_at as string,
-    });
+    const convId = await getOrCreateConvId('ai_assisted_dev', { id: exercise.id });
     navigate('ai-assisted-dev', { exerciseId: exercise.id, convId, exercise });
     return;
   }
   if (exercise.kind === 'predict_run') {
-    const convId = await getOrCreateConvId('predict_run', {
-      id: exercise.id,
-      updated_at: exercise.updated_at as string,
-    });
+    const convId = await getOrCreateConvId('predict_run', { id: exercise.id });
     navigate('predict-run', { exerciseId: exercise.id, convId, exercise });
     return;
   }
   const mode = (exercise.mode as string | null) ?? 'driver';
-  const convId = await getOrCreateConvIdForPair(exercise.id, mode, exercise.updated_at as string);
+  const convId = await getOrCreateConvIdForPair(exercise.id, mode);
   navigate('pair-coding', { exerciseId: exercise.id, mode, convId, exercise });
 }
 

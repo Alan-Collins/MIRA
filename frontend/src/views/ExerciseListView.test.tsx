@@ -422,8 +422,8 @@ describe('ExerciseListView — Restart flow', () => {
         conv_id: 'pair_1_driver-current',
       });
     });
-    expect(mockPeekForPair).toHaveBeenCalledWith(1, 'driver', '2026-01-01T00:00:00Z');
-    expect(mockFreshForPair).toHaveBeenCalledWith(1, 'driver', '2026-01-01T00:00:00Z');
+    expect(mockPeekForPair).toHaveBeenCalledWith(1, 'driver');
+    expect(mockFreshForPair).toHaveBeenCalledWith(1, 'driver');
   });
 
   it('restart silently no-ops when there is no existing conv_id', async () => {
@@ -1139,7 +1139,7 @@ describe('ExerciseListView — broken code', () => {
     await userEvent.click(screen.getByText('Off By One'));
 
     await waitFor(() => {
-      expect(mockGetOrCreateConvId).toHaveBeenCalledWith('broken_code', { id: 9, updated_at: '2026-01-02T00:00:00Z' });
+      expect(mockGetOrCreateConvId).toHaveBeenCalledWith('broken_code', { id: 9 });
       expect(mockNavigate).toHaveBeenCalledWith('broken-code', expect.objectContaining({
         exerciseId: 9,
         convId: 'broken-code-testid',
@@ -1168,7 +1168,7 @@ describe('ExerciseListView — broken code', () => {
         conv_id: 'broken-code-current',
       });
     });
-    expect(mockPeekConvId).toHaveBeenCalledWith('broken_code', { id: 9, updated_at: '2026-01-02T00:00:00Z' });
+    expect(mockPeekConvId).toHaveBeenCalledWith('broken_code', { id: 9 });
     expect(screen.getByText(/shared with your mentor/i)).toBeInTheDocument();
   });
 });

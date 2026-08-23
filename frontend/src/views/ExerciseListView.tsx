@@ -244,13 +244,10 @@ export function ExerciseListView({ kind }: Props) {
     const body: Record<string, string> = {};
     if (kind === 'pair_coding') {
       const mode = (item.exercise.mode as string | null) ?? 'driver';
-      const convId = peekConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
+      const convId = peekConvIdForPair(item.exercise.id, mode);
       if (convId) body.conv_id = convId;
     } else if (kind === 'broken_code' || kind === 'predict_run' || kind === 'ai_assisted_dev') {
-      const convId = peekConvId(kind, {
-        id: item.exercise.id,
-        updated_at: item.exercise.updated_at,
-      });
+      const convId = peekConvId(kind, { id: item.exercise.id });
       if (convId) body.conv_id = convId;
     }
     try {
@@ -348,7 +345,7 @@ export function ExerciseListView({ kind }: Props) {
     const item = restartConfirm;
     setRestartConfirm(null);
     const mode = (item.exercise.mode as string | null) ?? 'driver';
-    const convId = peekConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
+    const convId = peekConvIdForPair(item.exercise.id, mode);
     if (!convId) return;
     const token = getToken();
     if (!token) return;
@@ -361,7 +358,7 @@ export function ExerciseListView({ kind }: Props) {
       body: JSON.stringify({ conv_id: convId }),
     });
     if (!resp.ok) return;
-    await freshConvIdForPair(item.exercise.id, mode, item.exercise.updated_at);
+    await freshConvIdForPair(item.exercise.id, mode);
     await refresh();
   }
 

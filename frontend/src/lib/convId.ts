@@ -1,6 +1,6 @@
 import { getToken, getUsername } from './auth';
 
-export type ExerciseRef = { id: number; updated_at: string };
+export type ExerciseRef = { id: number };
 
 type Kind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run' | 'ai_assisted_dev';
 
@@ -26,8 +26,13 @@ type MentorPopupMap = {
   entries: Array<{ parentConvId: string; popupConvId: string }>;
 };
 
+// Keyed on the exercise alone. It used to include `updated_at`, which meant any
+// save — a typo fix included — minted a fresh conversation and left the
+// student's own work unreachable. Editing a live exercise now keeps its
+// sessions (see `edit_impact.py`), and a session the manager *does* end is
+// archived server-side, so the key no longer needs to encode a version.
 function exerciseKey(exercise: ExerciseRef): string {
-  return `${exercise.id}_${exercise.updated_at}`;
+  return String(exercise.id);
 }
 
 function loadMap(kind: Kind): Record<string, string> {
@@ -144,16 +149,6 @@ export function peekConvId(kind: Kind, exercise: ExerciseRef): string | null {
   return loadMap(kind)[exerciseKey(exercise)] ?? null;
 }
 
-export function exerciseWasUpdatedSinceLastSession(kind: Kind, exercise: ExerciseRef): boolean {
-  const map = loadMap(kind);
-  const currentKey = exerciseKey(exercise);
-  // Check if any stored key matches this exercise.id but a different updated_at
-  return Object.keys(map).some((k) => {
-    const [storedId] = k.split('_');
-    return storedId === String(exercise.id) && k !== currentKey;
-  });
-}
-
 // ---------------------------------------------------------------------------
 // getMentorStandaloneConvId
 // ---------------------------------------------------------------------------
@@ -185,14 +180,14 @@ export async function freshMentorStandaloneConvId(index: number): Promise<string
 }
 
 // ---------------------------------------------------------------------------
-// Per-persona (TA office hours): one conv_id per exercise × topic × version
+// Per-persona (TA office hours): one conv_id per exercise × topic
 //
 // Keyed on the topic's **uid**, never its position: reordering the topic list
 // in the authoring form used to hand every session to a different topic.
 // ---------------------------------------------------------------------------
 
-function personaKey(exerciseId: number, topicUid: string, updatedAt: string): string {
-  return `${exerciseId}_${topicUid}_${updatedAt}`;
+function personaKey(exerciseId: number, topicUid: string): string {
+  return `${exerciseId}_${topicUid}`;
 }
 
 function loadPersonaMap(): Record<string, string> {
@@ -209,9 +204,9 @@ function savePersonaMap(map: Record<string, string>): void {
   } catch { /* storage unavailable */ }
 }
 
-export async function getOrCreateConvIdForPersona(exerciseId: number, topicUid: string, updatedAt: string): Promise<string> {
+export async function getOrCreateConvIdForPersona(exerciseId: number, topicUid: string): Promise<string> {
   const map = loadPersonaMap();
-  const key = personaKey(exerciseId, topicUid, updatedAt);
+  const key = personaKey(exerciseId, topicUid);
   if (map[key]) return map[key];
   const id = await createConversation('ta_office_hours');
   map[key] = id;
@@ -219,14 +214,14 @@ export async function getOrCreateConvIdForPersona(exerciseId: number, topicUid: 
   return id;
 }
 
-export function peekConvIdForPersona(exerciseId: number, topicUid: string, updatedAt: string): string | null {
+export function peekConvIdForPersona(exerciseId: number, topicUid: string): string | null {
   const map = loadPersonaMap();
-  return map[personaKey(exerciseId, topicUid, updatedAt)] ?? null;
+  return map[personaKey(exerciseId, topicUid)] ?? null;
 }
 
-export async function freshConvIdForPersona(exerciseId: number, topicUid: string, updatedAt: string): Promise<string> {
+export async function freshConvIdForPersona(exerciseId: number, topicUid: string): Promise<string> {
   const map = loadPersonaMap();
-  const key = personaKey(exerciseId, topicUid, updatedAt);
+  const key = personaKey(exerciseId, topicUid);
   const id = await createConversation('ta_office_hours');
   map[key] = id;
   savePersonaMap(map);
@@ -234,11 +229,11 @@ export async function freshConvIdForPersona(exerciseId: number, topicUid: string
 }
 
 // ---------------------------------------------------------------------------
-// Per-mode (pair coding): one conv_id per exercise × mode × version
+// Per-mode (pair coding): one conv_id per exercise × mode
 // ---------------------------------------------------------------------------
 
-function pairKey(exerciseId: number, mode: string, updatedAt: string): string {
-  return `${exerciseId}_${mode}_${updatedAt}`;
+function pairKey(exerciseId: number, mode: string): string {
+  return `${exerciseId}_${mode}`;
 }
 
 function loadPairMap(): Record<string, string> {
@@ -255,9 +250,9 @@ function savePairMap(map: Record<string, string>): void {
   } catch { /* storage unavailable */ }
 }
 
-export async function getOrCreateConvIdForPair(exerciseId: number, mode: string, updatedAt: string): Promise<string> {
+export async function getOrCreateConvIdForPair(exerciseId: number, mode: string): Promise<string> {
   const map = loadPairMap();
-  const key = pairKey(exerciseId, mode, updatedAt);
+  const key = pairKey(exerciseId, mode);
   if (map[key]) return map[key];
   const id = await createConversation('pair_coding');
   map[key] = id;
@@ -265,14 +260,14 @@ export async function getOrCreateConvIdForPair(exerciseId: number, mode: string,
   return id;
 }
 
-export function peekConvIdForPair(exerciseId: number, mode: string, updatedAt: string): string | null {
+export function peekConvIdForPair(exerciseId: number, mode: string): string | null {
   const map = loadPairMap();
-  return map[pairKey(exerciseId, mode, updatedAt)] ?? null;
+  return map[pairKey(exerciseId, mode)] ?? null;
 }
 
-export async function freshConvIdForPair(exerciseId: number, mode: string, updatedAt: string): Promise<string> {
+export async function freshConvIdForPair(exerciseId: number, mode: string): Promise<string> {
   const map = loadPairMap();
-  const key = pairKey(exerciseId, mode, updatedAt);
+  const key = pairKey(exerciseId, mode);
   const id = await createConversation('pair_coding');
   map[key] = id;
   savePairMap(map);
