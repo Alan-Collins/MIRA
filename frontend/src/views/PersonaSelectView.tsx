@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CardMenu, type CardMenuItem } from '../components/CardMenu';
 import { ProgressDots, type Completion } from '../components/ProgressDots';
+import { ChangelogBadge, type ChangelogBadgeData } from '../components/ChangelogBadge';
+import { ChangelogModal, type ChangelogEntry } from '../components/ChangelogModal';
 import { getToken } from '../lib/auth';
 import { freshConvIdForPersona, getOrCreateConvIdForPersona, peekConvIdForPersona } from '../lib/convId';
 import { navigate } from '../lib/navigate';
@@ -39,6 +41,39 @@ type TopicProgress = {
   completion: Completion;
 };
 
+type StudentChangelog = {
+  timezone: string;
+  entries: ChangelogEntry[];
+  unread_ids: number[];
+};
+
+/**
+ * Per-topic badges from a flat entry list.
+ *
+ * The list is already gated server-side to the topics this student has started,
+ * so grouping it here cannot surface an entry they are not allowed to read —
+ * which for TA office hours would mean a question they have not been asked yet.
+ */
+function badgesByTopic(
+  changelog: StudentChangelog | null,
+): Record<string, ChangelogBadgeData> {
+  if (!changelog || !Array.isArray(changelog.entries)) return {};
+  const unread = new Set(changelog.unread_ids ?? []);
+  const badges: Record<string, ChangelogBadgeData> = {};
+  for (const entry of changelog.entries) {
+    if (!entry.topic_uid || !unread.has(entry.id)) continue;
+    const existing = badges[entry.topic_uid];
+    badges[entry.topic_uid] = {
+      unread_count: (existing?.unread_count ?? 0) + 1,
+      // Entries arrive newest first, so the first one seen for a topic is its
+      // latest.
+      latest_at: existing?.latest_at ?? entry.created_at,
+      sessions_reset: existing?.sessions_reset ?? entry.sessions_reset,
+    };
+  }
+  return badges;
+}
+
 export function PersonaSelectView({ exercise }: Props) {
   const topics = exercise.ta_topics?.length ? exercise.ta_topics : [];
   const [topicStates, setTopicStates] = useState<TopicState[]>(exercise.topic_states ?? []);
@@ -52,12 +87,16 @@ export function PersonaSelectView({ exercise }: Props) {
   const [debriefTopic, setDebriefTopic] = useState<TaTopic | null>(null);
   const [debriefData, setDebriefData] = useState<Debrief | null>(null);
   const [debriefMessage, setDebriefMessage] = useState<string | null>(null);
+  const [changelog, setChangelog] = useState<StudentChangelog | null>(null);
+  const [changelogTopic, setChangelogTopic] = useState<TaTopic | null>(null);
   // Manager "test exercise" mode: the exercise is a private test-draft, topic
   // clicks start numbered test sessions, and student-only card actions are hidden.
   const testDraftId = typeof exercise.testDraftId === 'number' ? exercise.testDraftId : null;
   const names = exercise.persona_names
     ? exercise.persona_names.split('\n').map((n) => n.trim()).filter(Boolean)
     : [];
+  const changelogBadges = badgesByTopic(changelog);
+  const timeZone = changelog?.timezone ?? 'UTC';
   const stateByUid = new Map<string, TopicState['status']>(
     topicStates.map((ts) => [ts.topic_uid, ts.status]),
   );
@@ -94,6 +133,51 @@ export function PersonaSelectView({ exercise }: Props) {
       // Keep the snapshot rather than blanking the cards on a failed refresh.
     }
   }, [exercise.id, testDraftId]);
+
+  const refreshChangelog = useCallback(async () => {
+    if (testDraftId !== null) return;
+    const token = getToken();
+    if (!token) return;
+    try {
+      const resp = await fetch(`/exercises/${exercise.id}/changelog/student`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return;
+      setChangelog((await resp.json()) as StudentChangelog);
+    } catch {
+      // No badges rather than a broken topic list.
+    }
+  }, [exercise.id, testDraftId]);
+
+  useEffect(() => {
+    void refreshChangelog();
+  }, [refreshChangelog]);
+
+  /**
+   * Open one topic's changelog and mark *only that topic* read.
+   *
+   * Scoping the mark-read matters: the entries for a single save are written
+   * across several topics at once, so clearing the lot would silence a badge
+   * for a topic the student has not opened yet.
+   */
+  async function openChangelog(topic: TaTopic) {
+    const token = getToken();
+    if (!token) return;
+    setChangelogTopic(topic);
+    try {
+      await fetch(`/exercises/${exercise.id}/changelog/mark-read`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ topic_uid: topic.uid }),
+      });
+      await refreshChangelog();
+    } catch {
+      /* the modal still shows what was already fetched */
+    }
+  }
 
   useEffect(() => {
     void refreshProgress();
@@ -268,6 +352,7 @@ export function PersonaSelectView({ exercise }: Props) {
       items.push({ label: 'Restart Conversation', onClick: () => requestRestart(topic) });
     }
     items.push({ label: 'Share with my mentor', onClick: () => { void shareWithMentor(topic); } });
+    items.push({ label: 'What changed', onClick: () => { void openChangelog(topic); } });
     items.push({ label: 'Report a Problem', onClick: () => requestReport(topic) });
     return items;
   }
@@ -313,6 +398,19 @@ export function PersonaSelectView({ exercise }: Props) {
                     </>
                   )}
                 </div>
+                {/* A topic badge appears only when *this* topic changed: a badge
+                    on the topics the manager did not touch would assert
+                    something false. */}
+                {testDraftId === null && changelogBadges[topic.uid] && (
+                  <div className="card__badge-row">
+                    <ChangelogBadge
+                      badge={changelogBadges[topic.uid]!}
+                      timeZone={timeZone}
+                      label={personaName}
+                      onClick={() => { void openChangelog(topic); }}
+                    />
+                  </div>
+                )}
                 {/* The AI's opening question is intentionally not shown on the card —
                     revealing it pre-empts the office-hours interaction. */}
                 {exercise.description && <p className="persona-card__description">{exercise.description}</p>}
@@ -368,6 +466,19 @@ export function PersonaSelectView({ exercise }: Props) {
         </div>
       )}
 
+      {changelogTopic && (
+        <ChangelogModal
+          title={
+            names[topics.findIndex((t) => t.uid === changelogTopic.uid)] ?? exercise.title
+          }
+          entries={(changelog?.entries ?? []).filter(
+            (e) => e.topic_uid === changelogTopic.uid || e.topic_uid === '',
+          )}
+          unreadIds={changelog?.unread_ids ?? []}
+          timeZone={timeZone}
+          onClose={() => setChangelogTopic(null)}
+        />
+      )}
       {restartTopic && (
         <div className="modal-overlay" onClick={() => setRestartTopic(null)}>
           <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>

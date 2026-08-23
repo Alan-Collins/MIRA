@@ -1088,6 +1088,9 @@ class StudentExerciseListItem(BaseModel):
 class StudentListResponse(BaseModel):
     active: list[StudentExerciseListItem]
     archived: list[StudentExerciseListItem]
+    # The course run's timezone, so a changelog badge dates its newest entry the
+    # same way the changelog itself will.
+    timezone: str = "UTC"
 
 
 class StudentStatePatchRequest(BaseModel):
@@ -1308,7 +1311,15 @@ async def get_student_list(
             item.display_title.casefold(),
         )
     )
-    return StudentListResponse(active=active, archived=archived)
+    from ..usage.periods import resolve_usage_timezone_name
+
+    return StudentListResponse(
+        active=active,
+        archived=archived,
+        timezone=await resolve_usage_timezone_name(
+            request.app.state.config_repo, course_repo
+        ),
+    )
 
 
 def _iso_to_sort_key(value: str | None) -> float:

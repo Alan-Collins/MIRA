@@ -95,7 +95,17 @@ class ManagerChangelogEntryResponse(ChangelogEntryResponse):
     author_user_id: int | None = None
 
 
+class ChangelogListResponse(BaseModel):
+    # The course run's timezone, so both sides date an entry the same way. The
+    # whole point of the dated headings is answering "did this change since I
+    # last worked on it?", which a viewer-local rendering would get wrong for
+    # anyone outside the course's own zone.
+    timezone: str
+    entries: list[ManagerChangelogEntryResponse]
+
+
 class StudentChangelogResponse(BaseModel):
+    timezone: str
     entries: list[ChangelogEntryResponse]
     # Ids of the entries this student has not read yet, so the modal can mark
     # them out from the ones they have already seen.
@@ -157,16 +167,27 @@ def visible_entries(
 
 
 
-@router.get("/{exercise_id}/changelog", response_model=list[ManagerChangelogEntryResponse])
+async def _course_timezone(request: Request) -> str:
+    from ..usage.periods import resolve_usage_timezone_name
+
+    return await resolve_usage_timezone_name(
+        request.app.state.config_repo, request.app.state.course_repo
+    )
+
+
+@router.get("/{exercise_id}/changelog", response_model=ChangelogListResponse)
 async def list_changelog(
     exercise_id: int,
     request: Request,
     _user: User = Depends(require_role("manager")),
-) -> list[ManagerChangelogEntryResponse]:
+) -> ChangelogListResponse:
     if await _exercise_repo(request).get(exercise_id) is None:
         raise HTTPException(status_code=404, detail="Exercise not found")
     entries = await _changelog_repo(request).list_for_exercise(exercise_id)
-    return [_manager_entry(e) for e in entries]
+    return ChangelogListResponse(
+        timezone=await _course_timezone(request),
+        entries=[_manager_entry(e) for e in entries],
+    )
 
 
 @router.post(
@@ -214,6 +235,7 @@ async def get_student_changelog(
     ui_state = await _ui_state_repo(request).get_all(user.id)
     unread = unread_entries(entries, ui_state, exercise_id)
     return StudentChangelogResponse(
+        timezone=await _course_timezone(request),
         entries=[_student_entry(e) for e in entries],
         unread_ids=[e.id for e in unread],
         unread_count=len(unread),

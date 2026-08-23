@@ -26,15 +26,42 @@
   overflow-y: auto;
 }
 
+/* Row 1 — identity and state. Never wraps.
+ *
+ * The two progress dots were already inseparable (`.progress-dots` is
+ * `flex: 0 0 auto`), but they shared a wrapping row with the notice badges, so
+ * their *position* moved between cards: trailing the title on a short one,
+ * starting a second line on a long one. On a grid being scanned for "which have
+ * I finished", that costs more than almost anything else on the card. Fixing it
+ * needs a fixed position rather than a row of their own — a dedicated row would
+ * spend a whole line on two 21px circles.
+ *
+ * `min-width: 0` lets a long title wrap inside its own cell instead of pushing
+ * the dots out; `align-items: start` keeps them pinned top-right against a
+ * two- or three-line title rather than drifting to the vertical middle.
+ */
 .card__title-row {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.card__title-row h3,
+.card__title-row .persona-card__name {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Row 2 — notices. Wraps freely; rendered only when there is something in it,
+   so a card with no badges shows no empty row. */
+.card__badge-row {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.card__title-row h3 {
-  margin: 0;
+  margin-top: 6px;
 }
 
 .card--pinned {
@@ -352,4 +379,121 @@
   padding: 0;
   color: var(--text-muted);
   font-size: 12px;
+}
+
+/* --------------------------------------------------------------------------
+   Changelog badge and modal
+
+   The badge belongs to the *pill* family (notices), never the circle family
+   (`StateDot`, completion and mastery). Keeping the two visually disjoint is
+   what lets a student learn each vocabulary once. Colour is the last channel
+   here, not the first: the word carries the meaning, the border weight
+   separates the two states, and the hue only reinforces them.
+   -------------------------------------------------------------------------- */
+.exercise-badge--changelog {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  border: 1px solid var(--info-border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.exercise-badge--changelog:hover {
+  background: color-mix(in srgb, var(--info) 24%, transparent);
+}
+
+/* A reset ended someone's work, so it carries more weight than an edit that
+   did not — through the border, which reads without hue. */
+.exercise-badge--changelog-reset {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  border: 2px solid var(--warning-border-hi);
+  padding: 0 5px;
+}
+
+.exercise-badge--changelog-reset:hover {
+  background: color-mix(in srgb, var(--warning) 24%, transparent);
+}
+
+.modal--changelog {
+  width: min(620px, 94vw);
+  max-height: 80vh;
+  overflow: auto;
+}
+
+.changelog-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.changelog-tab {
+  font-family: inherit;
+  font-size: 13px;
+  padding: 6px 12px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted, inherit);
+  cursor: pointer;
+}
+
+.changelog-tab--active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.changelog-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.changelog-entry__when {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.changelog-entry__topic,
+.changelog-entry__new {
+  font-weight: 500;
+  color: var(--info);
+}
+
+.changelog-entry__reset {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+.changelog-entry__redacted {
+  margin: 0;
+  font-size: 13px;
+  font-style: italic;
+  opacity: 0.75;
+}
+
+.changelog-entry__note > :first-child { margin-top: 0; }
+.changelog-entry__note > :last-child { margin-bottom: 0; }
+
+.changelog-entry__redact {
+  margin-top: 6px;
+  font-size: 12px;
+  padding: 2px 8px;
+}
+
+.changelog-empty {
+  margin: 0;
+  opacity: 0.75;
 }

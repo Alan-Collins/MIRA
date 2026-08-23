@@ -151,7 +151,8 @@ def test_student_list_returns_empty_buckets(client: TestClient):
         headers={"Authorization": f"Bearer {user}"},
     )
     assert resp.status_code == 200
-    assert resp.json() == {"active": [], "archived": []}
+    body = resp.json()
+    assert body["active"] == [] and body["archived"] == []
 
 
 def test_student_list_requires_auth(client: TestClient):
@@ -804,7 +805,7 @@ def test_student_list_manager_archived_without_state_is_omitted(client: TestClie
         "/exercises/student-list?kind=pair_coding",
         headers={"Authorization": f"Bearer {user}"},
     ).json()
-    assert data == {"active": [], "archived": []}
+    assert data["active"] == [] and data["archived"] == []
 
 
 def test_student_archive_date_sticky_when_manager_later_archives(client: TestClient):

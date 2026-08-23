@@ -269,8 +269,10 @@ describe('PersonaSelectView — topic progress labels', () => {
   });
 
   it('refetches when the window regains focus', async () => {
+    const progressCalls = () =>
+      mockFetch.mock.calls.filter((c) => String(c[0]).includes('/topic-progress')).length;
     await renderView();
-    await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(progressCalls()).toBe(1));
 
     defaultFetch([
       { topic_uid: 'lists', state: 'finished', completion: { state: 'met', met_count: 1, total_count: 1 } },
@@ -563,5 +565,106 @@ describe('PersonaSelectView — session debrief', () => {
     expect(mockNavigate).toHaveBeenCalledWith('mentor-standalone', {
       convId: 'mentor-standalone-abc',
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Per-topic changelog badges
+// ---------------------------------------------------------------------------
+
+describe('PersonaSelectView — changelog badges', () => {
+  beforeEach(() => {
+    mockNavigate.mockReset();
+    mockFetch.mockReset();
+  });
+
+  function entry(over: Record<string, unknown> = {}) {
+    return {
+      id: 1,
+      created_at: '2026-08-21T14:00:00Z',
+      severity: 'divergent',
+      sessions_reset: false,
+      topic_uid: 'tuples',
+      student_note: 'Reworded the question.',
+      redacted: false,
+      ...over,
+    };
+  }
+
+  function fetchWithChangelog(payload: Record<string, unknown>) {
+    mockFetch.mockImplementation((url: unknown) => {
+      const target = String(url);
+      if (target.includes('/topic-progress')) return makeResponse([]);
+      if (target.includes('/changelog/student')) return makeResponse(payload);
+      return makeResponse({ ok: true });
+    });
+  }
+
+  it('badges only the topic that actually changed', async () => {
+    fetchWithChangelog({ timezone: 'UTC', entries: [entry()], unread_ids: [1] });
+    await renderView();
+
+    const badges = await screen.findAllByRole('button', { name: /updated by your manager/i });
+    expect(badges).toHaveLength(1);
+    // Aisha is the second persona, matching the "tuples" topic.
+    expect(badges[0].getAttribute('aria-label')).toContain('Aisha');
+  });
+
+  it('shows no badge on any topic when nothing is unread', async () => {
+    fetchWithChangelog({ timezone: 'UTC', entries: [entry()], unread_ids: [] });
+    await renderView();
+    await waitFor(() => screen.getByText('Kai'));
+    expect(screen.queryByRole('button', { name: /updated by your manager/i })).toBeNull();
+  });
+
+  it('says when a topic session was reset', async () => {
+    fetchWithChangelog({
+      timezone: 'UTC',
+      entries: [entry({ sessions_reset: true })],
+      unread_ids: [1],
+    });
+    await renderView();
+    expect(await screen.findByRole('button', { name: /was reset by your manager/i }))
+      .toHaveTextContent('Session reset');
+  });
+
+  it('marks only that topic read, leaving the other topics badged', async () => {
+    const user = userEvent.setup();
+    fetchWithChangelog({
+      timezone: 'UTC',
+      entries: [entry(), entry({ id: 2, topic_uid: 'lists' })],
+      unread_ids: [1, 2],
+    });
+    await renderView();
+
+    const badges = await screen.findAllByRole('button', { name: /updated by your manager/i });
+    expect(badges).toHaveLength(2);
+    await user.click(badges[0]);
+
+    await waitFor(() => {
+      const call = mockFetch.mock.calls.find((c) =>
+        String(c[0]).includes('/changelog/mark-read'),
+      );
+      expect(call).toBeDefined();
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toHaveProperty('topic_uid');
+    });
+  });
+
+  it('offers What changed in every topic menu', async () => {
+    const user = userEvent.setup();
+    fetchWithChangelog({ timezone: 'UTC', entries: [], unread_ids: [] });
+    await renderView();
+    await waitFor(() => screen.getByText('Kai'));
+    await user.click(screen.getByRole('button', { name: /open menu for kai/i }));
+    expect(screen.getByRole('menuitem', { name: 'What changed' })).toBeInTheDocument();
+  });
+
+  it('fetches no changelog during a manager test-drive', async () => {
+    fetchWithChangelog({ timezone: 'UTC', entries: [], unread_ids: [] });
+    await renderView({ ...EXERCISE, id: 99, testDraftId: 99 });
+    await waitFor(() => screen.getByText('Kai'));
+    expect(
+      mockFetch.mock.calls.some((c) => String(c[0]).includes('/changelog/student')),
+    ).toBe(false);
   });
 });

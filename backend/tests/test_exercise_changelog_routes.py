@@ -153,7 +153,9 @@ def _join(
 
 
 def _manager_log(client: TestClient, token: str, exercise_id: int) -> list:
-    return client.get(f"/exercises/{exercise_id}/changelog", headers=_headers(token)).json()
+    return client.get(
+        f"/exercises/{exercise_id}/changelog", headers=_headers(token)
+    ).json()["entries"]
 
 
 def _student_log(client: TestClient, token: str, exercise_id: int) -> dict:
@@ -559,3 +561,24 @@ def test_an_exercise_wide_ta_edit_raises_no_topic_badges(client: TestClient):
     assert item["changelog"] is not None
     assert item["changelog_topic_count"] == 0
     assert all(t["changelog"] is None for t in item["topic_states"])
+
+
+def test_changelog_payloads_carry_the_course_timezone(client: TestClient):
+    """Both sides must date an entry the same way — a viewer-local rendering
+    would get "since I last worked on it" wrong for anyone outside the course's
+    own zone."""
+    token = _manager_token(client)
+    user = _user_token(client)
+    ex_id = _make_pair(client, token)
+    _join(client, "pair-tz", user, ex_id)
+    _save(client, token, ex_id, description="New", changelog_student_note="Reworded.")
+
+    manager = client.get(f"/exercises/{ex_id}/changelog", headers=_headers(token)).json()
+    student = _student_log(client, user, ex_id)
+    listing = client.get(
+        "/exercises/student-list?kind=pair_coding", headers=_headers(user)
+    ).json()
+
+    assert manager["timezone"]
+    assert student["timezone"] == manager["timezone"]
+    assert listing["timezone"] == manager["timezone"]

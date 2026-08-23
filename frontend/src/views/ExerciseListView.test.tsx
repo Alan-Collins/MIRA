@@ -539,6 +539,7 @@ describe('ExerciseListView — card actions', () => {
       'Session Debrief',
       'Set Status',
       'Archive',
+      'What changed',
       'Report a Problem',
     ]);
   });
@@ -1170,5 +1171,144 @@ describe('ExerciseListView — broken code', () => {
     });
     expect(mockPeekConvId).toHaveBeenCalledWith('broken_code', { id: 9 });
     expect(screen.getByText(/shared with your mentor/i)).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Changelog badge
+// ---------------------------------------------------------------------------
+
+describe('ExerciseListView — changelog badge', () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  const BADGE = {
+    unread_count: 1,
+    latest_at: '2026-08-21T14:00:00Z',
+    sessions_reset: false,
+  };
+
+  function withChangelog(over: Record<string, unknown> = {}) {
+    return { ...item(EX_1), changelog: BADGE, ...over };
+  }
+
+  it('shows an Updated badge when there are unread changes', async () => {
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ active: [withChangelog()], archived: [], timezone: 'UTC' }),
+    );
+    await renderView('ta_office_hours');
+    expect(await screen.findByRole('button', { name: /was updated by your manager/i }))
+      .toHaveTextContent('Updated');
+  });
+
+  it('shows no badge when there is nothing unread', async () => {
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ active: [item(EX_1)], archived: [], timezone: 'UTC' }),
+    );
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    expect(screen.queryByRole('button', { name: /updated by your manager/i })).toBeNull();
+  });
+
+  it('says a session was reset rather than merely updated', async () => {
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        active: [withChangelog({ changelog: { ...BADGE, sessions_reset: true } })],
+        archived: [],
+        timezone: 'UTC',
+      }),
+    );
+    await renderView('ta_office_hours');
+    expect(await screen.findByRole('button', { name: /was reset by your manager/i }))
+      .toHaveTextContent('Session reset');
+  });
+
+  it('counts changed topics on the parent card rather than claiming the whole exercise changed', async () => {
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        active: [withChangelog({ changelog_topic_count: 2 })],
+        archived: [],
+        timezone: 'UTC',
+      }),
+    );
+    await renderView('ta_office_hours');
+    expect(await screen.findByRole('button', { name: /updated by your manager/i }))
+      .toHaveTextContent('2 topics updated');
+  });
+
+  it('dates the change in the course timezone, not the viewer local one', async () => {
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        active: [withChangelog()],
+        archived: [],
+        timezone: 'Australia/Sydney',
+      }),
+    );
+    await renderView('ta_office_hours');
+    const badge = await screen.findByRole('button', { name: /updated by your manager/i });
+    expect(badge.getAttribute('aria-label')).toContain('Aug 22');
+  });
+
+  it('puts the notice badges on their own row, clear of the progress dots', async () => {
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ active: [withChangelog()], archived: [], timezone: 'UTC' }),
+    );
+    await renderView('ta_office_hours');
+    const badge = await screen.findByRole('button', { name: /updated by your manager/i });
+    expect(badge.closest('.card__badge-row')).not.toBeNull();
+    expect(badge.closest('.card__title-row')).toBeNull();
+  });
+
+  it('opens the changelog and marks it read', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ active: [withChangelog()], archived: [], timezone: 'UTC' }),
+    );
+    await renderView('ta_office_hours');
+    const badge = await screen.findByRole('button', { name: /updated by your manager/i });
+
+    mockFetch.mockReturnValueOnce(
+      makeResponse({
+        timezone: 'UTC',
+        entries: [
+          {
+            id: 5,
+            created_at: '2026-08-21T14:00:00Z',
+            severity: 'cosmetic',
+            sessions_reset: false,
+            topic_uid: '',
+            student_note: 'Fixed a typo in the brief.',
+            redacted: false,
+          },
+        ],
+        unread_ids: [5],
+      }),
+    );
+    mockFetch.mockReturnValue(makeResponse({ ok: true }));
+    await user.click(badge);
+
+    expect(await screen.findByText('Fixed a typo in the brief.')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        mockFetch.mock.calls.some(
+          (c) =>
+            String(c[0]).includes('/changelog/mark-read') &&
+            (c[1] as RequestInit)?.method === 'POST',
+        ),
+      ).toBe(true),
+    );
+  });
+
+  it('keeps the changelog reachable from the card menu after it is read', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ active: [item(EX_1)], archived: [], timezone: 'UTC' }),
+    );
+    await renderView('ta_office_hours');
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getByRole('button', { name: /open menu for intro python/i }));
+    expect(screen.getByRole('menuitem', { name: 'What changed' })).toBeInTheDocument();
   });
 });

@@ -8,6 +8,8 @@ import { HelpButton } from '../components/HelpButton';
 import { DebriefModal } from '../components/DebriefModal';
 import { EvidenceModal } from '../components/manager/EvidenceModal';
 import { ProgressDots, type Completion, type ProgressState } from '../components/ProgressDots';
+import { ChangelogBadge, type ChangelogBadgeData } from '../components/ChangelogBadge';
+import { ChangelogModal, type ChangelogEntry } from '../components/ChangelogModal';
 import { clearReviewFlag, loadDebrief, type Debrief } from '../lib/debrief';
 import {
   CUSTOM_SECTION_KEY,
@@ -36,7 +38,11 @@ type Exercise = {
   [key: string]: unknown;
 };
 
-type TopicState = { topic_uid: string; status: ProgressState };
+type TopicState = {
+  topic_uid: string;
+  status: ProgressState;
+  changelog?: ChangelogBadgeData | null;
+};
 type TaTopic = { uid: string; question: string };
 
 type DebriefSummary = {
@@ -64,6 +70,14 @@ type ListItem = {
   manager_archived: boolean;
   student_archived: boolean;
   debrief?: DebriefSummary | null;
+  // Unread manager changes. Null when there is nothing unread, or when this
+  // student has never worked on the exercise — a changelog they have no context
+  // for is noise, and for TA office hours it would give away the question.
+  changelog?: ChangelogBadgeData | null;
+  // TA office hours: how many *started* topics carry an unread entry, so the
+  // parent card can say "1 topic updated" rather than an "Updated" that the
+  // other topics would not bear out.
+  changelog_topic_count?: number;
   module_title?: string | null;
   module_position?: number | null;
   section_id?: number | null;
@@ -74,6 +88,8 @@ type ListItem = {
 type StudentListResponse = {
   active: ListItem[];
   archived: ListItem[];
+  /** Course-run timezone: changelog dates must match the changelog's own headings. */
+  timezone?: string;
 };
 
 type ShareNotice = {
@@ -126,6 +142,9 @@ export function ExerciseListView({ kind }: Props) {
   const [summaryConvId, setSummaryConvId] = useState<string | null>(null);
   const [debriefData, setDebriefData] = useState<Debrief | null>(null);
   const [debriefMessage, setDebriefMessage] = useState<string | null>(null);
+  const [changelogTarget, setChangelogTarget] = useState<ListItem | null>(null);
+  const [changelogEntries, setChangelogEntries] = useState<ChangelogEntry[]>([]);
+  const [changelogUnread, setChangelogUnread] = useState<number[]>([]);
   // Collapse state for the Active/Archived areas and their module rows, persisted
   // as one JSON map per kind. Defaults: Active expanded, Archived collapsed,
   // module rows expanded.
@@ -159,7 +178,7 @@ export function ExerciseListView({ kind }: Props) {
       const d = (await r.json()) as StudentListResponse;
       setData(d);
     } catch {
-      setData({ active: [], archived: [] });
+      setData({ active: [], archived: [], timezone: 'UTC' });
     }
   }, [kind]);
 
@@ -336,6 +355,55 @@ export function ExerciseListView({ kind }: Props) {
     setReportTarget(null);
   }
 
+  /**
+   * Open the changelog and mark it read.
+   *
+   * Marking read on *open* rather than on close matches the kind-intro flag: a
+   * student who reads it and reloads should not be re-badged. The entries stay
+   * readable afterwards from the card menu — the badge is only the unread
+   * signal.
+   */
+  async function openChangelog(item: ListItem) {
+    const token = getToken();
+    if (!token) return;
+    setChangelogTarget(item);
+    setChangelogEntries([]);
+    setChangelogUnread([]);
+    try {
+      const resp = await fetch(`/exercises/${item.exercise.id}/changelog/student`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!resp.ok) return;
+      const body = (await resp.json()) as {
+        entries: ChangelogEntry[];
+        unread_ids: number[];
+      };
+      setChangelogEntries(Array.isArray(body.entries) ? body.entries : []);
+      setChangelogUnread(Array.isArray(body.unread_ids) ? body.unread_ids : []);
+      await fetch(`/exercises/${item.exercise.id}/changelog/mark-read`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({}),
+      });
+      await refresh();
+    } catch {
+      /* leave the modal empty rather than failing the whole list */
+    }
+  }
+
+  /** The persona name a TA topic is presented under, so an entry can say which. */
+  function topicLabelFor(item: ListItem): (topicUid: string) => string | null {
+    const topics = item.exercise.ta_topics ?? [];
+    const names = (item.exercise.persona_names ?? '').split('\n');
+    return (topicUid: string) => {
+      const index = topics.findIndex((topic) => topic.uid === topicUid);
+      return index >= 0 ? names[index] ?? null : null;
+    };
+  }
+
   function requestRestart(item: ListItem) {
     setRestartConfirm(item);
   }
@@ -388,6 +456,9 @@ export function ExerciseListView({ kind }: Props) {
         ],
       },
       archiveItem,
+      // Permanent access to the changelog. The badge is only the *unread*
+      // signal, so once a student has read it there has to be a way back.
+      { label: 'What changed', onClick: () => { void openChangelog(item); } },
       { label: 'Report a Problem', onClick: () => requestReport(item) },
     ];
     if (!archived && kind === 'pair_coding') {
@@ -430,12 +501,66 @@ export function ExerciseListView({ kind }: Props) {
     : kind === 'ai_assisted_dev' ? 'AI-Assisted Development'
     : 'Pair Coding';
   const activeItems = data?.active ?? [];
+  const timeZone = data?.timezone ?? 'UTC';
   const archivedItems = data?.archived ?? [];
   const reportTopics = reportTarget ? reportTopicsForExercise(reportTarget.exercise) : [];
 
   function renderCard(item: ListItem, archived: boolean) {
     const title = displayTitle(item);
     const menuItems = menuItemsFor(item, archived);
+    const badges = [
+      archived && <span key="archived" className="badge badge--archived">Archived</span>,
+      archived && item.manager_archived && (
+        <span key="course-archived" className="exercise-badge--course-archived">
+          Course archived
+        </span>
+      ),
+      !archived && item.debrief?.show_review_badge && (
+        <span key="debrief" className="exercise-badge--debrief-group">
+          <button
+            type="button"
+            className="exercise-badge--debrief"
+            onClick={(e) => {
+              e.stopPropagation();
+              void openDebrief(item);
+            }}
+          >
+            Review suggested
+          </button>
+          <button
+            type="button"
+            className="exercise-badge--debrief-dismiss"
+            aria-label={`Dismiss review flag for ${title}`}
+            title="Dismiss"
+            onClick={(e) => {
+              e.stopPropagation();
+              void dismissReviewFlag(item);
+            }}
+          >
+            ✕
+          </button>
+        </span>
+      ),
+      !archived && item.changelog && (
+        <ChangelogBadge
+          key="changelog"
+          badge={item.changelog}
+          timeZone={timeZone}
+          label={title}
+          topicCount={item.changelog_topic_count}
+          onClick={() => { void openChangelog(item); }}
+        />
+      ),
+      item.exercise.created_by_user_id && (
+        <span key="custom" className="exercise-badge--custom">✦ Custom</span>
+      ),
+      kind === 'pair_coding' && item.exercise.mode === 'driver' && (
+        <span key="mode" className="exercise-badge--mode">you code</span>
+      ),
+      kind === 'pair_coding' && item.exercise.mode === 'navigator' && (
+        <span key="mode" className="exercise-badge--mode">you guide</span>
+      ),
+    ].filter(Boolean);
     return (
       <div
         key={item.exercise.id}
@@ -446,47 +571,12 @@ export function ExerciseListView({ kind }: Props) {
         <div className="card__title-row">
           <h3>{title}</h3>
           <ProgressDots state={item.state} completion={item.completion} />
-          {archived && <span className="badge badge--archived">Archived</span>}
-          {archived && item.manager_archived && (
-            <span className="exercise-badge--course-archived">Course archived</span>
-          )}
-          {!archived && item.debrief?.show_review_badge && (
-            <span className="exercise-badge--debrief-group">
-              <button
-                type="button"
-                className="exercise-badge--debrief"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void openDebrief(item);
-                }}
-              >
-                Review suggested
-              </button>
-              <button
-                type="button"
-                className="exercise-badge--debrief-dismiss"
-                aria-label={`Dismiss review flag for ${title}`}
-                title="Dismiss"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void dismissReviewFlag(item);
-                }}
-              >
-                ✕
-              </button>
-            </span>
-          )}
-          {item.exercise.created_by_user_id && (
-            <span className="exercise-badge--custom">✦ Custom</span>
-          )}
-          {kind === 'pair_coding' && item.exercise.mode === 'driver' && (
-            <span className="exercise-badge--mode">you code</span>
-          )}
-          {kind === 'pair_coding' && item.exercise.mode === 'navigator' && (
-            <span className="exercise-badge--mode">you guide</span>
-          )}
           <CardMenu items={menuItems} ariaLabel={`Open menu for ${title}`} />
         </div>
+        {/* Notices get their own line: crowded onto the title row they displaced
+            the progress dots, whose position has to be identical on every card
+            for the grid to be scannable. */}
+        {badges.length > 0 && <div className="card__badge-row">{badges}</div>}
       </div>
     );
   }
@@ -614,6 +704,16 @@ export function ExerciseListView({ kind }: Props) {
         </div>
       )}
 
+      {changelogTarget && (
+        <ChangelogModal
+          title={displayTitle(changelogTarget)}
+          entries={changelogEntries}
+          unreadIds={changelogUnread}
+          timeZone={timeZone}
+          topicLabel={topicLabelFor(changelogTarget)}
+          onClose={() => setChangelogTarget(null)}
+        />
+      )}
       {restartConfirm && (
         <div className="modal-overlay" onClick={() => setRestartConfirm(null)}>
           <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
