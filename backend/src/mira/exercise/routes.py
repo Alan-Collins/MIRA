@@ -48,6 +48,7 @@ from ..storage.user_exercise_state_repository import (
     UserExerciseStateRepository,
 )
 from .drafter import DraftError
+from .edit_impact import EditImpact, classify_edit
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
 from .exercise_package import (
     PackageError,
@@ -871,6 +872,14 @@ class UpdateExerciseRequest(BaseModel):
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
     runner_image_id: int | None = None
+    # Changelog authoring, carried on the save rather than posted separately so
+    # the entry and the edit it describes can never diverge.
+    changelog_student_note: Annotated[str | None, Field(max_length=4000)] = None
+    changelog_internal_note: Annotated[str | None, Field(max_length=4000)] = None
+    # Whether to end the sessions this edit affects. Defaults to keeping them:
+    # most edits are safe for a running session, and the ones that are not are
+    # named by the impact preview so the manager chooses deliberately.
+    reset_sessions: bool = False
 
 
 def _exercise_repo(request: Request):
@@ -916,6 +925,11 @@ def _shared_exercise_repo(request: Request):
 
 def _course_repo(request: Request):
     return request.app.state.course_repo
+
+
+def _changelog_repo(request: Request):
+    """Optional so route tests that build a partial app still save."""
+    return getattr(request.app.state, "exercise_changelog_repo", None)
 
 
 def _conv_repo(request: Request):
@@ -2049,18 +2063,22 @@ async def get_exercise_counts(
     return ExerciseCountsResponse(counts=counts)
 
 
-@router.put("/{exercise_id}", response_model=ExerciseResponse)
-async def update_exercise(
-    exercise_id: int,
-    body: UpdateExerciseRequest,
-    request: Request,
-    _user: User = Depends(require_role("manager")),
-) -> ExerciseResponse:
+async def _prepare_update_fields(
+    request: Request, exercise_id: int, body: "UpdateExerciseRequest", existing: Exercise
+) -> dict:
+    """Validate an update payload and convert it to repository storage kwargs.
+
+    Extracted so the save and the pre-save impact preview run the *same*
+    conversions: the impact classifier compares storage fields (`*_json` and
+    all), so a preview built from the raw payload would disagree with the save
+    it is previewing — most visibly on the objective/criteria reconciliation,
+    which can change fields the manager never touched.
+    """
     fields = body.model_dump(exclude_unset=True)
+    # Changelog authoring rides on the same payload but is not an exercise field.
+    for key in ("changelog_student_note", "changelog_internal_note", "reset_sessions"):
+        fields.pop(key, None)
     repo = _exercise_repo(request)
-    existing = await repo.get(exercise_id)
-    if existing is None:
-        raise HTTPException(status_code=404, detail="Exercise not found")
     if "runner_image_id" in fields:
         await _check_runner_image(request, fields["runner_image_id"])
     next_kind = fields.get("kind", existing.kind)
@@ -2195,25 +2213,209 @@ async def update_exercise(
     )
     if guard_error is not None:
         raise HTTPException(status_code=422, detail=guard_error)
-    ex = await repo.update(exercise_id, **fields)
+    return fields
+
+
+@router.put("/{exercise_id}", response_model=ExerciseResponse)
+async def update_exercise(
+    exercise_id: int,
+    body: UpdateExerciseRequest,
+    request: Request,
+    user: User = Depends(require_role("manager")),
+) -> ExerciseResponse:
+    repo = _exercise_repo(request)
+    existing = await repo.get(exercise_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    fields = await _prepare_update_fields(request, exercise_id, body, existing)
+    impact = classify_edit(existing, fields)
+
     conv_repo = _conv_repo(request)
     chat_service = _chat_service(request)
     sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
-    for session in sessions:
-        # Summarise before archiving. An archived session drops out of the
-        # backstop sweep's window (`list_sessions_with_unsummarised_messages`
-        # filters on `archived = 0`), so whatever the pipeline has not yet
-        # extracted becomes unreachable for good. The student's own restart
-        # already does this — see `restart_student_conversation`.
-        asyncio.create_task(
-            chat_service.maybe_run_pipeline(
-                session.conv_id, session.user_id, request.app.state.summarizer
-            )
+    affected = _sessions_affected_by(sessions, existing, impact)
+
+    # A reset with no explanation is the version of this that students hate: they
+    # return to a blank transcript and are told nothing. A keep-sessions save may
+    # go without a note (that is how a typo fix stays silent), but ending
+    # someone's work may not.
+    if body.reset_sessions and affected and not (body.changelog_student_note or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "A note to students is required when resetting their sessions. "
+                "Say what changed and whether they need to start over."
+            ),
         )
-        await conv_repo.archive_session(session.conv_id)
-    await chat_service.notify_exercise_reset(exercise_id)
+
+    ex = await repo.update(exercise_id, **fields)
+
+    if body.reset_sessions:
+        for session in affected:
+            # Summarise before archiving. An archived session drops out of the
+            # backstop sweep's window (`list_sessions_with_unsummarised_messages`
+            # filters on `archived = 0`), so whatever the pipeline has not yet
+            # extracted becomes unreachable for good. The student's own restart
+            # already does this — see `restart_student_conversation`.
+            asyncio.create_task(
+                chat_service.maybe_run_pipeline(
+                    session.conv_id, session.user_id, request.app.state.summarizer
+                )
+            )
+            await conv_repo.archive_session(session.conv_id)
+        await chat_service.notify_exercise_reset([s.conv_id for s in affected])
+    elif affected:
+        # The session lives on and will pick up the new exercise at its next
+        # join. Tell the student so, rather than letting the brief change under
+        # them unannounced.
+        await chat_service.notify_exercise_updated(
+            [s.conv_id for s in affected], severity=impact.severity
+        )
+
+    await _write_changelog_entries(
+        request,
+        exercise_id=exercise_id,
+        impact=impact,
+        student_note=(body.changelog_student_note or "").strip(),
+        internal_note=(body.changelog_internal_note or "").strip(),
+        sessions_reset=bool(body.reset_sessions and affected),
+        author_user_id=user.id,
+    )
     await _refresh_sandbox_listing(request, exercise_id)
     return ExerciseResponse.from_exercise(ex)
+
+
+def _sessions_affected_by(sessions: list, existing: Exercise, impact: EditImpact) -> list:
+    """The sessions this edit actually reaches.
+
+    For every kind but TA office hours that is all of them. TA sessions are
+    bound to one topic, and TA edits are almost always about one topic, so a
+    rewrite of topic 4 must leave the sessions in topics 1-3 alone — resetting
+    them would destroy work over a change that never touched it.
+    """
+    if impact.severity == "silent":
+        return []
+    if existing.kind != "ta_office_hours" or impact.exercise_scoped:
+        return list(sessions)
+    scoped = set(impact.topic_uids)
+    return [s for s in sessions if (s.topic_uid or "") in scoped]
+
+
+async def _write_changelog_entries(
+    request: Request,
+    *,
+    exercise_id: int,
+    impact: EditImpact,
+    student_note: str,
+    internal_note: str,
+    sessions_reset: bool,
+    author_user_id: int | None,
+) -> None:
+    """Record the edit — one entry per scope it touched.
+
+    A TA edit spanning two topics writes the manager's one note against each of
+    them, because that is what lets a student's topic card carry its own
+    changelog without naming (and so revealing) the others.
+
+    Nothing is written for a save that changed nothing student-facing and
+    carried no note: pre-release iteration on an untouched exercise should not
+    accumulate history.
+    """
+    if not student_note and not internal_note and impact.severity == "silent":
+        return
+    repo = _changelog_repo(request)
+    if repo is None:
+        return
+    scopes: list[str] = list(impact.topic_uids)
+    if impact.exercise_scoped or not scopes:
+        scopes.append("")
+    for topic_uid in scopes:
+        await repo.add(
+            exercise_id,
+            severity=impact.severity,
+            topic_uid=topic_uid,
+            sessions_reset=sessions_reset,
+            student_note=student_note,
+            internal_note=internal_note,
+            author_user_id=author_user_id,
+        )
+
+
+class EditImpactFieldResponse(BaseModel):
+    field: str
+    label: str
+    severity: str
+    reason: str
+    topic_uid: str | None = None
+    concealed: bool = False
+
+
+class EditImpactResponse(BaseModel):
+    severity: str
+    fields: list[EditImpactFieldResponse]
+    topic_uids: list[str]
+    exercise_scoped: bool
+    # The edit touched content the student is never shown (an answer key, a
+    # hidden check). The form uses this to leave the student-visible note empty
+    # by default: it is the field a manager most wants to describe and most must
+    # not quote.
+    conceals_content: bool
+    # Every live session for the exercise, and the subset this edit reaches.
+    # They differ only for TA office hours, where an edit is scoped to a topic.
+    active_session_count: int
+    affected_session_count: int
+    # Whether any student has ever worked on this exercise. False means the save
+    # needs no changelog prompt at all — pre-release iteration writes no history.
+    students_touched: bool
+
+
+@router.post("/{exercise_id}/edit-impact", response_model=EditImpactResponse)
+async def preview_edit_impact(
+    exercise_id: int,
+    body: UpdateExerciseRequest,
+    request: Request,
+    _user: User = Depends(require_role("manager")),
+) -> EditImpactResponse:
+    """What saving this payload would do to the sessions running in the exercise.
+
+    Runs the same validation and conversions the save does, so a preview cannot
+    promise something the save then does differently — and a payload that would
+    be rejected is rejected here too, before the manager has written a
+    changelog note for a save that was never going to land.
+    """
+    repo = _exercise_repo(request)
+    existing = await repo.get(exercise_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Exercise not found")
+    fields = await _prepare_update_fields(request, exercise_id, body, existing)
+    impact = classify_edit(existing, fields)
+
+    conv_repo = _conv_repo(request)
+    sessions = await conv_repo.get_active_sessions_for_exercise(exercise_id)
+    affected = _sessions_affected_by(sessions, existing, impact)
+    state_rows = await _user_state_repo(request).list_states_for_exercise_all_users(
+        exercise_id
+    )
+    return EditImpactResponse(
+        severity=impact.severity,
+        fields=[
+            EditImpactFieldResponse(
+                field=f.field,
+                label=f.label,
+                severity=f.severity,
+                reason=f.reason,
+                topic_uid=f.topic_uid,
+                concealed=f.concealed,
+            )
+            for f in impact.fields
+        ],
+        topic_uids=impact.topic_uids,
+        exercise_scoped=impact.exercise_scoped,
+        conceals_content=impact.conceals_content,
+        active_session_count=len(sessions),
+        affected_session_count=len(affected),
+        students_touched=bool(sessions or state_rows),
+    )
 
 
 class TestDraftRequest(CreateExerciseRequest):

@@ -1077,3 +1077,40 @@ CREATE TABLE IF NOT EXISTS latency_events (
     count     INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (metric, date, dimension)
 );
+
+-- Append-only record of what a manager changed on a live exercise, and what it
+-- did to the sessions running in it.
+--
+-- Two notes, not one. The manager's most valuable entry is often about
+-- something the student must never read — "a student's answer should have
+-- counted, so I broadened the rubric" describes an answer key — and with a
+-- single student-visible field the pressure is to either leak it or write
+-- nothing. `student_note` is rendered to students; `internal_note` never is.
+--
+-- `topic_uid` scopes an entry to one TA office-hours topic ('' = the whole
+-- exercise). An edit to one topic must not badge the others: none of them
+-- changed, and TA content is withheld from students until they open it, so an
+-- entry about a topic they have not started would both mislead and pre-empt.
+--
+-- Entries are never edited. A student note that turns out to leak is
+-- *redacted* — blanked in place, with `redacted_at` set — so the record that
+-- something was said at that moment survives.
+--
+-- `created_at` is UTC; the manager and student views render it in the course
+-- run's own timezone (see `usage/periods.py`), which is what makes "did this
+-- change since I last worked on it?" answerable at a glance.
+CREATE TABLE IF NOT EXISTS exercise_changelog (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    exercise_id    INTEGER NOT NULL REFERENCES exercises(id) ON DELETE CASCADE,
+    topic_uid      TEXT    NOT NULL DEFAULT '',
+    created_at     TEXT    NOT NULL,
+    author_user_id INTEGER REFERENCES users(id),
+    severity       TEXT    NOT NULL,
+    sessions_reset INTEGER NOT NULL DEFAULT 0,
+    student_note   TEXT    NOT NULL DEFAULT '',
+    internal_note  TEXT    NOT NULL DEFAULT '',
+    redacted_at    TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_exercise_changelog_exercise
+    ON exercise_changelog(exercise_id, id DESC);

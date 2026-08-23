@@ -36,6 +36,7 @@ from .export.routes import router as export_router
 from .execution.docker_runner import DockerCodeRunner
 from .execution.image_build import ImageBuildService
 from .execution.image_files import RunnerImageFileStore
+from .exercise.changelog_routes import router as exercise_changelog_router
 from .exercise.routes import router as exercise_router
 from .learning.state_service import LearningStateService
 from .llm.registry import get_default_registry
@@ -95,6 +96,7 @@ from .storage.shared_exercise_repository import SharedExerciseRepository
 from .storage.sqlite import SqliteRepository
 from .storage.batch_repository import BatchJobRepository
 from .storage.usage_repository import UsageRepository
+from .storage.exercise_changelog_repository import ExerciseChangelogRepository
 from .storage.ui_state_repository import UiStateRepository
 from .observability.latency_recorder import LatencyRecorder
 from .storage.latency_repository import LatencyRepository
@@ -210,6 +212,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     playground_file_store = PlaygroundFileStore(settings.playground_files_dir)
     usage_repo = UsageRepository(repo._conn)
     ui_state_repo = UiStateRepository(repo._conn)
+    exercise_changelog_repo = ExerciseChangelogRepository(repo._conn)
     batch_repo = BatchJobRepository(repo._conn)
     learning_state_service = LearningStateService(
         evidence_repo=evidence_repo,
@@ -393,6 +396,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.config_repo = config_repo
     app.state.usage_repo = usage_repo
     app.state.ui_state_repo = ui_state_repo
+    app.state.exercise_changelog_repo = exercise_changelog_repo
     app.state.conv_repo = repo
     app.state.profile_repo = profile_repo
     app.state.issue_report_repo = issue_report_repo
@@ -560,6 +564,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(user_router)
     app.include_router(exercise_router)
+    app.include_router(exercise_changelog_router)
     app.include_router(course_template_router)
     app.include_router(course_router)
     app.include_router(conversations_router)

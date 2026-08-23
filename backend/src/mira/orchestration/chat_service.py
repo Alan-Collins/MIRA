@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import re
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -1335,12 +1336,27 @@ class ChatService:
             return client_language
         return exercise.starter_code_language or client_language
 
-    async def notify_exercise_reset(self, exercise_id: int) -> None:
+    async def notify_exercise_reset(self, conv_ids: Sequence[str]) -> None:
+        """Tell exactly these sessions they have been archived.
+
+        Takes conversations rather than an exercise id because the caller is the
+        only one that knows which sessions an edit actually reached: a TA
+        office-hours edit is scoped to one topic, and the sessions in the other
+        topics must hear nothing at all.
+        """
         from ..ws.protocol import ExerciseReset
         msg = ExerciseReset()
-        for conv_id, exercise in list(self._session_exercise.items()):
-            if exercise is not None and exercise.id == exercise_id:
-                await self._broadcast(conv_id, msg)
+        for conv_id in conv_ids:
+            await self._broadcast(conv_id, msg)
+
+    async def notify_exercise_updated(
+        self, conv_ids: Sequence[str], *, severity: str = "divergent"
+    ) -> None:
+        """Tell these sessions the exercise changed but they were kept."""
+        from ..ws.protocol import ExerciseUpdated
+        msg = ExerciseUpdated(severity=severity)
+        for conv_id in conv_ids:
+            await self._broadcast(conv_id, msg)
 
     def _has_hidden_test_tool(self, exercise: Exercise | None) -> bool:
         return has_hidden_test_tool(exercise, evidence_repo=self._evidence_repo)

@@ -195,8 +195,57 @@ def test_session_count_returns_404_for_unknown_exercise(client: TestClient):
 
 
 # ---------------------------------------------------------------------------
-# PUT /exercises/{id} — archives active sessions on save
+# PUT /exercises/{id} — sessions are kept by default, reset on request
 # ---------------------------------------------------------------------------
+
+
+def _active_count(client: TestClient, token: str, exercise_id: int) -> int:
+    return client.get(
+        f"/exercises/{exercise_id}/session-count",
+        headers={"Authorization": f"Bearer {token}"},
+    ).json()["active_count"]
+
+
+def test_put_exercise_keeps_active_sessions_by_default(client: TestClient):
+    """The whole point of the changelog work: fixing a typo must not cost every
+    student their conversation."""
+    token = _manager_token(client)
+    user_token = _user_token(client)
+    ex = _create_exercise(client, token)
+
+    _join_ws(client, "office_hours-kept", user_token, ex["id"])
+    assert _active_count(client, token, ex["id"]) == 1
+
+    resp = client.put(
+        f"/exercises/{ex['id']}",
+        json={"title": "Updated Title"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    assert _active_count(client, token, ex["id"]) == 1
+
+
+def test_put_exercise_archives_active_sessions_when_asked(client: TestClient):
+    token = _manager_token(client)
+    user_token = _user_token(client)
+    ex = _create_exercise(client, token)
+
+    _join_ws(client, "office_hours-will-be-archived", user_token, ex["id"])
+    assert _active_count(client, token, ex["id"]) == 1
+
+    resp = client.put(
+        f"/exercises/{ex['id']}",
+        json={
+            "title": "Updated Title",
+            "reset_sessions": True,
+            "changelog_student_note": "Reworded the brief — please start again.",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 200
+    assert _active_count(client, token, ex["id"]) == 0
 
 
 def test_put_exercise_summarises_sessions_it_archives(client: TestClient):
@@ -219,7 +268,11 @@ def test_put_exercise_summarises_sessions_it_archives(client: TestClient):
     ) as pipeline:
         resp = client.put(
             f"/exercises/{ex['id']}",
-            json={"title": "Updated Title"},
+            json={
+                "title": "Updated Title",
+                "reset_sessions": True,
+                "changelog_student_note": "Please start again.",
+            },
             headers={"Authorization": f"Bearer {token}"},
         )
 
@@ -229,9 +282,13 @@ def test_put_exercise_summarises_sessions_it_archives(client: TestClient):
     assert pipeline.call_args.args[2] is client.app.state.summarizer
 
 
-def test_put_exercise_with_no_active_sessions_runs_no_pipeline(client: TestClient):
+def test_put_exercise_that_keeps_sessions_runs_no_pipeline(client: TestClient):
+    """Nothing is archived, so nothing needs saving from the sweep — and
+    summarising every kept session on every save would bill for nothing."""
     token = _manager_token(client)
+    user_token = _user_token(client)
     ex = _create_exercise(client, token)
+    _join_ws(client, "office_hours-kept", user_token, ex["id"])
 
     with patch.object(
         client.app.state.chat_service, "maybe_run_pipeline", new=AsyncMock()
@@ -246,34 +303,55 @@ def test_put_exercise_with_no_active_sessions_runs_no_pipeline(client: TestClien
     pipeline.assert_not_called()
 
 
+def test_put_exercise_with_no_active_sessions_runs_no_pipeline(client: TestClient):
+    token = _manager_token(client)
+    ex = _create_exercise(client, token)
 
-def test_put_exercise_archives_active_sessions(client: TestClient):
+    with patch.object(
+        client.app.state.chat_service, "maybe_run_pipeline", new=AsyncMock()
+    ) as pipeline:
+        resp = client.put(
+            f"/exercises/{ex['id']}",
+            json={"title": "Updated Title", "reset_sessions": True},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    pipeline.assert_not_called()
+
+
+def test_reset_without_a_student_note_is_rejected(client: TestClient):
+    """A forced reset with no explanation leaves the student staring at a blank
+    transcript with nothing to read."""
     token = _manager_token(client)
     user_token = _user_token(client)
     ex = _create_exercise(client, token)
+    _join_ws(client, "office_hours-needs-note", user_token, ex["id"])
 
-    _join_ws(client, "office_hours-will-be-archived", user_token, ex["id"])
-
-    # Verify session count is 1 before edit
-    count_before = client.get(
-        f"/exercises/{ex['id']}/session-count",
-        headers={"Authorization": f"Bearer {token}"},
-    ).json()["active_count"]
-    assert count_before == 1
-
-    # Edit the exercise
-    client.put(
+    resp = client.put(
         f"/exercises/{ex['id']}",
-        json={"title": "Updated Title"},
+        json={"title": "Updated Title", "reset_sessions": True},
         headers={"Authorization": f"Bearer {token}"},
     )
 
-    # Session count should now be 0
-    count_after = client.get(
-        f"/exercises/{ex['id']}/session-count",
+    assert resp.status_code == 422
+    assert "note to students" in resp.json()["detail"].lower()
+    # The save is refused whole — no half-applied edit.
+    assert _active_count(client, token, ex["id"]) == 1
+
+
+def test_reset_with_no_sessions_to_reset_needs_no_note(client: TestClient):
+    """Nobody is losing anything, so there is nothing to explain."""
+    token = _manager_token(client)
+    ex = _create_exercise(client, token)
+
+    resp = client.put(
+        f"/exercises/{ex['id']}",
+        json={"title": "Updated Title", "reset_sessions": True},
         headers={"Authorization": f"Bearer {token}"},
-    ).json()["active_count"]
-    assert count_after == 0
+    )
+
+    assert resp.status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -374,14 +452,12 @@ def _make_service() -> tuple[ChatService, FakeRepo, ConnectionManager]:
     return service, repo, conn_manager
 
 
-async def test_notify_exercise_reset_sends_to_matching_session() -> None:
+async def test_notify_exercise_reset_sends_to_the_named_sessions() -> None:
     service, repo, conn_manager = _make_service()
     ws = FakeWS()
     conn_manager.register("office_hours-abc", ws)
-    # Manually wire up the session exercise
-    service._session_exercise["office_hours-abc"] = _make_exercise(exercise_id=1)
 
-    await service.notify_exercise_reset(exercise_id=1)
+    await service.notify_exercise_reset(["office_hours-abc"])
 
     types = [m["type"] for m in ws.sent]
     assert "exercise_reset" in types
@@ -391,52 +467,60 @@ async def test_notify_exercise_reset_message_has_expected_content() -> None:
     service, repo, conn_manager = _make_service()
     ws = FakeWS()
     conn_manager.register("office_hours-abc", ws)
-    service._session_exercise["office_hours-abc"] = _make_exercise(exercise_id=1)
 
-    await service.notify_exercise_reset(exercise_id=1)
+    await service.notify_exercise_reset(["office_hours-abc"])
 
     reset_msgs = [m for m in ws.sent if m["type"] == "exercise_reset"]
     assert len(reset_msgs) == 1
-    assert "message" in reset_msgs[0]
     assert reset_msgs[0]["message"]  # non-empty
 
 
-async def test_notify_exercise_reset_does_not_send_to_different_exercise() -> None:
+async def test_notify_exercise_reset_leaves_unnamed_sessions_alone() -> None:
+    """The caller scopes the notice: a TA edit reaches one topic's sessions and
+    must say nothing at all to the rest."""
     service, repo, conn_manager = _make_service()
-    ws = FakeWS()
-    conn_manager.register("office_hours-other", ws)
-    service._session_exercise["office_hours-other"] = _make_exercise(exercise_id=2)
+    told, untold = FakeWS(), FakeWS()
+    conn_manager.register("office_hours-told", told)
+    conn_manager.register("office_hours-untold", untold)
 
-    await service.notify_exercise_reset(exercise_id=1)
+    await service.notify_exercise_reset(["office_hours-told"])
 
-    types = [m["type"] for m in ws.sent]
-    assert "exercise_reset" not in types
-
-
-async def test_notify_exercise_reset_does_not_send_to_session_with_no_exercise() -> None:
-    service, repo, conn_manager = _make_service()
-    ws = FakeWS()
-    conn_manager.register("office_hours-noex", ws)
-    service._session_exercise["office_hours-noex"] = None
-
-    await service.notify_exercise_reset(exercise_id=1)
-
-    types = [m["type"] for m in ws.sent]
-    assert "exercise_reset" not in types
+    assert any(m["type"] == "exercise_reset" for m in told.sent)
+    assert not any(m["type"] == "exercise_reset" for m in untold.sent)
 
 
-async def test_notify_exercise_reset_sends_to_all_matching_sessions() -> None:
+async def test_notify_exercise_reset_sends_to_every_named_session() -> None:
     service, repo, conn_manager = _make_service()
     ws1, ws2, ws3 = FakeWS(), FakeWS(), FakeWS()
     conn_manager.register("office_hours-s1", ws1)
     conn_manager.register("office_hours-s2", ws2)
     conn_manager.register("office_hours-s3", ws3)
-    service._session_exercise["office_hours-s1"] = _make_exercise(exercise_id=1)
-    service._session_exercise["office_hours-s2"] = _make_exercise(exercise_id=1)
-    service._session_exercise["office_hours-s3"] = _make_exercise(exercise_id=2)
 
-    await service.notify_exercise_reset(exercise_id=1)
+    await service.notify_exercise_reset(["office_hours-s1", "office_hours-s2"])
 
     assert any(m["type"] == "exercise_reset" for m in ws1.sent)
     assert any(m["type"] == "exercise_reset" for m in ws2.sent)
     assert not any(m["type"] == "exercise_reset" for m in ws3.sent)
+
+
+async def test_notify_exercise_updated_carries_the_severity() -> None:
+    """The kept-session counterpart: a notice, not an eviction."""
+    service, repo, conn_manager = _make_service()
+    ws = FakeWS()
+    conn_manager.register("office_hours-kept", ws)
+
+    await service.notify_exercise_updated(["office_hours-kept"], severity="cosmetic")
+
+    updated = [m for m in ws.sent if m["type"] == "exercise_updated"]
+    assert len(updated) == 1
+    assert updated[0]["severity"] == "cosmetic"
+
+
+async def test_notify_exercise_updated_sends_nothing_for_an_empty_list() -> None:
+    service, repo, conn_manager = _make_service()
+    ws = FakeWS()
+    conn_manager.register("office_hours-kept", ws)
+
+    await service.notify_exercise_updated([])
+
+    assert ws.sent == []

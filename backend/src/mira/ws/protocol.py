@@ -298,6 +298,21 @@ class ExerciseReset(BaseModel):
     message: str = "This exercise has been updated by your manager. Your session has been archived."
 
 
+class ExerciseUpdated(BaseModel):
+    """The exercise changed underneath a session that is being kept.
+
+    The counterpart to ``ExerciseReset``: same trigger, opposite outcome. The
+    session carries on and will pick up the new exercise at its next join, so
+    this is a notice rather than an eviction — the student decides whether to
+    start over. ``severity`` is the edit-impact verdict, which is what lets the
+    client pitch a cosmetic fix differently from one that leaves the
+    conversation disagreeing with the brief.
+    """
+
+    type: Literal["exercise_updated"] = "exercise_updated"
+    severity: str = "divergent"
+
+
 class ExerciseCreated(BaseModel):
     type: Literal["exercise_created"] = "exercise_created"
     conv_id: str
@@ -455,6 +470,7 @@ ServerMessage = Annotated[
         CodeClear,
         SystemMessage,
         ExerciseReset,
+        ExerciseUpdated,
         ExerciseCreated,
         ConversationTitleUpdated,
         RateLimitedMessage,

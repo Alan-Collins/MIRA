@@ -243,6 +243,24 @@ class UserExerciseStateRepository:
             rows = await cur.fetchall()
         return [_row_to_state(r) for r in rows]
 
+    async def list_states_for_exercise_all_users(
+        self, exercise_id: int
+    ) -> list[UserExerciseState]:
+        """Every student's state rows for one exercise.
+
+        Answers "has anyone ever worked on this?", which is what decides whether
+        a save needs a changelog prompt at all: an exercise still being iterated
+        on before release should accumulate no history.
+        """
+        async with self._conn.execute(
+            f"SELECT {_SELECT_COLS} FROM user_exercise_state"
+            " WHERE exercise_id = ?"
+            " ORDER BY user_id, topic_uid",
+            (exercise_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [_row_to_state(r) for r in rows]
+
     async def list_for_user(self, user_id: str) -> list[UserExerciseState]:
         async with self._conn.execute(
             f"SELECT {_SELECT_COLS} FROM user_exercise_state"
