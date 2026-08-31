@@ -1303,10 +1303,20 @@ describe('ExerciseConfigView — saving a live exercise', () => {
         ],
       }),
     );
-    await user.click(screen.getAllByRole('button', { name: /^changelog$/i })[0]);
+    await user.click(screen.getByRole('button', { name: /^changelog$/i }));
 
     expect(await screen.findByText('Broadened the criteria.')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Internal' })).toBeInTheDocument();
+  });
+
+  it('offers exactly one changelog button on a saved exercise', async () => {
+    const user = userEvent.setup();
+    mockFetch.mockReturnValueOnce(makeResponse(EXERCISES));
+    await renderView();
+    await waitFor(() => screen.getByText('Intro Python'));
+    await user.click(screen.getAllByRole('button', { name: /edit/i })[0]);
+
+    expect(screen.getAllByRole('button', { name: /^changelog$/i })).toHaveLength(1);
   });
 
   it('offers no changelog button on an unsaved exercise', async () => {
@@ -1337,7 +1347,7 @@ describe('ExerciseConfigView — saving a live exercise', () => {
       internal_note: '',
     };
     mockFetch.mockReturnValueOnce(makeResponse({ timezone: 'UTC', entries: [entry] }));
-    await user.click(screen.getAllByRole('button', { name: /^changelog$/i })[0]);
+    await user.click(screen.getByRole('button', { name: /^changelog$/i }));
     await screen.findByText('The answer is 42');
 
     mockFetch.mockReturnValueOnce(makeResponse({ ...entry, student_note: '', redacted: true }));

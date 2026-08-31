@@ -2426,7 +2426,6 @@ export function ExerciseConfigView({
               <h2>{editingId === null ? 'New exercise' : 'Edit exercise'}</h2>
               <div className="form-actions form-actions--header" data-testid="form-header-actions">
                 {saveButton}
-              {changelogButton}
                 {changelogButton}
                 {testButton}
                 {cancelButton}

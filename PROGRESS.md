@@ -1,5 +1,17 @@
 # Progress
 
+## ✅ Fixed the duplicated Changelog button on the exercise form header (2026-08-31)
+
+`ExerciseConfigView`'s form header rendered `{changelogButton}` twice — a copy-paste slip that
+shipped with `aa82112` ("Give the manager an impact-aware save and a changelog on the form"), the
+commit that introduced the button. The stray line even carried the wrong indentation.
+
+Nothing caught it because the tests reached for the button with
+`getAllByRole('button', { name: /^changelog$/i })[0]` — a query that is indifferent to how many
+matches exist. Those two call sites are now `getByRole`, which throws on a duplicate, plus a new
+test asserting exactly one button on a saved exercise. Red before the fix (2 found, 1 expected),
+green after; full suite 2318 passing and `tsc -b` clean.
+
 ## ✅ Verb × kind fit rules extended to four kinds, and the targetability filter offered on all five (2026-08-23)
 
 Follows the objectives-panel work below, where the new "Targetable here only" filter turned out to
