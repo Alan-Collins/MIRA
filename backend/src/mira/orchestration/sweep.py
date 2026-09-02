@@ -47,7 +47,11 @@ async def sweep_unsummarised_sessions(
     conn_manager: "ConnectionManager | None" = None,
     disconnect_grace_seconds: float = 30.0,
 ) -> int:
-    """Run one sweep pass. Returns the count of sessions dispatched.
+    """Run one sweep pass. Returns the count of sessions actually summarised.
+
+    The count is what ``maybe_run_pipeline`` reports, not the number of times it
+    was called: a session it declines is not a dispatch, and counting the call
+    made an idle sweep log as though it had done work every interval.
 
     The sweep is the single trigger for socket-drop summarisation (the live WS
     path no longer fires the pipeline on disconnect). To avoid summarising a
@@ -84,8 +88,8 @@ async def sweep_unsummarised_sessions(
             if age is not None and age < disconnect_grace_seconds:
                 continue
         try:
-            await chat_service.maybe_run_pipeline(conv_id, user_id, summarizer)
-            dispatched += 1
+            if await chat_service.maybe_run_pipeline(conv_id, user_id, summarizer):
+                dispatched += 1
         except Exception:
             logger.exception(
                 "backstop sweep: maybe_run_pipeline raised for conv_id=%s", conv_id,

@@ -185,12 +185,13 @@ async def test_sweep_does_not_redispatch_settled_below_threshold_session(
     service = _make_chat_service(repo)
     summarizer = RecordingSummarizer()
 
-    # Pass 1: dispatched, but maybe_run_pipeline no-ops (below threshold) and
-    # settles the session. No summariser call.
+    # Pass 1: considered, but maybe_run_pipeline declines it (below threshold)
+    # and settles the session. No summariser call, and so no dispatch to count —
+    # the counter reports work done, not sessions looked at.
     d1 = await sweep_unsummarised_sessions(
         repo=repo, chat_service=service, summarizer=summarizer, limit=10
     )
-    assert d1 == 1
+    assert d1 == 0
     assert summarizer.calls == []
 
     # Pass 2: the settle mark now excludes it from the candidate list entirely.
@@ -501,3 +502,135 @@ async def test_run_retention_purge_uses_configured_window(
     ) as cur:
         (n,) = await cur.fetchone()
     assert n == 0
+
+
+# ---------------------------------------------------------------------------
+# Permanent residents of the candidate window
+#
+# Three paths in `maybe_run_pipeline` return before the too-few-turns branch
+# that settles a session, so the query re-selected them every interval forever:
+# they were counted as "dispatched", logged at INFO every 30s, and — because the
+# window drains oldest-first and their max_id never moves — sat permanently at
+# the front of it, where a large enough population starves real work out.
+# ---------------------------------------------------------------------------
+
+
+async def test_list_never_selects_a_playground_session(repo: SqliteRepository) -> None:
+    """The playground is a code runner with no persona; `maybe_run_pipeline`
+    refuses its kind outright, so it must never occupy a slot."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+    await repo.ensure_session("playground-1", kind="playground", user_id=1)
+    await _seed_messages(repo, "playground-1", n=3)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+
+    conv_ids = {r[0] for r in rows}
+    assert "office_hours-a" in conv_ids
+    assert "playground-1" not in conv_ids
+
+
+async def test_list_never_selects_a_manager_owned_session(
+    repo: SqliteRepository,
+) -> None:
+    """A manager is an instructor, not a tracked learner: their own sessions can
+    never produce learning evidence, whatever their kind or test-run flag."""
+    await seed_users(repo._conn, (3, "instructor"), role="manager")
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+    await repo.ensure_session("office_hours-m", kind="student", user_id=3)
+    await _seed_messages(repo, "office_hours-m", n=3)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+
+    conv_ids = {r[0] for r in rows}
+    assert "office_hours-a" in conv_ids
+    assert "office_hours-m" not in conv_ids
+
+
+async def test_list_never_selects_an_unflagged_mentor_standalone_session(
+    repo: SqliteRepository,
+) -> None:
+    await repo.ensure_session("mentor-standalone-a", kind="mentor_standalone", user_id=1)
+    await _seed_messages(repo, "mentor-standalone-a", n=3)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+
+    assert "mentor-standalone-a" not in {r[0] for r in rows}
+
+
+async def test_list_selects_a_mentor_standalone_once_the_signal_is_set(
+    repo: SqliteRepository,
+) -> None:
+    """The mentor sets the flag mid-conversation. Excluding these in the query
+    rather than settling their watermark is what lets the very next pass pick the
+    session up — a settle mark at the current max_id could strand a flag set on
+    the last message."""
+    await repo.ensure_session("mentor-standalone-a", kind="mentor_standalone", user_id=1)
+    await _seed_messages(repo, "mentor-standalone-a", n=3)
+    await repo._conn.execute(
+        "UPDATE sessions SET learning_signal = 1 WHERE conv_id = ?",
+        ("mentor-standalone-a",),
+    )
+    await repo._conn.commit()
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=10)
+
+    assert "mentor-standalone-a" in {r[0] for r in rows}
+
+
+async def test_permanent_residents_cannot_fill_the_window(
+    repo: SqliteRepository,
+) -> None:
+    """The starvation this fixes: ineligible sessions are older, so oldest-first
+    ordering put them at the front of every capped window, permanently."""
+    await seed_users(repo._conn, (3, "instructor"), role="manager")
+    for i in range(5):
+        await repo.ensure_session(f"playground-{i}", kind="playground", user_id=3)
+        await _seed_messages(repo, f"playground-{i}", n=2)
+    await repo.ensure_session("office_hours-late", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-late", n=2)
+
+    rows = await repo.list_sessions_with_unsummarised_messages(limit=3)
+
+    assert [r[0] for r in rows] == ["office_hours-late"]
+
+
+# ---------------------------------------------------------------------------
+# `dispatched` counts work actually done
+# ---------------------------------------------------------------------------
+
+
+async def test_sweep_counts_only_sessions_that_ran(repo: SqliteRepository) -> None:
+    """A session the pipeline declines is not a dispatch. Counting the call
+    rather than the work made the INFO line fire every interval forever."""
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+    await repo.ensure_session("office_hours-b", kind="student", user_id=2)
+    # A greeting off a hidden seed row and no human reply: below the warm-up
+    # floor of one genuine turn, so it is declined and settled.
+    await repo.append_message("office_hours-b", "user", "greeting", hidden=True)
+    await repo.append_message("office_hours-b", "assistant", "Hello?")
+
+    chat_service = _make_chat_service(repo)
+    dispatched = await sweep_unsummarised_sessions(
+        repo=repo, chat_service=chat_service, summarizer=RecordingSummarizer(),
+    )
+
+    assert dispatched == 1
+
+
+async def test_maybe_run_pipeline_reports_whether_it_ran(repo: SqliteRepository) -> None:
+    await repo.ensure_session("office_hours-a", kind="student", user_id=1)
+    await _seed_messages(repo, "office_hours-a", n=3)
+    await repo.ensure_session("office_hours-b", kind="student", user_id=2)
+    await repo.append_message("office_hours-b", "user", "greeting", hidden=True)
+    await repo.append_message("office_hours-b", "assistant", "Hello?")
+
+    chat_service = _make_chat_service(repo)
+    summarizer = RecordingSummarizer()
+
+    assert await chat_service.maybe_run_pipeline("office_hours-a", 1, summarizer) is True
+    assert await chat_service.maybe_run_pipeline("office_hours-b", 2, summarizer) is False
+    # Nothing new since the first run — a no-op, not a dispatch.
+    assert await chat_service.maybe_run_pipeline("office_hours-a", 1, summarizer) is False

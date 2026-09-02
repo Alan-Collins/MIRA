@@ -1299,6 +1299,12 @@ class SqliteRepository:
           re-bills a summary that has already proved it cannot succeed.
           ``'deferred_cap'`` is deliberately *not* excluded: it is a deferral
           that costs nothing and clears itself when the spend period rolls over.
+        - kinds and owners the pipeline refuses outright (see the predicates
+          below). These never settle a watermark, because they return before the
+          too-few-turns branch that sets one, so anything left selectable here is
+          selected *forever* — and since the ordering is oldest-first and their
+          newest message id never moves, they accumulate at the front of the
+          window and eventually starve real work out of a capped pass.
 
         Sessions with no messages are excluded (the INNER JOIN drops them).
         """
@@ -1319,11 +1325,27 @@ class SqliteRepository:
               AND (s.archived = 0 OR s.archived IS NULL)
               AND (s.is_test_run = 0 OR s.is_test_run IS NULL)
               AND (s.pipeline_status IS NULL OR s.pipeline_status != 'failed')
-              -- In-session mentor popups are summarised as part of their parent
-              -- exercise session, so their own watermark never advances. Left in
-              -- the window they would be selected every interval forever, and a
-              -- busy deployment's limit is a scarce resource.
-              AND s.kind != 'mentor'
+              -- Kinds the pipeline refuses outright. In-session mentor popups
+              -- are summarised as part of their parent exercise session, so
+              -- their own watermark never advances; the playground has no
+              -- persona to summarise at all. Left in the window either would be
+              -- selected every interval forever, and a busy deployment's limit
+              -- is a scarce resource.
+              AND s.kind NOT IN ('mentor', 'playground')
+              -- Mentor-standalone sessions are summarised only once the mentor
+              -- flags a learning signal. Excluded here rather than settled by a
+              -- watermark: the flag is set mid-conversation, sometimes on the
+              -- last message, and a settle mark at that id would strand the
+              -- session for good. As a query predicate the next pass sees it.
+              AND (s.kind != 'mentor_standalone' OR s.learning_signal = 1)
+              -- Manager-owned sessions never write student learning evidence
+              -- (`chat_service._owner_is_manager`). `is_test_run` above catches
+              -- only the exercise-preview subset; a manager's own practice run
+              -- and their "view as user" session carry no flag of their own.
+              AND NOT EXISTS (
+                  SELECT 1 FROM users u
+                  WHERE u.id = s.user_id AND u.role = 'manager'
+              )
               {not_in_clause}
             ORDER BY m.max_id ASC
             LIMIT ?

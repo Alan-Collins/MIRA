@@ -945,8 +945,13 @@ class ChatService:
         conv_id: str,
         user_id: int | None,
         summarizer: "Summarizer",
-    ) -> None:
+    ) -> bool:
         """Fire the summarisation pipeline if there is new unsummarised work.
+
+        Returns True only when the pipeline actually ran (or opened a batch for)
+        this session, and False for every declined or no-op path. The backstop
+        sweep reports that count, so it must mean work done: counting the *call*
+        instead made a sweep that did nothing log as though it had.
 
         ``user_id`` is the numeric users.id (the WS path passes the joined
         owner's id; the backstop sweep passes the id read from ``sessions``).
@@ -964,7 +969,7 @@ class ChatService:
         # check during the DB reads below and double-run the pipeline.
         if conv_id in self._pipeline_started:
             logger.debug("summarisation pipeline already in flight for %s, skipping", conv_id)
-            return
+            return False
         self._pipeline_started.add(conv_id)
         self._pipeline_done[conv_id] = asyncio.Event()
         try:
@@ -978,14 +983,14 @@ class ChatService:
                 "broken_code", "predict_run", "ai_assisted_dev", "testout",
             ):
                 logger.debug("summarisation pipeline skipped: unsupported kind=%s for %s", kind, conv_id)
-                return
+                return False
             # Manager "test exercise" runs never feed summarization/analytics:
             # they exist only for the manager to preview the exercise. Check the
             # persisted flag (the in-memory map may be empty in the sweep path).
             session = await self._repo.get_session(conv_id)
             if session is not None and session.is_test_run:
                 logger.debug("summarisation pipeline skipped: test run for %s", conv_id)
-                return
+                return False
             # Manager-owned sessions never feed learning-evidence extraction. A
             # manager is an instructor, not a tracked learner, so their practice
             # must never write student evidence. This is the catch-all for the
@@ -1000,7 +1005,7 @@ class ChatService:
                 logger.debug(
                     "summarisation pipeline skipped: manager-owned session %s", conv_id,
                 )
-                return
+                return False
             # Mentor standalone sessions are not summarized by default: most carry no
             # learning signal (logistics, meta, exercise-design chats). The mentor sets
             # the learning_signal flag when the conversation becomes a mentor-mentee
@@ -1014,11 +1019,11 @@ class ChatService:
                     "summarisation pipeline skipped: mentor session not flagged with "
                     "learning_signal for %s", conv_id,
                 )
-                return
+                return False
 
             messages = await self._repo.list_messages(conv_id)
             if not messages:
-                return
+                return False
             # A session already queued on a batch must not be re-submitted. Its
             # watermark is deliberately unadvanced until results land, so the
             # backstop sweep keeps listing it — without this guard every sweep
@@ -1030,7 +1035,7 @@ class ChatService:
                     "summarisation pipeline skipped: %s is already queued on a batch",
                     conv_id,
                 )
-                return
+                return False
             watermark = await self._repo.get_last_summarized_message_id(conv_id)
             max_message_id = max(m.id for m in messages)
             if max_message_id <= watermark:
@@ -1038,7 +1043,7 @@ class ChatService:
                     "summarisation pipeline skipped: nothing new for %s (watermark=%d, latest=%d)",
                     conv_id, watermark, max_message_id,
                 )
-                return
+                return False
             # What counts as a turn. content_json rows are tool_result plumbing
             # (role="user"), and hidden rows are system-written seeds — the
             # auto-greeting the persona is answering, the `[SHARED EXERCISE]`
@@ -1085,7 +1090,7 @@ class ChatService:
                 # re-dispatching it every interval; if the student returns and
                 # adds turns, the new max_id passes this mark and re-includes it.
                 await self._repo.set_sweep_settled_message_id(conv_id, max_message_id)
-                return
+                return False
 
             prior_events: list[dict] = []
             if self._evidence_repo is not None:
@@ -1114,7 +1119,7 @@ class ChatService:
                     # Deliberately no watermark advance and no 'complete': the
                     # work is queued, not done. The batch handler finishes both
                     # when results land (see summarization/batch_handler.py).
-                    return
+                    return True
                 await summarizer.run_pipeline(
                     conv_id, user_id, persona_name, messages,
                     prior_events=prior_events,
@@ -1143,6 +1148,10 @@ class ChatService:
                 await self._repo.record_pipeline_failure(
                     conv_id, f"{type(exc).__name__}: {exc}"
                 )
+            # Reached after a completed run, a spend deferral or a parked
+            # failure alike: the pipeline was dispatched either way, and what
+            # became of it is the pipeline_status, not the sweep's business.
+            return True
         finally:
             # In-flight lock releases on every exit path so subsequent calls
             # can re-fire once new messages accumulate.
