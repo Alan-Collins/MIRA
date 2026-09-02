@@ -1,5 +1,42 @@
 # Progress
 
+## ✅ Batch can address its own deployment on the Responses provider (2026-09-02)
+
+An Azure AI Foundry deployment that serves live turns fine was 400ing on every batched session
+summary: `invalid_deployment_type`, the `DataZoneStandard` SKU is not accepted by the batch API.
+That is a deployment-*type* split, not a data-residency one — Azure requires a second deployment of
+the same model under a `*Batch` SKU (`GlobalBatch`/`DataZoneBatch`), normally in the same resource,
+addressed by its own name.
+
+MIRA had no seam for it. `OpenAIResponsesProvider.create()` built one `AsyncOpenAI` and one
+`_model_pin`, and `submit_batch` reused both, so batch and live were locked to a single deployment.
+
+- **`MIRA_OPENAI_BATCH_MODEL`** — usually the only setting needed. It *overwrites* the model on each
+  JSONL line rather than filling a gap: `Summarizer.evidence_llm_kwargs` bakes the resolved live
+  model into `call.model`, so a pin that only applied to an empty field would still have addressed
+  the wrong deployment.
+- **`OPENAI_BATCH_BASE_URL` / `OPENAI_BATCH_API_KEY`** — for the rarer case of a batch deployment in
+  a different resource. Either one builds a second client, exposed as the `_batch_client` property
+  and used for submission, polling *and* result downloads alike, since a batch belongs to the
+  resource it was submitted to. A key-only override keeps the live `base_url`, which otherwise
+  silently resets to `api.openai.com`.
+
+Unset everywhere, batch is byte-identical to today — which is the case on real OpenAI, where one
+deployment serves both.
+
+**The failure mode was worse than a logged error.** `_run_pipeline`'s `except Exception` parks a
+session as `failed` and deliberately never retries, and there is no live fallback, so every summary
+since the deployment was configured was lost rather than degraded. Recovery is the manager's
+existing retry queue (`POST /summarisation-failures/{conv_id}/retry`); the interim workaround is the
+"Batch session summaries" toggle in System Configuration.
+
+9 new tests in `test_openai_responses_batch.py`, red before the change. Full backend suite otherwise
+unchanged — the 36 failures / 954 errors in this environment are a stopped Docker daemon and
+reproduce identically on a clean tree.
+
+Also corrected `_should_batch_summaries`' docstring, which claimed the setting was off by default
+when `config_repository.py` has shipped `"true"` for some time.
+
 ## ✅ Fixed the duplicated Changelog button on the exercise form header (2026-08-31)
 
 `ExerciseConfigView`'s form header rendered `{changelogButton}` twice — a copy-paste slip that
