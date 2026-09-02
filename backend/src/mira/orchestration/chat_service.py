@@ -1154,11 +1154,12 @@ class ChatService:
     async def _should_batch_summaries(self) -> bool:
         """Whether session summaries go through the provider's batch API.
 
-        Off by default: batching trades a summary that lands in seconds for one
-        that is contractually allowed to take 24 hours, which changes what a
-        student sees when they open the mentor straight after a session. A
-        deployment opts in with the ``batch_session_summaries`` config key, and
-        the toggle is inert unless the active provider can actually batch.
+        On by default: batching roughly halves the price of a summary, and a
+        one-session batch measurably returns in minutes against a contractual
+        24h window. The trade is still real — a student could in principle open
+        the mentor before their debrief exists — so a deployment opts out with
+        the ``batch_session_summaries`` config key, and the toggle is inert
+        unless the active provider can actually batch.
         """
         if self._config_repo is None or self._llm is None:
             return False

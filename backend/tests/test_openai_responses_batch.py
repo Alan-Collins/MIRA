@@ -270,3 +270,117 @@ async def test_in_progress_poll_carries_no_completion_timestamp(provider):
                              error_file_id=None, created_at=1000)
     poll = await prov.poll_batch("batch-1")
     assert poll.provider_completed_at is None
+
+
+# ---------------------------------------------------------------------------
+# Separate batch deployment (Azure: batch needs its own SKU, hence its own
+# deployment name, and possibly its own resource)
+# ---------------------------------------------------------------------------
+
+
+def test_batch_client_is_the_live_client_by_default():
+    """With no batch endpoint configured, batch work rides the live client."""
+    prov = OpenAIResponsesProvider(api_key="k")
+    assert prov._batch_client is prov._client
+
+
+def test_a_batch_base_url_builds_a_second_client():
+    prov = OpenAIResponsesProvider(
+        api_key="k",
+        base_url="https://live.example/v1",
+        batch_base_url="https://batch.example/v1",
+    )
+    assert prov._batch_client is not prov._client
+    assert str(prov._batch_client.base_url).rstrip("/") == "https://batch.example/v1"
+    assert str(prov._client.base_url).rstrip("/") == "https://live.example/v1"
+
+
+def test_a_batch_key_alone_reuses_the_live_base_url():
+    """Same resource, different key: the endpoint must not silently reset."""
+    prov = OpenAIResponsesProvider(
+        api_key="k", base_url="https://live.example/v1", batch_api_key="k2",
+    )
+    assert prov._batch_client is not prov._client
+    assert str(prov._batch_client.base_url).rstrip("/") == "https://live.example/v1"
+    assert prov._batch_client.api_key == "k2"
+
+
+async def test_batch_model_override_replaces_the_model_on_every_line(provider):
+    """Azure rejects a real-time deployment for batch, so every batched line must
+    address the batch deployment rather than the live one."""
+    prov, fake = provider
+    prov._batch_model_pin = "terra-batch-deployment"
+    await prov.submit_batch([_item("a"), _item("b", "second")])
+    lines = _uploaded_lines(fake)
+    assert [line["body"]["model"] for line in lines] == [
+        "terra-batch-deployment",
+        "terra-batch-deployment",
+    ]
+
+
+async def test_batch_model_override_changes_nothing_else(provider):
+    """Only the deployment name may differ; a batched turn must otherwise be the
+    same request as the live call it replaces."""
+    prov, fake = provider
+    item = _item("a")
+    prov._batch_model_pin = "terra-batch-deployment"
+    await prov.submit_batch([item])
+    body = _uploaded_lines(fake)[0]["body"]
+    live = prov._build_params(item.request)
+    assert body.pop("model") == "terra-batch-deployment"
+    assert live.pop("model") == "gpt-test"
+    assert body == live
+
+
+async def test_batch_model_override_wins_over_a_caller_supplied_model(provider):
+    """The summarizer bakes the *live* model into its batch kwargs, so an
+    override that merely filled a gap would still hit the wrong deployment."""
+    prov, fake = provider
+    prov._batch_model_pin = "terra-batch-deployment"
+    await prov.submit_batch([_item("a")])
+    assert _uploaded_lines(fake)[0]["body"]["model"] == "terra-batch-deployment"
+
+
+async def test_submit_and_poll_go_through_the_batch_client():
+    """Files, batches and result downloads all belong to the batch resource; a
+    batch submitted on one endpoint cannot be polled on another."""
+    prov = OpenAIResponsesProvider(api_key="k", batch_base_url="https://batch.example/v1")
+    live, batch = _FakeClient(), _FakeClient()
+    prov._client = live  # type: ignore[attr-defined]
+    prov._batch_client_override = batch  # type: ignore[attr-defined]
+
+    await prov.submit_batch([_item("a")])
+    assert batch.files.uploaded and not live.files.uploaded
+    assert batch.batches.created and not live.batches.created
+
+    batch.batches.result = NS(status="in_progress", created_at=1, output_file_id=None,
+                              error_file_id=None)
+    await prov.poll_batch("batch-1")
+    assert batch.batches.retrieved == ["batch-1"]
+    assert live.batches.retrieved == []
+
+
+def test_create_reads_the_batch_env(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-live")
+    monkeypatch.setenv("MIRA_OPENAI_MODEL", "live-deployment")
+    monkeypatch.setenv("MIRA_OPENAI_BATCH_MODEL", "batch-deployment")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://live.example/v1")
+    monkeypatch.setenv("OPENAI_BATCH_BASE_URL", "https://batch.example/v1")
+    monkeypatch.setenv("OPENAI_BATCH_API_KEY", "sk-batch")
+    prov = OpenAIResponsesProvider.create()
+    assert prov.model_for_tier("balanced") == "live-deployment"
+    assert prov._batch_model_pin == "batch-deployment"
+    assert str(prov._batch_client.base_url).rstrip("/") == "https://batch.example/v1"
+    assert prov._batch_client.api_key == "sk-batch"
+
+
+def test_create_without_batch_env_keeps_one_client_and_one_model(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-live")
+    monkeypatch.setenv("MIRA_OPENAI_MODEL", "live-deployment")
+    monkeypatch.delenv("MIRA_OPENAI_BATCH_MODEL", raising=False)
+    monkeypatch.delenv("OPENAI_BATCH_BASE_URL", raising=False)
+    monkeypatch.delenv("OPENAI_BATCH_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    prov = OpenAIResponsesProvider.create()
+    assert prov._batch_model_pin is None
+    assert prov._batch_client is prov._client

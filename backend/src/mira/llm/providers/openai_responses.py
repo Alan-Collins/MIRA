@@ -46,6 +46,23 @@ Translation (MIRA-internal, Anthropic-shaped ⇄ Responses):
   ``None`` omits it (model default).
 - ``cache`` hint is ignored (OpenAI caches shared prefixes automatically); any
   ``cache_control`` in replayed history is stripped.
+
+Batch may need a deployment of its own. On real OpenAI it does not: the same
+key, endpoint and model serve both, and the batch env below stays unset. Azure
+OpenAI / AI Foundry splits them — a real-time deployment SKU
+(``Standard``/``GlobalStandard``/``DataZoneStandard``) is refused by the batch
+API, which requires a second deployment of the *same model* under a ``*Batch``
+SKU (``GlobalBatch``/``DataZoneBatch``) with its own arbitrary name. So:
+
+- ``MIRA_OPENAI_BATCH_MODEL`` — deployment/model id for batched calls. Usually
+  the only one needed, since the batch deployment normally lives in the same
+  resource. It *overwrites* the model on every batch line rather than filling a
+  gap, because callers resolve the live model into their kwargs before
+  submitting.
+- ``OPENAI_BATCH_BASE_URL`` / ``OPENAI_BATCH_API_KEY`` — only when the batch
+  deployment sits in a different resource. Either one builds a second client
+  used for submission, polling and result downloads alike (a batch belongs to
+  the resource it was submitted to); the other falls back to the live value.
 """
 
 from __future__ import annotations
@@ -321,13 +338,44 @@ class OpenAIResponsesProvider(LLMProvider):
     SUPPORTS_BATCH: ClassVar[bool] = True
 
     def __init__(
-        self, *, api_key: str, base_url: str | None = None, model: str | None = None
+        self,
+        *,
+        api_key: str,
+        base_url: str | None = None,
+        model: str | None = None,
+        batch_model: str | None = None,
+        batch_base_url: str | None = None,
+        batch_api_key: str | None = None,
     ) -> None:
         kwargs: dict = {"api_key": api_key}
         if base_url:
             kwargs["base_url"] = base_url
         self._client = AsyncOpenAI(**kwargs)
         self._model_pin = model or None
+        # Batch may need its own deployment, and possibly its own resource: on
+        # Azure a real-time deployment SKU (``DataZoneStandard``) is refused by
+        # the batch API, which needs a ``*Batch`` SKU — a *second* deployment of
+        # the same model, addressed by its own name. Unset everywhere ⇒ batch is
+        # indistinguishable from the live path, as it is on real OpenAI.
+        self._batch_model_pin = batch_model or None
+        self._batch_client_override: AsyncOpenAI | None = None
+        if batch_base_url or batch_api_key:
+            batch_kwargs: dict = {"api_key": batch_api_key or api_key}
+            # A key-only override means the same endpoint with different
+            # credentials; falling back to the SDK default would silently point
+            # batch at api.openai.com.
+            if batch_base_url or base_url:
+                batch_kwargs["base_url"] = batch_base_url or base_url
+            self._batch_client_override = AsyncOpenAI(**batch_kwargs)
+
+    @property
+    def _batch_client(self) -> AsyncOpenAI:
+        """Client for every batch call: files, batches, and result downloads.
+
+        A batch is owned by the resource it was submitted to, so submission and
+        polling must not drift apart. Defaults to the live client.
+        """
+        return self._batch_client_override or self._client
 
     @classmethod
     def is_configured(cls) -> bool:
@@ -339,6 +387,9 @@ class OpenAIResponsesProvider(LLMProvider):
             api_key=os.environ["OPENAI_API_KEY"],
             base_url=os.environ.get("OPENAI_BASE_URL"),
             model=os.environ.get("MIRA_OPENAI_MODEL"),
+            batch_model=os.environ.get("MIRA_OPENAI_BATCH_MODEL"),
+            batch_base_url=os.environ.get("OPENAI_BATCH_BASE_URL"),
+            batch_api_key=os.environ.get("OPENAI_BATCH_API_KEY"),
         )
 
     async def generate(
@@ -486,22 +537,29 @@ class OpenAIResponsesProvider(LLMProvider):
             if item.custom_id in seen:
                 raise ValueError(f"duplicate custom_id in batch: {item.custom_id!r}")
             seen.add(item.custom_id)
+            body = self._build_params(item.request)
+            if self._batch_model_pin:
+                # Overwrite rather than fill a gap: callers bake the *live*
+                # model into their kwargs (the summarizer resolves it up front),
+                # so a pin that only applied when the field was empty would
+                # still address the wrong deployment.
+                body["model"] = self._batch_model_pin
             lines.append(
                 json.dumps(
                     {
                         "custom_id": item.custom_id,
                         "method": "POST",
                         "url": _BATCH_ENDPOINT,
-                        "body": self._build_params(item.request),
+                        "body": body,
                     }
                 )
             )
         payload = ("\n".join(lines) + "\n").encode()
         try:
-            uploaded = await self._client.files.create(
+            uploaded = await self._batch_client.files.create(
                 file=("mira-batch.jsonl", payload), purpose="batch"
             )
-            batch = await self._client.batches.create(
+            batch = await self._batch_client.batches.create(
                 input_file_id=uploaded.id,
                 endpoint=_BATCH_ENDPOINT,
                 completion_window=_BATCH_WINDOW,
@@ -513,7 +571,7 @@ class OpenAIResponsesProvider(LLMProvider):
     async def poll_batch(self, batch_id: str) -> BatchPoll:
         """Report the batch's state, parsing both result files once terminal."""
         try:
-            batch = await self._client.batches.retrieve(batch_id)
+            batch = await self._batch_client.batches.retrieve(batch_id)
             status = getattr(batch, "status", None) or "in_progress"
             started, ended = _batch_timestamps(batch, status)
             poll = BatchPoll(
@@ -533,7 +591,7 @@ class OpenAIResponsesProvider(LLMProvider):
                 getattr(batch, "error_file_id", None),
             ):
                 if file_id:
-                    content = await self._client.files.content(file_id)
+                    content = await self._batch_client.files.content(file_id)
                     results.extend(_parse_batch_lines(getattr(content, "text", "") or ""))
         except openai.APIError as exc:
             raise self._wrap_error(exc) from exc
