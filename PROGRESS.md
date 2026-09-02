@@ -1,5 +1,50 @@
 # Progress
 
+## ✅ The backstop sweep stops re-selecting sessions it can never summarise (2026-09-02)
+
+Chased from a log complaint — `backstop sweep dispatched N session(s)` at INFO every 30s, ~2,880
+lines a day, burying the batch errors in the entry below. The line was already guarded by
+`if dispatched:`, so the noise meant the counter was wrong, and the counter was wrong because a
+population of sessions never left the candidate window.
+
+**Three paths in `maybe_run_pipeline` return before the too-few-turns branch that calls
+`set_sweep_settled_message_id`:** an unsupported kind (`playground`), a manager-owned session, and
+an unflagged `mentor_standalone`. Nothing settled them, so `list_sessions_with_unsummarised_messages`
+re-selected them every pass forever.
+
+**That was a starvation bug, not just noise.** The window drains `max_id ASC` and their newest
+message id never moves, so they sit permanently at the *front* of every capped pass and the
+population only grows — flatly contradicting the `summarisation_sweep_limit` comment ("a throughput
+cap, not a correctness one … nothing eligible can be starved out of a full window"). Enough of them
+and real summarisation stops silently.
+
+All three are now **query predicates**, alongside the `kind != 'mentor'` exclusion that already had
+this shape and the docstring's stated principle that everything the sweep would refuse is excluded
+before the limit applies. Deliberately *not* settled by watermark: the mentor sets `learning_signal`
+mid-conversation, sometimes on the conversation's last message, and a settle mark at that id would
+strand the session permanently — a query predicate lets the very next pass see it. The kind
+exclusion is a **deny-list** (`NOT IN ('mentor','playground')`), not an allow-list of the seven
+supported kinds: an allow-list that drifts from `kind_for_conv_id` would silently stop summarising
+real student work, which is far worse than the noise it would save.
+
+`maybe_run_pipeline` now returns `bool` — True only when it actually ran or opened a batch (a spend
+deferral and a parked failure both count: the pipeline was dispatched, and what became of it is the
+`pipeline_status`). The sweep counts that rather than counting the call, so the INFO line now means
+work happened.
+
+One pre-existing assertion changed meaning with it: `test_sweep_does_not_redispatch_settled_below_threshold_session`
+asserted `d1 == 1` for a pass whose own comment said "maybe_run_pipeline no-ops (below threshold)".
+Now 0. 7 new tests, red first; full suite 2605 passing (the 36 failures / 954 errors are a stopped
+Docker daemon, identical on a clean tree).
+
+**Not changed: the log level.** Demoting to DEBUG would have hidden a message that was wrong and
+left the starvation in place, invisibly.
+
+Also confirmed while investigating: there is **no 3-attempt retry limit**. A summarisation failure
+parks the session terminally (the sweep excludes `pipeline_status='failed'`) and only a manager
+retry releases it; `pipeline_attempts` is evidence, not a budget. The "3" is the OpenAI SDK's own
+`max_retries=2` at the HTTP layer, which never fires on a 400.
+
 ## ✅ Batch can address its own deployment on the Responses provider (2026-09-02)
 
 An Azure AI Foundry deployment that serves live turns fine was 400ing on every batched session
