@@ -143,8 +143,8 @@ async def test_every_roster_entry_carries_its_own_evidence_link(service, seeded)
     entry = row["rosters"]["mastered"][0]
     assert entry["username"] == "alice"
     assert entry["evidence_link"] == "mira://evidence?conv_id=conv-1&user_id=1&tab=transcript"
-    # The status is what makes a roster readable once it is more than a name list.
-    assert entry["detail"] == "mastered"
+    # Progress is what makes a roster readable once it is more than a name list.
+    assert entry["detail"] == "1 of 1 criteria mastered"
 
 
 async def test_the_row_no_longer_ships_one_arbitrary_evidence_link(service, seeded):
@@ -313,20 +313,41 @@ async def test_assisted_share_by_objective_carries_its_events(service, seeded_ex
 
 @pytest.fixture
 async def regressed(sqlite_repo, course_repo, evidence_repo, seeded):
-    """Bob's tuple mastery came apart, and carol's too. A single regression is
-    noise; a cluster on one objective says the exercise does not make it stick."""
+    """Bob's and carol's tuple mastery came apart: each earned it in one session
+    and contradicted it with high confidence in a later one. A single regression
+    is noise; a cluster on one objective says the exercise does not make it stick."""
     run, objective = seeded["run"], seeded["objective"]
+    # The seeded misconception and partial predate the story told here.
+    await sqlite_repo._conn.execute(
+        "UPDATE learning_evidence_events SET created_at = '2026-07-01T00:00:00+00:00'"
+        " WHERE event_uid IN ('ev-2', 'ev-3')"
+    )
     for user_id in ("2", "3"):
-        await evidence_repo.upsert_objective_state(
-            user_id=user_id,
-            course_run_id=run.id,
-            objective_id=objective.id,
-            current_status="struggling",
-            trend="regression",
-            latest_evidence_event_id=seeded["events"][user_id].id,
-            mastered_at="2026-08-01T00:00:00Z",
-            regressed_at="2026-08-10T00:00:00Z",
-        )
+        for suffix, status, when in (
+            ("earned", "mastered", "2026-08-01T00:00:00+00:00"),
+            ("lost", "struggling", "2026-08-10T00:00:00+00:00"),
+        ):
+            conv_id = f"conv-{user_id}-{suffix}"
+            await sqlite_repo.ensure_session(conv_id, kind="student", user_id=user_id)
+            await evidence_repo.append_event(
+                event_uid=f"ev-{user_id}-{suffix}",
+                user_id=user_id,
+                course_run_id=run.id,
+                objective_id=objective.id,
+                exercise_id=None,
+                conv_id=conv_id,
+                session_id=None,
+                status=status,
+                evidence_kind="explanation",
+                evidence_excerpt=suffix,
+                interpretation=suffix,
+                confidence="high",
+            )
+            await sqlite_repo._conn.execute(
+                "UPDATE learning_evidence_events SET created_at = ? WHERE event_uid = ?",
+                (when, f"ev-{user_id}-{suffix}"),
+            )
+    await sqlite_repo._conn.commit()
     return seeded
 
 
@@ -342,11 +363,11 @@ async def test_a_regression_row_carries_the_students_who_lost_it(service, regres
     row = (await service.get_overview())["objectives"]["regressions"][0]
 
     roster = row["rosters"]["sessions"]
-    assert _names(roster) == ["bob", "carol"]
+    assert _names(roster) == ["bob", "bob", "carol", "carol"]
     # When it was held and when it came apart — the two dates that say whether
     # this is a real regression or the extractor contradicting itself.
     assert "2026-08-01" in roster[0]["detail"]
-    assert "2026-08-10" in roster[0]["detail"]
+    assert "2026-08-10" in roster[1]["detail"]
     assert roster[0]["evidence_link"]
 
 
@@ -551,29 +572,20 @@ async def test_a_regression_pairs_the_session_that_earned_it_with_the_one_that_l
     assert sessions[1]["evidence_link"].startswith("mira://evidence?conv_id=conv-2")
 
 
-async def test_the_pair_stays_together_per_student(service, regressed_with_history, evidence_repo, seeded):
+async def test_the_pair_stays_together_per_student(service, regressed):
     """Two students regressing produce two pairs, not two blocks — paging goes
     earned, lost, earned, lost."""
-    await evidence_repo.upsert_objective_state(
-        user_id="3",
-        course_run_id=seeded["run"].id,
-        objective_id=seeded["objective"].id,
-        current_status="struggling",
-        trend="regression",
-        latest_evidence_event_id=seeded["events"]["3"].id,
-        regressed_at="2026-08-11T00:00:00Z",
-    )
     row = (await service.get_overview())["objectives"]["regressions"][0]
     names = [entry["username"] for entry in row["rosters"]["sessions"]]
+    details = [entry["detail"].split(" ")[0] for entry in row["rosters"]["sessions"]]
 
-    assert names == ["bob", "bob", "carol"]
+    assert names == ["bob", "bob", "carol", "carol"]
+    assert details == ["Earned", "Lost", "Earned", "Lost"]
 
 
-async def test_a_regression_with_no_earning_session_on_record_lists_only_the_loss(
-    service, regressed
-):
-    row = (await service.get_overview())["objectives"]["regressions"][0]
-    assert all(entry["detail"].startswith("Lost") for entry in row["rosters"]["sessions"])
+async def test_a_contradiction_with_no_earlier_mastery_is_not_a_regression(service, seeded):
+    """Bob's misconception is not a loss of anything he held."""
+    assert (await service.get_overview())["objectives"]["regressions"] == []
 
 
 async def test_the_count_still_counts_students_not_sessions(service, regressed_with_history):

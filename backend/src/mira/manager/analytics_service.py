@@ -144,19 +144,6 @@ def _belief_key(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9 ]+", "", text.lower()).split())
 
 
-def _regression_span(state: dict[str, Any]) -> str:
-    """When the objective was held and when it came apart.
-
-    The pair of dates is what separates a real regression from the extractor
-    disagreeing with itself a day apart.
-    """
-    held = (state.get("mastered_at") or "")[:10]
-    lost = (state.get("regressed_at") or "")[:10]
-    if held and lost:
-        return f"mastered {held} → regressed {lost}"
-    return f"regressed {lost}" if lost else state["current_status"]
-
-
 def _empty_status_rosters() -> dict[str, list[dict[str, Any]]]:
     return {"students": [], **{key: [] for key in MASTERY_STATUS_KEYS}}
 
@@ -811,14 +798,7 @@ class ManagerAnalyticsService:
 
         # "Students who use MIRA": anyone with a session of any kind. The whole
         # class is not a useful denominator where not every student uses MIRA.
-        async with self._repo._conn.execute(
-            "SELECT DISTINCT user_id FROM sessions"
-            " WHERE user_id IS NOT NULL AND COALESCE(is_test_run, 0) = 0"
-        ) as cur:
-            mira_users = {
-                key for (value,) in await cur.fetchall()
-                if (key := _as_user_key(value)) in students
-            }
+        mira_users = (await self._mira_user_keys()) & set(students)
 
         async with self._repo._conn.execute(
             "SELECT DISTINCT s_parent.exercise_id, s_parent.user_id"
@@ -1104,25 +1084,26 @@ class ManagerAnalyticsService:
     ) -> dict[str, Any]:
         """Whether the class is moving, day by day.
 
-        Every other learning report is a snapshot of now: a manager mid-semester
-        could see the shape of the cohort but not whether it was changing. The
-        evidence ledger stamps every event, so the series was always derivable —
-        nothing here is new data, only the axis nobody had drawn.
+        ``mastered_total`` counts distinct (student, **criterion**) pairs first
+        mastered *unassisted* by that date. It used to count (student, objective)
+        pairs off any mastered event — one criterion of five, or mastery shown
+        with a mentor's help, counted the whole objective — so the line ran ahead
+        of every table beside it. Cumulative and therefore monotonic: a later
+        regression is a fact about the current state, not about what has been
+        learned.
 
-        ``mastered_total`` counts distinct (student, objective) pairs that have
-        reached mastery by that date, so a student re-demonstrating an objective
-        does not inflate the line. It is cumulative and therefore monotonic: a
-        later regression is a fact about the *state*, and flattening it into this
-        curve would make "how much has been learned" and "how much is currently
-        held" the same number, which they are not.
+        ``possible_pairs`` is students who use MIRA × criteria in scope.
         """
         objectives = await self._objectives_by_id()
         if module_id is not None:
             objectives = {
                 oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
             }
+        criteria = [c for c in await self._all_criteria_full() if c["objective_id"] in objectives]
+        criterion_ids = {c["id"] for c in criteria}
         users = await self._load_users()
-        students = [user for user in users.values() if user.role != "manager"]
+        students = {uid for uid, user in users.items() if user.role != "manager"}
+        mira_users = (await self._mira_user_keys()) & students
         events = [
             event
             for event in await self._evidence_events()
@@ -1142,8 +1123,12 @@ class ManagerAnalyticsService:
             day = (event.created_at or "")[:10]
             if not day:
                 continue
-            if event.status == "mastered":
-                key = (event.user_id, event.objective_id)
+            if (
+                event.status == "mastered"
+                and event.criterion_id in criterion_ids
+                and not report_rules.is_assisted(event)
+            ):
+                key = (str(event.user_id), event.criterion_id)
                 if key not in first_mastery or day < first_mastery[key]:
                     first_mastery[key] = day
             elif event.status == "misconception":
@@ -1170,7 +1155,7 @@ class ManagerAnalyticsService:
         return {
             "points": points,
             # A rising line says nothing without the total it climbs toward.
-            "possible_pairs": len(students) * len(objectives),
+            "possible_pairs": len(mira_users) * len(criterion_ids),
         }
 
     async def get_system_health(self) -> dict[str, Any]:
@@ -2199,27 +2184,48 @@ class ManagerAnalyticsService:
             events_by_objective[event.objective_id].append(event)
             events_by_objective_user[(event.objective_id, event.user_id)].append(event)
 
+        progress_index = await self._progress_index(objectives, states)
+        resolved_for_open = report_rules.resolved_uids(events)
+        open_by_pair: dict[tuple[Any, int], int] = defaultdict(int)
+        for event in report_rules.open_misconceptions(
+            [event for event in events if event.objective_id in objectives], resolved_for_open
+        ):
+            open_by_pair[(_as_user_key(event.user_id), event.objective_id)] += 1
+        found_regressions = report_rules.find_regressions(
+            [event for event in events if event.objective_id in objectives]
+        )
+        regressed_pairs = {
+            (_as_user_key(user_id), objective_id) for user_id, objective_id in found_regressions
+        }
+
         status_by_student = []
         distribution: dict[int, dict[str, Any]] = {}
-        # Ranked by objective, not listed per student: one person losing a
-        # concept is between them and the mentor, while a cluster on one
-        # objective says the exercise teaches something that does not stick —
-        # or that the extractor is contradicting itself between session kinds.
-        regressions: dict[int, dict[str, Any]] = {}
         follow_up = []
         for state in states:
             objective = objectives.get(state["objective_id"])
             if objective is None:
                 continue
             latest = events_by_id.get(state["latest_evidence_event_id"])
-            user = users.get(state["user_id"])
+            user_key = _as_user_key(state["user_id"])
+            user = users.get(user_key)
+            pair = (user_key, state["objective_id"])
+            progress = progress_index.get(pair) or report_rules.criterion_progress([], {})
+            open_count = open_by_pair.get(pair, 0)
+            regressed = pair in regressed_pairs
             row = {
                 **self._objective_identity(objective),
                 "user_id": user.username if user else str(state["user_id"]),
                 "username": user.username if user else None,
                 "preferred_name": user.preferred_name if user else None,
+                # The stored status is kept for the debug view; the table reads
+                # progress and the misconception count, which it folds together.
                 "current_status": state["current_status"],
-                "trend": state["trend"],
+                "progress": progress,
+                "open_misconception_count": open_count,
+                "regressed": regressed,
+                "trend": report_rules.display_trend(
+                    state["trend"], regressed=regressed, progress_status=progress["status"]
+                ),
                 "latest_evidence_event_id": state["latest_evidence_event_id"],
                 "assistance_context": _assistance_context(latest),
                 "mastered_at": state["mastered_at"],
@@ -2239,63 +2245,71 @@ class ManagerAnalyticsService:
                     "student_count": 0,
                     "mastered_count": 0,
                     "partial_count": 0,
-                    "misconception_count": 0,
                     "struggling_count": 0,
-                    "insufficient_evidence_count": 0,
                     "not_observed_count": 0,
-                    "rosters": _empty_status_rosters(),
+                    # Overlaps the four above, which sum to student_count.
+                    "misconception_count": 0,
+                    "rosters": {
+                        key: []
+                        for key in (
+                            "students", "mastered", "partial", "struggling",
+                            "not_observed", "misconception",
+                        )
+                    },
                 },
             )
             bucket["student_count"] += 1
-            count_key = f"{state['current_status']}_count"
-            if count_key in bucket:
-                bucket[count_key] += 1
+            bucket[f"{progress['status']}_count"] += 1
             roster_entry = _roster_entry(
                 user,
                 user_id=state["user_id"],
-                detail=state["current_status"],
+                detail=f"{progress['mastered']} of {progress['total']} criteria mastered",
                 evidence_link=self._event_link(latest),
             )
             bucket["rosters"]["students"].append(roster_entry)
-            if state["current_status"] in bucket["rosters"]:
-                bucket["rosters"][state["current_status"]].append(roster_entry)
-            if state["trend"] == "regression":
-                bucket = regressions.setdefault(
-                    state["objective_id"],
-                    {
-                        **self._objective_identity(objective),
-                        "regressed_count": 0,
-                        "rosters": {"sessions": []},
-                    },
-                )
-                bucket["regressed_count"] += 1
-                # The pair, in order, so the evidence pager steps from the
-                # session that earned the objective straight to the one that
-                # lost it. Reading either alone cannot tell a real regression
-                # from the extractor contradicting itself a day apart.
-                earned = self._earning_event(
-                    events_by_objective_user[(state["objective_id"], state["user_id"])],
-                    lost=latest,
-                )
-                if earned is not None:
-                    bucket["rosters"]["sessions"].append(
-                        _roster_entry(
-                            user,
-                            user_id=state["user_id"],
-                            detail=f"Earned it — {(earned.created_at or '')[:10]}",
-                            evidence_link=self._event_link(earned),
-                        )
-                    )
-                bucket["rosters"]["sessions"].append(
-                    _roster_entry(
-                        user,
-                        user_id=state["user_id"],
-                        detail=f"Lost it — {_regression_span(state)}",
-                        evidence_link=self._event_link(latest),
-                    )
+            bucket["rosters"][progress["status"]].append(roster_entry)
+            if open_count:
+                bucket["misconception_count"] += 1
+                bucket["rosters"]["misconception"].append(
+                    {**roster_entry, "detail": f"{open_count} open misconception{'' if open_count == 1 else 's'}"}
                 )
             if state["current_status"] in {"misconception", "struggling", "partial"} or state["trend"] == "regression":
                 follow_up.append(row)
+
+        # Ranked by objective, not listed per student: one person losing a
+        # concept is between them and the mentor, while a cluster on one
+        # objective says the exercise teaches something that does not stick.
+        # The roster pairs each student's sessions, earned then lost, so the
+        # evidence pager runs the comparison.
+        regressions: dict[int, dict[str, Any]] = {}
+        for (user_id, objective_id), (earned, lost) in sorted(
+            found_regressions.items(),
+            key=lambda item: (
+                getattr(users.get(_as_user_key(item[0][0])), "username", "") or "",
+                item[0][1],
+            ),
+        ):
+            objective = objectives[objective_id]
+            user = users.get(_as_user_key(user_id))
+            bucket = regressions.setdefault(
+                objective_id,
+                {**self._objective_identity(objective), "regressed_count": 0, "rosters": {"sessions": []}},
+            )
+            bucket["regressed_count"] += 1
+            bucket["rosters"]["sessions"].append(
+                _roster_entry(
+                    user, user_id=user_id,
+                    detail=f"Earned it — {(earned.created_at or '')[:10]}",
+                    evidence_link=self._event_link(earned),
+                )
+            )
+            bucket["rosters"]["sessions"].append(
+                _roster_entry(
+                    user, user_id=user_id,
+                    detail=f"Lost it — {(lost.created_at or '')[:10]} ({lost.status})",
+                    evidence_link=self._event_link(lost),
+                )
+            )
 
         # A misconception is open until some later event carries its event_uid in
         # resolves_event_uid (the same definition list_open_misconceptions uses);
@@ -2589,6 +2603,61 @@ class ManagerAnalyticsService:
             for row in rows
         ]
 
+    async def _progress_index(
+        self,
+        objectives: dict[int, dict[str, Any]],
+        states: list[dict[str, Any]],
+    ) -> dict[tuple[Any, int], dict[str, Any]]:
+        """(student, objective) → criterion progress, with no misconception override.
+
+        Read from the criterion states, which the state service derives without
+        the misconception ledger, over the objective's whole rubric. An objective
+        with no criteria (legacy rows only — authoring now requires one) falls back
+        to its stored status, minus the override it cannot be separated from.
+        """
+        criteria_by_objective: dict[int, list[int]] = defaultdict(list)
+        for crit in await self._all_criteria_full():
+            if crit["objective_id"] in objectives:
+                criteria_by_objective[crit["objective_id"]].append(crit["id"])
+        crit_status: dict[tuple[Any, int], dict[int, str]] = defaultdict(dict)
+        if self._evidence_repo is not None:
+            for state in await self._evidence_repo.list_all_criterion_states():
+                if state.objective_id in objectives:
+                    crit_status[(_as_user_key(state.user_id), state.objective_id)][
+                        state.criterion_id
+                    ] = state.current_status
+        pairs = set(crit_status) | {
+            (_as_user_key(state["user_id"]), state["objective_id"])
+            for state in states
+            if state["objective_id"] in objectives
+        }
+        stored = {
+            (_as_user_key(state["user_id"]), state["objective_id"]): state["current_status"]
+            for state in states
+        }
+        index: dict[tuple[Any, int], dict[str, Any]] = {}
+        for pair in pairs:
+            criterion_ids = criteria_by_objective.get(pair[1], [])
+            if criterion_ids:
+                index[pair] = report_rules.criterion_progress(criterion_ids, crit_status.get(pair, {}))
+            else:
+                status = stored.get(pair, "not_observed")
+                index[pair] = {
+                    "status": status if status in report_rules.DEMONSTRATION_STATUSES else "not_observed",
+                    "mastered": 0,
+                    "total": 0,
+                }
+        return index
+
+    async def _mira_user_keys(self) -> set[Any]:
+        """Students with a session of any kind — the people a report can expect
+        anything from, where not every student in the class uses MIRA."""
+        async with self._repo._conn.execute(
+            "SELECT DISTINCT user_id FROM sessions"
+            " WHERE user_id IS NOT NULL AND COALESCE(is_test_run, 0) = 0"
+        ) as cur:
+            return {_as_user_key(row[0]) for row in await cur.fetchall()}
+
     async def _evidence_events(
         self,
         *,
@@ -2696,27 +2765,6 @@ class ManagerAnalyticsService:
     async def _event_index(self) -> dict[int, LearningEvidenceEvent]:
         """`latest_evidence_event_id` -> the event, for building roster links."""
         return {event.id: event for event in await self._evidence_events()}
-
-    @staticmethod
-    def _earning_event(
-        history: list[LearningEvidenceEvent], *, lost: LearningEvidenceEvent | None
-    ) -> LearningEvidenceEvent | None:
-        """The last session in which this student had the objective.
-
-        Its own conversation, not the losing one: a regression whose "before"
-        and "after" are the same transcript is the extractor changing its mind
-        inside one session, which is worth seeing but is not the pair.
-        """
-        cutoff = lost.created_at if lost else None
-        candidates = [
-            event
-            for event in history
-            if event.status == "mastered"
-            and event.conv_id
-            and (cutoff is None or (event.created_at or "") <= cutoff)
-            and (lost is None or event.id != lost.id)
-        ]
-        return max(candidates, key=lambda event: event.created_at or "", default=None)
 
     def _misconception_statements(
         self,

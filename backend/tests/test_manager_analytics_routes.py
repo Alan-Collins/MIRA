@@ -1028,8 +1028,11 @@ def test_overview_returns_objective_structured_analytics_with_evidence_links(cli
 
     distribution = data["objectives"]["mastery_distribution"][0]
     assert distribution["objective_slug"] == "tuple-mutability"
-    assert distribution["mastered_count"] == 1
+    # Both students mastered the objective's one criterion; alice's later
+    # misconception overlaps that column rather than replacing it.
+    assert distribution["mastered_count"] == 2
     assert distribution["misconception_count"] == 1
+    assert objective["progress"] == {"status": "mastered", "mastered": 1, "total": 1}
 
     misconception = data["objectives"]["misconception_frequency"][0]
     assert misconception["objective_slug"] == "tuple-mutability"
