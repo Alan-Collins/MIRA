@@ -2743,10 +2743,6 @@ class ManagerAnalyticsService:
             )
         return explanations
 
-    async def _event_index(self) -> dict[int, LearningEvidenceEvent]:
-        """`latest_evidence_event_id` -> the event, for building roster links."""
-        return {event.id: event for event in await self._evidence_events()}
-
     def _misconception_statements(
         self,
         *,
