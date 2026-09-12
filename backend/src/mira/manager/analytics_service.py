@@ -389,6 +389,7 @@ class ManagerAnalyticsService:
         else:
             scoped_events = events
 
+        funnel = (await self.get_engagement(module_id=module_id, at=at))["funnel"]
         objectives = await self._build_objective_reports(
             exercises=exercises,
             users=users,
@@ -406,8 +407,10 @@ class ManagerAnalyticsService:
             },
             "headline": self._headline(
                 objectives,
-                users=users,
-                funnel=(await self.get_engagement(module_id=module_id, at=at))["funnel"],
+                funnel=funnel,
+                attention=(
+                    await self.get_needs_attention(module_id=module_id, at=at, funnel=funnel)
+                )["students"],
             ),
             "objectives": objectives,
         }
@@ -420,8 +423,8 @@ class ManagerAnalyticsService:
         self,
         objectives: dict[str, Any],
         *,
-        users: dict[int, _UserSummary],
         funnel: list[dict[str, Any]],
+        attention: list[dict[str, Any]],
     ) -> dict[str, int]:
         """The figures Overview leads with — what is wrong right now.
 
@@ -431,16 +434,14 @@ class ManagerAnalyticsService:
         is derived from what that section already computed, so the page cannot
         disagree with itself.
         """
-        follow_up = objectives["students_needing_follow_up"]
-        assessed = {row["user_id"] for row in objectives["status_by_student"]}
-        students = [user for user in users.values() if user.role != "manager"]
+        students = [row for row in attention if row["flagged"]]
         misconceptions = sum(row["open_count"] for row in objectives["misconception_frequency"])
         unparented = objectives.get("unparented_misconceptions")
         return {
-            "students_needing_attention": len({row["user_id"] for row in follow_up}),
-            "never_assessed_students": len(
-                [user for user in students if user.username not in assessed]
-            ),
+            "students_needing_attention": len(students),
+            # Opened sessions, yet nothing assessed: disengagement or a pipeline
+            # failure. Students who never used MIRA are not counted.
+            "never_assessed_students": sum(1 for row in attention if row["never_assessed"]),
             "open_misconceptions": misconceptions + (unparented["open_count"] if unparented else 0),
             "objectives_with_regressions": len(objectives["regressions"]),
             # Most assessed students showed none of the criteria it targets:
@@ -611,29 +612,37 @@ class ManagerAnalyticsService:
             "by_student": by_student_rows,
         }
 
-    # Statuses that put an objective on a student's at-risk list: anything short
-    # of mastery that the extractor has actually seen. `not_observed` and
-    # `insufficient_evidence` are absences, not problems.
-    _AT_RISK_STATUSES = frozenset({"misconception", "struggling", "partial"})
+    # Silence after starting that flags a student for a check-in.
+    INACTIVE_AFTER = timedelta(days=7)
 
     async def get_needs_attention(
-        self, *, module_id: int | None = None, at: datetime | None = None
+        self,
+        *,
+        module_id: int | None = None,
+        at: datetime | None = None,
+        funnel: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """One row per student, ranked by how much is going wrong for them.
+        """One row per student who uses MIRA, in a fixed priority order.
 
-        A manager does not act on a single at-risk objective — steering one
-        student toward one exercise is the mentor persona's job, not a report's.
-        What no other table could show is the student who is struggling
-        *broadly*, because that fact was spread across objective statuses,
-        misconceptions, the assistance cap and abandoned sessions, in four
-        different sections.
+        A student is **flagged** for a struggling objective (criterion progress
+        rolled up to `struggling`), an open misconception, a regression
+        (``report_rules.find_regressions``), or for going quiet for
+        ``INACTIVE_AFTER`` after starting. Partial progress alone never flags
+        anyone: mid-course that is nearly everyone, and it buried the students
+        actually in trouble.
 
-        A student with no evidence at all is included deliberately. Every other
-        table drops them for want of a row to render, which makes "never
-        engaged" the one failure mode reporting cannot see.
+        Students with no session anywhere are left out — not every student in a
+        class uses MIRA, so their empty rows describe the class rather than a
+        problem. A student who opened sessions but has no evidence is kept and
+        marked ``never_assessed``: that is disengagement, or a pipeline failure.
         """
+        now = at or datetime.now(timezone.utc)
         users = await self._load_users()
-        students = {uid: user for uid, user in users.items() if user.role != "manager"}
+        mira_users = await self._mira_user_keys()
+        students = {
+            uid: user for uid, user in users.items()
+            if user.role != "manager" and uid in mira_users
+        }
         objectives = await self._objectives_by_id()
         if module_id is not None:
             objectives = {
@@ -642,101 +651,149 @@ class ManagerAnalyticsService:
         states = await self._all_objective_states()
         events = await self._evidence_events()
         events_by_id = {event.id: event for event in events}
-        resolved_uids = {
-            event.resolves_event_uid for event in events if event.resolves_event_uid
-        }
+        progress_index = await self._progress_index(objectives, states)
+        criteria_in_scope = [
+            crit for crit in await self._all_criteria_full() if crit["objective_id"] in objectives
+        ]
+        in_scope_events = [event for event in events if event.objective_id in objectives]
+        resolved = report_rules.resolved_uids(events)
+        regressions = report_rules.find_regressions(in_scope_events)
+        regressed_pairs = {(_as_user_key(uid), oid) for uid, oid in regressions}
+
+        async with self._repo._conn.execute(
+            "SELECT s.user_id, MAX(COALESCE(m.ts, s.created_at))"
+            " FROM sessions s LEFT JOIN messages m ON m.conv_id = s.conv_id"
+            " WHERE s.user_id IS NOT NULL AND COALESCE(s.is_test_run, 0) = 0"
+            " GROUP BY s.user_id"
+        ) as cur:
+            last_active = {_as_user_key(row[0]): row[1] for row in await cur.fetchall()}
 
         rows: dict[int, dict[str, Any]] = {
             uid: {
                 "user_id": user.username,
                 "username": user.username,
                 "preferred_name": user.preferred_name,
-                "at_risk_count": 0,
+                "struggling_count": 0,
                 "open_misconception_count": 0,
                 "regression_count": 0,
                 "capped_count": 0,
-                "mastered_count": 0,
+                "not_finished_count": 0,
                 "popup_count": 0,
                 "standalone_count": 0,
-                "abandoned_count": 0,
-                "assessed_objective_count": 0,
+                "last_active": last_active.get(uid),
+                "inactive": False,
+                "progress": {"mastered": 0, "total": len(criteria_in_scope)},
                 "never_assessed": True,
+                "flagged": False,
                 "objectives": [],
+                "_seen_beliefs": set(),
             }
             for uid, user in students.items()
         }
 
-        for state in states:
-            objective = objectives.get(state["objective_id"])
-            row = rows.get(_as_user_key(state["user_id"]))
-            if objective is None or row is None:
-                continue
-            row["assessed_objective_count"] += 1
-            row["never_assessed"] = False
-            if state["current_status"] == "mastered":
-                row["mastered_count"] += 1
-            if state["pending_unassisted"]:
-                row["capped_count"] += 1
-            regressed = state["trend"] == "regression"
-            if regressed:
-                row["regression_count"] += 1
-            if state["current_status"] in self._AT_RISK_STATUSES or regressed:
-                row["at_risk_count"] += 1
-                latest = events_by_id.get(state["latest_evidence_event_id"])
-                row["objectives"].append(
-                    {
-                        **self._objective_identity(objective),
-                        "current_status": state["current_status"],
-                        "trend": state["trend"],
-                        "pending_unassisted": state["pending_unassisted"],
-                        "evidence_link": self._event_link(latest),
-                    }
-                )
+        crit_ids_in_scope = {crit["id"] for crit in criteria_in_scope}
+        if self._evidence_repo is not None:
+            for crit_state in await self._evidence_repo.list_all_criterion_states():
+                row = rows.get(_as_user_key(crit_state.user_id))
+                if (
+                    row is not None
+                    and crit_state.criterion_id in crit_ids_in_scope
+                    and crit_state.current_status == "mastered"
+                ):
+                    row["progress"]["mastered"] += 1
 
-        in_scope_objectives = set(objectives)
+        open_by_pair: dict[tuple[Any, int], int] = defaultdict(int)
         for event in events:
-            row = rows.get(_as_user_key(event.user_id))
+            key = _as_user_key(event.user_id)
+            row = rows.get(key)
             if row is None:
                 continue
+            row["never_assessed"] = False
             # An unattached misconception has no objective to scope by, so it
             # counts only when the whole course is in view.
             in_scope = (
-                event.objective_id in in_scope_objectives
+                event.objective_id in objectives
                 if event.objective_id is not None
                 else module_id is None
             )
-            if (
-                in_scope
-                and event.status == "misconception"
-                and event.event_uid not in resolved_uids
-            ):
-                row["open_misconception_count"] += 1
+            if in_scope and event.status == "misconception" and event.event_uid not in resolved:
+                # Distinct beliefs: an extractor re-wording one belief across
+                # passes is not a second problem.
+                belief = (event.objective_id, _belief_key(event.interpretation or ""))
+                if belief not in row["_seen_beliefs"]:
+                    row["_seen_beliefs"].add(belief)
+                    row["open_misconception_count"] += 1
+                if event.objective_id is not None:
+                    open_by_pair[(key, event.objective_id)] += 1
             context = _assistance_context(event)
             if context == "mentor_popup":
                 row["popup_count"] += 1
             elif context == "mentor_standalone":
                 row["standalone_count"] += 1
 
-        # Unfinished sessions roll up to the exercise now, so the count comes
-        # out of those rosters. They name a student by username, which is what
-        # every reporting row carries, so the index is by name.
+        for state in states:
+            objective = objectives.get(state["objective_id"])
+            key = _as_user_key(state["user_id"])
+            row = rows.get(key)
+            if objective is None or row is None:
+                continue
+            pair = (key, state["objective_id"])
+            progress = progress_index.get(pair) or report_rules.criterion_progress([], {})
+            regressed = pair in regressed_pairs
+            if state["pending_unassisted"]:
+                row["capped_count"] += 1
+            if regressed:
+                row["regression_count"] += 1
+            if progress["status"] == "struggling":
+                row["struggling_count"] += 1
+            if progress["status"] == "struggling" or open_by_pair.get(pair) or regressed:
+                latest = events_by_id.get(state["latest_evidence_event_id"])
+                row["objectives"].append(
+                    {
+                        **self._objective_identity(objective),
+                        "progress": progress,
+                        "open_misconception_count": open_by_pair.get(pair, 0),
+                        "trend": report_rules.display_trend(
+                            state["trend"], regressed=regressed, progress_status=progress["status"]
+                        ),
+                        "pending_unassisted": state["pending_unassisted"],
+                        "evidence_link": self._event_link(latest),
+                    }
+                )
+
+        if funnel is None:
+            funnel = (await self.get_engagement(module_id=module_id, at=now))["funnel"]
         by_username = {row["username"]: row for row in rows.values() if row["username"]}
-        engagement = await self.get_engagement(module_id=module_id, at=at)
-        for exercise in engagement["funnel"]:
+        for exercise in funnel:
             for entry in exercise["rosters"]["not_finished"]:
                 row = by_username.get(entry["username"])
                 if row is not None:
-                    row["abandoned_count"] += 1
+                    row["not_finished_count"] += 1
 
         for row in rows.values():
+            row.pop("_seen_beliefs")
             row["objectives"].sort(key=lambda item: item["objective_slug"])
+            seen = _parse_ts(row["last_active"])
+            if seen is not None and seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            row["inactive"] = seen is not None and now - seen > self.INACTIVE_AFTER
+            row["flagged"] = bool(
+                row["struggling_count"]
+                or row["open_misconception_count"]
+                or row["regression_count"]
+                or row["inactive"]
+            )
 
+        # The agreed priority: struggling → open misconceptions → regressed →
+        # inactive → not finished.
         ordered = sorted(
             rows.values(),
             key=lambda row: (
-                -row["at_risk_count"],
+                -row["struggling_count"],
                 -row["open_misconception_count"],
-                -row["abandoned_count"],
+                -row["regression_count"],
+                not row["inactive"],
+                -row["not_finished_count"],
                 row["username"] or "",
             ),
         )
@@ -2160,7 +2217,6 @@ class ManagerAnalyticsService:
                 "misconception_statements": [],
                 "regressions": [],
                 "assignment_gaps": [],
-                "students_needing_follow_up": [],
             }
         objectives = await self._objectives_by_id()
 
@@ -2200,7 +2256,6 @@ class ManagerAnalyticsService:
 
         status_by_student = []
         distribution: dict[int, dict[str, Any]] = {}
-        follow_up = []
         for state in states:
             objective = objectives.get(state["objective_id"])
             if objective is None:
@@ -2273,8 +2328,6 @@ class ManagerAnalyticsService:
                 bucket["rosters"]["misconception"].append(
                     {**roster_entry, "detail": f"{open_count} open misconception{'' if open_count == 1 else 's'}"}
                 )
-            if state["current_status"] in {"misconception", "struggling", "partial"} or state["trend"] == "regression":
-                follow_up.append(row)
 
         # Ranked by objective, not listed per student: one person losing a
         # concept is between them and the mentor, while a cluster on one
@@ -2391,7 +2444,6 @@ class ManagerAnalyticsService:
 
         status_by_student.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
         misconception_frequency.sort(key=lambda item: (-item["event_count"], item["objective_slug"]))
-        follow_up.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
         return {
             "status_by_student": status_by_student,
             "mastery_distribution": sorted(distribution.values(), key=lambda item: item["objective_slug"]),
@@ -2403,7 +2455,6 @@ class ManagerAnalyticsService:
                 key=lambda item: (-item["regressed_count"], item["objective_slug"]),
             ),
             "assignment_gaps": assignment_gaps,
-            "students_needing_follow_up": follow_up,
         }
 
     async def _objective_assignment_gaps(

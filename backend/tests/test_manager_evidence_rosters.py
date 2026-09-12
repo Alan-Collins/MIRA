@@ -382,7 +382,8 @@ async def test_the_overview_leads_with_the_numbers_worth_acting_on(service, seed
     wrong right now", each figure pointing at the section that explains it."""
     headline = (await service.get_overview())["headline"]
 
-    assert headline["students_needing_attention"] == 2  # bob and carol
+    # Bob holds an open misconception; carol is only partway, which is not a flag.
+    assert headline["students_needing_attention"] == 1
     assert headline["open_misconceptions"] == 1
     assert headline["exercises_mostly_none_demonstrated"] == 0
     assert headline["objectives_with_regressions"] == 0
@@ -391,7 +392,9 @@ async def test_the_overview_leads_with_the_numbers_worth_acting_on(service, seed
 async def test_the_headline_counts_students_nobody_has_assessed(service, seeded, sqlite_repo):
     from .conftest import seed_users
 
-    await seed_users(sqlite_repo._conn, (9, "dana"))
+    # Eli never used MIRA, so is not counted; dana opened a session and has no evidence.
+    await seed_users(sqlite_repo._conn, (9, "dana"), (10, "eli"))
+    await sqlite_repo.ensure_session("conv-dana", kind="student", user_id="9")
     headline = (await service.get_overview())["headline"]
     assert headline["never_assessed_students"] == 1
 
