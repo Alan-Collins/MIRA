@@ -2207,6 +2207,9 @@ class ManagerAnalyticsService:
                 "current_status": state["current_status"],
                 "progress": progress,
                 "open_misconception_count": open_count,
+                # What the page-level status filter matches on: progress, plus
+                # misconception when one is open — never one replacing the other.
+                "statuses": [progress["status"], *(["misconception"] if open_count else [])],
                 "regressed": regressed,
                 "trend": report_rules.display_trend(
                     state["trend"], regressed=regressed, progress_status=progress["status"]

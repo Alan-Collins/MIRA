@@ -214,3 +214,11 @@ async def test_the_trend_denominator_is_mira_users_times_criteria(service, cohor
     """dave has no session anywhere, so he is not part of what mastery is out of."""
     trend = await service.get_mastery_trend(since="2026-08-01", until="2026-08-03")
     assert trend["possible_pairs"] == 3 * 2
+
+
+async def test_a_row_names_every_status_the_page_filter_can_find_it_under(service, cohort):
+    """Filtering by "misconception" and by "mastered" should both find alice —
+    the page filter used to read the stored status, which only ever said one."""
+    overview = await service.get_overview()
+    assert _status(overview, "alice")["statuses"] == ["mastered", "misconception"]
+    assert _status(overview, "bob")["statuses"] == ["partial"]
