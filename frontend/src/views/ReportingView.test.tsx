@@ -55,8 +55,8 @@ const OVERVIEW = {
     never_assessed_students: 0,
     open_misconceptions: 2,
     objectives_with_regressions: 0,
-    exercises_completed_without_mastery: 1,
-    hidden_tests_passed_without_mastery: 1,
+    exercises_mostly_none_demonstrated: 1,
+    hidden_tests_passed_without_demonstration: 1,
   },
   objectives: {
     status_by_student: [
@@ -70,7 +70,11 @@ const OVERVIEW = {
         username: 'alice',
         preferred_name: 'Alice',
         current_status: 'misconception',
-        trend: 'regression',
+        progress: { status: 'partial', mastered: 1, total: 2 },
+        open_misconception_count: 1,
+        statuses: ['partial', 'misconception'],
+        regressed: false,
+        trend: 'declining',
         evidence_link: 'mira://evidence?conv_id=conv-a&user_id=2&tab=transcript',
       },
       {
@@ -81,6 +85,10 @@ const OVERVIEW = {
         username: 'bob',
         preferred_name: 'Bob',
         current_status: 'mastered',
+        progress: { status: 'mastered', mastered: 2, total: 2 },
+        open_misconception_count: 0,
+        statuses: ['mastered'],
+        regressed: false,
         trend: 'improving',
         evidence_link: null,
       },
@@ -92,6 +100,9 @@ const OVERVIEW = {
         objective_label: 'Tuple mutability',
         student_count: 2,
         mastered_count: 1,
+        partial_count: 1,
+        struggling_count: 0,
+        not_observed_count: 0,
         misconception_count: 1,
         rosters: {
           students: [
@@ -110,7 +121,19 @@ const OVERVIEW = {
     misconception_frequency: [
       { objective_id: 21, objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', event_count: 3, open_count: 2, resolved_count: 1, student_count: 1, evidence_link: null },
     ],
-    misconception_statements: [],
+    misconception_statements: [
+      {
+        objective_id: null,
+        objective_slug: null,
+        objective_label: null,
+        interpretation: 'thinks print returns a string',
+        occurrence_count: 2,
+        open_count: 1,
+        student_count: 2,
+        first_seen: '2027-02-01T00:00:00Z',
+        last_seen: '2027-02-02T00:00:00Z',
+      },
+    ],
     unparented_misconceptions: {
       event_count: 2,
       open_count: 1,
@@ -119,9 +142,6 @@ const OVERVIEW = {
       evidence_link: null,
     },
     regressions: [],
-    hidden_test_results: [
-      { exercise_id: 30, exercise_title: 'Tuple Sorter', run_count: 1, passed_count: 1, passed_without_mastery_count: 1 },
-    ],
     assignment_gaps: [
       {
         objective_id: 21,
@@ -136,28 +156,33 @@ const OVERVIEW = {
         students: [],
       },
     ],
-    students_needing_follow_up: [],
   },
 };
 
 const AUTHORING = {
-  per_exercise_criteria: [
-    {
-      exercise_id: 30,
-      exercise_title: 'Tuple Sorter',
-      exercise_slug: 'tuple-sorter',
-      attempted_count: 3,
-      criteria: [
-        { criterion_id: 5, criterion_label: 'knows immutability', objective_slug: 'tuple-mutability', counts: { mastered: 1, partial: 1, struggling: 0, misconception: 0, insufficient_evidence: 0, not_observed: 1 } },
-      ],
-    },
-  ],
   criterion_bottlenecks: [
-    { criterion_id: 5, criterion_label: 'knows immutability', objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', student_count: 3, stalled_count: 2, mastered_count: 1, stall_rate: 2 / 3 },
+    {
+      criterion_id: 5, criterion_label: 'knows immutability', objective_slug: 'tuple-mutability',
+      objective_label: 'Tuple mutability', exercise_count: 1, student_count: 3, mastered_count: 1,
+      partial_count: 0, none_count: 2, misconception_count: 0, none_rate: 2 / 3,
+    },
   ],
   coverage_gaps: [
     { criterion_id: 6, criterion_label: 'knows lists', objective_slug: 'tuple-mutability', objective_label: 'Tuple mutability', reason: 'untargeted' },
   ],
+};
+
+/** One exercise row, enough for the engagement panel and the history picker. */
+const FUNNEL_ROW = {
+  exercise_id: 30, exercise_title: 'Tuple Sorter', exercise_slug: 'tuple-sorter', kind: 'pair_coding',
+  module_id: null, visible: true, visibility_reason: 'visible',
+  eligible_count: 2, started_count: 1, not_started_count: 1, in_progress_count: 0,
+  marked_done_count: 0, completion_applicable: true, completed_count: 1, restarted_count: 0,
+  not_finished_count: 0, assessed_count: 1, demonstration_applicable: true,
+  demonstrated_all_count: 1, demonstrated_some_count: 0, demonstrated_none_count: 0,
+  misconception_count: 0, mentor_help_count: 0, tests_passed_count: 0,
+  passed_without_demonstration_count: 0, session_count: 1, median_minutes: 5, median_turns: 4,
+  popup_session_count: 0, popup_user_count: 0, criteria: [], rosters: {},
 };
 
 const EXERCISE_HISTORY = {
@@ -178,8 +203,9 @@ const EXERCISE_HISTORY = {
       last_message_at: '2027-02-01T01:00:00Z',
       archived: false,
       targeted_criteria_count: 1,
-      mastery_counts: { mastered: 1, partial: 0, struggling: 0, misconception: 0, insufficient_evidence: 0, not_observed: 0 },
-      mastery_rollup: 'all_mastered',
+      mastery_counts: { mastered: 1, partial: 0, struggling: 0, not_observed: 0 },
+      mastery_rollup: 'all',
+      misconception_count: 0,
     },
   ],
 };
@@ -232,22 +258,24 @@ function route(url: string) {
           user_id: 'bob',
           username: 'bob',
           preferred_name: 'Bob',
-          at_risk_count: 2,
+          struggling_count: 1,
           open_misconception_count: 1,
           regression_count: 0,
           capped_count: 0,
-          mastered_count: 0,
+          not_finished_count: 1,
           popup_count: 0,
           standalone_count: 0,
-          abandoned_count: 1,
-          assessed_objective_count: 2,
+          last_active: '2027-02-01T00:00:00Z',
+          inactive: false,
+          progress: { mastered: 1, total: 4 },
           never_assessed: false,
+          flagged: true,
           objectives: [],
         },
       ],
     });
   if (url.startsWith('/manager/analytics/engagement'))
-    return json({ at: '2026-08-18T12:00:00Z', funnel: [] });
+    return json({ at: '2026-08-18T12:00:00Z', funnel: [FUNNEL_ROW] });
   if (url === '/manager/analytics/system-health')
     return json({ pipelines: [], failures: [], retry_burden: [] });
   if (url === '/manager/analytics/reply-delays')
@@ -386,14 +414,14 @@ describe('ReportingView — sidebar sections', () => {
     expect(screen.queryByText('In-silico PCR')).toBeNull();
   });
 
-  // "Misconceptions" here counts students currently in that status; the
-  // Misconception Frequency table counts events. Same word, two denominators.
+  // Students holding an open misconception, alongside — not instead of — the
+  // progress columns.
   it('names the distribution misconception column after what it counts', async () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
     await openSection('Objective Mastery Distribution');
     expect(
-      await screen.findByRole('columnheader', { name: /Students with a misconception/ }),
+      await screen.findByRole('columnheader', { name: /Open misconception/ }),
     ).toBeInTheDocument();
   });
 
@@ -425,11 +453,10 @@ describe('ReportingView — sidebar sections', () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
     expect(await screen.findByText('Status by Student')).toBeInTheDocument();
-    expect(screen.getByText('Misconception Frequency')).toBeInTheDocument();
-    // Open vs resolved counts are surfaced per objective alongside the total.
-    await openSection('Misconception Frequency');
-    expect(screen.getByRole('columnheader', { name: /Open/ })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: /Resolved/ })).toBeInTheDocument();
+    expect(screen.getByText('What students believe')).toBeInTheDocument();
+    // The per-objective tallies head the beliefs rather than being a table of their own.
+    expect(screen.queryByText('Misconception Frequency')).toBeNull();
+    expect(screen.queryByText('Hidden Tests')).toBeNull();
   });
 
   // Completion and mastery were a second exercise-keyed table two sections away
@@ -441,29 +468,26 @@ describe('ReportingView — sidebar sections', () => {
     expect(screen.queryByText('Completion vs Mastery')).toBeNull();
   });
 
-  it('shows unparented misconceptions as their own row (not attributed to an objective)', async () => {
+  it('shows unparented misconceptions under their own heading (not attributed to an objective)', async () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Objective reports' }));
-    await screen.findByText('Misconception Frequency');
-    await openSection('Misconception Frequency');
+    await screen.findByText('What students believe');
+    await openSection('What students believe');
 
-    const row = screen.getByText('Not linked to an objective').closest('tr');
-    expect(row).not.toBeNull();
-    // Counts belong to the bucket, not to the objective row above it:
-    // events / open / resolved / students.
-    const cells = within(row as HTMLElement).getAllByRole('cell').map((c) => c.textContent);
-    expect(cells.slice(0, 5)).toEqual(['Not linked to an objective', '2', '1', '1', '2']);
-    // The section count includes the bucket: one objective row plus this one.
-    expect(screen.getByRole('button', { name: /Misconception Frequency/ })).toHaveTextContent('2');
+    const heading = screen.getByRole('rowheader', { name: 'Not linked to an objective' }).closest('tr');
+    // The bucket's own students / still-open counts, on its heading row.
+    const cells = within(heading as HTMLElement).getAllByRole('cell').map((c) => c.textContent);
+    expect(cells).toEqual(['2', '1']);
+    expect(screen.getByText('thinks print returns a string')).toBeInTheDocument();
   });
 
   it('renders the authoring insights (A1-A3)', async () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Authoring insights' }));
     expect(await screen.findByText('Criterion Bottlenecks')).toBeInTheDocument();
-    expect(screen.getByText('Per-Exercise Criterion Scoring')).toBeInTheDocument();
+    expect(screen.queryByText('Per-Exercise Criterion Scoring')).toBeNull();
     expect(screen.getByText('Coverage Gaps')).toBeInTheDocument();
-    // A2 stall rate rendered as a percentage.
+    // The share of assessed students showing none, as a percentage.
     await openSection('Criterion Bottlenecks');
     expect(screen.getByText('67%')).toBeInTheDocument();
     // A3 untargeted gap label.
@@ -476,7 +500,18 @@ describe('ReportingView — sidebar sections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Exercise history' }));
     const select = await screen.findByLabelText('Exercise');
     await userEvent.selectOptions(select, '30');
-    expect(await screen.findByText('All mastered')).toBeInTheDocument();
+    expect(await screen.findByText('All demonstrated')).toBeInTheDocument();
+  });
+
+  // The picker listed exercises from the per-exercise criterion scoring, which
+  // moved onto the engagement row.
+  it('lists the exercises that target criteria from the engagement funnel', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Exercise history' }));
+    expect(await screen.findByRole('option', { name: 'Tuple Sorter' })).toBeInTheDocument();
+    expect(
+      mockFetch.mock.calls.some(([u]) => String(u).startsWith('/manager/analytics/engagement')),
+    ).toBe(true);
   });
 
   it('points at the Exercise History search for the axes this section lacks', async () => {
@@ -569,6 +604,16 @@ describe('ReportingView — reading the reports', () => {
     expect(screen.queryByText('Alice')).not.toBeInTheDocument();
   });
 
+  // Alice is partway through the objective *and* holds a misconception; the
+  // filter finds her under either.
+  it('finds a student with an open misconception under that status as well as their progress', async () => {
+    await openObjectiveReports();
+    await userEvent.selectOptions(screen.getByLabelText('Status'), 'misconception');
+    await openSection('Status by Student');
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+    expect(screen.queryByText('Bob')).not.toBeInTheDocument();
+  });
+
   it('leaves aggregate tables alone when a student filter cannot speak to them', async () => {
     await openObjectiveReports();
     await userEvent.selectOptions(screen.getByLabelText('Student'), '3');
@@ -628,7 +673,8 @@ describe('ReportingView — reading the reports', () => {
     // Scoped to the table: the status filter's own <option> list uses the same words.
     const table = within(screen.getByRole('table'));
     expect(table.getByText('mastered')).toHaveClass('status-chip--mastered');
-    expect(table.getByText('misconception')).toHaveClass('status-chip--misconception');
+    expect(table.getByText('partial')).toHaveClass('status-chip--partial');
+    expect(table.getByText('1 open')).toHaveClass('status-chip--misconception');
   });
 
   it('opens the objective debug payload in a dialog, not below the table', async () => {
@@ -749,10 +795,10 @@ describe('ReportingView — reading the reports', () => {
     await renderView();
     await userEvent.click(screen.getByRole('button', { name: 'Exercise history' }));
     await userEvent.selectOptions(await screen.findByLabelText('Exercise'), '30');
-    expect(await screen.findByText('All mastered')).toBeInTheDocument();
+    expect(await screen.findByText('All demonstrated')).toBeInTheDocument();
 
     await userEvent.selectOptions(screen.getByLabelText('Student'), '3');
-    expect(screen.queryByText('All mastered')).not.toBeInTheDocument();
+    expect(screen.queryByText('All demonstrated')).not.toBeInTheDocument();
     expect(screen.getByText(/0 of 1 sessions/)).toBeInTheDocument();
   });
 });

@@ -26,7 +26,7 @@ import {
 
 export type MasteryTrendPoint = {
   date: string;
-  /** Distinct (student, objective) pairs at mastery by this date. */
+  /** Distinct (student, criterion) pairs first mastered unassisted by this date. */
   mastered_total: number;
   newly_mastered: number;
   misconceptions_raised: number;
@@ -34,7 +34,7 @@ export type MasteryTrendPoint = {
 
 export type MasteryTrend = {
   points: MasteryTrendPoint[];
-  /** Students × objectives — the ceiling the cumulative line climbs toward. */
+  /** Students who use MIRA × criteria — the ceiling the cumulative line climbs toward. */
   possible_pairs: number;
 };
 
@@ -70,7 +70,7 @@ export function MasteryTrendChart({ trend }: { trend: MasteryTrend | null }) {
         <strong>
           {latest.mastered_total} of {trend.possible_pairs}
         </strong>{' '}
-        <span className="text-muted">student–objective pairs mastered</span>
+        <span className="text-muted">student–criterion pairs mastered</span>
       </p>
 
       <LineChart

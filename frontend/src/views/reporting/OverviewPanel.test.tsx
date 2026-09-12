@@ -11,8 +11,8 @@ const OVERVIEW: AnalyticsOverview = {
     never_assessed_students: 1,
     open_misconceptions: 7,
     objectives_with_regressions: 0,
-    exercises_completed_without_mastery: 2,
-    hidden_tests_passed_without_mastery: 0,
+    exercises_mostly_none_demonstrated: 2,
+    hidden_tests_passed_without_demonstration: 0,
   },
 };
 
@@ -45,6 +45,24 @@ describe('OverviewPanel', () => {
     expect(
       screen.getByRole('button', { name: /Students needing attention/ }),
     ).toHaveAttribute('data-tone', 'attention');
+  });
+
+  // "Finished by students who learned nothing measurable" was the reading of a
+  // student who demonstrated the idea and surfaced a misconception.
+  it('names exercise faults by what the exercise drew out, not by mastery', async () => {
+    const onGoToSection = vi.fn();
+    render(<OverviewPanel overview={OVERVIEW} onGoToSection={onGoToSection} />);
+    expect(screen.queryByText(/without mastery/)).toBeNull();
+    expect(screen.queryByText(/learned nothing measurable/)).toBeNull();
+    const exercises = screen.getByRole('button', { name: /demonstrated none of the targeted criteria/ });
+    expect(exercises).toHaveTextContent('2');
+    await userEvent.click(exercises);
+    expect(onGoToSection).toHaveBeenCalledWith('engagement');
+  });
+
+  it('says what counts as needing attention', () => {
+    render(<OverviewPanel overview={OVERVIEW} onGoToSection={vi.fn()} />);
+    expect(screen.getByText(/Struggling, an open misconception, a regression, or a week inactive/)).toBeInTheDocument();
   });
 
   it('keeps the cohort totals as context under the counters', () => {

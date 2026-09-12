@@ -4,18 +4,20 @@ import type { RosterEntry, Rosters } from '../../views/reporting/types';
 import { CountCell } from './CountCell';
 import { SortableTh } from './SortableTh';
 
+/** Criterion progress (the first four, which sum to the row's student_count)
+ *  and open misconceptions, which overlap them. */
 export type MasteryStatusCounts = {
   mastered: number;
   partial: number;
   struggling: number;
-  misconception: number;
-  insufficient_evidence: number;
   not_observed: number;
+  misconception: number;
 };
 
 export type MasteryCriterionRow = {
   criterion_id: number;
   label: string;
+  student_count: number;
   counts: MasteryStatusCounts;
   rosters?: Rosters;
 };
@@ -41,37 +43,42 @@ export type MasteryGrid = {
   modules: MasteryGridModule[];
 };
 
-// Status column order is fixed and mirrors the backend MASTERY_STATUS_KEYS.
+// Progress in rubric order, then the misconception column that overlaps it.
 const STATUS_COLUMNS: { key: keyof MasteryStatusCounts; label: string }[] = [
   { key: 'mastered', label: 'Mastered' },
   { key: 'partial', label: 'Partial' },
   { key: 'struggling', label: 'Struggling' },
-  { key: 'misconception', label: 'Misconception' },
-  { key: 'insufficient_evidence', label: 'Insufficient Evidence' },
-  { key: 'not_observed', label: 'Not Observed' },
+  { key: 'not_observed', label: 'Not observed' },
+  { key: 'misconception', label: 'Open misconception' },
 ];
 
 // The tree sorts level by level: objectives within their module, criteria
 // within their objective. Flattening the two into one ordered list would throw
 // away the grouping that makes the grid readable in the first place.
-const objectiveValue = (row: MasteryObjectiveRow, key: string): SortValue =>
-  key === 'objective'
-    ? row.objective_label || row.objective_slug
-    : row.counts[key as keyof MasteryStatusCounts];
+const objectiveValue = (row: MasteryObjectiveRow, key: string): SortValue => {
+  if (key === 'objective') return row.objective_label || row.objective_slug;
+  if (key === 'students') return row.student_count;
+  return row.counts[key as keyof MasteryStatusCounts];
+};
 
-const criterionValue = (row: MasteryCriterionRow, key: string): SortValue =>
-  key === 'objective' ? row.label : row.counts[key as keyof MasteryStatusCounts];
+const criterionValue = (row: MasteryCriterionRow, key: string): SortValue => {
+  if (key === 'objective') return row.label;
+  if (key === 'students') return row.student_count;
+  return row.counts[key as keyof MasteryStatusCounts];
+};
 
 /** Every cell here is a student count, and until the rosters arrived none of
  *  them could be opened — the richest table in Reporting was the least
  *  clickable. The row's own name goes in the title so the dialog says which
  *  objective or criterion the column was read against. */
 function StatusCells({
+  studentCount,
   counts,
   rosters,
   rowName,
   onOpenRoster,
 }: {
+  studentCount: number;
   counts: MasteryStatusCounts;
   rosters?: Rosters;
   rowName: string;
@@ -79,6 +86,16 @@ function StatusCells({
 }) {
   return (
     <>
+      {onOpenRoster ? (
+        <CountCell
+          value={studentCount}
+          roster={rosters?.students}
+          title={`Students with evidence — ${rowName}`}
+          onOpen={onOpenRoster}
+        />
+      ) : (
+        <td className="mastery-grid-count">{studentCount}</td>
+      )}
       {STATUS_COLUMNS.map((col) =>
         onOpenRoster ? (
           <CountCell
@@ -155,9 +172,14 @@ export function MasteryGrid({
 
   return (
     <table className="reporting-table mastery-grid">
+      <caption className="mastery-grid-caption">
+        Each row counts the students with evidence on it — not the whole class. Mastered, partial,
+        struggling and not observed add up to Students; an open misconception is counted alongside.
+      </caption>
       <thead>
         <tr>
           <SortableTh sortKey="objective" label="Objective" sort={sort} onSort={onSort} />
+          <SortableTh sortKey="students" label="Students" sort={sort} onSort={onSort} numeric />
           {STATUS_COLUMNS.map((col) => (
             <SortableTh key={col.key} sortKey={col.key} label={col.label} sort={sort} onSort={onSort} numeric />
           ))}
@@ -170,7 +192,7 @@ export function MasteryGrid({
           return (
             <Fragment key={key}>
               <tr className="mastery-grid-module-row">
-                <td colSpan={STATUS_COLUMNS.length + 1}>
+                <td colSpan={STATUS_COLUMNS.length + 2}>
                   <button
                     type="button"
                     className="mastery-grid-toggle"
@@ -205,6 +227,7 @@ export function MasteryGrid({
                           )}
                         </td>
                         <StatusCells
+                          studentCount={objective.student_count}
                           counts={objective.counts}
                           rosters={objective.rosters}
                           rowName={objName}
@@ -219,6 +242,7 @@ export function MasteryGrid({
                           >
                             <td className="mastery-grid-criterion-cell">– {criterion.label}</td>
                             <StatusCells
+                              studentCount={criterion.student_count}
                               counts={criterion.counts}
                               rosters={criterion.rosters}
                               rowName={criterion.label}

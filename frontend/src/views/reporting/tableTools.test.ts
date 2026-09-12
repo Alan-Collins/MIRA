@@ -130,6 +130,17 @@ describe('filterRows', () => {
     expect(filterRows(aggregates, { student: NICK, status: 'mastered' })).toHaveLength(2);
   });
 
+  // Mastery and a misconception are not exclusive: a row carrying `statuses`
+  // is found under each of them, and its stored `current_status` is ignored.
+  it('matches any of the statuses a row names, ahead of its stored status', () => {
+    const rows = [
+      { user_id: 'ana', current_status: 'misconception', statuses: ['mastered', 'misconception'] },
+      { user_id: 'bo', current_status: 'partial', statuses: ['partial'] },
+    ];
+    expect(filterRows(rows, { student: null, status: 'mastered' }).map((r) => r.user_id)).toEqual(['ana']);
+    expect(filterRows(rows, { student: null, status: 'misconception' }).map((r) => r.user_id)).toEqual(['ana']);
+  });
+
   it('drops rows naming a different student under either convention', () => {
     const rows = [{ user_id: '8' }, { user_id: 'nick' }, { username: 'nick' }];
     expect(filterRows(rows, { student: { userId: '3', username: 'ana' }, status: 'all' })).toHaveLength(0);

@@ -27,15 +27,15 @@ const DATA: AssistedMastery = {
       objective_id: 1,
       objective_slug: 'variable-scope',
       objective_label: 'Variable scope',
-      mastery_event_count: 2,
-      assisted_event_count: 1,
+      mastery_student_count: 2,
+      assisted_student_count: 1,
       popup_count: 1,
       standalone_count: 0,
       assisted_share: 0.5,
       capped_student_count: 1,
       rosters: {
-        mastery_events: [ANA, BO],
-        assisted_events: [BO],
+        mastery_students: [ANA, BO],
+        assisted_students: [BO],
         capped_students: [BO],
       },
     },
@@ -72,13 +72,17 @@ describe('AssistedMasteryPanel', () => {
     const onOpenRoster = renderPanel(DATA);
     await openSection();
     await userEvent.click(
-      screen.getByRole('button', { name: /1 student — Assisted mastery evidence — Variable scope/ }),
+      screen.getByRole('button', { name: /1 student — Only with help — Variable scope/ }),
     );
-    expect(onOpenRoster).toHaveBeenCalledWith(
-      'Assisted mastery evidence — Variable scope',
-      [BO],
-      'student',
-    );
+    expect(onOpenRoster).toHaveBeenCalledWith('Only with help — Variable scope', [BO], 'student');
+  });
+
+  // An event share moved with how many items the extractor wrote per session.
+  it('counts students rather than evidence events', async () => {
+    renderPanel(DATA);
+    await openSection();
+    expect(screen.getByRole('columnheader', { name: /Students who showed mastery/ })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: /Mastery events/ })).toBeNull();
   });
 
   it('opens the capped students from their own count', async () => {

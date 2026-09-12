@@ -107,6 +107,11 @@ export type RosterEntry = {
 /** Rosters keyed by the column they belong to (`mastered`, `open`, `runs`, …). */
 export type Rosters = Record<string, RosterEntry[]>;
 
+/** Criterion progress on an objective: its roll-up status and how many of the
+ *  objective's criteria are mastered. Never overridden by a misconception —
+ *  those are counted beside it. */
+export type CriterionProgress = { status: string; mastered: number; total: number };
+
 export type ObjectiveStatusRow = {
   objective_id: number;
   objective_slug: string;
@@ -114,21 +119,28 @@ export type ObjectiveStatusRow = {
   user_id: string;
   username: string | null;
   preferred_name: string | null;
+  /** The stored status, kept for the debug view only. */
   current_status: string;
+  progress: CriterionProgress;
+  open_misconception_count: number;
+  /** Every status the page filter can find this row under. */
+  statuses: string[];
+  regressed: boolean;
   trend: string;
   evidence_link: string | null;
 };
+/** Mastered + partial + struggling + not observed = student_count; the
+ *  misconception count overlaps them. */
 export type ObjectiveDistributionRow = {
   objective_id: number;
   objective_slug: string;
   objective_label: string | null;
   student_count: number;
   mastered_count: number;
-  partial_count?: number;
+  partial_count: number;
+  struggling_count: number;
+  not_observed_count: number;
   misconception_count: number;
-  struggling_count?: number;
-  insufficient_evidence_count?: number;
-  not_observed_count?: number;
   rosters?: Rosters;
 };
 export type ObjectiveMisconceptionRow = {
@@ -149,14 +161,6 @@ export type UnparentedMisconceptions = {
   open_count: number;
   resolved_count: number;
   student_count: number;
-  rosters?: Rosters;
-};
-export type HiddenTestResultRow = {
-  exercise_id: number;
-  exercise_title: string | null;
-  run_count: number;
-  passed_count: number;
-  passed_without_mastery_count: number;
   rosters?: Rosters;
 };
 /** Regressions, ranked by objective. One student losing a concept is between
@@ -191,16 +195,15 @@ export type ObjectiveAnalytics = {
   misconception_frequency: ObjectiveMisconceptionRow[];
   misconception_statements: MisconceptionStatement[];
   unparented_misconceptions?: UnparentedMisconceptions | null;
-  hidden_test_results: HiddenTestResultRow[];
   regressions: RegressionRow[];
-  students_needing_follow_up: ObjectiveStatusRow[];
 };
-/** One at-risk objective on a triage row. */
+/** One objective behind a flag: struggling, an open misconception, or a regression. */
 export type NeedsAttentionObjective = {
   objective_id: number;
   objective_slug: string;
   objective_label: string | null;
-  current_status: string;
+  progress: CriterionProgress;
+  open_misconception_count: number;
   trend: string;
   pending_unassisted: boolean;
   evidence_link: string | null;
@@ -209,17 +212,22 @@ export type NeedsAttentionRow = {
   user_id: string;
   username: string | null;
   preferred_name: string | null;
-  at_risk_count: number;
+  struggling_count: number;
   open_misconception_count: number;
   regression_count: number;
+  /** Held at partial pending an unassisted demonstration. */
   capped_count: number;
-  mastered_count: number;
+  /** Exercises the student started and has neither marked done nor completed. */
+  not_finished_count: number;
   popup_count: number;
   standalone_count: number;
-  abandoned_count: number;
-  assessed_objective_count: number;
-  /** No state anywhere — the failure mode every other table drops. */
+  last_active: string | null;
+  inactive: boolean;
+  /** Mastered criteria across the course (or module) against all of them. */
+  progress: { mastered: number; total: number };
+  /** Opened sessions, yet nothing assessed. */
   never_assessed: boolean;
+  flagged: boolean;
   objectives: NeedsAttentionObjective[];
 };
 export type NeedsAttention = { students: NeedsAttentionRow[] };
@@ -245,8 +253,8 @@ export type OverviewHeadline = {
   never_assessed_students: number;
   open_misconceptions: number;
   objectives_with_regressions: number;
-  exercises_completed_without_mastery: number;
-  hidden_tests_passed_without_mastery: number;
+  exercises_mostly_none_demonstrated: number;
+  hidden_tests_passed_without_demonstration: number;
 };
 
 export type AnalyticsOverview = {
@@ -259,39 +267,19 @@ export type AnalyticsOverview = {
   objectives?: ObjectiveAnalytics;
 };
 
-// Per-criterion student-count breakdown (A1/A8 mastery labels).
-export type CriterionCounts = {
-  mastered: number;
-  partial: number;
-  struggling: number;
-  misconception: number;
-  insufficient_evidence: number;
-  not_observed: number;
-};
-// A1: per-exercise targeted-criterion scoring.
-export type ExerciseCriterionRow = {
-  criterion_id: number;
-  criterion_label: string;
-  objective_slug: string | null;
-  counts: CriterionCounts;
-};
-export type ExerciseCriterionScore = {
-  exercise_id: number;
-  exercise_title: string | null;
-  exercise_slug: string | null;
-  attempted_count: number;
-  criteria: ExerciseCriterionRow[];
-};
-// A2: cohort criterion bottleneck ranking.
+// Criterion Bottlenecks: the per-exercise outcome keyed by criterion.
 export type CriterionBottleneck = {
   criterion_id: number;
   criterion_label: string;
   objective_slug: string | null;
   objective_label: string | null;
+  exercise_count: number;
   student_count: number;
-  stalled_count: number;
   mastered_count: number;
-  stall_rate: number;
+  partial_count: number;
+  none_count: number;
+  misconception_count: number;
+  none_rate: number;
   rosters?: Rosters;
 };
 // A3: coverage gaps.
@@ -303,7 +291,6 @@ export type CoverageGap = {
   reason: 'untargeted' | 'never_observed';
 };
 export type AuthoringInsights = {
-  per_exercise_criteria: ExerciseCriterionScore[];
   criterion_bottlenecks: CriterionBottleneck[];
   coverage_gaps: CoverageGap[];
 };
@@ -321,8 +308,10 @@ export type ManagerExerciseHistoryItem = {
   last_message_at: string | null;
   archived: boolean;
   targeted_criteria_count: number;
-  mastery_counts: CriterionCounts;
-  mastery_rollup: 'all_mastered' | 'partial' | 'not_observed' | 'no_criteria';
+  /** Best status reached on each targeted criterion in this session. */
+  mastery_counts: { mastered: number; partial: number; struggling: number; not_observed: number };
+  mastery_rollup: 'all' | 'some' | 'none' | 'no_criteria';
+  misconception_count: number;
 };
 export type ManagerExerciseHistoryResponse = {
   exercise_id: number;
@@ -368,8 +357,10 @@ export type AssistedObjectiveRow = {
   objective_id: number;
   objective_slug: string;
   objective_label: string | null;
-  mastery_event_count: number;
-  assisted_event_count: number;
+  /** Students who showed mastery of the objective at all. */
+  mastery_student_count: number;
+  /** Of those, students who only ever showed it with a mentor's help. */
+  assisted_student_count: number;
   popup_count: number;
   standalone_count: number;
   assisted_share: number;
@@ -393,6 +384,14 @@ export type AssistedMastery = {
 };
 
 // ── Engagement ──────────────────────────────────────────────────────────────
+/** One targeted criterion on an exercise row: each assessed student's best
+ *  status on it (the four sum to assessed), plus who surfaced a misconception. */
+export type FunnelCriterion = {
+  criterion_id: number;
+  criterion_label: string;
+  counts: { mastered: number; partial: number; struggling: number; not_observed: number; misconception: number };
+  rosters: Rosters;
+};
 export type FunnelRow = {
   exercise_id: number;
   exercise_title: string | null;
@@ -403,23 +402,34 @@ export type FunnelRow = {
   visibility_reason: string;
   eligible_count: number;
   started_count: number;
+  /** Students who use MIRA, can see it, and have not opened it. */
+  not_started_count: number;
   in_progress_count: number;
-  /** The student's own `user_exercise_state` flag — not `completed_count`,
-   *  which is the extraction pipeline's verdict on the transcript. */
+  /** The student's own flag, rolled up over topics for office hours. */
   marked_done_count: number;
-  never_started_count: number;
-  never_ran_count: number;
+  /** False where the exercise defines nothing an assessment could meet. */
+  completion_applicable: boolean;
+  /** The assessed verdict — the same computation as the student's card. */
+  completed_count: number;
+  restarted_count: number;
+  not_finished_count: number;
+  assessed_count: number;
+  /** False when the exercise targets no criteria. */
+  demonstration_applicable: boolean;
+  demonstrated_all_count: number;
+  demonstrated_some_count: number;
+  demonstrated_none_count: number;
+  /** Overlaps the three demonstrated columns. */
+  misconception_count: number;
+  mentor_help_count: number;
+  tests_passed_count: number;
+  passed_without_demonstration_count: number;
   session_count: number;
   median_minutes: number | null;
   median_turns: number | null;
-  retried_count: number;
-  unfinished_count: number;
-  completed_count: number;
-  mastered_student_count: number;
-  completed_without_mastery_count: number;
   popup_session_count: number;
   popup_user_count: number;
-  objectives: Array<{ objective_id: number; objective_slug: string; objective_label: string | null }>;
+  criteria: FunnelCriterion[];
   rosters?: Rosters;
 };
 export type Engagement = {

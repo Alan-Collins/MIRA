@@ -1,5 +1,5 @@
 /**
- * How much of each objective's mastery evidence was gathered under guidance.
+ * How many of the students who showed mastery of an objective only did so with help.
  *
  * MIRA caps an assisted `mastered` demonstration at `partial` with
  * `pending_unassisted` set, so a student who only ever showed the concept with
@@ -25,8 +25,8 @@ import type { AssistedMastery, AssistedObjectiveRow, RosterEntry } from './types
 
 const objectiveAccessor = (row: AssistedObjectiveRow, key: string): SortValue => {
   if (key === 'objective') return displayObjectiveName(row);
-  if (key === 'mastery') return row.mastery_event_count;
-  if (key === 'assisted') return row.assisted_event_count;
+  if (key === 'mastery') return row.mastery_student_count;
+  if (key === 'assisted') return row.assisted_student_count;
   if (key === 'share') return row.assisted_share;
   return row.capped_student_count;
 };
@@ -53,15 +53,15 @@ export function AssistedMasteryPanel({ assisted, filters, hideEmpty, onOpenRoste
         hideWhenEmpty={hideEmpty}
       >
         <p className="report-section-note">
-          How much of each objective's mastery evidence was gathered while the student was
-          being helped. A high share says something about the material, not the student.
+          Of the students who showed mastery of each objective, how many only ever showed it with
+          a mentor's help. A high share says something about the material, not the student.
         </p>
         <table className="reporting-table">
           <thead>
             <tr>
               <SortableTh sortKey="objective" label="Objective" sort={objectives.sort} onSort={objectives.onSort} />
-              <SortableTh sortKey="mastery" label="Mastery events" sort={objectives.sort} onSort={objectives.onSort} numeric />
-              <SortableTh sortKey="assisted" label="Assisted" sort={objectives.sort} onSort={objectives.onSort} numeric />
+              <SortableTh sortKey="mastery" label="Students who showed mastery" sort={objectives.sort} onSort={objectives.onSort} numeric />
+              <SortableTh sortKey="assisted" label="Only with help" sort={objectives.sort} onSort={objectives.onSort} numeric />
               <SortableTh sortKey="share" label="Share" sort={objectives.sort} onSort={objectives.onSort} numeric />
               <SortableTh sortKey="capped" label="Capped students" sort={objectives.sort} onSort={objectives.onSort} numeric />
             </tr>
@@ -71,15 +71,15 @@ export function AssistedMasteryPanel({ assisted, filters, hideEmpty, onOpenRoste
               <tr key={item.objective_id}>
                 <td>{displayObjectiveName(item)}</td>
                 <CountCell
-                  value={item.mastery_event_count}
-                  roster={item.rosters?.mastery_events}
-                  title={`Mastery evidence — ${displayObjectiveName(item)}`}
+                  value={item.mastery_student_count}
+                  roster={item.rosters?.mastery_students}
+                  title={`Showed mastery — ${displayObjectiveName(item)}`}
                   onOpen={onOpenRoster}
                 />
                 <CountCell
-                  value={item.assisted_event_count}
-                  roster={item.rosters?.assisted_events}
-                  title={`Assisted mastery evidence — ${displayObjectiveName(item)}`}
+                  value={item.assisted_student_count}
+                  roster={item.rosters?.assisted_students}
+                  title={`Only with help — ${displayObjectiveName(item)}`}
                   onOpen={onOpenRoster}
                 />
                 <td className="report-cell-numeric">{formatPercent(item.assisted_share)}</td>

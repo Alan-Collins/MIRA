@@ -22,7 +22,7 @@ describe('MasteryTrendChart', () => {
   it('states where the cohort has got to against what there is to get', () => {
     render(<MasteryTrendChart trend={TREND} />);
     expect(screen.getByText('11 of 40')).toBeInTheDocument();
-    expect(screen.getByText(/student.objective pairs mastered/i)).toBeInTheDocument();
+    expect(screen.getByText(/student.criterion pairs mastered/i)).toBeInTheDocument();
   });
 
   // Two series in one frame, so identity can never be colour alone.

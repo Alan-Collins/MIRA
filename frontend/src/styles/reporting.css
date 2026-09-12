@@ -50,16 +50,20 @@
   color: var(--text-muted);
   background: var(--surface2);
 }
-.reporting-rollup--all_mastered {
+.reporting-rollup--all {
   color: var(--success);
   border-color: var(--success);
 }
-.reporting-rollup--partial {
+.reporting-rollup--some {
   color: var(--warning);
   border-color: var(--warning);
 }
-.reporting-rollup--not_observed {
+.reporting-rollup--none {
   color: var(--text-muted);
+}
+
+.report-inline-chip {
+  margin-left: 8px;
 }
 
 .reporting-view header {
@@ -942,6 +946,29 @@
   box-shadow: inset 0 -1px 0 var(--border);
 }
 
+/* A band naming groups of columns (Reach, Progress, …) scrolls away, so the
+   column headers beneath it are the row that sticks — two sticky rows at
+   `top: 0` would draw over each other. */
+.report-section-body .reporting-table thead .report-th-groups th {
+  position: static;
+  text-align: center;
+  box-shadow: inset 0 -2px 0 var(--border);
+}
+
+.report-section-body .reporting-table thead .report-th-groups th:empty {
+  box-shadow: none;
+}
+
+/* The criterion breakdown opened from a per-exercise row. */
+.report-row-detail > td {
+  background: var(--bg);
+  padding: 8px 12px 14px 32px;
+}
+
+.report-section-body .report-criterion-breakdown thead th {
+  position: static;
+}
+
 .report-section .report-section .reporting-table thead th {
   background: var(--surface);
 }
@@ -1178,4 +1205,38 @@
   display: flex;
   gap: 8px;
   padding-top: 4px;
+}
+
+/* Criterion progress: the roll-up chip beside its "n of m". */
+.report-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* An objective heading its beliefs in "What students believe". */
+.report-row-group > th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface2);
+}
+
+.report-row-group > td {
+  background: var(--surface2);
+}
+
+/* A student the triage rule flags: struggling, open misconception, regression,
+   or inactive. Unflagged students are listed for context, without the mark. */
+.needs-attention-row--flagged > td:first-child {
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.mastery-grid-caption {
+  caption-side: top;
+  text-align: left;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 0 0 8px;
 }

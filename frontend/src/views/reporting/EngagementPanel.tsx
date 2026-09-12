@@ -1,46 +1,52 @@
 /**
- * One exercise, end to end.
+ * One exercise, end to end — the unit a manager decides about: keep it,
+ * rewrite its brief, re-scope it, or reteach what it targets.
  *
- * Eligibility, starting, the two kinds of "done", mastery, retries and
- * abandonment were four tables across two sections, all keyed by the same
- * exercise. They are one row now, because the exercise is the unit a manager
- * decides about: whether to re-scope it, rewrite its brief, or reteach what it
- * targets. The students behind each count are the evidence for that decision,
- * and hang off the numbers.
+ * Every learning column reads **this exercise's own evidence** over the criteria
+ * it targets. They used to read the student's course-wide objective status,
+ * which an open misconception anywhere overrides — so a student who demonstrated
+ * the idea *and* surfaced a misconception in one session showed as "No
+ * mastery". Demonstration and misconceptions are separate columns now, and a
+ * student can count in both: that is the exercise working twice.
  *
- * The denominator is visibility-aware: "eligible" counts the students who can
- * *see* the exercise right now, through the same date gating the student routes
- * use. That makes the figure move as windows open and close, which is why the
- * panel states the moment it was evaluated at — a number that silently changes
- * underneath a reader is worse than one that says when it was true.
+ * The exercise name opens the criterion breakdown behind the row's
+ * demonstrated columns. Counts are students unless a header says otherwise.
  */
 
+import { Fragment, useState } from 'react';
 import { CountCell } from '../../components/manager/CountCell';
 import { ReportSection } from '../../components/manager/ReportSection';
 import { SortableTh } from '../../components/manager/SortableTh';
 import { useReportTable } from './useReportTable';
 import type { ReportFilters, SortValue } from './tableTools';
-import type { Engagement, FunnelRow, RosterEntry } from './types';
+import type { Engagement, FunnelCriterion, FunnelRow, RosterEntry } from './types';
+
+type OpenRoster = (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
 
 const exerciseName = (row: { exercise_title: string | null; exercise_id: number }) =>
   row.exercise_title ?? `Exercise ${row.exercise_id}`;
 
 const funnelAccessor = (row: FunnelRow, key: string): SortValue => {
-  if (key === 'exercise') return exerciseName(row);
-  if (key === 'eligible') return row.eligible_count;
-  if (key === 'started') return row.started_count;
-  if (key === 'marked_done') return row.marked_done_count;
-  if (key === 'completed') return row.completed_count;
-  if (key === 'mastered') return row.mastered_student_count;
-  if (key === 'without_mastery') return row.completed_without_mastery_count;
-  if (key === 'retried') return row.retried_count;
-  if (key === 'unfinished') return row.unfinished_count;
-  if (key === 'never_started') return row.never_started_count;
-  if (key === 'minutes') return row.median_minutes;
-  return row.median_turns;
+  switch (key) {
+    case 'exercise': return exerciseName(row);
+    case 'eligible': return row.eligible_count;
+    case 'started': return row.started_count;
+    case 'not_started': return row.not_started_count;
+    case 'marked_done': return row.marked_done_count;
+    case 'completed': return row.completion_applicable ? row.completed_count : null;
+    case 'restarted': return row.restarted_count;
+    case 'not_finished': return row.not_finished_count;
+    case 'assessed': return row.assessed_count;
+    case 'all': return row.demonstration_applicable ? row.demonstrated_all_count : null;
+    case 'some': return row.demonstration_applicable ? row.demonstrated_some_count : null;
+    case 'none': return row.demonstration_applicable ? row.demonstrated_none_count : null;
+    case 'misconception': return row.misconception_count;
+    case 'mentor_help': return row.mentor_help_count;
+    case 'tests': return row.demonstration_applicable ? row.passed_without_demonstration_count : null;
+    case 'minutes': return row.median_minutes;
+    default: return row.median_turns;
+  }
 };
-
-
 
 const EMPTY: Engagement = { at: '', funnel: [] };
 
@@ -50,121 +56,259 @@ function formatMinutes(value: number | null): string {
   return `${Math.floor(value / 60)}h ${Math.round(value % 60)}m`;
 }
 
+/** A count that only means something when the exercise defines what it counts. */
+function MaybeCount({
+  applicable,
+  value,
+  roster,
+  title,
+  cellTitle,
+  onOpen,
+}: {
+  applicable: boolean;
+  value: number;
+  roster: RosterEntry[] | undefined;
+  title: string;
+  cellTitle: string;
+  onOpen: OpenRoster;
+}) {
+  if (!applicable) {
+    return <td className="report-cell-numeric text-muted" title={cellTitle}>—</td>;
+  }
+  return <CountCell value={value} roster={roster} title={title} cellTitle={cellTitle} onOpen={onOpen} />;
+}
+
+const CRITERION_COLUMNS: { key: keyof FunnelCriterion['counts']; label: string }[] = [
+  { key: 'mastered', label: 'Mastered' },
+  { key: 'partial', label: 'Partial' },
+  { key: 'struggling', label: 'Struggling' },
+  { key: 'not_observed', label: 'Not observed' },
+  { key: 'misconception', label: 'Misconception' },
+];
+
+function CriterionBreakdown({ row, onOpen }: { row: FunnelRow; onOpen: OpenRoster }) {
+  const name = exerciseName(row);
+  if (row.criteria.length === 0) {
+    return <p className="text-muted">This exercise targets no mastery criteria.</p>;
+  }
+  return (
+    <table className="reporting-table report-criterion-breakdown" aria-label={`Criteria — ${name}`}>
+      <thead>
+        <tr>
+          <th scope="col">Criterion</th>
+          {CRITERION_COLUMNS.map((col) => (
+            <th key={col.key} scope="col" className="report-th-numeric">{col.label}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {row.criteria.map((criterion) => (
+          <tr key={criterion.criterion_id}>
+            <td>{criterion.criterion_label}</td>
+            {CRITERION_COLUMNS.map((col) => (
+              <CountCell
+                key={col.key}
+                value={criterion.counts[col.key]}
+                roster={criterion.rosters[col.key]}
+                title={`${col.label} — ${criterion.criterion_label}`}
+                onOpen={onOpen}
+              />
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 type Props = {
   engagement: Engagement | undefined;
   filters: ReportFilters;
   hideEmpty: boolean;
-  onOpenRoster: (title: string, entries: RosterEntry[], unit?: 'student' | 'session') => void;
+  onOpenRoster: OpenRoster;
 };
+
+const COLUMN_COUNT = 17;
 
 export function EngagementPanel({ engagement, filters, hideEmpty, onOpenRoster }: Props) {
   const data = engagement ?? EMPTY;
   const funnel = useReportTable(data.funnel, filters, funnelAccessor);
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const th = (sortKey: string, label: string, numeric = true) => (
+    <SortableTh sortKey={sortKey} label={label} sort={funnel.sort} onSort={funnel.onSort} numeric={numeric} />
+  );
 
   return (
-    <>
-      <ReportSection
-        id="exercise-funnel"
-        title="Per exercise"
-        count={funnel.count}
-        hideWhenEmpty={hideEmpty}
-        defaultOpen
-      >
-        <p className="report-section-note">
-          One exercise end to end: who could see it, who started, who got through, and what
-          they learned. Eligible counts the students who can see it
-          {data.at ? ` as of ${new Date(data.at).toLocaleString()}` : ''} — an exercise whose
-          window has closed has none, rather than the whole cohort. <strong>Marked done</strong>
-          is the student's own flag; <strong>assessed complete</strong> is the extractor's
-          verdict on the transcript. A wide gap between them is worth a look.
-        </p>
-        <table className="reporting-table">
-          <thead>
-            <tr>
-              <SortableTh sortKey="exercise" label="Exercise" sort={funnel.sort} onSort={funnel.onSort} />
-              <SortableTh sortKey="eligible" label="Eligible" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="started" label="Started" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="marked_done" label="Marked done" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="completed" label="Assessed complete" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="mastered" label="Mastered" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="without_mastery" label="No mastery" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="retried" label="Retried" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="unfinished" label="Unfinished" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="never_started" label="Never started" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="minutes" label="Median time" sort={funnel.sort} onSort={funnel.onSort} numeric />
-              <SortableTh sortKey="turns" label="Median turns" sort={funnel.sort} onSort={funnel.onSort} numeric />
-            </tr>
-          </thead>
-          <tbody>
-            {funnel.rows.map((item) => {
-              const name = exerciseName(item);
-              return (
-                <tr key={item.exercise_id}>
+    <ReportSection id="exercise-funnel" title="Per exercise" count={funnel.count} hideWhenEmpty={hideEmpty} defaultOpen>
+      <p className="report-section-note">
+        One exercise end to end. Eligible counts the students who can see it
+        {data.at ? ` as of ${new Date(data.at).toLocaleString()}` : ''}; <strong>not started</strong>{' '}
+        counts only students who use MIRA. <strong>Marked done</strong> is the student's own flag;{' '}
+        <strong>assessed complete</strong> is the verdict their exercise card shows. The learning
+        columns read this exercise's own evidence over the criteria it targets: all, some, or none
+        demonstrated, out of the students assessed so far. <strong>Misconception surfaced</strong>{' '}
+        overlaps them — a student can show the idea and a wrong belief in one session. Open an
+        exercise to see its criteria.
+      </p>
+      <table className="reporting-table">
+        <thead>
+          <tr className="report-th-groups">
+            <th scope="colgroup" />
+            <th scope="colgroup" colSpan={3}>Reach</th>
+            <th scope="colgroup" colSpan={4}>Progress</th>
+            <th scope="colgroup" colSpan={7}>Learning</th>
+            <th scope="colgroup" colSpan={2}>Effort</th>
+          </tr>
+          <tr>
+            {th('exercise', 'Exercise', false)}
+            {th('eligible', 'Eligible')}
+            {th('started', 'Started')}
+            {th('not_started', 'Not started')}
+            {th('marked_done', 'Marked done')}
+            {th('completed', 'Assessed complete')}
+            {th('restarted', 'Restarted')}
+            {th('not_finished', 'Not finished')}
+            {th('assessed', 'Assessed')}
+            {th('all', 'All')}
+            {th('some', 'Some')}
+            {th('none', 'None')}
+            {th('misconception', 'Misconception surfaced')}
+            {th('mentor_help', 'Mentor help')}
+            {th('tests', 'Tests passed, none shown')}
+            {th('minutes', 'Median time / session')}
+            {th('turns', 'Median turns / session')}
+          </tr>
+        </thead>
+        <tbody>
+          {funnel.rows.map((item) => {
+            const name = exerciseName(item);
+            const open = expanded === item.exercise_id;
+            const rosters = item.rosters;
+            return (
+              <Fragment key={item.exercise_id}>
+                <tr className={open ? 'reporting-row--selected' : undefined}>
                   <td>
-                    {name}
+                    <button
+                      type="button"
+                      className="report-expand-button"
+                      aria-expanded={open}
+                      onClick={() => setExpanded(open ? null : item.exercise_id)}
+                    >
+                      <span aria-hidden="true">{open ? '▾' : '▸'}</span> {name}
+                    </button>
                     {!item.visible && (
                       <span className="report-flag" title={item.visibility_reason}>
                         not visible
                       </span>
                     )}
                   </td>
-                  <td className="report-cell-numeric" title="Students who can see it">
-                    {item.eligible_count}
-                  </td>
-                  <td className="report-cell-numeric" title="Students who opened it">
-                    {item.started_count}
-                  </td>
-                  <td className="report-cell-numeric" title="Marked done by the student">
-                    {item.marked_done_count}
-                  </td>
+                  <td className="report-cell-numeric" title="Students who can see it">{item.eligible_count}</td>
+                  <td className="report-cell-numeric" title="Students who opened it">{item.started_count}</td>
                   <CountCell
+                    value={item.not_started_count}
+                    roster={rosters?.not_started}
+                    title={`Not started — ${name}`}
+                    cellTitle="Students who use MIRA and can see it, but have not opened it"
+                    onOpen={onOpenRoster}
+                  />
+                  <CountCell
+                    value={item.marked_done_count}
+                    roster={rosters?.marked_done}
+                    title={`Marked done — ${name}`}
+                    cellTitle="Marked done by the student"
+                    onOpen={onOpenRoster}
+                  />
+                  <MaybeCount
+                    applicable={item.completion_applicable}
                     value={item.completed_count}
-                    roster={item.rosters?.completed}
+                    roster={rosters?.completed}
                     title={`Assessed complete — ${name}`}
-                    onOpen={onOpenRoster}
-                    cellTitle="Judged complete by the extractor"
-                  />
-                  <CountCell
-                    value={item.mastered_student_count}
-                    roster={item.rosters?.mastered}
-                    title={`Mastered — ${name}`}
+                    cellTitle="Assessed complete"
                     onOpen={onOpenRoster}
                   />
                   <CountCell
-                    value={item.completed_without_mastery_count}
-                    roster={item.rosters?.without_mastery}
-                    title={`Completed without mastery — ${name}`}
+                    value={item.restarted_count}
+                    roster={rosters?.restarted}
+                    title={`Restarted — ${name}`}
+                    cellTitle="Students who restarted the same exercise or topic"
                     onOpen={onOpenRoster}
                   />
                   <CountCell
-                    value={item.retried_count}
-                    roster={item.rosters?.retried}
-                    title={`Retried — ${name}`}
+                    value={item.not_finished_count}
+                    roster={rosters?.not_finished}
+                    title={`Not finished — ${name}`}
+                    cellTitle="Started, but neither marked done nor assessed complete"
                     onOpen={onOpenRoster}
-                    cellTitle="Students who opened it more than once"
+                  />
+                  <td className="report-cell-numeric" title="Students whose sessions have been assessed">
+                    {item.assessed_count}
+                  </td>
+                  <MaybeCount
+                    applicable={item.demonstration_applicable}
+                    value={item.demonstrated_all_count}
+                    roster={rosters?.demonstrated_all}
+                    title={`Demonstrated all — ${name}`}
+                    cellTitle="Demonstrated all targeted criteria"
+                    onOpen={onOpenRoster}
+                  />
+                  <MaybeCount
+                    applicable={item.demonstration_applicable}
+                    value={item.demonstrated_some_count}
+                    roster={rosters?.demonstrated_some}
+                    title={`Demonstrated some — ${name}`}
+                    cellTitle="Demonstrated some targeted criteria, or all only with mentor help"
+                    onOpen={onOpenRoster}
+                  />
+                  <MaybeCount
+                    applicable={item.demonstration_applicable}
+                    value={item.demonstrated_none_count}
+                    roster={rosters?.demonstrated_none}
+                    title={`Demonstrated none — ${name}`}
+                    cellTitle="Demonstrated none of the targeted criteria"
+                    onOpen={onOpenRoster}
                   />
                   <CountCell
-                    value={item.unfinished_count}
-                    roster={item.rosters?.unfinished}
-                    title={`Unfinished sessions — ${name}`}
+                    value={item.misconception_count}
+                    roster={rosters?.misconception}
+                    title={`Misconception surfaced — ${name}`}
+                    cellTitle="Students who surfaced a misconception here"
                     onOpen={onOpenRoster}
-                    cellTitle="Sessions left unfinished, shallowest first"
                   />
-                  <td className="report-cell-numeric">{item.never_started_count}</td>
+                  <CountCell
+                    value={item.mentor_help_count}
+                    roster={rosters?.mentor_help}
+                    title={`Mentor help — ${name}`}
+                    cellTitle="Students who opened the mentor mid-exercise"
+                    onOpen={onOpenRoster}
+                  />
+                  <MaybeCount
+                    applicable={item.demonstration_applicable}
+                    value={item.passed_without_demonstration_count}
+                    roster={rosters?.passed_without_demonstration}
+                    title={`Hidden tests passed, none shown — ${name}`}
+                    cellTitle={`Passed the hidden tests but demonstrated none of the targeted criteria (${item.tests_passed_count} passed)`}
+                    onOpen={onOpenRoster}
+                  />
                   <td className="report-cell-numeric">{formatMinutes(item.median_minutes)}</td>
                   <td className="report-cell-numeric">{item.median_turns ?? '—'}</td>
                 </tr>
-              );
-            })}
-            {funnel.rows.length === 0 && (
-              <tr>
-                <td colSpan={12}>No exercises match the current filters.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </ReportSection>
-
-    </>
+                {open && (
+                  <tr className="report-row-detail">
+                    <td colSpan={COLUMN_COUNT}>
+                      <CriterionBreakdown row={item} onOpen={onOpenRoster} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+          {funnel.rows.length === 0 && (
+            <tr>
+              <td colSpan={COLUMN_COUNT}>No exercises match the current filters.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </ReportSection>
   );
 }

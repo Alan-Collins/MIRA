@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ObjectiveReportsPanel } from './ObjectiveReportsPanel';
 import { NO_REPORT_FILTERS } from './tableTools';
@@ -28,10 +28,50 @@ const CAROL = {
   evidence_link: 'mira://evidence?conv_id=conv-c&user_id=3&tab=transcript',
 };
 
+const ALICE_STATUS = {
+  objective_id: 21,
+  objective_slug: 'tuple-mutability',
+  objective_label: 'Tuple mutability',
+  user_id: 'alice',
+  username: 'alice',
+  preferred_name: 'Alice',
+  current_status: 'misconception',
+  progress: { status: 'mastered', mastered: 2, total: 2 },
+  open_misconception_count: 1,
+  statuses: ['mastered', 'misconception'],
+  regressed: false,
+  trend: 'stable',
+  evidence_link: 'mira://evidence?conv_id=conv-a&user_id=1&tab=transcript',
+};
+
 const DATA: ObjectiveAnalytics = {
-  status_by_student: [],
-  mastery_distribution: [],
-  misconception_frequency: [],
+  status_by_student: [ALICE_STATUS],
+  mastery_distribution: [
+    {
+      objective_id: 21,
+      objective_slug: 'tuple-mutability',
+      objective_label: 'Tuple mutability',
+      student_count: 4,
+      mastered_count: 1,
+      partial_count: 1,
+      struggling_count: 1,
+      not_observed_count: 1,
+      misconception_count: 1,
+      rosters: { students: [], mastered: [], partial: [], struggling: [], not_observed: [], misconception: [] },
+    },
+  ],
+  misconception_frequency: [
+    {
+      objective_id: 21,
+      objective_slug: 'tuple-mutability',
+      objective_label: 'Tuple mutability',
+      event_count: 3,
+      open_count: 2,
+      resolved_count: 1,
+      student_count: 2,
+      rosters: { students: [BOB, CAROL], open: [BOB, CAROL] },
+    },
+  ],
   misconception_statements: [
     {
       objective_id: 21,
@@ -58,8 +98,13 @@ const DATA: ObjectiveAnalytics = {
       rosters: { students: [BOB] },
     },
   ],
-  unparented_misconceptions: null,
-  hidden_test_results: [],
+  unparented_misconceptions: {
+    event_count: 1,
+    open_count: 0,
+    resolved_count: 1,
+    student_count: 1,
+    rosters: { students: [BOB] },
+  },
   regressions: [
     {
       objective_id: 21,
@@ -76,7 +121,6 @@ const DATA: ObjectiveAnalytics = {
       rosters: { sessions: [BOB] },
     },
   ],
-  students_needing_follow_up: [],
 };
 
 function renderPanel(onOpenRoster = vi.fn()) {
@@ -100,6 +144,37 @@ function renderPanel(onOpenRoster = vi.fn()) {
 async function openRegressions() {
   await userEvent.click(screen.getByRole('button', { name: /^Regressions/ }));
 }
+
+describe('ObjectiveReportsPanel — status and distribution', () => {
+  // The production case: every criterion mastered, and a misconception. The
+  // stored status said only "misconception"; the row says both.
+  it('shows criterion progress and an open misconception side by side', async () => {
+    renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: /Status by Student/ }));
+    const row = screen.getByText('Alice').closest('tr') as HTMLElement;
+    expect(within(row).getByText('mastered')).toBeInTheDocument();
+    expect(within(row).getByText('2 of 2')).toBeInTheDocument();
+    expect(within(row).getByText('1 open')).toBeInTheDocument();
+  });
+
+  it('gives the distribution columns that add up, and misconceptions beside them', async () => {
+    renderPanel();
+    await userEvent.click(screen.getByRole('button', { name: /Objective Mastery Distribution/ }));
+    for (const name of [/^Students/, /^Mastered/, /^Partial/, /^Struggling/, /^Not observed/, /Open misconception/]) {
+      expect(screen.getByRole('columnheader', { name })).toBeInTheDocument();
+    }
+    const row = screen.getAllByText('Tuple mutability')[0].closest('tr') as HTMLElement;
+    const cells = Array.from(row.querySelectorAll('td')).map((c) => c.textContent);
+    expect(cells.slice(1)).toEqual(['4', '1', '1', '1', '1', '1']);
+  });
+
+  // Misconception Frequency was a second table of the same facts as the beliefs.
+  it('folds the misconception tallies into the beliefs, and drops hidden tests', () => {
+    renderPanel();
+    expect(screen.queryByRole('button', { name: /Misconception Frequency/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Hidden Tests/ })).toBeNull();
+  });
+});
 
 describe('ObjectiveReportsPanel — what students believe', () => {
   async function openBeliefs() {
@@ -142,6 +217,16 @@ describe('ObjectiveReportsPanel — what students believe', () => {
     renderPanel();
     await openBeliefs();
     expect(screen.getByText('Not linked to an objective')).toBeInTheDocument();
+  });
+
+  // The per-objective tally that used to be its own table heads its beliefs.
+  it('heads each objective\'s beliefs with its student and open counts', async () => {
+    const onOpenRoster = renderPanel();
+    await openBeliefs();
+    const subtotal = screen.getByRole('rowheader', { name: 'Tuple mutability' }).closest('tr') as HTMLElement;
+    expect(subtotal).toHaveTextContent('2');
+    await userEvent.click(within(subtotal).getByRole('button', { name: /2 students — Open misconceptions — Tuple mutability/ }));
+    expect(onOpenRoster).toHaveBeenCalledWith('Open misconceptions — Tuple mutability', [BOB, CAROL], 'student');
   });
 });
 

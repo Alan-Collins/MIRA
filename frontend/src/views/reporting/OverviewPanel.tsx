@@ -26,13 +26,13 @@ const COUNTERS: Counter[] = [
   {
     key: 'students_needing_attention',
     label: 'Students needing attention',
-    hint: 'At least one objective at risk, or a regression.',
+    hint: 'Struggling, an open misconception, a regression, or a week inactive.',
     section: 'needs-attention',
   },
   {
     key: 'never_assessed_students',
     label: 'Students never assessed',
-    hint: 'No evidence anywhere — they may never have engaged.',
+    hint: 'Opened sessions, but nothing has been assessed.',
     section: 'needs-attention',
   },
   {
@@ -44,20 +44,20 @@ const COUNTERS: Counter[] = [
   {
     key: 'objectives_with_regressions',
     label: 'Objectives with regressions',
-    hint: 'Students who held the concept and lost it.',
+    hint: 'Mastery earned in one session, lost in a later one.',
     section: 'objective-reports',
   },
   {
-    key: 'exercises_completed_without_mastery',
-    label: 'Exercises completed without mastery',
-    hint: 'Finished by students who learned nothing measurable.',
+    key: 'exercises_mostly_none_demonstrated',
+    label: 'Exercises not drawing out their criteria',
+    hint: 'Most assessed students demonstrated none of the targeted criteria.',
     section: 'engagement',
   },
   {
-    key: 'hidden_tests_passed_without_mastery',
-    label: 'Hidden tests passing without mastery',
-    hint: 'The tests and the criteria disagree.',
-    section: 'objective-reports',
+    key: 'hidden_tests_passed_without_demonstration',
+    label: 'Hidden tests passed, nothing shown',
+    hint: 'Tests passed, but none of the targeted criteria were demonstrated.',
+    section: 'engagement',
   },
 ];
 

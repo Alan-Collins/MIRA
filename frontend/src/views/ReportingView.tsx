@@ -106,10 +106,12 @@ const SECTION_GROUPS: { label: string; sections: { id: SectionId; label: string 
   },
 ];
 
+// Per session: the best status reached on each targeted criterion, all / some /
+// none demonstrated. A misconception is badged beside it, never instead of it.
 const ROLLUP_LABEL: Record<string, string> = {
-  all_mastered: 'All mastered',
-  partial: 'Partial',
-  not_observed: 'Not observed',
+  all: 'All demonstrated',
+  some: 'Some demonstrated',
+  none: 'None demonstrated',
   no_criteria: 'No criteria',
 };
 
@@ -370,8 +372,11 @@ export function ReportingView() {
     };
   }, [activeSection, selectedModuleId, moduleKey, needsAttentionKey]);
 
+  // Engagement also backs the exercise-history picker: its rows say which
+  // exercises target criteria.
+  const needsEngagement = activeSection === 'engagement' || activeSection === 'exercise-history';
   useEffect(() => {
-    if (selectedModuleId === undefined || activeSection !== 'engagement') return;
+    if (selectedModuleId === undefined || !needsEngagement) return;
     if (engagementKey === moduleKey) return;
     let cancelled = false;
     const query = selectedModuleId === 'all' ? '' : `?module_id=${selectedModuleId}`;
@@ -386,7 +391,7 @@ export function ReportingView() {
     return () => {
       cancelled = true;
     };
-  }, [activeSection, selectedModuleId, moduleKey, engagementKey]);
+  }, [activeSection, selectedModuleId, needsEngagement, moduleKey, engagementKey]);
 
   // System health is deployment-wide, so it ignores the module filter and is
   // fetched once. Batch stats and hourly activity live here too now, but they
@@ -429,8 +434,8 @@ export function ReportingView() {
     };
   }, [activeSection, masteryGrid]);
 
-  // Authoring insights (A1-A3), module-scoped. Also backs the exercise picker.
-  const needsAuthoring = activeSection === 'authoring-insights' || activeSection === 'exercise-history';
+  // Authoring insights, module-scoped.
+  const needsAuthoring = activeSection === 'authoring-insights';
   useEffect(() => {
     if (selectedModuleId === undefined || !needsAuthoring) return;
     if (authoringKey === moduleKey) return;
@@ -659,7 +664,7 @@ export function ReportingView() {
   }
 
   const objectives = analyticsOverview?.objectives;
-  const pickerExercises = authoring?.per_exercise_criteria ?? [];
+  const pickerExercises = (engagement?.funnel ?? []).filter((row) => row.demonstration_applicable);
   // Memoised so the table's filter/sort memos see a stable array identity.
   const historyItems = useMemo(() => exerciseHistory?.items ?? [], [exerciseHistory]);
   const historyTable = useReportTable(historyItems, filters, historyAccessor);
@@ -906,8 +911,12 @@ export function ReportingView() {
                             </span>
                           </td>
                           <td>
-                            {item.mastery_counts.mastered}✓ / {item.mastery_counts.not_observed} not-observed of{' '}
-                            {item.targeted_criteria_count}
+                            {`${item.mastery_counts.mastered} mastered, ${item.mastery_counts.partial} partial of ${item.targeted_criteria_count}`}
+                            {item.misconception_count > 0 && (
+                              <span className="status-chip status-chip--misconception report-inline-chip">
+                                {`${item.misconception_count} misconception${item.misconception_count === 1 ? '' : 's'}`}
+                              </span>
+                            )}
                           </td>
                           <td>
                             <button

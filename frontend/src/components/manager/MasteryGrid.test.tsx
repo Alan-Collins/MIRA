@@ -8,9 +8,8 @@ const zero = {
   mastered: 0,
   partial: 0,
   struggling: 0,
-  misconception: 0,
-  insufficient_evidence: 0,
   not_observed: 0,
+  misconception: 0,
 };
 
 const FIXTURE: MasteryGridData = {
@@ -25,16 +24,18 @@ const FIXTURE: MasteryGridData = {
           objective_slug: 'python-types',
           objective_label: 'Python types',
           student_count: 5,
-          counts: { ...zero, mastered: 3, partial: 1, misconception: 1 },
+          counts: { ...zero, mastered: 3, partial: 1, not_observed: 1, misconception: 1 },
           criteria: [
             {
               criterion_id: 100,
               label: 'knows what str is',
+              student_count: 5,
               counts: { ...zero, mastered: 5 },
             },
             {
               criterion_id: 101,
               label: 'a second criterion',
+              student_count: 1,
               counts: { ...zero, mastered: 1 },
             },
           ],
@@ -59,7 +60,7 @@ const FIXTURE: MasteryGridData = {
           objective_slug: 'orphan',
           objective_label: 'Orphan',
           student_count: 1,
-          counts: { ...zero, insufficient_evidence: 1 },
+          counts: { ...zero, not_observed: 1 },
           criteria: [],
         },
       ],
@@ -77,7 +78,7 @@ function objectiveOrder(): string[] {
 }
 
 describe('MasteryGrid', () => {
-  it('renders six status columns in order', () => {
+  it('renders the denominator, four progress columns and misconceptions, in order', () => {
     render(<MasteryGrid grid={FIXTURE} />);
     // Each header is a sort button; the caret beside it is aria-hidden, so the
     // accessible name is still just the column label.
@@ -86,12 +87,12 @@ describe('MasteryGrid', () => {
       .map((h) => within(h).getByRole('button').textContent?.replace(/[↕↑↓]/g, ''));
     expect(headers).toEqual([
       'Objective',
+      'Students',
       'Mastered',
       'Partial',
       'Struggling',
-      'Misconception',
-      'Insufficient Evidence',
-      'Not Observed',
+      'Not observed',
+      'Open misconception',
     ]);
   });
 
@@ -100,8 +101,8 @@ describe('MasteryGrid', () => {
     expect(screen.getByText('Python 1')).toBeInTheDocument();
     const objRow = screen.getByText('Python types').closest('tr')!;
     const cells = within(objRow).getAllByRole('cell').map((c) => c.textContent);
-    // [label, mastered, partial, struggling, misconception, insufficient, not_observed]
-    expect(cells.slice(1)).toEqual(['3', '1', '0', '1', '0', '0']);
+    // [label, students, mastered, partial, struggling, not observed, open misconception]
+    expect(cells.slice(1)).toEqual(['5', '3', '1', '0', '1', '1']);
   });
 
   it('hides criterion rows until the objective is expanded', async () => {
@@ -110,7 +111,13 @@ describe('MasteryGrid', () => {
     await userEvent.click(screen.getByRole('button', { name: /Python types/ }));
     const critRow = screen.getByText(/knows what str is/).closest('tr')!;
     const cells = within(critRow).getAllByRole('cell').map((c) => c.textContent);
-    expect(cells.slice(1)).toEqual(['5', '0', '0', '0', '0', '0']);
+    expect(cells.slice(1)).toEqual(['5', '5', '0', '0', '0', '0']);
+  });
+
+  // Not every student uses MIRA, so the row states what its counts are out of.
+  it('says the students with evidence are the denominator', () => {
+    render(<MasteryGrid grid={FIXTURE} />);
+    expect(screen.getByText(/students with evidence/i)).toBeInTheDocument();
   });
 
   it('collapsing a module hides its objective rows', async () => {

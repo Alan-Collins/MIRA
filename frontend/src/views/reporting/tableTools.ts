@@ -80,6 +80,10 @@ export type FilterableRow = {
   user_id?: string | null;
   username?: string | null;
   current_status?: string | null;
+  /** Every status the row can be found under, where one row holds several at
+   *  once (criterion progress *and* an open misconception). Wins over
+   *  `current_status` when present. */
+  statuses?: string[] | null;
 };
 
 /** Does this row name the selected student, under either naming convention?
@@ -109,8 +113,12 @@ export function filterRows<T extends object>(rows: T[], filters: ReportFilters):
     if (filters.student !== null && !namesStudent(row, filters.student)) {
       return false;
     }
-    if (filters.status !== 'all' && row.current_status != null && row.current_status !== filters.status) {
-      return false;
+    if (filters.status !== 'all') {
+      if (row.statuses != null) {
+        if (!row.statuses.includes(filters.status)) return false;
+      } else if (row.current_status != null && row.current_status !== filters.status) {
+        return false;
+      }
     }
     return true;
   });
@@ -127,14 +135,14 @@ export function countLabel(count: number, totalCount: number): string {
   return count === 1 ? '1 row' : `${count} rows`;
 }
 
-/** The mastery statuses a manager can filter by, in rubric order. */
+/** The statuses a manager can filter by: criterion progress in rubric order,
+ *  then misconception, which a row can hold alongside any of them. */
 export const MASTERY_STATUSES = [
   'mastered',
   'partial',
   'struggling',
-  'misconception',
-  'insufficient_evidence',
   'not_observed',
+  'misconception',
 ] as const;
 
 export function humanizeStatus(status: string): string {
