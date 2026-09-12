@@ -39,14 +39,6 @@ from ..storage.profile_repository import ProfileRepository
 from ..storage.sqlite import SqliteRepository
 
 
-MASTERY_STATUS_KEYS = (
-    "mastered",
-    "partial",
-    "struggling",
-    "misconception",
-    "insufficient_evidence",
-    "not_observed",
-)
 _DRIVER_CODE_RE = re.compile(r'```(\w+)\n(.*?)```', re.DOTALL)
 
 
@@ -74,10 +66,6 @@ class _EvidenceCodeSnapshot:
     content: str
     ts: str
     args: str = ""
-
-
-def _empty_counts() -> dict[str, int]:
-    return {key: 0 for key in MASTERY_STATUS_KEYS}
 
 
 def _evidence_link(conv_id: str, user_id: str, tab: str) -> str:
@@ -142,10 +130,6 @@ def _belief_key(text: str) -> str:
     adjacent.
     """
     return " ".join(re.sub(r"[^a-z0-9 ]+", "", text.lower()).split())
-
-
-def _empty_status_rosters() -> dict[str, list[dict[str, Any]]]:
-    return {"students": [], **{key: [] for key in MASTERY_STATUS_KEYS}}
 
 
 # The prompt cache's ephemeral TTL. A reply landing after this pays full price
@@ -547,63 +531,71 @@ class ManagerAnalyticsService:
                 }
             )
 
-        # Mastery-bearing evidence per objective, and how much of it was scaffolded.
-        by_objective: dict[int, dict[str, Any]] = {}
+        # Per objective, per student: did they ever show mastery, and was every
+        # showing of it scaffolded? Counted in students, not events — the
+        # extractor writes more items for some sessions than others, and an
+        # event share moved with that rather than with the material.
+        shown: dict[int, dict[Any, dict[str, Any]]] = defaultdict(dict)
         for event in events:
             if event.objective_id is None or event.status != "mastered":
                 continue
-            objective = objectives.get(event.objective_id)
-            if objective is None:
+            if event.objective_id not in objectives:
                 continue
-            row = by_objective.setdefault(
-                event.objective_id,
-                {
-                    **self._objective_identity(objective),
-                    "mastery_event_count": 0,
-                    "assisted_event_count": 0,
-                    "popup_count": 0,
-                    "standalone_count": 0,
-                    "assisted_share": 0.0,
-                    "capped_student_count": 0,
-                    "rosters": {
-                        "mastery_events": [],
-                        "assisted_events": [],
-                        "capped_students": [],
-                    },
-                },
-            )
-            row["mastery_event_count"] += 1
-            row["rosters"]["mastery_events"].append(
-                _roster_entry(
-                    users.get(_as_user_key(event.user_id)),
-                    user_id=event.user_id,
-                    detail=_assistance_context(event) or "unassisted",
-                    evidence_link=self._event_link(event),
-                )
-            )
             context = _assistance_context(event)
             if context in _ASSISTED_CONTEXTS:
-                row["assisted_event_count"] += 1
-                row["rosters"]["assisted_events"].append(row["rosters"]["mastery_events"][-1])
                 bucket = _student_bucket(event.user_id)
                 bucket["assisted_event_count"] += 1
                 if context == "mentor_popup":
-                    row["popup_count"] += 1
                     bucket["popup_count"] += 1
                 else:
-                    row["standalone_count"] += 1
                     bucket["standalone_count"] += 1
+            user_key = _as_user_key(event.user_id)
+            record = shown[event.objective_id].setdefault(
+                user_key, {"unassisted": False, "contexts": set(), "latest": event}
+            )
+            if context in _ASSISTED_CONTEXTS:
+                record["contexts"].add(context)
+            else:
+                record["unassisted"] = True
+            if (event.created_at or "", event.id) > (record["latest"].created_at or "", record["latest"].id):
+                record["latest"] = event
 
-        for objective_id, row in by_objective.items():
-            total = row["mastery_event_count"]
-            row["assisted_share"] = row["assisted_event_count"] / total if total else 0.0
-            row["capped_student_count"] = len(capped_students_by_objective.get(objective_id, ()))
-            row["rosters"]["capped_students"] = capped_rosters_by_objective.get(objective_id, [])
+        by_objective: dict[int, dict[str, Any]] = {}
+        for objective_id, students_shown in shown.items():
+            rosters: dict[str, list[dict[str, Any]]] = {
+                "mastery_students": [], "assisted_students": [], "capped_students": [],
+            }
+            popup = standalone = 0
+            for user_key, record in sorted(students_shown.items(), key=lambda item: str(item[0])):
+                assisted_only = not record["unassisted"]
+                entry = _roster_entry(
+                    users.get(user_key),
+                    user_id=user_key,
+                    detail=", ".join(sorted(record["contexts"])) if assisted_only else "unassisted",
+                    evidence_link=self._event_link(record["latest"]),
+                )
+                rosters["mastery_students"].append(entry)
+                if assisted_only:
+                    rosters["assisted_students"].append(entry)
+                    popup += "mentor_popup" in record["contexts"]
+                    standalone += "mentor_standalone" in record["contexts"]
+            total = len(rosters["mastery_students"])
+            rosters["capped_students"] = capped_rosters_by_objective.get(objective_id, [])
+            by_objective[objective_id] = {
+                **self._objective_identity(objectives[objective_id]),
+                "mastery_student_count": total,
+                "assisted_student_count": len(rosters["assisted_students"]),
+                "popup_count": popup,
+                "standalone_count": standalone,
+                "assisted_share": len(rosters["assisted_students"]) / total if total else 0.0,
+                "capped_student_count": len(capped_students_by_objective.get(objective_id, ())),
+                "rosters": rosters,
+            }
 
         capped.sort(key=lambda item: (item["objective_slug"], item["user_id"]))
         by_objective_rows = sorted(
             by_objective.values(),
-            key=lambda item: (-item["assisted_event_count"], item["objective_slug"]),
+            key=lambda item: (-item["assisted_share"], item["objective_slug"]),
         )
         by_student_rows = sorted(per_student.values(), key=lambda item: item["user_id"])
         return {
@@ -1368,68 +1360,83 @@ class ManagerAnalyticsService:
     async def get_mastery_grid(self) -> dict[str, Any]:
         """Module -> objective -> criterion tree with per-status student counts.
 
-        Counts tally only students who have a recorded state row for that
-        objective/criterion (no enrolled-roster join), so they need not sum to
-        the class size. Modules are pure collapsible parents and carry no counts."""
+        Status columns are criterion progress (mastered / partial / struggling /
+        not observed), which sum to ``student_count`` — the students with
+        evidence on that row, shown as the row's denominator rather than the
+        class size, since not every student uses MIRA. An open misconception is
+        its own overlapping column at both levels: the stored objective status
+        let it replace the progress, and criterion rows could never show one."""
         objectives = await self._objectives_by_id()
         if not objectives:
             return {"modules": []}
 
-        # Every cell in this grid is a student count, and until now none of them
-        # could be opened. The roster travels with the count so the number is the
-        # drill-down, at both levels of the tree.
         users = await self._load_users()
-        events_by_id = await self._event_index()
+        events = await self._evidence_events()
+        events_by_id = {event.id: event for event in events}
+        states = await self._all_objective_states()
+        progress_index = await self._progress_index(objectives, states)
+        latest_event_by_pair = {
+            (_as_user_key(state["user_id"]), state["objective_id"]): state["latest_evidence_event_id"]
+            for state in states
+        }
+        progress_keys = ("mastered", "partial", "struggling", "not_observed")
 
-        objective_counts: dict[int, dict[str, int]] = {
-            oid: _empty_counts() for oid in objectives
-        }
-        objective_student_count: dict[int, int] = {oid: 0 for oid in objectives}
-        objective_rosters: dict[int, dict[str, list[dict[str, Any]]]] = {
-            oid: _empty_status_rosters() for oid in objectives
-        }
-        for state in await self._all_objective_states():
-            counts = objective_counts.get(state["objective_id"])
-            if counts is None:
-                continue
-            objective_student_count[state["objective_id"]] += 1
-            status = state["current_status"]
-            if status in counts:
-                counts[status] += 1
-            rosters = objective_rosters[state["objective_id"]]
-            entry = _roster_entry(
-                users.get(_as_user_key(state["user_id"])),
-                user_id=state["user_id"],
-                detail=status,
-                evidence_link=self._event_link(
-                    events_by_id.get(state["latest_evidence_event_id"])
-                ),
+        def _empty() -> dict[str, Any]:
+            return {
+                "student_count": 0,
+                "counts": {key: 0 for key in (*progress_keys, "misconception")},
+                "rosters": {key: [] for key in ("students", *progress_keys, "misconception")},
+            }
+
+        def _add(cell: dict[str, Any], user_key: Any, status: str, detail: str, link: str | None) -> None:
+            entry = _roster_entry(users.get(user_key), user_id=user_key, detail=detail, evidence_link=link)
+            cell["student_count"] += 1
+            cell["counts"][status] += 1
+            cell["rosters"]["students"].append(entry)
+            cell["rosters"][status].append(entry)
+
+        objective_cells = {oid: _empty() for oid in objectives}
+        for (user_key, objective_id), progress in sorted(
+            progress_index.items(), key=lambda item: (item[0][1], str(item[0][0]))
+        ):
+            link = self._event_link(events_by_id.get(latest_event_by_pair.get((user_key, objective_id))))
+            _add(
+                objective_cells[objective_id], user_key, progress["status"],
+                f"{progress['mastered']} of {progress['total']} criteria mastered", link,
             )
-            rosters["students"].append(entry)
-            if status in rosters:
-                rosters[status].append(entry)
 
-        criterion_counts: dict[int, dict[str, int]] = defaultdict(_empty_counts)
-        criterion_rosters: dict[int, dict[str, list[dict[str, Any]]]] = defaultdict(
-            _empty_status_rosters
-        )
+        criterion_cells: dict[int, dict[str, Any]] = defaultdict(_empty)
         if self._evidence_repo is not None:
             for state in await self._evidence_repo.list_all_criterion_states():
-                counts = criterion_counts[state.criterion_id]
-                if state.current_status in counts:
-                    counts[state.current_status] += 1
-                rosters = criterion_rosters[state.criterion_id]
-                entry = _roster_entry(
-                    users.get(_as_user_key(state.user_id)),
-                    user_id=state.user_id,
-                    detail=state.current_status,
-                    evidence_link=self._event_link(
-                        events_by_id.get(state.latest_evidence_event_id)
-                    ),
+                if state.objective_id not in objectives:
+                    continue
+                status = report_rules.criterion_progress(
+                    [state.criterion_id], {state.criterion_id: state.current_status}
+                )["status"]
+                _add(
+                    criterion_cells[state.criterion_id], _as_user_key(state.user_id), status, status,
+                    self._event_link(events_by_id.get(state.latest_evidence_event_id)),
                 )
-                rosters["students"].append(entry)
-                if state.current_status in rosters:
-                    rosters[state.current_status].append(entry)
+
+        resolved = report_rules.resolved_uids(events)
+        seen_objective: set[tuple[Any, int]] = set()
+        seen_criterion: set[tuple[Any, int]] = set()
+        for event in report_rules.open_misconceptions(events, resolved):
+            if event.objective_id not in objectives:
+                continue
+            user_key = _as_user_key(event.user_id)
+            entry = _roster_entry(
+                users.get(user_key), user_id=user_key, detail=event.interpretation,
+                evidence_link=self._event_link(event),
+            )
+            if (user_key, event.objective_id) not in seen_objective:
+                seen_objective.add((user_key, event.objective_id))
+                objective_cells[event.objective_id]["counts"]["misconception"] += 1
+                objective_cells[event.objective_id]["rosters"]["misconception"].append(entry)
+            if event.criterion_id is not None and (user_key, event.criterion_id) not in seen_criterion:
+                seen_criterion.add((user_key, event.criterion_id))
+                criterion_cells[event.criterion_id]["counts"]["misconception"] += 1
+                criterion_cells[event.criterion_id]["rosters"]["misconception"].append(entry)
 
         criteria_by_objective: dict[int, list[dict[str, Any]]] = defaultdict(list)
         for crit in await self._all_criteria():
@@ -1447,26 +1454,30 @@ class ManagerAnalyticsService:
             module = modules.get(module_id) if module_id is not None else None
             objective_rows = []
             for objective in sorted(module_objectives, key=lambda o: o["slug"]):
-                criteria = [
-                    {
-                        "criterion_id": crit["id"],
-                        "label": crit["label"],
-                        "counts": dict(criterion_counts[crit["id"]]),
-                        "rosters": criterion_rosters[crit["id"]],
-                    }
-                    for crit in sorted(
-                        criteria_by_objective[objective["id"]],
-                        key=lambda c: (c["position"], c["id"]),
+                criteria = []
+                for crit in sorted(
+                    criteria_by_objective[objective["id"]],
+                    key=lambda c: (c["position"], c["id"]),
+                ):
+                    cell = criterion_cells[crit["id"]]
+                    criteria.append(
+                        {
+                            "criterion_id": crit["id"],
+                            "label": crit["label"],
+                            "student_count": cell["student_count"],
+                            "counts": cell["counts"],
+                            "rosters": cell["rosters"],
+                        }
                     )
-                ]
+                cell = objective_cells[objective["id"]]
                 objective_rows.append(
                     {
                         "objective_id": objective["id"],
                         "objective_slug": objective["slug"],
                         "objective_label": objective["label"],
-                        "student_count": objective_student_count[objective["id"]],
-                        "counts": objective_counts[objective["id"]],
-                        "rosters": objective_rosters[objective["id"]],
+                        "student_count": cell["student_count"],
+                        "counts": cell["counts"],
+                        "rosters": cell["rosters"],
                         "criteria": criteria,
                     }
                 )
@@ -1489,193 +1500,121 @@ class ManagerAnalyticsService:
     async def get_authoring_insights(
         self, *, module_id: int | None = None
     ) -> dict[str, Any]:
-        """Deterministic, evidence-derived authoring/coaching insights (no LLM):
+        """Deterministic, evidence-derived authoring insights (no LLM):
 
-        - ``per_exercise_criteria`` (A1): for each exercise, for each *targeted*
-          mastery criterion, the per-status student counts (plus ``not_observed``)
-          attributable to that exercise — built from evidence events tagged to the
-          exercise, denominated by the students who attempted it.
-        - ``criterion_bottlenecks`` (A2): criteria ranked by cohort stall rate
-          (share of students with a state stuck at partial/struggling/misconception).
-        - ``coverage_gaps`` (A3): approved criteria targeted by no exercise, or
-          targeted but never observed for anyone — permanent mastery blockers.
+        - ``criterion_bottlenecks``: the per-exercise outcome keyed by criterion.
+          Across the exercises that target a criterion, each assessed student's
+          best status on it (``report_rules.best_criterion_statuses``) — mastered,
+          partial, or none — plus who surfaced a misconception on it. Ranked by
+          the share with none: the criterion the exercises fail to draw out. It is
+          built from the per-exercise rows' own criterion breakdown, so the two
+          cannot disagree.
+        - ``coverage_gaps``: approved criteria targeted by no exercise, or
+          targeted but never actually observed for anyone.
         """
         objectives = await self._objectives_by_id()
         if module_id is not None:
             objectives = {
                 oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
             }
-        objective_by_run_slug = {
-            (obj["course_run_id"], obj["slug"]): obj for obj in objectives.values()
-        }
-
-        criteria = await self._all_criteria_full()
+        criteria = [c for c in await self._all_criteria_full() if c["objective_id"] in objectives]
         criteria_by_id = {c["id"]: c for c in criteria}
-        criteria_by_objective: dict[int, list[dict[str, Any]]] = defaultdict(list)
-        uid_to_crit_by_objective: dict[int, dict[str, dict[str, Any]]] = defaultdict(dict)
-        for crit in criteria:
-            if crit["objective_id"] not in objectives:
-                continue
-            criteria_by_objective[crit["objective_id"]].append(crit)
-            uid_to_crit_by_objective[crit["objective_id"]][crit["criterion_uid"]] = crit
+        funnel = (await self.get_engagement(module_id=module_id))["funnel"]
 
-        targeting = await self._load_exercise_targeting()
-        exercise_targets: dict[int, dict[str, Any]] = {}
-        targeted_criterion_ids: set[int] = set()
-        for ex_id, ex in targeting.items():
-            if module_id is not None and ex["module_id"] != module_id:
-                continue
-            crit_ids: list[int] = []
-            for slug in ex["objective_slugs"]:
-                objective = objective_by_run_slug.get((ex["course_run_id"], slug))
-                if objective is None:
+        rank = {"not_observed": 0, "struggling": 1, "partial": 2, "mastered": 3}
+        aggregated: dict[int, dict[str, Any]] = {}
+        for exercise in funnel:
+            for crit_row in exercise["criteria"]:
+                cid = crit_row["criterion_id"]
+                if cid not in criteria_by_id:
                     continue
-                selected_uids = ex["criteria_uids_by_slug"].get(slug) or []
-                if selected_uids:
-                    chosen = [
-                        uid_to_crit_by_objective[objective["id"]][uid]
-                        for uid in selected_uids
-                        if uid in uid_to_crit_by_objective[objective["id"]]
-                    ]
-                else:
-                    chosen = sorted(
-                        criteria_by_objective.get(objective["id"], []),
-                        key=lambda c: (c["position"], c["id"]),
-                    )
-                crit_ids.extend(c["id"] for c in chosen)
-            if crit_ids:
-                exercise_targets[ex_id] = {**ex, "criterion_ids": crit_ids}
-                targeted_criterion_ids.update(crit_ids)
-
-        events = await self._evidence_events()
-        attempters: dict[int, set[str]] = defaultdict(set)
-        async with self._repo._conn.execute(
-            "SELECT exercise_id, user_id FROM sessions"
-            " WHERE exercise_id IS NOT NULL AND user_id IS NOT NULL"
-        ) as cur:
-            for ex_id, uid in await cur.fetchall():
-                attempters[ex_id].add(str(uid))
-        observed_criterion_ids: set[int] = set()
-        # Latest event per (exercise, criterion, user) → its status verdict.
-        latest_verdict: dict[tuple[int, int, str], tuple[str, str]] = {}
-        for event in events:
-            if event.criterion_id is not None:
-                observed_criterion_ids.add(event.criterion_id)
-            if event.exercise_id is not None:
-                attempters[event.exercise_id].add(str(event.user_id))
-            if event.exercise_id is None or event.criterion_id is None:
-                continue
-            key = (event.exercise_id, event.criterion_id, str(event.user_id))
-            prev = latest_verdict.get(key)
-            if prev is None or event.created_at > prev[0]:
-                latest_verdict[key] = (event.created_at, event.status)
-
-        # `insufficient_evidence` is retired from the extractor's vocabulary but is
-        # still the catch-all bucket key below, and still appears on legacy rows.
-        scored_keys = ("mastered", "partial", "struggling", "misconception", "insufficient_evidence")
-        per_exercise_criteria = []
-        for ex_id, ex in exercise_targets.items():
-            attempter_set = attempters.get(ex_id, set())
-            criterion_rows = []
-            for cid in ex["criterion_ids"]:
-                crit = criteria_by_id.get(cid)
-                if crit is None:
-                    continue
-                counts = {key: 0 for key in scored_keys}
-                observed_users = 0
-                for uid in attempter_set:
-                    verdict = latest_verdict.get((ex_id, cid, uid))
-                    if verdict is None:
-                        continue
-                    observed_users += 1
-                    status = verdict[1]
-                    counts[status if status in counts else "insufficient_evidence"] += 1
-                counts["not_observed"] = max(0, len(attempter_set) - observed_users)
-                objective = objectives.get(crit["objective_id"])
-                criterion_rows.append(
-                    {
-                        "criterion_id": cid,
-                        "criterion_label": crit["label"],
-                        "objective_slug": objective["slug"] if objective else None,
-                        "counts": counts,
-                    }
+                bucket = aggregated.setdefault(
+                    cid, {"exercises": set(), "best": {}, "misconception": {}}
                 )
-            per_exercise_criteria.append(
-                {
-                    "exercise_id": ex_id,
-                    "exercise_title": ex["title"],
-                    "exercise_slug": ex["slug"],
-                    "attempted_count": len(attempter_set),
-                    "criteria": criterion_rows,
-                }
-            )
-        per_exercise_criteria.sort(key=lambda row: (row["exercise_title"] or "", row["exercise_id"]))
+                bucket["exercises"].add(exercise["exercise_id"])
+                for status, entries in crit_row["rosters"].items():
+                    for entry in entries:
+                        name = entry["user_id"]
+                        if status == "misconception":
+                            bucket["misconception"].setdefault(name, entry)
+                            continue
+                        current = bucket["best"].get(name)
+                        if current is None or rank[status] > rank[current[0]]:
+                            bucket["best"][name] = (status, entry)
 
-        # A2: cohort criterion bottlenecks, from rolled-up criterion states.
-        state_tally: dict[int, dict[str, int]] = defaultdict(
-            lambda: {"total": 0, "stalled": 0, "mastered": 0}
-        )
-        # Rewriting a criterion means reading how students failed it, so the
-        # stall count carries the students it counted.
-        bottleneck_users = await self._load_users()
-        bottleneck_events = await self._event_index()
-        bottleneck_rosters: dict[int, dict[str, list[dict[str, Any]]]] = defaultdict(
-            lambda: {"students": [], "stalled": [], "mastered": []}
-        )
-        if self._evidence_repo is not None:
-            for state in await self._evidence_repo.list_all_criterion_states():
-                crit = criteria_by_id.get(state.criterion_id)
-                if crit is None or crit["objective_id"] not in objectives:
-                    continue
-                bucket = state_tally[state.criterion_id]
-                bucket["total"] += 1
-                entry = _roster_entry(
-                    bottleneck_users.get(_as_user_key(state.user_id)),
-                    user_id=state.user_id,
-                    detail=state.current_status,
-                    evidence_link=self._event_link(
-                        bottleneck_events.get(state.latest_evidence_event_id)
-                    ),
-                )
-                rosters = bottleneck_rosters[state.criterion_id]
-                rosters["students"].append(entry)
-                if state.current_status == "mastered":
-                    bucket["mastered"] += 1
-                    rosters["mastered"].append(entry)
-                elif state.current_status in {"partial", "struggling", "misconception"}:
-                    bucket["stalled"] += 1
-                    rosters["stalled"].append(entry)
         criterion_bottlenecks = []
-        for cid, bucket in state_tally.items():
-            if bucket["total"] == 0:
-                continue
+        for cid, bucket in aggregated.items():
             crit = criteria_by_id[cid]
             objective = objectives.get(crit["objective_id"])
+            rosters: dict[str, list[dict[str, Any]]] = {
+                "students": [], "mastered": [], "partial": [], "none": [], "misconception": [],
+            }
+            for name, (status, entry) in sorted(bucket["best"].items()):
+                rosters["students"].append(entry)
+                rosters[status if status in ("mastered", "partial") else "none"].append(entry)
+            rosters["misconception"] = [entry for _, entry in sorted(bucket["misconception"].items())]
+            students = len(rosters["students"])
+            if students == 0:
+                continue
             criterion_bottlenecks.append(
                 {
                     "criterion_id": cid,
                     "criterion_label": crit["label"],
                     "objective_slug": objective["slug"] if objective else None,
                     "objective_label": objective["label"] if objective else None,
-                    "student_count": bucket["total"],
-                    "stalled_count": bucket["stalled"],
-                    "mastered_count": bucket["mastered"],
-                    "stall_rate": bucket["stalled"] / bucket["total"],
-                    "rosters": bottleneck_rosters[cid],
+                    "exercise_count": len(bucket["exercises"]),
+                    "student_count": students,
+                    "mastered_count": len(rosters["mastered"]),
+                    "partial_count": len(rosters["partial"]),
+                    "none_count": len(rosters["none"]),
+                    "misconception_count": len(rosters["misconception"]),
+                    "none_rate": len(rosters["none"]) / students,
+                    "rosters": rosters,
                 }
             )
         criterion_bottlenecks.sort(
-            key=lambda r: (-r["stall_rate"], -r["stalled_count"], r["criterion_label"])
+            key=lambda r: (-r["none_rate"], -r["none_count"], r["criterion_label"])
         )
 
-        # A3: coverage gaps — criteria targeted by no exercise, or never observed.
+        targeted_criterion_ids: set[int] = set()
+        objective_by_run_slug = {
+            (obj["course_run_id"], obj["slug"]): obj for obj in objectives.values()
+        }
+        uid_to_crit_by_objective: dict[int, dict[str, int]] = defaultdict(dict)
+        criteria_ids_by_objective: dict[int, list[int]] = defaultdict(list)
+        for crit in criteria:
+            uid_to_crit_by_objective[crit["objective_id"]][crit["criterion_uid"]] = crit["id"]
+            criteria_ids_by_objective[crit["objective_id"]].append(crit["id"])
+        for ex in (await self._load_exercise_targeting()).values():
+            if module_id is not None and ex["module_id"] != module_id:
+                continue
+            for slug in ex["objective_slugs"]:
+                objective = objective_by_run_slug.get((ex["course_run_id"], slug))
+                if objective is None:
+                    continue
+                selected = ex["criteria_uids_by_slug"].get(slug) or []
+                if selected:
+                    targeted_criterion_ids.update(
+                        uid_to_crit_by_objective[objective["id"]][uid]
+                        for uid in selected
+                        if uid in uid_to_crit_by_objective[objective["id"]]
+                    )
+                else:
+                    targeted_criterion_ids.update(criteria_ids_by_objective[objective["id"]])
+
+        # Observed means the extractor said something about the student on it.
+        # A `not_observed` event is the extractor saying the session never got
+        # there, which is the gap itself rather than evidence against it.
+        observed_criterion_ids = {
+            event.criterion_id
+            for event in await self._evidence_events()
+            if event.criterion_id is not None
+            and event.status in ("mastered", "partial", "struggling", "misconception")
+        }
         coverage_gaps = []
         for crit in criteria:
-            if crit["objective_id"] not in objectives:
-                continue
             targeted = crit["id"] in targeted_criterion_ids
-            observed = crit["id"] in observed_criterion_ids
-            if targeted and observed:
+            if targeted and crit["id"] in observed_criterion_ids:
                 continue
             objective = objectives.get(crit["objective_id"])
             coverage_gaps.append(
@@ -1692,7 +1631,6 @@ class ManagerAnalyticsService:
         )
 
         return {
-            "per_exercise_criteria": per_exercise_criteria,
             "criterion_bottlenecks": criterion_bottlenecks,
             "coverage_gaps": coverage_gaps,
         }
@@ -1795,20 +1733,16 @@ class ManagerAnalyticsService:
         targeted_count = len(targeted_ids)
         users = await self._load_users()
 
-        # Latest verdict per (conv_id, targeted criterion) for this exercise.
-        by_conv: dict[str, dict[int, tuple[str, str]]] = defaultdict(dict)
-        if self._evidence_repo is not None and targeted_ids:
+        # Every event per conversation: the rollup is the best status reached on
+        # each targeted criterion, with misconceptions counted beside it. The
+        # latest event used to win, so a misconception written just after a
+        # partial demonstration replaced it.
+        events_by_conv: dict[str, list[LearningEvidenceEvent]] = defaultdict(list)
+        if self._evidence_repo is not None:
             for event in await self._evidence_repo.list_events(exercise_id=exercise_id):
-                if event.criterion_id is None or event.criterion_id not in targeted_ids:
-                    continue
-                bucket = by_conv[event.conv_id]
-                prev = bucket.get(event.criterion_id)
-                if prev is None or event.created_at > prev[0]:
-                    bucket[event.criterion_id] = (event.created_at, event.status)
+                if event.conv_id:
+                    events_by_conv[event.conv_id].append(event)
 
-        # `insufficient_evidence` is retired from the extractor's vocabulary but is
-        # still the catch-all bucket key below, and still appears on legacy rows.
-        scored_keys = ("mastered", "partial", "struggling", "misconception", "insufficient_evidence")
         async with self._repo._conn.execute(
             """
             SELECT s.conv_id, s.kind, s.conversation_title, s.user_id,
@@ -1828,19 +1762,14 @@ class ManagerAnalyticsService:
 
         items = []
         for conv_id, kind, title, user_id, created_at, last_message_at, archived in rows:
-            counts = {key: 0 for key in scored_keys}
-            verdicts = by_conv.get(conv_id, {})
-            for _, status in verdicts.values():
-                counts[status if status in counts else "insufficient_evidence"] += 1
-            counts["not_observed"] = max(0, targeted_count - len(verdicts))
-            if targeted_count == 0:
-                rollup = "no_criteria"
-            elif not verdicts:
-                rollup = "not_observed"
-            elif counts["mastered"] == targeted_count:
-                rollup = "all_mastered"
-            else:
-                rollup = "partial"
+            conv_events = events_by_conv.get(conv_id, [])
+            best = report_rules.best_criterion_statuses(conv_events, targeted_ids)
+            counts = {
+                status: sum(1 for cid in targeted_ids if best.get(cid, "not_observed") == status)
+                for status in ("mastered", "partial", "struggling", "not_observed")
+            }
+            rollup = report_rules.demonstration(best, targeted_ids) or "no_criteria"
+            misconception_count = sum(1 for event in conv_events if event.status == "misconception")
             user = users.get(user_id)
             items.append(
                 {
@@ -1858,6 +1787,7 @@ class ManagerAnalyticsService:
                     "targeted_criteria_count": targeted_count,
                     "mastery_counts": counts,
                     "mastery_rollup": rollup,
+                    "misconception_count": misconception_count,
                 }
             )
         return {

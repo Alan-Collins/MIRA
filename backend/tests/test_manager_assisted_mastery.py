@@ -203,16 +203,18 @@ def test_capped_rows_name_the_kind_of_help_and_link_to_the_evidence(client: Test
     assert by_slug["variable-scope"]["evidence_link"]
 
 
-def test_per_objective_shows_the_assisted_share_of_mastery_evidence(client: TestClient) -> None:
+def test_per_objective_shows_the_share_of_students_who_only_showed_mastery_with_help(
+    client: TestClient,
+) -> None:
     token = _manager_token(client)
     _seed(client)
 
     data = _get(client, token)
     scope = next(r for r in data["by_objective"] if r["objective_slug"] == "variable-scope")
 
-    # Two mastery demonstrations, one of them scaffolded.
-    assert scope["mastery_event_count"] == 2
-    assert scope["assisted_event_count"] == 1
+    # Two students showed mastery; one only ever with a popup's help.
+    assert scope["mastery_student_count"] == 2
+    assert scope["assisted_student_count"] == 1
     assert scope["assisted_share"] == 0.5
     assert scope["capped_student_count"] == 1
 

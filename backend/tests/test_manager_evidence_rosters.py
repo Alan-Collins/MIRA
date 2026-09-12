@@ -177,16 +177,7 @@ async def test_mastery_grid_cells_carry_their_students(service, seeded):
 
     criterion = objective["criteria"][0]
     assert _names(criterion["rosters"]["partial"]) == ["carol"]
-
-
-async def test_criterion_bottlenecks_carry_stalled_and_mastered_students(service, seeded):
-    authoring = await service.get_authoring_insights()
-    row = authoring["criterion_bottlenecks"][0]
-
-    assert row["stalled_count"] == 2
-    assert _names(row["rosters"]["stalled"]) == ["bob", "carol"]
-    assert _names(row["rosters"]["mastered"]) == ["alice"]
-    assert _names(row["rosters"]["students"]) == ["alice", "bob", "carol"]
+    assert _names(criterion["rosters"]["students"]) == ["alice", "bob", "carol"]
 
 
 async def test_rosters_are_named_for_display_not_by_raw_id(service, seeded):
@@ -301,13 +292,29 @@ async def test_hidden_tests_passed_with_nothing_shown_name_the_students(
     assert _names(row["rosters"]["passed_without_demonstration"]) == ["carol"]
 
 
-async def test_assisted_share_by_objective_carries_its_events(service, seeded_exercise):
+async def test_criterion_bottlenecks_carry_the_students_behind_each_outcome(service, seeded_exercise):
+    authoring = await service.get_authoring_insights()
+    row = authoring["criterion_bottlenecks"][0]
+
+    assert _names(row["rosters"]["mastered"]) == ["alice"]
+    assert _names(row["rosters"]["partial"]) == ["bob"]
+    # Carol's only evidence on the exercise names no criterion.
+    assert _names(row["rosters"]["none"]) == ["carol"]
+    assert _names(row["rosters"]["students"]) == ["alice", "bob", "carol"]
+
+
+async def test_assisted_share_by_objective_counts_students_not_events(service, seeded_exercise):
+    """Alice has two mastery events and carol one assisted one; the extractor
+    writing more items for alice must not halve the share."""
     assisted = await service.get_assisted_mastery()
     row = assisted["by_objective"][0]
 
+    assert row["mastery_student_count"] == 2
+    assert row["assisted_student_count"] == 1
+    assert row["assisted_share"] == 0.5
     rosters = row["rosters"]
-    assert _names(rosters["mastery_events"]) == ["alice", "alice", "carol"]
-    assert _names(rosters["assisted_events"]) == ["carol"]
+    assert _names(rosters["mastery_students"]) == ["alice", "carol"]
+    assert _names(rosters["assisted_students"]) == ["carol"]
     assert "evidence_link" not in row
 
 

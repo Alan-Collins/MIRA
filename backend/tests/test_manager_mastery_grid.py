@@ -79,7 +79,7 @@ async def _crit_state(evidence_repo, *, user_id, run_id, objective_id, criterion
 
 
 @pytest.fixture
-async def seeded(course_repo: CourseRepository, evidence_repo: EvidenceRepository):
+async def seeded(sqlite_repo, course_repo: CourseRepository, evidence_repo: EvidenceRepository):
     run = await course_repo.create_run(
         run_uid="run-1", template_id=None, slug="cs1", title="CS1"
     )
@@ -108,25 +108,39 @@ async def seeded(course_repo: CourseRepository, evidence_repo: EvidenceRepositor
     c1 = await course_repo.create_criterion(obj_a.id, position=0, label="knows what str is")
     c2 = await course_repo.create_criterion(obj_a.id, position=1, label="knows what int is")
 
-    # obj_a: one of each meaningful status across four students.
-    await _obj_state(evidence_repo, user_id=1, run_id=run.id, objective_id=obj_a.id, status="mastered")
-    await _obj_state(evidence_repo, user_id=2, run_id=run.id, objective_id=obj_a.id, status="partial")
-    await _obj_state(evidence_repo, user_id=3, run_id=run.id, objective_id=obj_a.id, status="misconception")
+    # obj_a, by criterion progress: alice both criteria (mastered), bob one of two
+    # (partial), carol struggling, dave assessed with nothing observed.
+    for user_id, statuses in ((1, {c1: "mastered", c2: "mastered"}), (2, {c1: "mastered"}), (3, {c1: "struggling"})):
+        for criterion, status in statuses.items():
+            await _crit_state(evidence_repo, user_id=user_id, run_id=run.id, objective_id=obj_a.id,
+                              criterion_id=criterion.id, status=status)
+        # The stored objective status is deliberately *not* what the grid reads.
+        await _obj_state(evidence_repo, user_id=user_id, run_id=run.id, objective_id=obj_a.id,
+                         status="misconception")
     await _obj_state(evidence_repo, user_id=4, run_id=run.id, objective_id=obj_a.id, status="not_observed")
-    # obj_b: a single struggling student.
+    # Alice also holds an open misconception on c1 — alongside her mastery, not instead of it.
+    await sqlite_repo.ensure_session("conv-alice", kind="student", user_id="1")
+    await evidence_repo.append_event(
+        event_uid="ev-mis", user_id="1", course_run_id=run.id, objective_id=obj_a.id,
+        criterion_id=c1.id, exercise_id=None, conv_id="conv-alice", session_id=None,
+        status="misconception", evidence_kind="explanation", evidence_excerpt="x",
+        interpretation="thinks str is numeric", confidence="high",
+    )
+    # obj_b (no criteria, a legacy row): a single struggling student.
     await _obj_state(evidence_repo, user_id=1, run_id=run.id, objective_id=obj_b.id, status="struggling")
-    # obj_c (no module): insufficient evidence.
+    # obj_c (no criteria): retired insufficient_evidence reads as not observed.
     await _obj_state(evidence_repo, user_id=1, run_id=run.id, objective_id=obj_c.id, status="insufficient_evidence")
-
-    # criterion c1: two students mastered; c2: no states (all zero).
-    await _crit_state(evidence_repo, user_id=1, run_id=run.id, objective_id=obj_a.id, criterion_id=c1.id, status="mastered")
-    await _crit_state(evidence_repo, user_id=2, run_id=run.id, objective_id=obj_a.id, criterion_id=c1.id, status="mastered")
 
     return {
         "run": run, "m1": m1, "m2": m2, "m3": m3,
         "obj_a": obj_a, "obj_b": obj_b, "obj_c": obj_c,
         "c1": c1, "c2": c2,
     }
+
+
+def _obj(grid, module_title, slug):
+    module = next(m for m in grid["modules"] if m["module_title"] == module_title)
+    return next(o for o in module["objectives"] if o["objective_slug"] == slug)
 
 
 async def test_modules_grouped_and_ordered_by_position(service, seeded):
@@ -136,41 +150,41 @@ async def test_modules_grouped_and_ordered_by_position(service, seeded):
     assert titles == ["Python 1", "Python 2", "Python 3"]
 
 
-async def test_objective_rollup_counts(service, seeded):
-    grid = await service.get_mastery_grid()
-    m1 = next(m for m in grid["modules"] if m["module_title"] == "Python 1")
-    obj = next(o for o in m1["objectives"] if o["objective_slug"] == "python-types")
+async def test_objective_counts_come_from_criterion_progress(service, seeded):
+    obj = _obj(await service.get_mastery_grid(), "Python 1", "python-types")
     assert obj["student_count"] == 4
     assert obj["counts"] == {
         "mastered": 1,
         "partial": 1,
-        "struggling": 0,
-        "misconception": 1,
-        "insufficient_evidence": 0,
+        "struggling": 1,
         "not_observed": 1,
+        "misconception": 1,
     }
 
 
-async def test_criteria_nested_with_counts(service, seeded):
-    grid = await service.get_mastery_grid()
-    m1 = next(m for m in grid["modules"] if m["module_title"] == "Python 1")
-    obj = next(o for o in m1["objectives"] if o["objective_slug"] == "python-types")
-    labels = [c["label"] for c in obj["criteria"]]
-    # ordered by position
-    assert labels == ["knows what str is", "knows what int is"]
-    c1 = obj["criteria"][0]
-    assert c1["counts"]["mastered"] == 2
-    # c2 has no states -> all zero
-    c2 = obj["criteria"][1]
-    assert sum(c2["counts"].values()) == 0
+async def test_the_status_columns_sum_to_the_shown_denominator(service, seeded):
+    obj = _obj(await service.get_mastery_grid(), "Python 1", "python-types")
+    counts = obj["counts"]
+    assert counts["mastered"] + counts["partial"] + counts["struggling"] + counts["not_observed"] == obj["student_count"]
 
 
-async def test_objective_with_insufficient_evidence_grouped_under_its_module(service, seeded):
-    grid = await service.get_mastery_grid()
-    module = next(m for m in grid["modules"] if m["module_title"] == "Python 3")
-    obj = next(o for o in module["objectives"] if o["objective_slug"] == "orphan")
-    assert obj["counts"]["insufficient_evidence"] == 1
-    assert obj["criteria"] == []
+async def test_criteria_nested_with_counts_and_their_own_denominator(service, seeded):
+    obj = _obj(await service.get_mastery_grid(), "Python 1", "python-types")
+    assert [c["label"] for c in obj["criteria"]] == ["knows what str is", "knows what int is"]
+    c1, c2 = obj["criteria"]
+    assert c1["student_count"] == 3
+    assert c1["counts"] == {"mastered": 2, "partial": 0, "struggling": 1, "not_observed": 0, "misconception": 1}
+    assert [e["username"] for e in c1["rosters"]["misconception"]] == ["alice"]
+    assert c2["student_count"] == 1
+    assert c2["counts"]["mastered"] == 1
+
+
+async def test_an_objective_without_criteria_reads_its_stored_status(service, seeded):
+    assert _obj(await service.get_mastery_grid(), "Python 2", "loops")["counts"]["struggling"] == 1
+    orphan = _obj(await service.get_mastery_grid(), "Python 3", "orphan")
+    assert orphan["counts"]["not_observed"] == 1
+    assert "insufficient_evidence" not in orphan["counts"]
+    assert orphan["criteria"] == []
 
 
 async def test_empty_when_no_states(service, course_repo):

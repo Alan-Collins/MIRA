@@ -252,7 +252,7 @@ def test_authoring_insights_requires_manager_and_returns_sections(client: TestCl
         "/manager/analytics/authoring-insights",
         headers={"Authorization": f"Bearer {token}"},
     ).json()
-    assert set(data) == {"per_exercise_criteria", "criterion_bottlenecks", "coverage_gaps"}
+    assert set(data) == {"criterion_bottlenecks", "coverage_gaps"}
 
 
 def test_exercise_history_route_404_for_unknown_exercise(client: TestClient):

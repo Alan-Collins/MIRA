@@ -111,12 +111,18 @@ def test_the_calibration_report_still_labels_it() -> None:
     assert "insufficient_evidence" in STATUS_LABELS
 
 
-def test_the_analytics_catch_all_bucket_still_exists() -> None:
-    """`counts[status if status in counts else "insufficient_evidence"]` uses it as
-    the fallback key. Removing it raises KeyError on any unrecognised status."""
-    import inspect
+def test_the_reports_read_a_legacy_insufficient_evidence_row_as_not_observed() -> None:
+    """Legacy rows still carry the value. The reports used to need a catch-all
+    count bucket for it; they now read it through `report_rules`, which must keep
+    treating it as an absence rather than raising or counting it as progress."""
+    from mira.manager.report_rules import best_criterion_statuses, criterion_progress
+    from mira.storage.evidence_repository import LearningEvidenceEvent
 
-    from mira.manager import analytics_service
-
-    source = inspect.getsource(analytics_service)
-    assert 'else "insufficient_evidence"' in source
+    assert criterion_progress([1], {1: "insufficient_evidence"})["status"] == "not_observed"
+    legacy = LearningEvidenceEvent(
+        id=1, event_uid="ev-1", user_id="1", course_run_id=1, objective_id=1, criterion_id=1,
+        exercise_id=1, conv_id="c", session_id=None, status="insufficient_evidence",
+        evidence_kind="not_observed", evidence_excerpt="", interpretation="", confidence="low",
+        source_json={}, created_at="2026-01-01T00:00:00+00:00",
+    )
+    assert best_criterion_statuses([legacy], {1}) == {}
