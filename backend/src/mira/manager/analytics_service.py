@@ -28,6 +28,13 @@ from ..storage.evidence_repository import (
 from ..course.visibility import is_window_visible
 from ..learning.state_service import ASSISTED_CONTEXTS as _ASSISTED_CONTEXTS
 from ..storage.exercise_repository import ExerciseRepository
+from ..storage.user_exercise_state_repository import UserExerciseStateRepository
+from ..exercise.completion_service import (
+    ExerciseCompletionResolver,
+    completion_uids_from_exercise,
+)
+from ..exercise.state_aggregation import aggregate_state, completion_summary
+from . import report_rules
 from ..storage.profile_repository import ProfileRepository
 from ..storage.sqlite import SqliteRepository
 
@@ -110,37 +117,6 @@ def _as_user_key(user_id: Any) -> Any:
         return int(user_id)
     except (TypeError, ValueError):
         return user_id
-
-
-def _completion_columns(row: dict[str, Any] | None) -> dict[str, Any]:
-    """The completion/mastery half of a per-exercise row.
-
-    An exercise nobody has completed still gets a row — the funnel is the list
-    of exercises, and completion only ever added columns to it — so absence has
-    to render as zeroes rather than as missing keys.
-    """
-    if row is None:
-        return {
-            "objectives": [],
-            "completed_count": 0,
-            "mastered_student_count": 0,
-            "completed_without_mastery_count": 0,
-            "popup_session_count": 0,
-            "popup_user_count": 0,
-            "rosters": {"completed": [], "mastered": [], "without_mastery": []},
-        }
-    return {
-        key: row[key]
-        for key in (
-            "objectives",
-            "completed_count",
-            "mastered_student_count",
-            "completed_without_mastery_count",
-            "popup_session_count",
-            "popup_user_count",
-            "rosters",
-        )
-    }
 
 
 def _date_range(start: str, end: str) -> list[str]:
@@ -413,7 +389,6 @@ class ManagerAnalyticsService:
     ) -> dict[str, Any]:
         users = await self._load_users()
         exercises = await self._load_exercises()
-        popup_usage = await self._popup_usage_by_exercise()
         events = await self._evidence_events()
 
         # Module filter: scope evidence to events whose exercise belongs to the
@@ -431,7 +406,6 @@ class ManagerAnalyticsService:
             exercises=exercises,
             users=users,
             at=at,
-            popup_usage=popup_usage,
             module_id=module_id,
             events=events,
         )
@@ -443,12 +417,24 @@ class ManagerAnalyticsService:
                     {e.exercise_id for e in scoped_events if e.exercise_id is not None}
                 ),
             },
-            "headline": self._headline(objectives, users=users),
+            "headline": self._headline(
+                objectives,
+                users=users,
+                funnel=(await self.get_engagement(module_id=module_id, at=at))["funnel"],
+            ),
             "objectives": objectives,
         }
 
+    # An exercise is flagged as not drawing out its criteria only once enough
+    # students have been assessed that one of them cannot decide it.
+    _NONE_DEMONSTRATED_MIN_ASSESSED = 3
+
     def _headline(
-        self, objectives: dict[str, Any], *, users: dict[int, _UserSummary]
+        self,
+        objectives: dict[str, Any],
+        *,
+        users: dict[int, _UserSummary],
+        funnel: list[dict[str, Any]],
     ) -> dict[str, int]:
         """The figures Overview leads with — what is wrong right now.
 
@@ -470,11 +456,17 @@ class ManagerAnalyticsService:
             ),
             "open_misconceptions": misconceptions + (unparented["open_count"] if unparented else 0),
             "objectives_with_regressions": len(objectives["regressions"]),
-            "exercises_completed_without_mastery": objectives[
-                "_exercises_completed_without_mastery"
-            ],
-            "hidden_tests_passed_without_mastery": sum(
-                row["passed_without_mastery_count"] for row in objectives["hidden_test_results"]
+            # Most assessed students showed none of the criteria it targets:
+            # the exercise itself is not drawing them out.
+            "exercises_mostly_none_demonstrated": sum(
+                1
+                for row in funnel
+                if row["demonstration_applicable"]
+                and row["assessed_count"] >= self._NONE_DEMONSTRATED_MIN_ASSESSED
+                and row["demonstrated_none_count"] * 2 > row["assessed_count"]
+            ),
+            "hidden_tests_passed_without_demonstration": sum(
+                row["passed_without_demonstration_count"] for row in funnel
             ),
         }
 
@@ -744,7 +736,7 @@ class ManagerAnalyticsService:
         by_username = {row["username"]: row for row in rows.values() if row["username"]}
         engagement = await self.get_engagement(module_id=module_id, at=at)
         for exercise in engagement["funnel"]:
-            for entry in exercise["rosters"]["unfinished"]:
+            for entry in exercise["rosters"]["not_finished"]:
                 row = by_username.get(entry["username"])
                 if row is not None:
                     row["abandoned_count"] += 1
@@ -766,26 +758,28 @@ class ManagerAnalyticsService:
     async def get_engagement(
         self, *, module_id: int | None = None, at: datetime | None = None
     ) -> dict[str, Any]:
-        """Who started an exercise, who finished it, and who came back.
+        """One exercise, end to end: reach, progress, and what it drew out.
 
         The funnel's denominator is **visibility-aware**: eligible counts the
         students who can see the exercise at ``at``, resolved through the same
-        ``is_window_visible`` gate the student routes use. The alternative —
-        everyone enrolled — is stable but counts students against work they
-        cannot reach, which reads as a cohort-wide gap that does not exist. The
-        cost is that the figure moves as windows open and close, so the payload
-        stamps the moment it was judged at.
+        ``is_window_visible`` gate the student routes use. The payload stamps the
+        moment it was judged at, because the figure moves as windows open.
+
+        The learning columns read **this exercise's own evidence** over the
+        criteria it targets (``report_rules``). They used to read the student's
+        course-wide objective status, which an open misconception anywhere
+        overrides and which needs every criterion of an objective — so a student
+        who demonstrated the idea and surfaced a misconception in one session was
+        reported as having shown nothing.
+
+        The two "done" columns come from the functions the student's own exercise
+        card uses (``aggregate_state`` / ``completion_summary``), so the manager
+        and the student cannot be told different things about the same attempt.
         """
         now = at or datetime.now(timezone.utc)
         users = await self._load_users()
         students = {uid: u for uid, u in users.items() if u.role != "manager"}
-        # Completion and mastery used to be a separate table in another section,
-        # keyed by the same exercise. Reading either alone answered half of "how
-        # is this exercise going", so they are columns on this row now.
-        completion_by_exercise = {
-            row["exercise_id"]: row
-            for row in await self._exercise_completion_vs_mastery(module_id=module_id)
-        }
+        exercise_repo = self._exercise_repo or ExerciseRepository(self._repo._conn)
 
         async with self._repo._conn.execute(
             "SELECT id, title, slug, kind, module_id, status, available_from,"
@@ -798,21 +792,16 @@ class ManagerAnalyticsService:
         if module_id is not None:
             exercise_rows = [row for row in exercise_rows if row[4] == module_id]
 
-        # Sessions per exercise × student, and whether each one ever executed
-        # anything. A run leaves a `[TERMINAL OUTPUT]` turn in the transcript
-        # everywhere except ai_assisted_dev, where that rider is stripped by
-        # design and `probe_runs` is the record instead.
+        # Turns are the student's own messages: counting the persona's replies
+        # (and the terminal-output riders) roughly doubled the figure.
         async with self._repo._conn.execute(
-            "SELECT s.conv_id, s.exercise_id, s.user_id, s.kind, s.created_at,"
+            "SELECT s.conv_id, s.exercise_id, s.user_id, s.topic_uid,"
+            "  s.last_summarized_message_id,"
             "  (SELECT COUNT(*) FROM messages m"
-            "     WHERE m.conv_id = s.conv_id AND m.hidden = 0) AS turns,"
-            "  (SELECT MAX(m.ts) FROM messages m WHERE m.conv_id = s.conv_id) AS last_ts,"
+            "     WHERE m.conv_id = s.conv_id AND m.hidden = 0 AND m.role = 'user'"
+            "       AND m.content NOT LIKE '[TERMINAL OUTPUT]%') AS turns,"
             "  (SELECT MIN(m.ts) FROM messages m WHERE m.conv_id = s.conv_id) AS first_ts,"
-            "  ((SELECT COUNT(*) FROM messages m"
-            "      WHERE m.conv_id = s.conv_id AND m.content LIKE '%[TERMINAL OUTPUT]%')"
-            "   + (SELECT COUNT(*) FROM probe_runs p WHERE p.conv_id = s.conv_id)"
-            "   + (SELECT COUNT(*) FROM hidden_test_runs h WHERE h.conv_id = s.conv_id))"
-            "   AS run_signals"
+            "  (SELECT MAX(m.ts) FROM messages m WHERE m.conv_id = s.conv_id) AS last_ts"
             " FROM sessions s"
             " WHERE s.exercise_id IS NOT NULL AND s.user_id IS NOT NULL"
             "   AND COALESCE(s.is_test_run, 0) = 0"
@@ -820,20 +809,59 @@ class ManagerAnalyticsService:
         ) as cur:
             session_rows = await cur.fetchall()
 
-        # Parent rows only: TA office hours also writes a row per topic, and
-        # counting those would report one student as several.
+        # "Students who use MIRA": anyone with a session of any kind. The whole
+        # class is not a useful denominator where not every student uses MIRA.
         async with self._repo._conn.execute(
-            "SELECT user_id, exercise_id, COALESCE(manual_status, status)"
-            " FROM user_exercise_state WHERE topic_uid = ''"
+            "SELECT DISTINCT user_id FROM sessions"
+            " WHERE user_id IS NOT NULL AND COALESCE(is_test_run, 0) = 0"
         ) as cur:
-            state_rows = await cur.fetchall()
+            mira_users = {
+                key for (value,) in await cur.fetchall()
+                if (key := _as_user_key(value)) in students
+            }
 
-        status_by_pair: dict[tuple[int, int], str] = {
-            (int(row[0]), int(row[1])): row[2] for row in state_rows
-        }
-        sessions_by_exercise: dict[int, list[Any]] = defaultdict(list)
+        async with self._repo._conn.execute(
+            "SELECT DISTINCT s_parent.exercise_id, s_parent.user_id"
+            " FROM sessions AS s_parent"
+            " JOIN sessions AS s_popup"
+            "   ON s_popup.parent_conv_id = s_parent.conv_id AND s_popup.kind = 'mentor'"
+            " WHERE s_parent.exercise_id IS NOT NULL AND s_parent.user_id IS NOT NULL"
+        ) as cur:
+            popup_users: dict[int, set[int]] = defaultdict(set)
+            for exercise_id, user_id in await cur.fetchall():
+                popup_users[exercise_id].add(_as_user_key(user_id))
+        popup_usage = await self._popup_usage_by_exercise()
+
+        sessions_by_exercise: dict[int, dict[int, list[Any]]] = defaultdict(lambda: defaultdict(list))
         for row in session_rows:
-            sessions_by_exercise[row[1]].append(row)
+            key = _as_user_key(row[2])
+            if key in students:
+                sessions_by_exercise[row[1]][key].append(row)
+
+        state_repo = UserExerciseStateRepository(self._repo._conn)
+        events = await self._evidence_events()
+        resolved = report_rules.resolved_uids(events)
+        events_by_exercise: dict[int, dict[int, list[LearningEvidenceEvent]]] = defaultdict(
+            lambda: defaultdict(list)
+        )
+        for event in events:
+            key = _as_user_key(event.user_id)
+            if event.exercise_id is not None and key in students:
+                events_by_exercise[event.exercise_id][key].append(event)
+
+        passed_by_exercise: dict[int, set[int]] = defaultdict(set)
+        if self._evidence_repo is not None:
+            for run in await self._evidence_repo.list_hidden_test_runs():
+                key = _as_user_key(run.user_id)
+                if run.status == "passed" and key in students:
+                    passed_by_exercise[run.exercise_id].add(key)
+
+        criteria_by_id = {crit["id"]: crit for crit in await self._all_criteria_full()}
+        resolver = (
+            ExerciseCompletionResolver(course_repo=self._course_repo, events_by_exercise={})
+            if self._course_repo is not None
+            else None
+        )
 
         funnel = []
         for (
@@ -863,80 +891,168 @@ class ManagerAnalyticsService:
             else:
                 eligible = set(students) if visible else set()
 
-            rows = sessions_by_exercise.get(exercise_id, [])
-            attempts_by_user: dict[int, list[Any]] = defaultdict(list)
-            for row in rows:
-                try:
-                    attempts_by_user[int(row[2])].append(row)
-                except (TypeError, ValueError):
-                    continue
-
+            exercise = await exercise_repo.get(exercise_id)
+            attempts_by_user = sessions_by_exercise.get(exercise_id, {})
+            evidence_by_user = events_by_exercise.get(exercise_id, {})
             started = set(attempts_by_user)
-            finished = {
-                uid for uid in eligible | started
-                if status_by_pair.get((uid, exercise_id)) == "finished"
-            }
-            in_progress = {
-                uid for uid in eligible | started
-                if status_by_pair.get((uid, exercise_id)) == "in_progress"
-            }
-            never_ran = {
-                uid for uid, attempts in attempts_by_user.items()
-                if not any((row[8] or 0) > 0 for row in attempts)
-            }
-            durations = [
-                _minutes_between(row[7], row[6])
-                for attempts in attempts_by_user.values()
-                for row in attempts
-            ]
-            turn_counts = [
-                row[5] for attempts in attempts_by_user.values() for row in attempts
-            ]
 
-            # Retries and unfinished sessions are per-exercise facts with
-            # per-student evidence, so they are columns on this row with the
-            # sessions behind them as rosters — not two more exercise-keyed
-            # tables asking a manager to chase individuals.
-            retried: list[dict[str, Any]] = []
-            unfinished: list[tuple[int, dict[str, Any]]] = []
+            if resolver is not None and exercise is not None:
+                selected_ids = await resolver.ids_for_uids(completion_uids_from_exercise(exercise))
+                targeted = await resolver.targeted_ids(exercise)
+            else:
+                selected_ids, targeted = set(), set()
+            targeted_order = sorted(
+                (cid for cid in targeted if cid in criteria_by_id),
+                key=lambda cid: (criteria_by_id[cid]["position"], cid),
+            )
+            completion_applicable = exercise is not None and completion_summary(
+                exercise, [], selected_criterion_ids=selected_ids, targeted_criterion_ids=targeted
+            ).state != "not_applicable"
+
+            state_rows: dict[int, list[Any]] = defaultdict(list)
+            for state in await state_repo.list_states_for_exercise_all_users(exercise_id):
+                state_rows[_as_user_key(state.user_id)].append(state)
+
+            def _latest_link(user_id: int) -> str | None:
+                attempts = attempts_by_user.get(user_id)
+                if attempts:
+                    return _evidence_link(attempts[-1][0], str(user_id), "transcript")
+                held = evidence_by_user.get(user_id)
+                if held:
+                    return self._event_link(max(held, key=lambda event: (event.created_at or "", event.id)))
+                return None
+
+            def _entry(user_id: int, detail: str | None, link: str | None = None) -> dict[str, Any]:
+                return _roster_entry(
+                    users.get(user_id),
+                    user_id=user_id,
+                    detail=detail,
+                    evidence_link=link if link is not None else _latest_link(user_id),
+                )
+
+            rosters: dict[str, list[dict[str, Any]]] = {
+                key: []
+                for key in (
+                    "not_started", "completed", "marked_done", "restarted", "not_finished",
+                    "demonstrated_all", "demonstrated_some", "demonstrated_none",
+                    "misconception", "mentor_help", "passed_without_demonstration",
+                )
+            }
+            in_progress_count = 0
+            completed: set[int] = set()
+            marked_done: set[int] = set()
+            for user_id in sorted(eligible | started | set(state_rows) | set(evidence_by_user)):
+                if exercise is None:
+                    break
+                aggregate = aggregate_state(exercise, state_rows.get(user_id, []))
+                if aggregate == "finished":
+                    marked_done.add(user_id)
+                    rosters["marked_done"].append(_entry(user_id, "marked done"))
+                elif aggregate == "in_progress":
+                    in_progress_count += 1
+                if completion_applicable and completion_summary(
+                    exercise,
+                    evidence_by_user.get(user_id, []),
+                    selected_criterion_ids=selected_ids,
+                    targeted_criterion_ids=targeted,
+                ).state == "met":
+                    completed.add(user_id)
+                    rosters["completed"].append(_entry(user_id, "assessed complete"))
+
+            for user_id in sorted((eligible & mira_users) - started):
+                rosters["not_started"].append(_entry(user_id, None))
+
             for user_id, attempts in sorted(attempts_by_user.items()):
-                user = students.get(user_id) or users.get(user_id)
-                if len(attempts) > 1:
-                    retried.append(
-                        _roster_entry(
-                            user,
-                            user_id=user_id,
-                            detail=f"{len(attempts)} attempts",
-                            evidence_link=_evidence_link(
-                                attempts[-1][0], str(user_id), "transcript"
-                            ),
-                        )
-                    )
-                if status_by_pair.get((user_id, exercise_id)) == "finished":
-                    continue
+                # Office hours opens one session per topic, so only a repeat
+                # within the same topic is a restart.
+                per_topic: dict[str, int] = defaultdict(int)
                 for row in attempts:
-                    turns = row[5] or 0
-                    ran = (row[8] or 0) > 0
-                    unfinished.append(
-                        (
-                            turns,
-                            _roster_entry(
-                                user,
-                                user_id=user_id,
-                                detail=(
-                                    f"{turns} turn{'' if turns == 1 else 's'}"
-                                    f"{', ran code' if ran else ', never ran code'}"
-                                ),
-                                evidence_link=_evidence_link(row[0], str(user_id), "transcript"),
-                            ),
+                    per_topic[row[3] or ""] += 1
+                most = max(per_topic.values())
+                if most > 1:
+                    rosters["restarted"].append(_entry(user_id, f"{most} attempts"))
+                if user_id not in marked_done and user_id not in completed:
+                    turns = sum(row[5] or 0 for row in attempts)
+                    last = max((row[7] or "" for row in attempts), default="")[:10]
+                    rosters["not_finished"].append(
+                        _entry(
+                            user_id,
+                            f"{turns} turn{'' if turns == 1 else 's'}"
+                            + (f", last active {last}" if last else ""),
                         )
                     )
-            # Fewest turns first: a session abandoned on turn two is a different
-            # problem from one abandoned near the end, and the shallow ones are
-            # the ones a manager can still do something about.
-            unfinished.sort(key=lambda pair: pair[0])
-            unfinished_entries = [entry for _, entry in unfinished]
 
+            # Summarised, or carrying evidence on this exercise: either means the
+            # pipeline has had its say, so "nothing demonstrated" is a finding
+            # rather than a summary still to come.
+            assessed = set(evidence_by_user) | {
+                user_id
+                for user_id, attempts in attempts_by_user.items()
+                if any((row[4] or 0) > 0 for row in attempts)
+            }
+            demonstration_applicable = bool(targeted_order)
+            demonstrated: dict[int, str] = {}
+            best_by_user: dict[int, dict[int, str]] = {}
+            for user_id in sorted(assessed):
+                best = report_rules.best_criterion_statuses(evidence_by_user.get(user_id, []), targeted)
+                best_by_user[user_id] = best
+                verdict = report_rules.demonstration(best, targeted)
+                if verdict is None:
+                    continue
+                demonstrated[user_id] = verdict
+                mastered = sum(1 for cid in targeted if best.get(cid) == "mastered")
+                rosters[f"demonstrated_{verdict}"].append(
+                    _entry(user_id, f"{mastered} of {len(targeted)} criteria mastered")
+                )
+
+            misconception_events: dict[int, list[LearningEvidenceEvent]] = defaultdict(list)
+            for user_id in sorted(evidence_by_user):
+                for event in evidence_by_user[user_id]:
+                    if event.status == "misconception":
+                        misconception_events[user_id].append(event)
+            for user_id, held in sorted(misconception_events.items()):
+                latest = max(held, key=lambda event: (event.created_at or "", event.id))
+                state = "still open" if latest.event_uid not in resolved else "since resolved"
+                rosters["misconception"].append(
+                    _entry(user_id, f"{latest.interpretation} ({state})", self._event_link(latest))
+                )
+
+            for user_id in sorted(popup_users.get(exercise_id, set()) & set(students)):
+                rosters["mentor_help"].append(_entry(user_id, "opened the mentor mid-exercise"))
+
+            passed = passed_by_exercise.get(exercise_id, set())
+            for user_id in sorted(passed):
+                if demonstrated.get(user_id) == "none":
+                    rosters["passed_without_demonstration"].append(
+                        _entry(user_id, "hidden tests passed, no targeted criterion shown")
+                    )
+
+            criteria = []
+            for cid in targeted_order:
+                crit_rosters: dict[str, list[dict[str, Any]]] = {
+                    key: [] for key in ("mastered", "partial", "struggling", "not_observed", "misconception")
+                }
+                for user_id in sorted(assessed):
+                    best_status = best_by_user.get(user_id, {}).get(cid, "not_observed")
+                    crit_rosters[best_status].append(_entry(user_id, best_status))
+                for user_id, held in sorted(misconception_events.items()):
+                    for event in held:
+                        if event.criterion_id == cid:
+                            crit_rosters["misconception"].append(
+                                _entry(user_id, event.interpretation, self._event_link(event))
+                            )
+                            break
+                criteria.append(
+                    {
+                        "criterion_id": cid,
+                        "criterion_label": criteria_by_id[cid]["label"],
+                        "counts": {key: len(value) for key, value in crit_rosters.items()},
+                        "rosters": crit_rosters,
+                    }
+                )
+
+            all_attempts = [row for attempts in attempts_by_user.values() for row in attempts]
+            usage = popup_usage.get(exercise_id, {})
             funnel.append(
                 {
                     "exercise_id": exercise_id,
@@ -948,27 +1064,34 @@ class ManagerAnalyticsService:
                     "visibility_reason": reason,
                     "eligible_count": len(eligible),
                     "started_count": len(started),
-                    "in_progress_count": len(in_progress),
-                    # The student's own flag, from `user_exercise_state`. Named
-                    # apart from `completed_count` — the extractor's verdict on
-                    # the transcript — because a gap between the two is a real
-                    # thing to notice, and "finished"/"completed" hid it.
-                    "marked_done_count": len(finished),
-                    "never_started_count": len(eligible - started),
-                    "never_ran_count": len(never_ran),
-                    "session_count": len(rows),
-                    "median_minutes": _median(durations),
-                    "median_turns": _median(turn_counts),
-                    "retried_count": len(retried),
-                    "unfinished_count": len(unfinished_entries),
-                    **_completion_columns(completion_by_exercise.get(exercise_id)),
+                    "not_started_count": len(rosters["not_started"]),
+                    "in_progress_count": in_progress_count,
+                    # The student's own flag. Named apart from `completed_count`
+                    # — the assessed verdict — because a gap between the two is a
+                    # real thing to notice.
+                    "marked_done_count": len(marked_done),
+                    "completion_applicable": completion_applicable,
+                    "completed_count": len(completed),
+                    "restarted_count": len(rosters["restarted"]),
+                    "not_finished_count": len(rosters["not_finished"]),
+                    "assessed_count": len(assessed),
+                    "demonstration_applicable": demonstration_applicable,
+                    "demonstrated_all_count": len(rosters["demonstrated_all"]),
+                    "demonstrated_some_count": len(rosters["demonstrated_some"]),
+                    "demonstrated_none_count": len(rosters["demonstrated_none"]),
+                    "misconception_count": len(rosters["misconception"]),
+                    "mentor_help_count": len(rosters["mentor_help"]),
+                    "tests_passed_count": len(passed),
+                    "passed_without_demonstration_count": len(rosters["passed_without_demonstration"]),
+                    "session_count": len(all_attempts),
+                    "median_minutes": _median([_minutes_between(row[6], row[7]) for row in all_attempts]),
+                    "median_turns": _median([row[5] for row in all_attempts]),
+                    "popup_session_count": usage.get("popup_session_count", 0),
+                    "popup_user_count": usage.get("popup_user_count", 0),
+                    "criteria": criteria,
+                    "rosters": rosters,
                 }
             )
-            funnel[-1]["rosters"] = {
-                **funnel[-1]["rosters"],
-                "retried": retried,
-                "unfinished": unfinished_entries,
-            }
 
         return {"at": now.isoformat(), "funnel": funnel}
 
@@ -2040,7 +2163,6 @@ class ManagerAnalyticsService:
         exercises: dict[int, _ExerciseSummary],
         users: dict[str, _UserSummary],
         at: datetime | None,
-        popup_usage: dict[int, dict[str, int]],
         events: list[LearningEvidenceEvent],
         module_id: int | None = None,
     ) -> dict[str, Any]:
@@ -2052,10 +2174,8 @@ class ManagerAnalyticsService:
                 "unparented_misconceptions": None,
                 "misconception_statements": [],
                 "regressions": [],
-                "hidden_test_results": [],
                 "assignment_gaps": [],
                 "students_needing_follow_up": [],
-                "_exercises_completed_without_mastery": 0,
             }
         objectives = await self._objectives_by_id()
 
@@ -2248,20 +2368,6 @@ class ManagerAnalyticsService:
             resolved_uids=resolved_uids,
             module_id=module_id,
         )
-        completion_rows = self._objective_exercise_completion_vs_mastery(
-            events=events,
-            exercises=exercises,
-            objectives=objectives,
-            states=states,
-            popup_usage=popup_usage,
-            users=users,
-        )
-        hidden_results = await self._objective_hidden_test_results(
-            exercises=exercises,
-            objectives=objectives,
-            states=states,
-            users=users,
-        )
         assignment_gaps = await self._objective_assignment_gaps(
             objectives=objectives,
             states=states,
@@ -2282,214 +2388,9 @@ class ManagerAnalyticsService:
                 regressions.values(),
                 key=lambda item: (-item["regressed_count"], item["objective_slug"]),
             ),
-            "hidden_test_results": hidden_results,
             "assignment_gaps": assignment_gaps,
             "students_needing_follow_up": follow_up,
-            # Counted here because the inputs are already loaded; the rows
-            # themselves live on the engagement funnel. Private to `_headline`.
-            "_exercises_completed_without_mastery": len(
-                [row for row in completion_rows if row["completed_without_mastery_count"]]
-            ),
         }
-
-    async def _exercise_completion_vs_mastery(
-        self, *, module_id: int | None = None
-    ) -> list[dict[str, Any]]:
-        """Completion and mastery per exercise, loading what it needs itself.
-
-        It used to be built inside the objective report, which already had every
-        input to hand. Its one consumer is now the engagement funnel, in another
-        endpoint, so it fetches its own.
-        """
-        objectives = await self._objectives_by_id()
-        exercises = await self._load_exercises()
-        if module_id is not None:
-            objectives = {
-                oid: obj for oid, obj in objectives.items() if obj["module_id"] == module_id
-            }
-            exercises = {
-                eid: ex for eid, ex in exercises.items() if ex.module_id == module_id
-            }
-        return self._objective_exercise_completion_vs_mastery(
-            events=await self._evidence_events(),
-            exercises=exercises,
-            objectives=objectives,
-            states=await self._all_objective_states(),
-            popup_usage=await self._popup_usage_by_exercise(),
-            users=await self._load_users(),
-        )
-
-    def _objective_exercise_completion_vs_mastery(
-        self,
-        *,
-        events: list[LearningEvidenceEvent],
-        exercises: dict[int, _ExerciseSummary],
-        objectives: dict[int, dict[str, Any]],
-        states: list[dict[str, Any]],
-        popup_usage: dict[int, dict[str, int]],
-        users: dict[int, _UserSummary],
-    ) -> list[dict[str, Any]]:
-        state_by_user_objective = {
-            (_as_user_key(state["user_id"]), state["objective_id"]): state
-            for state in states
-        }
-        objective_by_run_slug = {
-            (objective["course_run_id"], objective["slug"]): objective
-            for objective in objectives.values()
-        }
-        # Completion is derived from the student pipeline's own verdict: the
-        # latest `exercise_outcome` recorded on an evidence event per
-        # (user, exercise). status == "completed" counts the student as having
-        # completed that exercise. Keeping the latest event also gives us a
-        # conv_id to anchor the evidence link.
-        latest_outcome: dict[tuple[str, int], tuple[str, str, LearningEvidenceEvent]] = {}
-        for event in events:
-            if event.exercise_id is None:
-                continue
-            source = event.source_json if isinstance(event.source_json, dict) else {}
-            outcome = source.get("exercise_outcome")
-            status = outcome.get("status") if isinstance(outcome, dict) else None
-            if not isinstance(status, str) or not status:
-                continue
-            key = (event.user_id, event.exercise_id)
-            prev = latest_outcome.get(key)
-            if prev is None or event.created_at > prev[0]:
-                latest_outcome[key] = (event.created_at, status, event)
-
-        completed_by_exercise: dict[int, set[str]] = defaultdict(set)
-        for (user_id, exercise_id), (_, status, _event) in latest_outcome.items():
-            if status != "completed":
-                continue
-            completed_by_exercise[exercise_id].add(user_id)
-
-        rows = []
-        for exercise_id, user_ids in completed_by_exercise.items():
-            exercise = exercises.get(exercise_id)
-            if exercise is None:
-                continue
-            objective_rows = [
-                objective_by_run_slug[(exercise.course_run_id, slug)]
-                for slug in exercise.objective_slugs
-                if (exercise.course_run_id, slug) in objective_by_run_slug
-            ]
-            if not objective_rows:
-                continue
-            mastered_students = set()
-            rosters: dict[str, list[dict[str, Any]]] = {
-                "completed": [],
-                "mastered": [],
-                "without_mastery": [],
-            }
-            for user_id in sorted(user_ids):
-                mastered_any = any(
-                    state_by_user_objective.get(
-                        (_as_user_key(user_id), objective["id"]), {}
-                    ).get("current_status") == "mastered"
-                    for objective in objective_rows
-                )
-                u = users.get(_as_user_key(user_id))
-                entry = _roster_entry(
-                    u,
-                    user_id=user_id,
-                    detail="mastered" if mastered_any else "completed without mastery",
-                    evidence_link=self._event_link(latest_outcome[(user_id, exercise_id)][2]),
-                )
-                rosters["completed"].append(entry)
-                if mastered_any:
-                    mastered_students.add(user_id)
-                    rosters["mastered"].append(entry)
-                else:
-                    rosters["without_mastery"].append(entry)
-            usage = popup_usage.get(exercise_id, {})
-            rows.append(
-                {
-                    "exercise_id": exercise_id,
-                    "exercise_slug": exercise.slug,
-                    "exercise_title": exercise.title,
-                    "objectives": [self._objective_identity(objective) for objective in objective_rows],
-                    "completed_count": len(user_ids),
-                    "mastered_student_count": len(mastered_students),
-                    "completed_without_mastery_count": len(rosters["without_mastery"]),
-                    "popup_session_count": usage.get("popup_session_count", 0),
-                    "popup_user_count": usage.get("popup_user_count", 0),
-                    "rosters": rosters,
-                    "debug_link": f"/manager/analytics/debug/objectives/{objective_rows[0]['id']}?exercise_id={exercise_id}",
-                }
-            )
-        rows.sort(key=lambda item: (-item["completed_without_mastery_count"], item["exercise_title"] or ""))
-        return rows
-
-    async def _objective_hidden_test_results(
-        self,
-        *,
-        exercises: dict[int, _ExerciseSummary],
-        objectives: dict[int, dict[str, Any]],
-        states: list[dict[str, Any]],
-        users: dict[int, _UserSummary],
-    ) -> list[dict[str, Any]]:
-        if self._evidence_repo is None:
-            return []
-        state_by_user_objective = {
-            (_as_user_key(state["user_id"]), state["objective_id"]): state
-            for state in states
-        }
-        objective_by_run_slug = {
-            (objective["course_run_id"], objective["slug"]): objective
-            for objective in objectives.values()
-        }
-        buckets: dict[int, dict[str, Any]] = {}
-        for run in await self._evidence_repo.list_hidden_test_runs():
-            exercise = exercises.get(run.exercise_id)
-            if exercise is None:
-                continue
-            objective_rows = [
-                objective_by_run_slug[(exercise.course_run_id, slug)]
-                for slug in exercise.objective_slugs
-                if (exercise.course_run_id, slug) in objective_by_run_slug
-            ]
-            bucket = buckets.setdefault(
-                run.exercise_id,
-                {
-                    "exercise_id": run.exercise_id,
-                    "exercise_slug": exercise.slug,
-                    "exercise_title": exercise.title,
-                    "objectives": [self._objective_identity(objective) for objective in objective_rows],
-                    "run_count": 0,
-                    "passed_count": 0,
-                    "failed_count": 0,
-                    "passed_without_mastery_count": 0,
-                    "runs": [],
-                    "rosters": {"runs": [], "passed": [], "passed_without_mastery": []},
-                },
-            )
-            bucket["run_count"] += 1
-            entry = _roster_entry(
-                users.get(_as_user_key(run.user_id)) if run.user_id else None,
-                user_id=run.user_id or "",
-                detail=run.status,
-                evidence_link=(
-                    _evidence_link(run.conv_id, run.user_id, "transcript") if run.user_id else None
-                ),
-            )
-            bucket["rosters"]["runs"].append(entry)
-            if run.status == "passed":
-                bucket["passed_count"] += 1
-                bucket["rosters"]["passed"].append(entry)
-                mastered = bool(run.user_id) and any(
-                    state_by_user_objective.get(
-                        (_as_user_key(run.user_id), objective["id"]), {}
-                    ).get("current_status") == "mastered"
-                    for objective in objective_rows
-                )
-                if not mastered:
-                    bucket["passed_without_mastery_count"] += 1
-                    bucket["rosters"]["passed_without_mastery"].append(entry)
-            elif run.status in {"failed", "timeout", "error", "runner_busy"}:
-                bucket["failed_count"] += 1
-            bucket["runs"].append(self._hidden_run_payload(run))
-        rows = list(buckets.values())
-        rows.sort(key=lambda item: (-item["passed_without_mastery_count"], item["exercise_title"] or ""))
-        return rows
 
     async def _objective_assignment_gaps(
         self,

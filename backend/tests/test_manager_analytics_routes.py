@@ -1182,66 +1182,54 @@ def test_unparented_misconceptions_is_null_when_there_are_none(client: TestClien
     assert resp.json()["objectives"]["unparented_misconceptions"] is None
 
 
-def test_overview_module_filter_scopes_objective_sections_including_hidden_tests(client: TestClient):
-    """The module filter must scope the objective-analytics block (hidden tests,
-    completion-vs-mastery, status) the same way it scopes the rest of the overview."""
+def test_overview_module_filter_scopes_objective_sections_and_the_funnel(client: TestClient):
+    """The module filter must scope the objective-analytics block and the
+    per-exercise funnel (which now carries completion and hidden tests) alike."""
     token = _manager_token(client)
     ids = _seed_structured_objective_fixture(client)
     headers = {"Authorization": f"Bearer {token}"}
 
-    # Selecting the module that owns the exercise keeps the objective sections populated.
     in_module = client.get(
         f"/manager/analytics/overview?module_id={ids['module_id']}", headers=headers
     ).json()
-    assert len(in_module["objectives"]["hidden_test_results"]) == 1
-    assert in_module["objectives"]["hidden_test_results"][0]["exercise_id"] == ids["exercise_id"]
     assert len(in_module["objectives"]["status_by_student"]) > 0
 
-    # Completion and mastery moved onto the engagement funnel row, and the
-    # module filter has to reach them there instead.
     in_module_funnel = client.get(
         f"/manager/analytics/engagement?module_id={ids['module_id']}", headers=headers
     ).json()["funnel"]
     assert [row["exercise_id"] for row in in_module_funnel] == [ids["exercise_id"]]
     assert in_module_funnel[0]["completed_count"] == 2
+    assert in_module_funnel[0]["tests_passed_count"] == 1
 
-    # A different module scopes every objective section — including hidden tests — to empty.
     other = client.get(
         f"/manager/analytics/overview?module_id={ids['module_id'] + 1000}", headers=headers
     ).json()
-    assert other["objectives"]["hidden_test_results"] == []
     assert other["objectives"]["status_by_student"] == []
     assert other["objectives"]["mastery_distribution"] == []
     assert other["objectives"]["assignment_gaps"] == []
+    assert client.get(
+        f"/manager/analytics/engagement?module_id={ids['module_id'] + 1000}", headers=headers
+    ).json()["funnel"] == []
 
 
-def test_structured_analytics_keep_completion_hidden_tests_and_mastery_separate(client: TestClient):
+def test_the_funnel_row_keeps_completion_demonstration_and_hidden_tests_apart(client: TestClient):
     token = _manager_token(client)
     ids = _seed_structured_objective_fixture(client)
-
     headers = {"Authorization": f"Bearer {token}"}
-    resp = client.get("/manager/analytics/overview", headers=headers)
 
-    assert resp.status_code == 200
-    data = resp.json()
-
-    # Completion and mastery are columns on the per-exercise funnel row now.
     funnel = client.get("/manager/analytics/engagement", headers=headers).json()["funnel"]
-    exercise_row = next(
-        row for row in funnel if row["exercise_id"] == ids["exercise_id"]
-    )
-    assert exercise_row["completed_count"] == 2
-    assert exercise_row["mastered_student_count"] == 1
-    # The name-only list is gone: the roster carries the same students with a
-    # link to each one's session.
-    assert [e["user_id"] for e in exercise_row["rosters"]["without_mastery"]] == [
-        "objective-alice"
-    ]
+    row = next(row for row in funnel if row["exercise_id"] == ids["exercise_id"])
 
-    hidden_row = data["objectives"]["hidden_test_results"][0]
-    assert hidden_row["exercise_id"] == ids["exercise_id"]
-    assert hidden_row["passed_count"] == 1
-    assert hidden_row["passed_without_mastery_count"] == 1
+    assert row["completed_count"] == 2
+    # Both demonstrated the one targeted criterion in this exercise; alice's later
+    # misconception is its own column, not a reason to say she showed nothing.
+    assert row["demonstrated_all_count"] == 2
+    assert [e["user_id"] for e in row["rosters"]["misconception"]] == ["objective-alice"]
+    assert row["tests_passed_count"] == 1
+    assert row["passed_without_demonstration_count"] == 0
+
+    overview = client.get("/manager/analytics/overview", headers=headers).json()
+    assert "hidden_test_results" not in overview["objectives"]
 
 
 def test_assignment_gaps_respect_due_date_gate(client: TestClient):

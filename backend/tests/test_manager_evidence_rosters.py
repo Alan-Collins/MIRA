@@ -207,8 +207,8 @@ async def seeded_exercise(
 ):
     """The same three students against an exercise targeting the objective.
 
-    Alice and bob both completed it; only alice mastered. Both ran the hidden
-    tests and passed. Carol's mastery evidence came with a popup's help, which
+    Alice and bob both completed it; alice demonstrated the criterion fully, bob
+    partially. Both ran the hidden tests and passed. Carol's mastery evidence came with a popup's help, which
     is what the assisted-share row counts."""
     run, objective = seeded["run"], seeded["objective"]
     exercise_repo = ExerciseRepository(sqlite_repo._conn)
@@ -225,6 +225,7 @@ async def seeded_exercise(
             user_id=user_id,
             course_run_id=run.id,
             objective_id=objective.id,
+            criterion_id=seeded["criterion"].id,
             exercise_id=exercise.id,
             conv_id=f"conv-{user_id}",
             session_id=None,
@@ -265,10 +266,9 @@ async def seeded_exercise(
     return {**seeded, "exercise": exercise}
 
 
-async def test_completion_vs_mastery_carries_who_completed_and_who_mastered(
+async def test_the_funnel_row_carries_the_students_behind_each_learning_count(
     service, seeded_exercise
 ):
-    # These columns live on the per-exercise funnel row now.
     engagement = await service.get_engagement()
     row = next(
         row for row in engagement["funnel"]
@@ -278,22 +278,27 @@ async def test_completion_vs_mastery_carries_who_completed_and_who_mastered(
     assert row["completed_count"] == 2
     rosters = row["rosters"]
     assert _names(rosters["completed"]) == ["alice", "bob"]
-    assert _names(rosters["mastered"]) == ["alice"]
-    assert _names(rosters["without_mastery"]) == ["bob"]
+    assert _names(rosters["demonstrated_all"]) == ["alice"]
+    assert _names(rosters["demonstrated_some"]) == ["bob"]
+    assert all(entry["evidence_link"] for entry in rosters["completed"])
     assert "evidence_link" not in row
 
 
-async def test_hidden_test_runs_carry_the_students_who_made_them(service, seeded_exercise):
-    overview = await service.get_overview()
-    row = overview["objectives"]["hidden_test_results"][0]
-
-    assert row["passed_count"] == 2
-    assert row["passed_without_mastery_count"] == 1
-    rosters = row["rosters"]
-    assert _names(rosters["runs"]) == ["alice", "bob"]
-    assert _names(rosters["passed"]) == ["alice", "bob"]
-    # The alarm column: passed the tests without the criteria agreeing.
-    assert _names(rosters["passed_without_mastery"]) == ["bob"]
+async def test_hidden_tests_passed_with_nothing_shown_name_the_students(
+    service, seeded_exercise, evidence_repo
+):
+    await evidence_repo.create_hidden_test_run(
+        run_uid="htr-3", conv_id="conv-3", exercise_id=seeded_exercise["exercise"].id,
+        user_id="3", code_snapshot="print(1)", test_code="assert True", exit_code=0,
+        status="passed",
+    )
+    row = next(
+        row for row in (await service.get_engagement())["funnel"]
+        if row["exercise_id"] == seeded_exercise["exercise"].id
+    )
+    assert row["tests_passed_count"] == 3
+    # Carol's only evidence carries no criterion: the tests and the criteria disagree.
+    assert _names(row["rosters"]["passed_without_demonstration"]) == ["carol"]
 
 
 async def test_assisted_share_by_objective_carries_its_events(service, seeded_exercise):
@@ -358,7 +363,7 @@ async def test_the_overview_leads_with_the_numbers_worth_acting_on(service, seed
 
     assert headline["students_needing_attention"] == 2  # bob and carol
     assert headline["open_misconceptions"] == 1
-    assert headline["exercises_completed_without_mastery"] == 1
+    assert headline["exercises_mostly_none_demonstrated"] == 0
     assert headline["objectives_with_regressions"] == 0
 
 
@@ -370,9 +375,14 @@ async def test_the_headline_counts_students_nobody_has_assessed(service, seeded,
     assert headline["never_assessed_students"] == 1
 
 
-async def test_the_headline_carries_the_hidden_test_alarm(service, seeded_exercise):
+async def test_the_headline_carries_the_hidden_test_alarm(service, seeded_exercise, evidence_repo):
+    await evidence_repo.create_hidden_test_run(
+        run_uid="htr-3", conv_id="conv-3", exercise_id=seeded_exercise["exercise"].id,
+        user_id="3", code_snapshot="print(1)", test_code="assert True", exit_code=0,
+        status="passed",
+    )
     headline = (await service.get_overview())["headline"]
-    assert headline["hidden_tests_passed_without_mastery"] == 1
+    assert headline["hidden_tests_passed_without_demonstration"] == 1
 
 
 @pytest.fixture

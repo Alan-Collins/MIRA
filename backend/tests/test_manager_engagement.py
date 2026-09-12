@@ -77,7 +77,11 @@ def _seed(client: TestClient) -> dict:
         await repo.append_message("pair-eng-bo-1", "user", "where do I start?")
         await state_repo.set_status(str(bo.id), live.id, status="in_progress")
 
-        # Cy: never opened it at all.
+        # Cy: never opened it, though Cy does use MIRA (a mentor chat), so Cy
+        # counts as someone the exercise has not reached yet.
+        await repo.ensure_session(
+            "mentor-standalone-eng-cy", kind="mentor_standalone", user_id=str(cy.id)
+        )
         return {
             "module_id": module.id,
             "live_id": live.id,
@@ -116,15 +120,16 @@ def test_funnel_counts_started_in_progress_and_marked_done(client: TestClient) -
     assert row["in_progress_count"] == 1
 
 
-def test_never_started_is_the_gap_against_students_who_can_see_it(client: TestClient) -> None:
+def test_not_started_is_the_gap_against_mira_users_who_can_see_it(client: TestClient) -> None:
     token = _manager_token(client)
     seeded = _seed(client)
 
     row = _row(_get(client, token), seeded["live_id"])
 
-    # Three students can see it; Cy never opened it.
+    # Three students can see it; Cy uses MIRA and never opened it.
     assert row["eligible_count"] == 3
-    assert row["never_started_count"] == 1
+    assert row["not_started_count"] == 1
+    assert [e["username"] for e in row["rosters"]["not_started"]] == ["engage_cy"]
 
 
 def test_a_closed_window_has_no_eligible_students_rather_than_all_of_them(
@@ -138,7 +143,7 @@ def test_a_closed_window_has_no_eligible_students_rather_than_all_of_them(
     assert row["visible"] is False
     assert row["eligible_count"] == 0
     # The whole cohort would otherwise read as having skipped it.
-    assert row["never_started_count"] == 0
+    assert row["not_started_count"] == 0
 
 
 def test_payload_stamps_the_time_the_windows_were_judged_at(client: TestClient) -> None:
@@ -149,32 +154,31 @@ def test_payload_stamps_the_time_the_windows_were_judged_at(client: TestClient) 
     assert _get(client, token)["at"]
 
 
-def test_repeat_attempts_roll_up_to_the_exercise(client: TestClient) -> None:
+def test_restarts_roll_up_to_the_exercise(client: TestClient) -> None:
     token = _manager_token(client)
     seeded = _seed(client)
 
     row = _row(_get(client, token), seeded["live_id"])
-    retried = {entry["username"]: entry for entry in row["rosters"]["retried"]}
+    restarted = {entry["username"]: entry for entry in row["rosters"]["restarted"]}
 
-    assert row["retried_count"] == 1
-    assert retried["engage_ana"]["detail"] == "2 attempts"
-    # One attempt is not a repeat; listing it would bury the students who retried.
-    assert "engage_bo" not in retried
+    assert row["restarted_count"] == 1
+    assert restarted["engage_ana"]["detail"] == "2 attempts"
+    # One attempt is not a repeat; listing it would bury the students who restarted.
+    assert "engage_bo" not in restarted
 
 
-def test_abandonment_flags_a_session_that_never_ran_anything(client: TestClient) -> None:
+def test_not_finished_lists_students_not_sessions(client: TestClient) -> None:
     token = _manager_token(client)
     seeded = _seed(client)
 
     row = _row(_get(client, token), seeded["live_id"])
-    unfinished = {entry["username"]: entry for entry in row["rosters"]["unfinished"]}
+    not_finished = {entry["username"]: entry for entry in row["rosters"]["not_finished"]}
 
-    # Bo opened it, typed once, ran nothing, never finished. "Ran code" answers
-    # the sharpest question about an abandoned session, so it stays in the
-    # roster's detail line rather than being lost to the roll-up.
-    assert "never ran code" in unfinished["engage_bo"]["detail"]
-    # Ana finished, so neither of her sessions is unfinished.
-    assert "engage_ana" not in unfinished
+    # Bo opened it, typed once and never finished; the detail says how far he got.
+    assert row["not_finished_count"] == 1
+    assert not_finished["engage_bo"]["detail"].startswith("1 turn")
+    # Ana marked it done, so she is not listed however many sessions she had.
+    assert "engage_ana" not in not_finished
 
 
 def test_module_filter_scopes_the_funnel(client: TestClient) -> None:
