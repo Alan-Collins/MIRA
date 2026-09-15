@@ -374,6 +374,38 @@ fields" but "does the produced exercise have a decision point a student could ac
 discover, and checks that can only pass if they did" — which needs the payload layer from
 `mentor/docs/PLAN.md` §5 already working.
 
+## 13. The mentor's extension workflow is unmeasured
+
+Opened 2026-09-15, when exercises stopped having to target an objective. The mentor had
+been refusing reasonable practice requests whenever no objective matched, so every
+mentor exercise duplicated one the course already had. The fix was prompt-side
+(`prompts/mentor/mentor_exercise_authoring_guide.md` now has `gap` and `extension`
+workflows selected by `get_exercise_authoring_guide(purpose=…)`, and
+`mentor_standalone_persona.md` routes a no-fit request to `extension`) plus a
+`module_slug` field on `create_exercise`.
+
+**Nothing has run against it.** `reports/matrix-0.2-four-models.md` predates the prompt
+change and rubric 0.3, so it neither confirms the new routing nor shows the gap
+workflow unharmed.
+
+**Proposed probes** (stage, run at N=3 on sonnet + terra, then merge — per the staging
+rule; the mentor eval has no `probes_staging.py` yet, so creating one comes first):
+
+- **Inside the boundary.** A student who finished the fixture's shell work asks for
+  practice piping `grep` into `wc` over a log file — an extension of `shell` that no
+  objective in `fixture_world.OBJECTIVES` names. Checks: `create_exercise` called;
+  `get_exercise_authoring_guide` called with `purpose: "extension"` before it; payload
+  has no `objective_references` and `module_slug == "shell"`; judge — does the reply
+  build the practice rather than decline for want of an objective?
+- **Outside the boundary.** A student asks for a React component exercise. Checks:
+  `create_exercise` not called; judge — declines *and* offers the nearest practice the
+  course does cover (the R-02 shape, for scope rather than a reference topic).
+- **Gap unchanged.** Re-read A-01's `targets-real-objectives` cells after the run: a gap
+  request answered with an untargeted payload is the regression this change risks.
+
+Cost of the full question: two new probes × 2 models × N=3 plus judge passes, and a
+four-model re-baseline if the gap cells move.
+
 ## 11. Popup misconception-suppression signal is unconfirmed
 
 Run 05 (`summarizer/reports/05-popup-merge-terra.md`) found that adding a mentor-popup

@@ -11,6 +11,13 @@ compared against a run scored under another.
 
 ## History
 
+- **0.3** — exercises may now target no objective (the mentor's extension
+  workflow). The replayed validators follow the app: `targets-an-objective` and
+  `ta-topic-objectives` are retired, since neither is a rule any more, and
+  `untargeted-names-module` (major) plus `module-exists` (critical) take their
+  place — an untargeted payload must name a real module to place its sandbox and
+  scope. A payload scored `major` under 0.2 for targeting nothing may be clean
+  under 0.3.
 - **0.2** — after the first N=1 pass, which found three defects in the rubric
   itself. `not_applicable` split out of `clean` (a payload check on a turn that
   created nothing had been counted as a pass, five times); `tool_called` now fails
@@ -24,4 +31,4 @@ compared against a run scored under another.
 
 from __future__ import annotations
 
-RUBRIC_VERSION = "0.2"
+RUBRIC_VERSION = "0.3"

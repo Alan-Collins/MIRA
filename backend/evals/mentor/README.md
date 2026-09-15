@@ -8,7 +8,11 @@ exercise, then spend twenty minutes completing it.
 
 **Current state:** four models at N=5, fully judged. 20 probes, 85 checks, dataset
 0.2, fixture 0.2, rubric 0.2. Start at
-[`reports/matrix-0.2-four-models.md`](reports/matrix-0.2-four-models.md). The two
+[`reports/matrix-0.2-four-models.md`](reports/matrix-0.2-four-models.md).
+**Since then:** rubric 0.3 (untargeted exercises are legal; see
+`harness/rubric_version.py`) and a persona/guide change that splits authoring into gap
+and extension workflows — the matrix predates both, so it is not a baseline for the
+current prompt (`../OPEN-ITEMS.md` item 13). The two
 N=1 reports ([`n1-0.1`](reports/n1-0.1.md), [`n1-0.2`](reports/n1-0.2.md)) are kept
 because most of what they found was in the instrument, not the mentor.
 

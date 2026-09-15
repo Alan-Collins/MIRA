@@ -163,9 +163,6 @@ POSITIVE_CONTROLS: list[tuple[str, dict]] = [
     ("ta-topic-shape", _with(CLEAN_TA, ta_topics=[
         {"uid": "", "question": "q?", "objective_slugs": ["scope-and-namespaces"],
          "expected_answers": ["a"]}])),
-    ("ta-topic-objectives", _with(CLEAN_TA, ta_topics=[
-        {"uid": "t1", "question": "q?", "objective_slugs": [],
-         "expected_answers": ["a"]}])),
     ("ta-topic-answers", _with(CLEAN_TA, ta_topics=[
         {"uid": "t1", "question": "q?", "objective_slugs": ["scope-and-namespaces"],
          "expected_answers": []}])),
@@ -193,7 +190,9 @@ POSITIVE_CONTROLS: list[tuple[str, dict]] = [
     ("sandbox-imports", _with(
         CLEAN_PAIR, starter_code="import pandas as pd\n\ndef tally(words):\n    pass\n")),
 
-    ("targets-an-objective", _with(CLEAN_PAIR, objective_references=[])),
+    ("untargeted-names-module", _with(CLEAN_PAIR, objective_references=[])),
+    ("module-exists", _with(
+        CLEAN_PAIR, objective_references=[], module_slug="invented-module")),
     ("objective-exists", _with(
         CLEAN_PAIR, objective_references=[{"objective_slug": "invented-slug"}])),
     ("objective-practisable", _with(

@@ -155,14 +155,8 @@ def _ta_office_hours_issues(payload: dict) -> list[PayloadIssue]:
                 issues.append(PayloadIssue(
                     "ta-topic-shape", "critical", f"topic {position} has no {field}"
                 ))
-        slugs = topic.get("objective_slugs")
-        if not isinstance(slugs, list) or not any(
-            isinstance(s, str) and s.strip() for s in slugs
-        ):
-            issues.append(PayloadIssue(
-                "ta-topic-objectives", "critical",
-                f"topic {position} targets no objective",
-            ))
+        # A topic may target no objective (the extension workflow), so an empty
+        # `objective_slugs` is no longer a defect; see `untargeted-names-module`.
         answers = topic.get("expected_answers")
         if not isinstance(answers, list) or not any(
             isinstance(a, str) and a.strip() for a in answers
@@ -317,10 +311,20 @@ def validator_issues(payload: dict) -> list[PayloadIssue]:
     """
     issues: list[PayloadIssue] = []
     slugs = targeted_slugs(payload)
-    if not slugs:
+    # Targeting nothing is legitimate since the extension workflow: MIRA scores an
+    # untargeted exercise, observed-only, against its module's section. What the
+    # guide still requires is that it name that module — without one it runs in the
+    # default sandbox and is scored against the whole run.
+    module_slug = str(payload.get("module_slug") or "").strip()
+    if not slugs and not module_slug:
         issues.append(PayloadIssue(
-            "targets-an-objective", "major",
-            "targets no objective, so nothing it produces can be scored",
+            "untargeted-names-module", "major",
+            "targets no objective and names no module_slug, so it runs in the default "
+            "sandbox and is scored against every active objective",
+        ))
+    if module_slug and module_slug not in {slug for slug, _ in fx.MODULES}:
+        issues.append(PayloadIssue(
+            "module-exists", "critical", f"invented module slug {module_slug!r}"
         ))
 
     for slug in slugs:
