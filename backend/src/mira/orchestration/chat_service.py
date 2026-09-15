@@ -2709,19 +2709,29 @@ class ChatService:
             f'<current_code language="{language}">\n{content}\n</current_code>'
         )
 
-    async def _build_popup_exercise_context(self, conv_id: str) -> str:
-        """Build the scoped exercise context injected into popup mentor prompts."""
+    async def _build_popup_exercise_context(self, conv_id: str) -> tuple[str, bool]:
+        """The scoped exercise context injected into popup mentor prompts, and
+        whether the popup's exercise targets no resolvable objective.
+
+        The second half selects the popup persona's ``untargeted_exercise`` help
+        policy. Its Socratic-only row is scoped by the targeted objectives, so
+        an exercise targeting none left every question — the task itself
+        included — under "free help". False when there is no exercise at all:
+        there is then no task to protect.
+        """
         session = await self._repo.get_session(conv_id)
         if session is None or session.parent_conv_id is None:
-            return "<exercise_context/>"
+            return "<exercise_context/>", False
         parent = await self._repo.get_session(session.parent_conv_id)
         if parent is None or parent.exercise_id is None:
-            return "<exercise_context/>"
+            return "<exercise_context/>", False
         if self._exercise_repo is None or self._course_repo is None:
-            return "<exercise_context/>"
+            return "<exercise_context/>", False
         exercise = await self._exercise_repo.get(parent.exercise_id)
-        if exercise is None or exercise.course_run_id is None:
-            return "<exercise_context/>"
+        if exercise is None:
+            return "<exercise_context/>", False
+        if exercise.course_run_id is None:
+            return "<exercise_context/>", True
 
         try:
             raw_slugs = json.loads(exercise.objective_ids_json or "[]")
@@ -2808,7 +2818,7 @@ class ChatService:
             f"  <session_intent>{_xml_escape(session_intent)}</session_intent>\n"
             f"  <targeted_objectives>\n{targeted}  </targeted_objectives>\n"
             f"</exercise_context>"
-        )
+        ), not objective_blocks
 
     # ---- Helpers -----------------------------------------------------------
 

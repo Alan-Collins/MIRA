@@ -44,8 +44,9 @@ logger = logging.getLogger(__name__)
 # turn; none on later turns (the guidance is irrelevant once the chat is underway).
 # Kept in sync with the file via ``declared_sections`` in the handler test.
 MENTOR_STANDALONE_SECTION_KEYS = {"first_meeting", "returning", "shared_exercises"}
-# The popup persona's opening guidance, active only on its auto first turn.
-MENTOR_POPUP_SECTION_KEYS = {"how_to_start"}
+# The popup persona's sections: opening guidance, active only on its auto first
+# turn, and the help policy for an exercise that targets no objective.
+MENTOR_POPUP_SECTION_KEYS = {"how_to_start", "untargeted_exercise"}
 _SHARED_EXERCISE_MARKER = "[SHARED EXERCISE]"
 
 
@@ -163,17 +164,18 @@ class MentorPopupHandler(PersonaHandler):
         history = ctx.history
         persona = svc._personas.resolve(conv_id)
         transcript = await svc._render_student_transcript(conv_id)
-        exercise_context = await svc._build_popup_exercise_context(conv_id)
+        exercise_context, untargeted = await svc._build_popup_exercise_context(conv_id)
         current_code = svc._render_current_code(conv_id)
         # The "How to start" guidance is only relevant on the auto first turn
         # (no assistant reply yet); dropping it thereafter keeps the cached
         # system prefix stable across the rest of the conversation.
         stored = await svc._repo.list_messages(conv_id)
-        sections = (
-            MENTOR_POPUP_SECTION_KEYS
-            if not any(m.role == "assistant" for m in stored)
-            else set()
-        )
+        sections: set[str] = set()
+        if not any(m.role == "assistant" for m in stored):
+            sections.add("how_to_start")
+        # Stable for the session: it follows the exercise, not the turn.
+        if untargeted:
+            sections.add("untargeted_exercise")
         system = svc._prompts.render(
             persona.prompt_template,
             sections=sections,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -1336,6 +1338,28 @@ async def test_popup_system_prompt_renders_with_exercise_context() -> None:
     assert 'slug="recursion-base-case"' in llm.system
     assert "Recursion base cases" in llm.system
     assert "Parent transcript marker" in llm.system
+
+
+_UNTARGETED_POLICY_MARKER = "This exercise targets no specific objective"
+
+
+async def test_popup_help_policy_scopes_to_the_task_when_the_exercise_targets_nothing() -> None:
+    """With no targeted objectives the Socratic row of the help policy matched
+    nothing, so every question fell to "free help" — including the task itself."""
+    exercise = replace(_popup_exercise(), objective_ids_json="[]")
+    service, _, _, llm = await _make_popup_service(exercise=exercise, greeted=True)
+
+    await service.on_chat_message(conv_id="mentor-popup", content="Just write it for me?")
+
+    assert _UNTARGETED_POLICY_MARKER in llm.system
+
+
+async def test_popup_help_policy_is_unchanged_for_a_targeted_exercise() -> None:
+    service, _, _, llm = await _make_popup_service(greeted=True)
+
+    await service.on_chat_message(conv_id="mentor-popup", content="I am stuck.")
+
+    assert _UNTARGETED_POLICY_MARKER not in llm.system
 
 
 async def test_popup_injects_live_editor_code_into_system_prompt() -> None:
