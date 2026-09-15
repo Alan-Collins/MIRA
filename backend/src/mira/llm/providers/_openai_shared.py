@@ -24,6 +24,7 @@ def build_usage(
     total_input_tokens: int,
     output_tokens: int,
     cached_tokens: int,
+    cache_write_tokens: int = 0,
     reasoning_tokens: int = 0,
 ) -> LLMUsage:
     """Map an OpenAI *inclusive* input total onto MIRA's disjoint ``LLMUsage``.
@@ -35,16 +36,21 @@ def build_usage(
     daily cap and the spend estimate stop billing cached tokens at both the full
     input rate and the cached rate.
 
+    ``cache_write_tokens`` is the same shape of figure. On gpt-5.6 and later
+    model families, cache writes are **billable** and Standard deployments report
+    them alongside the cached count; earlier models, and PTU-M deployments, do
+    not report the field at all and pass 0. Like the cached half it is a subset
+    of the inclusive total, so it is subtracted too — left in, a billable write
+    would be priced at the full input rate *and* be invisible in spend reporting.
+
     A cached count exceeding the total is malformed; clamp rather than emit a
     negative that would silently credit a user's daily cap.
     """
     return LLMUsage(
-        input_tokens=max(0, total_input_tokens - cached_tokens),
+        input_tokens=max(0, total_input_tokens - cached_tokens - cache_write_tokens),
         output_tokens=output_tokens,
         cache_read_input_tokens=cached_tokens,
-        # OpenAI caches shared prefixes automatically and never bills a
-        # cache *write*, so there is no creation figure to report.
-        cache_creation_input_tokens=0,
+        cache_creation_input_tokens=cache_write_tokens,
         reasoning_tokens=reasoning_tokens,
     )
 

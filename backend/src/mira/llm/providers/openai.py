@@ -186,12 +186,14 @@ def _map_usage(usage: object) -> LLMUsage:
         return LLMUsage(input_tokens=0, output_tokens=0)
     details = getattr(usage, "prompt_tokens_details", None)
     cached = getattr(details, "cached_tokens", 0) if details is not None else 0
+    written = getattr(details, "cache_write_tokens", 0) if details is not None else 0
     return _build_usage(
         # prompt_tokens is inclusive of cached tokens; the helper subtracts them
         # so MIRA's input/cache_read fields stay disjoint.
         total_input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
         output_tokens=getattr(usage, "completion_tokens", 0) or 0,
         cached_tokens=cached or 0,
+        cache_write_tokens=written or 0,
     )
 
 

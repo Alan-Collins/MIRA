@@ -44,8 +44,12 @@ Translation (MIRA-internal, Anthropic-shaped ⇄ Responses):
 - ``max_tokens`` → ``max_output_tokens``.
 - ``reasoning_effort`` (deployment-wide, from ``LLMService``) → ``reasoning.effort``;
   ``None`` omits it (model default).
-- ``cache`` hint is ignored (OpenAI caches shared prefixes automatically); any
-  ``cache_control`` in replayed history is stripped.
+- ``cache`` places one **explicit** ``prompt_cache_breakpoint`` on the last
+  stable user item (``_with_cache_breakpoint``). Implicit caching alone is not
+  enough here: it breakpoints the latest message, which carries volatile
+  per-turn context, so nothing it writes is ever matchable again. MIRA's own
+  ``cache_control`` markers in replayed history are still stripped — they are
+  Anthropic's wire form, and placement is decided here.
 
 Batch may need a deployment of its own. On real OpenAI it does not: the same
 key, endpoint and model serve both, and the batch env below stays unset. Azure
@@ -108,6 +112,86 @@ from ._openai_shared import (
 # offers a single completion window.
 _BATCH_ENDPOINT = "/v1/responses"
 _BATCH_WINDOW = "24h"
+
+
+_CACHE_BREAKPOINT = {"mode": "explicit"}
+
+
+def _cache_breakpoints_enabled() -> bool:
+    """Whether to emit explicit prompt-cache breakpoints (default: yes).
+
+    Models *before* the gpt-5.6 family reject ``prompt_cache_breakpoint`` with a
+    400, so a deployment pinned to an older model sets
+    ``MIRA_OPENAI_CACHE_BREAKPOINTS=0``. The default is on because this provider
+    targets gpt-5.6 and later (it owns their tier map), where leaving the cache
+    to implicit mode costs real money — see ``_with_cache_breakpoint``.
+    """
+    return os.getenv("MIRA_OPENAI_CACHE_BREAKPOINTS", "1").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _with_cache_breakpoint(items: list[dict]) -> list[dict]:
+    """Mark the last *stable* user message item with an explicit cache breakpoint.
+
+    gpt-5.6 and later cache at breakpoints rather than by longest common prefix.
+    The default ``implicit`` mode places one on the **latest** message — a
+    position MIRA can never reproduce, because the final user turn carries the
+    per-request ``<session_context>`` block (learning brief, active assignment)
+    that ``orchestration/prompt_context.with_session_context`` rebuilds every
+    turn. Every entry implicit mode writes is therefore unmatchable on the next
+    turn, and only the instructions+tools head is ever re-read: measured against
+    a live 50-call mentor session, ``cached_tokens`` sat at a constant 7,385
+    while the prompt grew to 18,099.
+
+    Marking a *stable* item fixes it: everything up to that point is replayed
+    byte-identically next turn, so the entry matches and the transcript caches
+    incrementally. Same rule, and the same reasoning, as
+    ``anthropic._messages_with_cache`` anchoring on ``messages[-2]``.
+
+    The anchor is the **second-to-last** user message item, not the last. The
+    volatile turn is always the last user *message* item — ``with_session_context``
+    targets the final user message, and mid-tool-loop the only items appended
+    after it are ``function_call`` / ``function_call_output``, which carry no
+    content blocks and cannot hold a breakpoint anyway. Anchoring one user turn
+    back is therefore stable in both shapes, at the cost of leaving one exchange
+    out of the cached prefix. Returns ``items`` unchanged when fewer than two
+    user message items exist.
+    """
+    marks = [
+        i
+        for i, item in enumerate(items)
+        if item.get("role") == "user" and isinstance(item.get("content"), str)
+    ]
+    if len(marks) < 2:
+        return items
+    target = marks[-2]
+    item = items[target]
+    out = list(items)
+    out[target] = {
+        **item,
+        "content": [
+            {
+                "type": "input_text",
+                "text": item["content"],
+                "prompt_cache_breakpoint": _CACHE_BREAKPOINT,
+            }
+        ],
+    }
+    return out
+
+
+def _input_items(request: LLMRequest) -> list[dict]:
+    """The ``input`` array, with a cache breakpoint when the caller asked to cache.
+
+    ``cache=False`` (the pipeline workers) gets none: those calls share no prefix
+    with each other, so a breakpoint would only incur cache-write charges, which
+    gpt-5.6 bills.
+    """
+    items = _translate_input(request.messages)
+    if request.cache and _cache_breakpoints_enabled():
+        return _with_cache_breakpoint(items)
+    return items
 
 
 def _translate_input(messages: list[dict]) -> list[dict]:
@@ -217,6 +301,9 @@ def _map_usage(usage: object) -> LLMUsage:
         return LLMUsage(input_tokens=0, output_tokens=0)
     in_details = getattr(usage, "input_tokens_details", None)
     cached = getattr(in_details, "cached_tokens", 0) if in_details is not None else 0
+    written = (
+        getattr(in_details, "cache_write_tokens", 0) if in_details is not None else 0
+    )
     out_details = getattr(usage, "output_tokens_details", None)
     reasoning = (
         getattr(out_details, "reasoning_tokens", 0) if out_details is not None else 0
@@ -228,6 +315,8 @@ def _map_usage(usage: object) -> LLMUsage:
         # output_tokens already includes any reasoning tokens (billed as output).
         output_tokens=getattr(usage, "output_tokens", 0) or 0,
         cached_tokens=cached or 0,
+        # Billable on gpt-5.6+ Standard deployments; absent elsewhere.
+        cache_write_tokens=written or 0,
         reasoning_tokens=reasoning or 0,
     )
 
@@ -411,7 +500,7 @@ class OpenAIResponsesProvider(LLMProvider):
         params: dict = {
             "model": request.model,
             "max_output_tokens": request.max_tokens,
-            "input": _translate_input(request.messages),
+            "input": _input_items(request),
             # MIRA replays its own transcript and must not have OpenAI retain
             # conversation state; keeps the flow stateless / ZDR-friendly.
             "store": False,

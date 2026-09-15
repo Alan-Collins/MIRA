@@ -1,5 +1,48 @@
 # Progress
 
+## ✅ Prompt caching actually caches on the Responses provider (2026-09-15)
+
+Diagnosed from the live run: one mentor-standalone session (`mentor-standalone-pei4CPA7F6df5_UemG3e8A`,
+50 calls over 6 hours) cost $1.03 — about half the deployment's entire spend to date. No runaway
+context: the session's *unique* content is 19,105 tokens, and it was billed 651,417 prompt tokens, a
+**34× amplification**. 62.5% of the bill was the byte-identical instructions+tools head (4,135 +
+4,531 tokens) re-sent 50 times.
+
+`/var/log/mira/` settled the cause. `cached_tokens` sat at a **constant 7,385** across 22 calls while
+the prompt grew from 8,744 to 18,099 — only a fixed head ever matched, never the transcript. The four
+exceptions are the proof of mechanism: the tool-loop follow-up calls, issued seconds later with a
+byte-identical prefix plus an appended `function_call`/`function_call_output` pair, hit **99.5–99.7%**.
+
+gpt-5.6 on Azure Standard caches at **breakpoints**, not by longest common prefix, and the default
+`implicit` mode puts one on the *latest* message. MIRA's latest message is exactly the volatile one —
+`with_session_context` prepends `<session_context>` to the final user turn and next turn replays that
+message from storage without it. Every entry implicit mode wrote was unmatchable on arrival.
+
+`providers/openai_responses.py` now places one **explicit** `prompt_cache_breakpoint` on the
+second-to-last user message item when `cache=True`. Second-to-last, not last: the volatile turn is
+always the last user *message* item (mid-tool-loop the only items after it are `function_call` /
+`function_call_output`, which carry no content blocks and cannot hold a breakpoint anyway), so one
+turn back is stable in both shapes. Same rule and the same reasoning as
+`anthropic._messages_with_cache` anchoring on `messages[-2]` — that fix was never ported to the
+OpenAI providers. `MIRA_OPENAI_CACHE_BREAKPOINTS=0` switches it off for a deployment pinned to a
+pre-5.6 model, which rejects the parameter with a 400.
+
+**Cache writes are now counted.** On gpt-5.6 and later, Azure Standard *bills* cache writes and
+reports them as `prompt_tokens_details.cache_write_tokens`. `_openai_shared.build_usage` hardcoded
+`cache_creation_input_tokens=0` behind a comment that was true pre-5.6, so every `cache_create=0` in
+the logs was a hardcoded zero rather than a measurement, and a billable write was priced at the full
+input rate. Both OpenAI providers now read the field; it is subtracted from the inclusive input total
+like the cached half, keeping `LLMUsage`'s four fields disjoint.
+
+Projected on the recorded traffic: that session $0.99 → $0.28 (−72%); all 168 conversational calls
+in the log $1.43 → $0.57 (−60%).
+
+Unrelated findings, left alone for now: the stored rate card is still $3/$15 (the live model is
+$2/$12), and `_resolve_course_run_slugs` derives course-run slugs from learning *evidence*, so a
+student with none gets no `<course_context>` block and the mentor guesses the slug — observed live as
+`get_objectives_overview(course_run_slug="biol7200")` → `course_run_not_found`.
+
+
 ## ✅ Reporting reads each table's own question, not the stored objective status (2026-09-12)
 
 Prompted by production: a TA office-hours student with three high-confidence `mastered` events and

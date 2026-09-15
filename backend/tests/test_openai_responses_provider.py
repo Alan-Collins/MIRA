@@ -66,8 +66,12 @@ class _FakeStream:
 # ---- Canned response factories --------------------------------------------
 
 
-def _usage(input_=10, output=5, cached=None, reasoning=None):
-    in_details = NS(cached_tokens=cached) if cached is not None else None
+def _usage(input_=10, output=5, cached=None, reasoning=None, cache_write=None):
+    in_details = (
+        NS(cached_tokens=cached, cache_write_tokens=cache_write)
+        if cached is not None or cache_write is not None
+        else None
+    )
     out_details = NS(reasoning_tokens=reasoning) if reasoning is not None else None
     return NS(
         input_tokens=input_,
@@ -540,6 +544,42 @@ async def test_usage_cached_tokens_subtracted_from_input(provider):
     assert resp.usage.cache_creation_input_tokens == 0
 
 
+async def test_usage_cache_write_tokens_reported(provider):
+    """On gpt-5.6 and later, Azure Standard bills cache *writes* and reports them
+    as ``input_tokens_details.cache_write_tokens``. They are a subset of the
+    inclusive input total, exactly like cached tokens, so they must be subtracted
+    out and reported on their own field — otherwise a billable write is priced at
+    the full input rate and is invisible in spend reporting."""
+    prov, fake = provider
+    fake.responses.result = _response(
+        output=[_message_item("x")], usage=_usage(10, 5, cached=4, cache_write=3)
+    )
+    resp = await prov.generate(_request())
+    assert resp.usage.input_tokens == 3
+    assert resp.usage.cache_read_input_tokens == 4
+    assert resp.usage.cache_creation_input_tokens == 3
+
+
+async def test_usage_cache_write_absent_defaults_zero(provider):
+    """A deployment that reports no write figure (PTU-M, pre-5.6) still maps."""
+    prov, fake = provider
+    fake.responses.result = _response(
+        output=[_message_item("x")], usage=_usage(10, 5, cached=4)
+    )
+    resp = await prov.generate(_request())
+    assert resp.usage.cache_creation_input_tokens == 0
+    assert resp.usage.input_tokens == 6
+
+
+async def test_usage_cache_fields_exceeding_input_clamp_to_zero(provider):
+    prov, fake = provider
+    fake.responses.result = _response(
+        output=[_message_item("x")], usage=_usage(4, 5, cached=3, cache_write=3)
+    )
+    resp = await prov.generate(_request())
+    assert resp.usage.input_tokens == 0
+
+
 async def test_usage_reasoning_tokens_reported(provider):
     prov, fake = provider
     fake.responses.result = _response(
@@ -726,3 +766,159 @@ def test_model_tiers_match_current_generation():
         "balanced": "gpt-5.6-terra",
         "best": "gpt-5.6-sol",
     }
+
+
+# ---------------------------------------------------------------------------
+# Prompt cache breakpoints
+#
+# Azure Standard / OpenAI gpt-5.6+ cache at *breakpoints*, not by longest common
+# prefix. The default implicit mode puts one on the latest message — which MIRA
+# can never reproduce, because the last user turn carries the volatile
+# ``<session_context>`` block that is rebuilt every turn. An explicit breakpoint
+# on the last *stable* user message is the fix: everything up to it is replayed
+# byte-identically next turn, so the entry is re-matchable and the transcript
+# caches incrementally. Mirrors ``anthropic._messages_with_cache``.
+# ---------------------------------------------------------------------------
+
+
+def _conversation(turns: int) -> list[dict]:
+    """``turns`` full exchanges plus a trailing (volatile) user message."""
+    msgs: list[dict] = []
+    for i in range(turns):
+        msgs.append({"role": "user", "content": f"q{i}"})
+        msgs.append({"role": "assistant", "content": f"a{i}"})
+    msgs.append({"role": "user", "content": "<session_context>…</session_context> q-last"})
+    return msgs
+
+
+def _breakpointed(kwargs: dict) -> list[tuple[int, str]]:
+    """(index, text) of every input item carrying an explicit breakpoint."""
+    found = []
+    for i, item in enumerate(kwargs["input"]):
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and "prompt_cache_breakpoint" in block:
+                assert block["prompt_cache_breakpoint"] == {"mode": "explicit"}
+                found.append((i, block.get("text")))
+    return found
+
+
+async def test_cache_breakpoint_placed_on_last_stable_user_message(provider):
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(cache=True, messages=_conversation(3)))
+    marks = _breakpointed(_last_kwargs(fake))
+    assert len(marks) == 1
+    # q0 a0 q1 a1 q2 a2 q-last -> the last stable *user* item is q2 (index 4).
+    assert marks[0] == (4, "q2")
+
+
+async def test_cache_breakpoint_never_on_the_volatile_final_message(provider):
+    """The final turn carries per-request context, so a breakpoint there writes
+    an entry the next turn cannot match — the bug this whole change fixes."""
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(cache=True, messages=_conversation(3)))
+    kwargs = _last_kwargs(fake)
+    marks = _breakpointed(kwargs)
+    assert all(i < len(kwargs["input"]) - 1 for i, _ in marks)
+
+
+async def test_cache_breakpoint_absent_when_cache_not_requested(provider):
+    """Pipeline workers (summarizer, screener) pass cache=False and share no
+    prefix; a breakpoint there would only incur cache-write charges."""
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(cache=False, messages=_conversation(3)))
+    assert _breakpointed(_last_kwargs(fake)) == []
+
+
+async def test_cache_breakpoint_skipped_when_no_stable_user_turn(provider):
+    """One message is the whole conversation: nothing stable precedes it."""
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(cache=True))
+    assert _breakpointed(_last_kwargs(fake)) == []
+
+
+async def test_cache_breakpoint_walks_back_past_tool_items(provider):
+    """A tool cycle expands one MIRA message into ``function_call`` /
+    ``function_call_output`` items, which carry no content blocks and cannot hold
+    a breakpoint. Placement walks back to the nearest user *message* item."""
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    messages = [
+        {"role": "user", "content": "q0"},
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "c1", "name": "t", "input": {}}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "c1", "content": "ok"}
+            ],
+        },
+        {"role": "assistant", "content": "a0"},
+        {"role": "user", "content": "<session_context>…</session_context> q-last"},
+    ]
+    await prov.generate(_request(cache=True, messages=messages))
+    marks = _breakpointed(_last_kwargs(fake))
+    assert len(marks) == 1
+    assert marks[0][1] == "q0"
+
+
+async def test_cache_breakpoint_item_keeps_its_text(provider):
+    """Marking converts string content to a typed ``input_text`` block; the text
+    the model sees must be unchanged, or the breakpoint alters the prompt."""
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(cache=True, messages=_conversation(2)))
+    item = _last_kwargs(fake)["input"][2]
+    assert item["role"] == "user"
+    assert item["content"] == [
+        {
+            "type": "input_text",
+            "text": "q1",
+            "prompt_cache_breakpoint": {"mode": "explicit"},
+        }
+    ]
+
+
+async def test_cache_breakpoints_disabled_by_env(monkeypatch, provider):
+    """Escape hatch: models before the gpt-5.6 family reject the parameter with
+    a 400, so a deployment pinned to an older model can switch it off."""
+    monkeypatch.setenv("MIRA_OPENAI_CACHE_BREAKPOINTS", "0")
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    await prov.generate(_request(cache=True, messages=_conversation(3)))
+    assert _breakpointed(_last_kwargs(fake)) == []
+
+
+async def test_cache_breakpoint_stays_stable_mid_tool_loop(provider):
+    """Inside the tool-use loop the volatile turn is no longer the last item —
+    ``function_call`` / ``function_call_output`` items follow it. The anchor must
+    still land before it, or the turn writes an entry nothing can ever match."""
+    prov, fake = provider
+    fake.responses.result = _response(output=[_message_item("hi")])
+    messages = [
+        {"role": "user", "content": "q0"},
+        {"role": "assistant", "content": "a0"},
+        {"role": "user", "content": "<session_context>…</session_context> q-last"},
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "c1", "name": "t", "input": {}}],
+        },
+        {
+            "role": "user",
+            "content": [
+                {"type": "tool_result", "tool_use_id": "c1", "content": "ok"}
+            ],
+        },
+    ]
+    await prov.generate(_request(cache=True, messages=messages))
+    marks = _breakpointed(_last_kwargs(fake))
+    assert len(marks) == 1
+    assert marks[0][1] == "q0"
