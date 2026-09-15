@@ -51,6 +51,7 @@ def _is_parse_failure(stderr: str) -> bool:
 # executed afterwards (see MentorToolExecutor._before_script_error).
 SETUP_SMOKE_MARKER = "__MIRA_SETUP_SMOKE_OK__"
 from ...learning.mentor_tools import (
+    _module_started,
     get_assignment_context,
     get_current_course_context,
     get_material_section,
@@ -104,9 +105,10 @@ CREATE_EXERCISE_TOOL: dict = {
     "description": (
         "Create a custom practice exercise. Call get_exercise_authoring_guide first for the "
         "field-by-field rules; confirm topic and type with the student if their intent is "
-        "ambiguous. Only objectives from the `objectives` list of get_objectives_overview may "
-        "be targeted — a `reference_topics` entry is excluded from practice and will be "
-        "rejected."
+        "ambiguous. Target objectives from the `objectives` list of get_objectives_overview "
+        "when one fits — a `reference_topics` entry is excluded from practice and will be "
+        "rejected. When none fits (practice that extends the course material), target "
+        "nothing and pass `module_slug` instead."
     ),
     "input_schema": {
         "type": "object",
@@ -141,9 +143,10 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "array",
                 "description": (
                     "Structured TA office-hours topics. Each topic has the question the AI "
-                    "student should ask, the objective slugs it targets for mastery scoring, "
-                    "and hidden free-text expected answers (which only control when the AI is "
-                    "satisfied and mark the topic complete — never mastery)."
+                    "student should ask, the objective slugs it targets for mastery scoring "
+                    "(empty for a topic no objective fits), and hidden free-text expected "
+                    "answers (which only control when the AI is satisfied and mark the topic "
+                    "complete — never mastery)."
                 ),
                 "items": {
                     "type": "object",
@@ -153,7 +156,10 @@ CREATE_EXERCISE_TOOL: dict = {
                         "objective_slugs": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Objective slugs this question targets for mastery.",
+                            "description": (
+                                "Objective slugs this question targets for mastery. Leave "
+                                "empty when no objective fits, and pass module_slug."
+                            ),
                         },
                         "expected_answers": {
                             "type": "array",
@@ -161,7 +167,7 @@ CREATE_EXERCISE_TOOL: dict = {
                             "description": "Free-text answers the AI must hear to consider the question answered.",
                         },
                     },
-                    "required": ["uid", "question", "objective_slugs", "expected_answers"],
+                    "required": ["uid", "question", "expected_answers"],
                 },
             },
             "prediction_items": {
@@ -251,11 +257,11 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "array",
                 "description": (
                     "The objectives this exercise targets, as slugs from the `objectives` "
-                    "list of get_objectives_overview. REQUIRED in practice for pair_coding, "
-                    "broken_code and predict_run: omitting it silently costs the exercise "
-                    "its mastery scoring, its verb-fit check, and the module's sandbox image "
-                    "(it falls back to the deployment default). Derived automatically for "
-                    "ta_office_hours from each topic's objective_slugs — do not pass it there."
+                    "list of get_objectives_overview. Pass them whenever an objective fits: "
+                    "a targeted objective is scored every session and decides the sandbox "
+                    "image. Leave it out for practice no objective describes, and pass "
+                    "module_slug instead. Derived automatically for ta_office_hours from "
+                    "each topic's objective_slugs — do not pass it there."
                 ),
                 "items": {
                     "type": "object",
@@ -264,6 +270,17 @@ CREATE_EXERCISE_TOOL: dict = {
                     },
                     "required": ["objective_slug"],
                 },
+            },
+            "module_slug": {
+                "type": "string",
+                "description": (
+                    "For an exercise that targets NO objective: the slug of the started "
+                    "module whose material it extends (module slugs are listed by "
+                    "get_current_course_context). It decides the sandbox image and what the "
+                    "session is scored against — anything the student demonstrates from "
+                    "that module's section. Ignored when objectives are targeted, which "
+                    "decide both themselves."
+                ),
             },
             "completion_criteria": {
                 "type": "string",
@@ -1305,13 +1322,37 @@ class MentorStandaloneToolExecutor:
             return None, f"Note: {advisory.message}"
         return None, None
 
-    async def _resolve_exercise_scope(self, objective_references, run_slug):
+    async def _validate_module_slug(self, module_slug: str | None, run_slug: str) -> str | None:
+        """Reject a ``module_slug`` that names no module, or one not yet started.
+
+        An untargeted exercise extends material the student has met, so a module
+        that has not started is refused rather than silently accepted. Fails open
+        with no course context, like the objective checks.
+        """
+        if module_slug is None or self._course_repo is None or not run_slug:
+            return None
+        run = await self._course_repo.get_run_by_slug(run_slug)
+        if run is None:
+            return None
+        module = await self._course_repo.get_module_by_slug(run.id, module_slug)
+        if module is None:
+            return f"Error: module '{module_slug}' was not found in this course run."
+        if not _module_started(module.starts_at, datetime.now(timezone.utc)):
+            return (
+                f"Error: module '{module_slug}' has not started yet, so the student has not "
+                "met its material. Choose a module that has started."
+            )
+        return None
+
+    async def _resolve_exercise_scope(self, objective_references, run_slug, *, module_slug=None):
         """The ``(course_run_id, module_id)`` a mentor-created exercise belongs to.
 
         The objectives the mentor targets determine both: they name the run, and
-        the first one that carries a module names the module. Returns ``(None,
-        None)`` whenever that cannot be established — never a failure, matching
-        the image resolution this was split out of.
+        the first one that carries a module names the module. With no targeted
+        objective carrying a module, ``module_slug`` names it instead — the
+        mentor's placement of an exercise no objective describes. Returns
+        ``(None, None)`` whenever that cannot be established — never a failure,
+        matching the image resolution this was split out of.
 
         The run half is not cosmetic. Every criterion an exercise targets is
         resolved through its ``course_run_id``, and ``_tiered_objectives_for_exercise``
@@ -1338,6 +1379,10 @@ class MentorStandaloneToolExecutor:
                 if objective is not None:
                     module_id = objective.module_id
                     break
+            if module_id is None and module_slug:
+                module = await self._course_repo.get_module_by_slug(run.id, module_slug)
+                if module is not None:
+                    module_id = module.id
             return run.id, module_id
         except Exception as exc:
             logger.warning("could not resolve course scope for mentor exercise: %s", exc)
@@ -1420,11 +1465,12 @@ class MentorStandaloneToolExecutor:
                         return "Error: each ta_topics item requires a uid."
                     if not question:
                         return "Error: each ta_topics item requires a question."
+                    # A topic may target nothing: it is then scored, observed-only,
+                    # against the exercise's module's section like any untargeted
+                    # exercise.
                     slugs = topic.get("objective_slugs")
-                    if not isinstance(slugs, list) or not any(
-                        isinstance(s, str) and s.strip() for s in slugs
-                    ):
-                        return "Error: each ta_topics item must target at least one objective (objective_slugs)."
+                    if not isinstance(slugs, list):
+                        slugs = []
                     answers = topic.get("expected_answers")
                     clean_answers = [
                         a.strip() for a in answers if isinstance(a, str) and a.strip()
@@ -1498,6 +1544,10 @@ class MentorStandaloneToolExecutor:
             )
             if verb_error is not None:
                 return verb_error
+            module_slug = str(tool_input.get("module_slug") or "").strip() or None
+            module_error = await self._validate_module_slug(module_slug, run_slug)
+            if module_error is not None:
+                return module_error
             # The mentor never picks an image: it inherits the one its targeted
             # objectives' module uses, resolved and copied down here exactly as
             # the authoring form does. Correct by construction — an exercise for
@@ -1506,7 +1556,7 @@ class MentorStandaloneToolExecutor:
             # below so they validate against the environment the exercise will
             # actually run in.
             course_run_id, module_id = await self._resolve_exercise_scope(
-                objective_references, run_slug
+                objective_references, run_slug, module_slug=module_slug
             )
             image_id, image = await self._resolve_exercise_image(module_id)
             image_tag = image.tag if image is not None and image.is_usable else None

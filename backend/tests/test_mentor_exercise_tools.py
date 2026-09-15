@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -1607,3 +1609,148 @@ async def test_mentor_exercise_with_an_unresolvable_run_is_still_created(
         assert created["module_id"] is None
     finally:
         await real_repo.close()
+
+
+# ---------------------------------------------------------------------------
+# create_exercise without objectives: module_slug and untargeted topics
+# ---------------------------------------------------------------------------
+#
+# A student may reasonably ask for practice no objective describes — a small
+# extension of the material. The mentor used to have no way to place such an
+# exercise: no objective meant no module, so it landed in the default sandbox
+# and, with an empty evidence scope, was scored against nothing in particular.
+# `module_slug` names the module directly.
+
+
+async def _run_tool(tmp_path, tool_input: dict, conv_id: str):
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    module, _obj = await _seed_module_objective(
+        course_repo, run, slug="stream-redirection", module_slug="bash-1"
+    )
+    other, _other_obj = await _seed_module_objective(
+        course_repo, run, slug="list-slicing", module_slug="python-1"
+    )
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult("create_exercise", tool_input)
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register(conv_id, ws)
+    try:
+        await _run_create_exercise(service, ws, conv_id)
+    finally:
+        await real_repo.close()
+    return llm.tool_result, exercise_repo, run, module, other, course_repo
+
+
+async def test_module_slug_places_an_untargeted_exercise(tmp_path) -> None:
+    result, exercise_repo, run, module, _other, _repo = await _run_tool(
+        tmp_path,
+        {"kind": "pair_coding", "title": "Extend the pipeline", "module_slug": "bash-1"},
+        "mentor-standalone-modslug",
+    )
+
+    assert "Exercise created" in result
+    created = exercise_repo.created[0]
+    assert created["course_run_id"] == run.id
+    assert created["module_id"] == module.id
+    assert json.loads(created.get("objective_ids_json", "[]")) == []
+
+
+async def test_targeted_objectives_still_decide_the_module(tmp_path) -> None:
+    """module_slug is the fallback for an exercise with nothing targeted; it must
+    not move a targeted exercise out of its objectives' sandbox."""
+    result, exercise_repo, _run, module, _other, _repo = await _run_tool(
+        tmp_path,
+        {
+            "kind": "pair_coding",
+            "title": "Redirection drill",
+            "objective_references": [{"objective_slug": "stream-redirection"}],
+            "module_slug": "python-1",
+        },
+        "mentor-standalone-modslug-targeted",
+    )
+
+    assert "Exercise created" in result
+    assert exercise_repo.created[0]["module_id"] == module.id
+
+
+async def test_an_unknown_module_slug_is_rejected(tmp_path) -> None:
+    result, exercise_repo, *_ = await _run_tool(
+        tmp_path,
+        {"kind": "pair_coding", "title": "Nowhere", "module_slug": "no-such-module"},
+        "mentor-standalone-modslug-unknown",
+    )
+
+    assert result.startswith("Error:")
+    assert "no-such-module" in result
+    assert exercise_repo.created == []
+
+
+async def test_a_module_that_has_not_started_is_rejected(tmp_path) -> None:
+    """An extension builds on material the student has met; a future module is
+    material they have not."""
+    from datetime import datetime, timedelta, timezone
+
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    await course_repo.create_module(
+        module_uid="mod-future",
+        course_run_id=run.id,
+        slug="future-week",
+        title="Future Week",
+        starts_at=(datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+    )
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult(
+        "create_exercise",
+        {"kind": "pair_coding", "title": "Too early", "module_slug": "future-week"},
+    )
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register("mentor-standalone-modslug-future", ws)
+    try:
+        await _run_create_exercise(service, ws, "mentor-standalone-modslug-future")
+    finally:
+        await real_repo.close()
+
+    assert llm.tool_result.startswith("Error:")
+    assert "not started" in llm.tool_result
+    assert exercise_repo.created == []
+
+
+async def test_a_ta_topic_may_target_no_objective(tmp_path) -> None:
+    result, exercise_repo, *_ = await _run_tool(
+        tmp_path,
+        {
+            "kind": "ta_office_hours",
+            "title": "Explain here-docs",
+            "module_slug": "bash-1",
+            "ta_topics": [
+                {
+                    "uid": "t1",
+                    "question": "What even is a here-doc for?",
+                    "objective_slugs": [],
+                    "expected_answers": ["Feeds literal lines to a command's stdin."],
+                }
+            ],
+        },
+        "mentor-standalone-ta-untargeted",
+    )
+
+    assert "Exercise created" in result
+    topics = json.loads(exercise_repo.created[0]["ta_topics_json"])
+    assert topics[0]["objective_references"] == []
+
+
+def test_ta_topic_objective_slugs_are_not_schema_required() -> None:
+    from mira.orchestration.tools.mentor import CREATE_EXERCISE_TOOL
+
+    props = CREATE_EXERCISE_TOOL["input_schema"]["properties"]
+    topic = props["ta_topics"]["items"]
+    assert "objective_slugs" not in topic["required"]
+    assert "module_slug" in props
