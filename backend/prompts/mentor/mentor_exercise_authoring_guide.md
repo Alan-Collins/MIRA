@@ -217,8 +217,15 @@ by explaining it to someone else.
   there is no need to pass it as well.
 
 **`pair_coding`** — use when the student needs hands-on procedural practice.
-- `description` (visible to both student and AI): state the goal only — no hints,
-  no solution structure, nothing that reveals the approach.
+- `description` (visible to both student and AI): **the complete task.** The student sees
+  only the title, this description and `starter_code`, so between them those must say
+  everything needed to finish: every input value (the actual data, not "the supplied IDs"),
+  every function or variable name the tests rely on, and every required output in the exact
+  form it will be checked (`4 libraries`, not "prints the count"). Withhold the *approach* —
+  no hints, no solution structure — never the *requirements*. **No private field may add a
+  requirement**: `manager_prompt`, `completion_criteria` and `hidden_tests` can only restate
+  or check what this description already asks for. Before creating, reread the description
+  as the student and ask whether you could pass the hidden tests from it alone.
 - `mode`: `driver` = student writes code, AI navigates | `navigator` = AI writes code,
   student guides.
 - `focus`: the level at which the AI–student interaction operates —
@@ -234,23 +241,36 @@ by explaining it to someone else.
     reviewer; waits for mistakes before intervening; holds the student to clean, idiomatic
     code. In navigator mode: AI implements larger blocks as directed, discussing trade-offs
     and edge cases. Best when the concept, not the implementation, is the focus.
-- `manager_prompt` (visible to AI only): **how** the AI should behave — what to watch for in
-  the student's approach, when to prompt vs. wait, how to handle errors. Never what counts as
-  done; that is the next field.
+- `manager_prompt` (visible to AI only, usually unnecessary): **how** the AI should behave —
+  what to watch for in the student's approach, when to prompt vs. wait, how to handle errors.
+  The persona already coaches well without it, so set it only when this exercise needs
+  something unusual. Never what counts as done (that is `completion_criteria`), and never
+  task details: the student cannot see it.
 - `completion_criteria` (optional, private): **what** the student must accomplish — the single
   condition that means this exercise is over. It is given to the persona as the session's
   completion condition and read by the grader. Phrase it as the demonstration you want ("the
   student writes and explains a working row parser"), never as "the tests pass", and never as
   a restatement of the objective's mastery criteria — mastery is always scored against those
-  separately. Leave it out to let the description and the exercise kind frame the task.
+  separately. Leave it out to let the description and the exercise kind frame the task. It is
+  never a place for task details the description lacks — the student never sees it.
 - `hidden_tests` (private): optional functional checks for pair-coding exercises. These are
   stored separately from `starter_code` and are never visible to students. The hidden tests
-  are appended to the student's current code and run as one script in the exercise's
+  are appended to the student's current code and run as **one script** in the exercise's
   language, so reference student-defined names directly. In **Python**, use `assert`. In
   **Bash** the tests pass only when the script's final exit status is 0, so make every check
   exit on failure (`[ "$(count_reads r.fq)" = 4 ] || exit 1`) rather than relying on the last
-  command alone. Use only when the desired behavior can be checked without revealing the
-  solution.
+  command alone. Because the tests run *after* the student's code in the same script, they
+  check what that code **leaves behind** — functions, variables, files it wrote — not what it
+  already printed. Never re-run the script from inside the tests (`bash "$0"`, or the file by
+  name): that re-runs the tests themselves and never finishes, and `grep`ping `"$0"` matches
+  the tests' own text, so it proves nothing. If you want to check output, ask for a function
+  that produces it, and name that function in the description. Use only when the desired
+  behavior can be checked without revealing the solution.
+- `reference_solution` (private, **required whenever you set `hidden_tests`**): a complete,
+  working solution to the task exactly as the description states it. Before the exercise is
+  created the hidden tests are run against it — they must pass — and against `starter_code` —
+  they must fail. If either check fails the tool says why and creates nothing; fix the tests
+  (or the description) rather than bending the reference solution to fit them.
 - `before_script` (private, optional): a `bash` script that runs inside the
   isolated sandbox **before the student's code on every run**, and before any hidden tests.
   Use it for one thing only: preparing an environment the student's code needs but should not

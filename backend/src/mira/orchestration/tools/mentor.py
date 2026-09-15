@@ -42,6 +42,21 @@ from ...exercise.prediction_items import (
 _PARSE_FAILURE_MARKERS = ("syntaxerror", "indentationerror", "taberror", "syntax error")
 
 
+# Matches the authoring route's own cap on the column.
+_REFERENCE_SOLUTION_LIMIT = 32000
+_CHECK_OUTPUT_TAIL = 2000
+
+
+def _tail(stdout: str, stderr: str) -> str:
+    """The end of a failing check's output — where the failing line is."""
+    parts = []
+    if stdout.strip():
+        parts.append("Stdout:\n" + stdout.strip()[-_CHECK_OUTPUT_TAIL:])
+    if stderr.strip():
+        parts.append("Stderr:\n" + stderr.strip()[-_CHECK_OUTPUT_TAIL:])
+    return "\n\n".join(parts) or "(the run printed nothing)"
+
+
 def _is_parse_failure(stderr: str) -> bool:
     lowered = stderr.lower()
     return any(marker in lowered for marker in _PARSE_FAILURE_MARKERS)
@@ -133,10 +148,14 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 2000,
                 "description": (
-                    "Short summary visible to students. Use it for pair_coding, broken_code "
-                    "and predict_run — set the scene without revealing the approach, the "
-                    "planted bug, or what a snippet outputs. Do NOT set it for "
-                    "ta_office_hours, where the AI student's opening question is the framing."
+                    "Visible to students. For pair_coding it is the complete task: every "
+                    "input value, every name the student must use, and every required output "
+                    "in the exact form the hidden tests check — the student sees nothing else "
+                    "but starter_code, so no private field may add a requirement. Withhold "
+                    "the approach, never the requirements. For broken_code and predict_run, "
+                    "set the scene without revealing the planted bug or what a snippet "
+                    "outputs. Do NOT set it for ta_office_hours, where the AI student's "
+                    "opening question is the framing."
                 ),
             },
             "ta_topics": {
@@ -250,7 +269,8 @@ CREATE_EXERCISE_TOOL: dict = {
                 "description": (
                     "Private persona guidance (pair_coding/ta_office_hours); REQUIRED for "
                     "broken_code as the answer key (intended behaviour, planted bug, fix). Not for "
-                    "success/completion criteria. See get_exercise_authoring_guide."
+                    "success/completion criteria, and never for task details the student needs — "
+                    "the student cannot see it. See get_exercise_authoring_guide."
                 ),
             },
             "objective_references": {
@@ -299,7 +319,9 @@ CREATE_EXERCISE_TOOL: dict = {
                 "maxLength": 4000,
                 "description": (
                     "The session-level condition that means the exercise is done, given "
-                    "privately to the persona and used by the grader. For pair_coding and "
+                    "privately to the persona and used by the grader — a restatement of a "
+                    "task the description already sets out, never a new requirement. For "
+                    "pair_coding and "
                     "predict_run only. Rejected for ta_office_hours (completion is "
                     "topic-based, via ta_topics expected_answers) and for broken_code "
                     "(the manager_prompt answer key decides the diagnosis). Never mastery "
@@ -310,9 +332,20 @@ CREATE_EXERCISE_TOOL: dict = {
                 "type": "string",
                 "maxLength": 32000,
                 "description": (
-                    "Private functional checks (not shown to students). Optional for pair_coding; "
-                    "REQUIRED for broken_code, where they must fail on the buggy starter and pass "
-                    "once fixed. See get_exercise_authoring_guide."
+                    "Private functional checks (not shown to students). Optional for pair_coding, "
+                    "where they may only check what the description asks for, and require "
+                    "reference_solution; REQUIRED for broken_code, where they must fail on the "
+                    "buggy starter and pass once fixed. See get_exercise_authoring_guide."
+                ),
+            },
+            "reference_solution": {
+                "type": "string",
+                "maxLength": 32000,
+                "description": (
+                    "pair_coding only, and REQUIRED whenever hidden_tests are set: a complete, "
+                    "working solution to the task as the description states it. At creation the "
+                    "hidden_tests are run against it, where they must pass, and against the "
+                    "starter_code, where they must fail. Never shown to the student."
                 ),
             },
             "before_script": {
@@ -1064,6 +1097,85 @@ class MentorStandaloneToolExecutor:
             )
         return None
 
+    async def _pair_hidden_tests_error(
+        self,
+        *,
+        hidden_tests: str,
+        reference_solution: str,
+        starter_code: str,
+        before_script: str,
+        image: str | None = None,
+        language: str = "python",
+    ) -> str | None:
+        """Prove pair_coding hidden tests on a reference solution and the starter.
+
+        The tests must pass on the reference, or no student can ever pass them,
+        and fail on the untouched starter, or they check nothing. Unlike the
+        broken_code check a *timeout* on the reference blocks too: it is how a
+        test that re-runs its own script presents, and a student would hit it on
+        every run. Only runner and setup errors are inconclusive (the setup
+        script has its own smoke test). Skipped when no runner is wired.
+        """
+        if self._runner is None:
+            return None
+        reference_run = await self._hidden_test_verdict(
+            reference_solution, hidden_tests, before_script, image, language
+        )
+        if reference_run is None:
+            return None
+        status, result = reference_run
+        if status == "timeout":
+            return (
+                "Error: the hidden_tests timed out against your reference_solution, so no "
+                "student could ever pass them. The tests are appended to the student's code "
+                "and run as ONE script: re-running that script from inside the tests (bash "
+                '"$0", or the file by name) re-runs the tests themselves and never finishes. '
+                "Test what the code leaves behind instead — functions, variables, files."
+            )
+        if status == "failed":
+            return (
+                "Error: the hidden_tests fail against your reference_solution, so no student "
+                "could ever pass them. Fix the tests or the reference solution and try again. "
+                "Remember the tests are appended to the solution and run as one script, and "
+                "may only check what the description asks for.\n\n"
+                + _tail(result.stdout, result.stderr)
+            )
+        if status != "passed":
+            return None
+        starter_run = await self._hidden_test_verdict(
+            starter_code, hidden_tests, before_script, image, language
+        )
+        if starter_run is not None and starter_run[0] == "passed":
+            return (
+                "Error: the hidden_tests already pass on the starter_code, before the student "
+                "has written anything, so they check nothing. Make them test the behaviour "
+                "the task asks for."
+            )
+        return None
+
+    async def _hidden_test_verdict(
+        self,
+        code: str,
+        hidden_tests: str,
+        before_script: str,
+        image: str | None,
+        language: str,
+    ) -> tuple[str, Any] | None:
+        nonce = generate_nonce()
+        script = build_hidden_test_script(code, hidden_tests, language, nonce=nonce)
+        try:
+            result = await self._runner.run(
+                script,
+                language,
+                "",
+                before_script=before_script or None,
+                **({"image": image} if image else {}),
+            )
+        except Exception as exc:
+            logger.error("pair_coding hidden-test check failed to run: %s", exc)
+            return None
+        return hidden_test_status(result, nonce=nonce), result
+
     def _validate_prediction_items(
         self, raw: Any
     ) -> tuple[list[dict] | None, str | None]:
@@ -1564,6 +1676,22 @@ class MentorStandaloneToolExecutor:
                 )
                 if items_error is not None:
                     return items_error
+            elif kind == "pair_coding":
+                # Hidden tests the mentor never ran are how an exercise ends up
+                # unpassable: nothing else proves they accept a correct answer.
+                # A reference solution is the only thing they can be proved on.
+                reference = tool_input.get("reference_solution") or ""
+                if len(reference) > _REFERENCE_SOLUTION_LIMIT:
+                    return (
+                        "Error: reference_solution exceeds maximum length of "
+                        f"{_REFERENCE_SOLUTION_LIMIT} characters."
+                    )
+                if (tool_input.get("hidden_tests") or "").strip() and not reference.strip():
+                    return (
+                        "Error: pair_coding hidden_tests require a reference_solution — a "
+                        "complete working solution the tests are proved to pass on before "
+                        "the exercise is created."
+                    )
             elif kind == "broken_code":
                 # Mirror the manager-route requirements; the mentor path
                 # additionally requires manager_prompt — it is the coach's
@@ -1657,6 +1785,17 @@ class MentorStandaloneToolExecutor:
             )
             if before_error is not None:
                 return before_error
+            if kind == "pair_coding" and (tool_input.get("hidden_tests") or "").strip():
+                hidden_error = await self._pair_hidden_tests_error(
+                    hidden_tests=tool_input.get("hidden_tests") or "",
+                    reference_solution=tool_input.get("reference_solution") or "",
+                    starter_code=tool_input.get("starter_code") or "",
+                    before_script=before_script,
+                    image=image_tag,
+                    language=code_language or "python",
+                )
+                if hidden_error is not None:
+                    return hidden_error
             package_warning = self._package_warning(tool_input, image)
             criteria_fields: dict[str, Any] = {}
             if objective_references:
@@ -1667,6 +1806,8 @@ class MentorStandaloneToolExecutor:
                 )
             if tool_input.get("hidden_tests") is not None:
                 criteria_fields["hidden_tests"] = tool_input.get("hidden_tests")
+            if kind == "pair_coding" and (tool_input.get("reference_solution") or "").strip():
+                criteria_fields["reference_solution"] = tool_input.get("reference_solution")
             exercise = await self._exercise_repo.create_user_exercise(
                 kind=kind,
                 runner_image_id=image_id,

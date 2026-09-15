@@ -187,6 +187,19 @@ async def test_persona_names_defaults_to_none(repo: ExerciseRepository):
 # User-scoped exercises (create_user_exercise)
 # ---------------------------------------------------------------------------
 
+async def test_create_user_exercise_stores_reference_solution(repo: ExerciseRepository):
+    ex = await repo.create_user_exercise(
+        kind="pair_coding",
+        title="Custom",
+        hidden_tests="assert f() == 1\n",
+        reference_solution="def f():\n    return 1\n",
+        created_by_user_id="1",
+        target_user_id="1",
+    )
+    stored = await repo.get(ex.id)
+    assert stored.reference_solution == "def f():\n    return 1\n"
+
+
 async def test_create_user_exercise_sets_user_fields(repo: ExerciseRepository):
     ex = await repo.create_user_exercise(
         kind="ta_office_hours",

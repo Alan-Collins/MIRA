@@ -391,6 +391,182 @@ async def test_create_broken_code_skips_integrity_check_without_runner() -> None
     assert len(broadcasts) == 1
 
 
+# ---------------------------------------------------------------------------
+# pair_coding hidden tests are proved against a reference solution
+# ---------------------------------------------------------------------------
+
+
+class ScriptedRunner:
+    """Passes (echoes the sentinel) only for scripts containing ``pass_marker``.
+
+    Everything else fails, or reports a timeout with ``timeout_marker``, so a
+    test can decide which of the two candidates — the reference solution or the
+    starter code — the hidden tests accept.
+    """
+
+    def __init__(self, *, pass_marker: str, timeout_marker: str | None = None) -> None:
+        self.pass_marker = pass_marker
+        self.timeout_marker = timeout_marker
+        self.calls: list[dict] = []
+
+    async def run(self, script, language, args="", before_script=None, **kwargs) -> RunResult:
+        self.calls.append({"script": script, "language": language, "before_script": before_script})
+        if "# hidden tests" not in script:
+            # The before_script smoke probe: its marker is the script's own text.
+            return RunResult(stdout=script, stderr="", exit_code=0)
+        if self.timeout_marker and self.timeout_marker in script:
+            return RunResult(stdout="", stderr="Execution timed out after 12s", exit_code=124)
+        if self.pass_marker in script:
+            match = re.search(r"__MIRA_HIDDEN_OK_[0-9a-f]+", script)
+            return RunResult(stdout=(match.group(0) if match else "") + "\n", stderr="", exit_code=0)
+        return RunResult(stdout="", stderr="AssertionError: count_ids", exit_code=1)
+
+
+_PAIR_STARTER = "def count_ids(ids):\n    pass\n"
+_PAIR_REFERENCE = "def count_ids(ids):\n    return len(ids)  # REFERENCE\n"
+_PAIR_TESTS = "assert count_ids(['a', 'b']) == 2\n"
+
+
+def _pair_payload(**overrides) -> dict:
+    payload = {
+        "kind": "pair_coding",
+        "title": "Count the IDs",
+        "description": "Write count_ids(ids), returning how many IDs the list holds.",
+        "mode": "driver",
+        "focus": "medium",
+        "starter_code": _PAIR_STARTER,
+        "hidden_tests": _PAIR_TESTS,
+        "reference_solution": _PAIR_REFERENCE,
+    }
+    payload.update(overrides)
+    return {k: v for k, v in payload.items() if v is not None}
+
+
+def test_create_exercise_schema_offers_reference_solution() -> None:
+    props = CREATE_EXERCISE_TOOL["input_schema"]["properties"]
+    assert "reference_solution" in props
+    assert "hidden_tests" in props["reference_solution"]["description"]
+
+
+async def test_create_pair_coding_with_hidden_tests_requires_reference_solution() -> None:
+    repo = FakeExerciseRepo()
+    runner = ScriptedRunner(pass_marker="REFERENCE")
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute(
+        "create_exercise", _pair_payload(reference_solution=None)
+    )
+
+    assert result.startswith("Error:")
+    assert "reference_solution" in result
+    assert runner.calls == []
+    assert repo.created == []
+    assert broadcasts == []
+
+
+async def test_create_pair_coding_without_hidden_tests_needs_no_reference() -> None:
+    repo = FakeExerciseRepo()
+    runner = ScriptedRunner(pass_marker="REFERENCE")
+    executor, _ = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute(
+        "create_exercise", _pair_payload(hidden_tests=None, reference_solution=None)
+    )
+
+    assert result.startswith("Exercise created with ID 1.")
+    assert runner.calls == []
+
+
+async def test_create_pair_coding_accepted_when_tests_pass_on_reference_and_fail_on_starter() -> None:
+    repo = FakeExerciseRepo()
+    runner = ScriptedRunner(pass_marker="REFERENCE")
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute("create_exercise", _pair_payload())
+
+    assert result.startswith("Exercise created with ID 1.")
+    # One run against each candidate.
+    scripts = [call["script"] for call in runner.calls]
+    assert len(scripts) == 2
+    assert any(_PAIR_REFERENCE in s for s in scripts)
+    assert any(_PAIR_STARTER in s and "REFERENCE" not in s for s in scripts)
+    created = repo.created[0]
+    assert created["hidden_tests"] == _PAIR_TESTS
+    # Kept so a manager reopening the exercise can rerun the checks against it.
+    assert created["reference_solution"] == _PAIR_REFERENCE
+    assert len(broadcasts) == 1
+
+
+async def test_create_pair_coding_rejected_when_tests_fail_on_reference() -> None:
+    repo = FakeExerciseRepo()
+    runner = ScriptedRunner(pass_marker="NEVER-PRESENT")
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute("create_exercise", _pair_payload())
+
+    assert result.startswith("Error:")
+    assert "reference_solution" in result
+    # The runner's own output is handed back so the mentor can see what broke.
+    assert "AssertionError: count_ids" in result
+    assert repo.created == []
+    assert broadcasts == []
+
+
+async def test_create_pair_coding_rejected_when_tests_time_out_on_reference() -> None:
+    """A Bash test that re-runs "$0" re-runs the tests themselves and never
+    finishes; a timeout on the reference is a broken test, not an inconclusive
+    run, so it must block creation."""
+    repo = FakeExerciseRepo()
+    runner = ScriptedRunner(pass_marker="NEVER-PRESENT", timeout_marker="REFERENCE")
+    executor, _ = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute("create_exercise", _pair_payload())
+
+    assert result.startswith("Error:")
+    assert "timed out" in result
+    assert "$0" in result
+    assert repo.created == []
+
+
+async def test_create_pair_coding_rejected_when_tests_pass_on_starter() -> None:
+    repo = FakeExerciseRepo()
+    # Both candidates carry the marker, so the tests accept the untouched starter.
+    runner = ScriptedRunner(pass_marker="count_ids")
+    executor, broadcasts = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute("create_exercise", _pair_payload())
+
+    assert result.startswith("Error:")
+    assert "starter" in result
+    assert repo.created == []
+    assert broadcasts == []
+
+
+async def test_create_pair_coding_reference_check_runs_setup_and_language() -> None:
+    """Tests that read a seeded file only pass with the setup script, and a Bash
+    exercise's tests must run as Bash."""
+    repo = FakeExerciseRepo()
+    runner = ScriptedRunner(pass_marker="REFERENCE")
+    executor, _ = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute(
+        "create_exercise",
+        _pair_payload(
+            starter_code_language="bash",
+            starter_code="count_ids() { :; }\n",
+            reference_solution="count_ids() { echo 2; }  # REFERENCE\n",
+            hidden_tests='[ "$(count_ids)" = 2 ] || exit 1\n',
+            before_script="printf 'a\\nb\\n' > ids.txt\n",
+        ),
+    )
+
+    assert result.startswith("Exercise created with ID 1."), result
+    test_runs = [c for c in runner.calls if "# hidden tests" in c["script"]]
+    assert len(test_runs) == 2
+    assert all(c["language"] == "bash" for c in test_runs)
+    assert all(c["before_script"] == "printf 'a\\nb\\n' > ids.txt\n" for c in test_runs)
+
+
 def _docker_runner_or_skip():
     """Return a real DockerCodeRunner, or skip if Docker/the image is absent."""
     import pytest
@@ -404,6 +580,60 @@ def _docker_runner_or_skip():
     from mira.execution.docker_runner import DockerCodeRunner
 
     return DockerCodeRunner(image="mira-runner:1")
+
+
+async def test_create_pair_coding_self_rerunning_bash_tests_rejected_in_real_sandbox() -> None:
+    """The mentor-authored Bash-arrays exercise from UAT: its tests run
+    `bash "$0"`, which re-runs the tests themselves, so even a correct solution
+    can never pass. Tests that inspect what the code leaves behind are accepted."""
+    runner = _docker_runner_or_skip()
+    reference = (
+        "#!/usr/bin/env bash\n"
+        "libraries=(SRR101 SRR102 SRR103 SRR104)\n"
+        'echo "${#libraries[@]} libraries"\n'
+        'echo "first: ${libraries[0]}"\n'
+        'echo "last: ${libraries[-1]}"\n'
+        'printf "%s\\n" "${libraries[@]}"\n'
+    )
+    starter = "#!/usr/bin/env bash\n# Your code here\n"
+    rerunning_tests = (
+        "grep -Fq 'SRR101' \"$0\" || exit 1\n"
+        'bash "$0" > output.txt || exit 1\n'
+        "grep -Fqx '4 libraries' output.txt || exit 1\n"
+    )
+    base = {
+        "kind": "pair_coding",
+        "title": "Bash arrays",
+        "description": "Store SRR101..SRR104 in an array named libraries.",
+        "mode": "driver",
+        "focus": "medium",
+        "starter_code_language": "bash",
+        "starter_code": starter,
+        "reference_solution": reference,
+    }
+
+    repo = FakeExerciseRepo()
+    executor, _ = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+    rejected = await executor.execute(
+        "create_exercise", {**base, "hidden_tests": rerunning_tests}
+    )
+    assert rejected.startswith("Error:"), rejected
+    assert repo.created == []
+
+    repo_ok = FakeExerciseRepo()
+    executor_ok, _ = _make_executor(SafeScreenerLLM(), repo_ok, runner=runner)
+    accepted = await executor_ok.execute(
+        "create_exercise",
+        {
+            **base,
+            "hidden_tests": (
+                '[ "${#libraries[@]}" -eq 4 ] || exit 1\n'
+                '[ "${libraries[0]}" = SRR101 ] || exit 1\n'
+                '[ "${libraries[3]}" = SRR104 ] || exit 1\n'
+            ),
+        },
+    )
+    assert accepted.startswith("Exercise created with ID 1."), accepted
 
 
 async def test_create_broken_code_integrity_check_against_real_sandbox() -> None:

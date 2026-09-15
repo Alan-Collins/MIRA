@@ -78,6 +78,24 @@ class FakeRunner:
         return RunResult(stdout=stdout, stderr="", exit_code=0)
 
 
+class ReferencePassingRunner(FakeRunner):
+    """Hidden tests pass only on a script carrying ``marker`` — the reference."""
+
+    def __init__(self, marker: str) -> None:
+        self.marker = marker
+
+    async def run(self, script, language, args="", **kwargs):
+        import re
+
+        from mira.execution.types import RunResult
+        sentinel = re.search(r"__MIRA_HIDDEN_OK_[0-9a-f]+", script)
+        if sentinel and self.marker in script:
+            return RunResult(stdout=sentinel.group(0) + "\n", stderr="", exit_code=0)
+        if sentinel:
+            return RunResult(stdout="", stderr="AssertionError", exit_code=1)
+        return await super().run(script, language, args, **kwargs)
+
+
 class SetupFailingRunner:
     """Runner whose sandbox setup (before_script) always fails."""
 
@@ -371,9 +389,12 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
                 {"objective_slug": "tuple-mutability"}
             ],
             "hidden_tests": "assert solve() == 42",
+            "reference_solution": "def solve():\n    return 42\n",
         },
     )
-    service, ws = _make_service_with_exercise_repo(llm, exercise_repo)
+    service, ws = _make_service_with_exercise_repo(
+        llm, exercise_repo, runner=ReferencePassingRunner("return 42")
+    )
     service._conns.register("mentor-standalone-toolcriteria", ws)
 
     await service.on_join(
@@ -394,6 +415,7 @@ async def test_create_exercise_tool_forwards_explicit_criteria_fields() -> None:
     assert exercise_repo.created[0]["completion_criteria"] == "Student completes the tuple utility."
     assert exercise_repo.created[0]["objective_ids_json"] == '["tuple-mutability"]'
     assert exercise_repo.created[0]["hidden_tests"] == "assert solve() == 42"
+    assert exercise_repo.created[0]["reference_solution"] == "def solve():\n    return 42\n"
     # hidden_test_language has been retired from the manager-assistant tool.
     assert "hidden_test_language" not in exercise_repo.created[0]
 

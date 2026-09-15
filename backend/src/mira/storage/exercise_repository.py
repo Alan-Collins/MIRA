@@ -298,6 +298,7 @@ class ExerciseRepository:
         objective_ids_json: str = "[]",
         completion_criteria: str | None = None,
         hidden_tests: str | None = None,
+        reference_solution: str | None = None,
         before_script: str | None = None,
         runner_image_id: int | None = None,
         prediction_items_json: str = "[]",
@@ -321,15 +322,15 @@ class ExerciseRepository:
             "INSERT INTO exercises"
             " (exercise_uid, kind, title, description, manager_prompt, topics, ta_topics_json,"
             "  status, objective_ids_json, completion_criteria,"
-            "  hidden_tests, created_at, updated_at,"
+            "  hidden_tests, reference_solution, created_at, updated_at,"
             "  mode, focus, starter_code, starter_code_language, persona_names,"
             "  created_by_user_id, target_user_id, before_script, runner_image_id,"
             "  prediction_items_json, course_run_id, module_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 new_exercise_uid(), kind, title, description, manager_prompt, topics,
                 ta_topics_json, objective_ids_json,
-                completion_criteria, hidden_tests,
+                completion_criteria, hidden_tests, reference_solution,
                 now, now, mode, focus, starter_code,
                 starter_code_language, persona_names, created_by_user_id, target_user_id,
                 before_script, runner_image_id, prediction_items_json,

@@ -1,5 +1,31 @@
 # Progress
 
+## ✅ Mentor pair_coding: the description is the task, hidden tests are proved (2026-09-15)
+
+UAT exercise 69 (`.scratch/UAT/db2`, "Summarize a small read batch with Bash arrays") could not be
+completed. The description and starter code said "these sample IDs" but named none. The four IDs and
+the exact report lines (`4 libraries`, `first: SRR101`, …) were only in `hidden_tests`, and the
+report contents only in `completion_criteria`, neither of which students see. When asked, the
+persona read the IDs out of the hidden tests. The tests could never pass either way: appended to
+the solution as one script, `bash "$0"` re-ran the tests themselves, and `grep 'SRR101' "$0"`
+matched the tests' own text. `manager_prompt` was used correctly (behaviour only). The guide's
+"state the goal only" and the schema's "short summary" pointed the mentor this way.
+
+- **Guide + schema:** for pair_coding the description (with starter code) is the complete task:
+  every input value, every name the tests use, every output in its checked form. Private fields
+  may restate or check it but never add requirements. Bash hidden tests check what the code leaves
+  behind, never re-run `"$0"`. `manager_prompt` is marked usually unnecessary.
+- **`reference_solution`** (new `create_exercise` field) is required whenever pair_coding sets
+  `hidden_tests`. At creation the tests run (with the setup script, in the exercise language) and
+  must pass on it (a timeout blocks too) and fail on the starter. Stored on the row for the
+  authoring form. Decision: validate rather than remove hidden tests from the mentor.
+- Real-sandbox test replays exercise 69's tests: rejected; array-inspecting tests accepted.
+- Not done: the mentor eval judge's `_CODE_FIELDS` doesn't list `reference_solution` (it renders
+  inline); changing it needs a `PAYLOAD_MATERIAL_VERSION` bump.
+
+Backend 3791 passed.
+
+
 ## ✅ The objectives overview is a compact map, fetched once, with criteria on request (2026-09-15)
 
 The UAT mentor chats called `get_objectives_overview` twice each, and it was ~80% of their prompt
