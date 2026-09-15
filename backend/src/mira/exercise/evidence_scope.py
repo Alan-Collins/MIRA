@@ -72,3 +72,35 @@ def evidence_scope_to_storage(sections: object, modules: object) -> str:
     return json.dumps(
         {"sections": scope.sections, "modules": scope.modules}, separators=(",", ":")
     )
+
+
+async def describe_observed_scope(
+    course_repo, *, course_run_id: int | None, module_id: int | None, evidence_scope_json: str
+) -> str:
+    """What an untargeted exercise's sessions are scored against, in words.
+
+    Mirrors the fallback order of ``Summarizer._tiered_objectives_for_exercise``:
+    the explicit scope, else the exercise's own section, else the whole run.
+    Shared by the publish confirmation and the module review, so the two say
+    the same thing about the same exercise.
+    """
+    scope = parse_evidence_scope(evidence_scope_json)
+    if course_repo is not None and course_run_id is not None:
+        if not scope.is_empty:
+            sections = {s.slug: s.title for s in await course_repo.list_sections(course_run_id)}
+            modules = {m.slug: m.title for m in await course_repo.list_modules(course_run_id)}
+            names = [
+                f"the “{sections[slug]}” section" for slug in scope.sections if slug in sections
+            ] + [
+                f"the “{modules[slug]}” module" for slug in scope.modules if slug in modules
+            ]
+            if names:
+                return ", ".join(names)
+        elif module_id is not None:
+            module = await course_repo.get_module(module_id)
+            section = (
+                await course_repo.get_section(module.section_id) if module is not None else None
+            )
+            if section is not None:
+                return f"the “{section.title}” section"
+    return "every active objective in the course run"

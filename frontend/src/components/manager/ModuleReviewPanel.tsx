@@ -94,6 +94,7 @@ const CHECK_CODES: Array<{ code: string; label: string }> = [
   { code: 'criterion_lint', label: 'Criterion lint' },
   { code: 'orphan_criterion', label: 'Orphan criteria' },
   { code: 'dangling_reference', label: 'Stale references' },
+  { code: 'untargeted_exercise', label: 'Untargeted exercises' },
   { code: 'sandbox_setup', label: 'Sandbox setup' },
   { code: 'verb_kind_fit', label: 'Verb/kind fit' },
   { code: 'date_window', label: 'Date windows' },

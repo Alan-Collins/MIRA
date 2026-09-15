@@ -19,7 +19,7 @@ import { SortableTh } from '../../components/manager/SortableTh';
 import { exerciseKindLabel } from '../../lib/exerciseKinds';
 import { useReportTable } from './useReportTable';
 import type { ReportFilters, SortValue } from './tableTools';
-import type { MentorAuthoringRow } from './types';
+import type { MentorAuthoringRow, MentorUntargetedRow } from './types';
 
 const accessor = (row: MentorAuthoringRow, key: string): SortValue => {
   if (key === 'objective') return row.objective_label ?? row.objective_slug;
@@ -40,11 +40,14 @@ function kindSummary(byKind: Record<string, number>): string {
 
 type Props = {
   rows: MentorAuthoringRow[] | undefined;
+  // Mentor practice targeting no objective, by module. Absent from a server
+  // that predates untargeted exercises.
+  untargeted?: MentorUntargetedRow[];
   filters: ReportFilters;
   hideEmpty: boolean;
 };
 
-export function MentorAuthoringPanel({ rows, filters, hideEmpty }: Props) {
+export function MentorAuthoringPanel({ rows, untargeted, filters, hideEmpty }: Props) {
   const table = useReportTable(rows ?? [], filters, accessor);
 
   return (
@@ -113,6 +116,38 @@ export function MentorAuthoringPanel({ rows, filters, hideEmpty }: Props) {
           )}
         </tbody>
       </table>
+      {untargeted && untargeted.length > 0 && (
+        <>
+          <h3>Practice beyond the objectives</h3>
+          <p className="text-muted">
+            Exercises the mentor built that target no objective — what students asked for that
+            the course has no objective to describe. Recurring titles in one module are a
+            candidate for a new objective or a course exercise.
+          </p>
+          <table className="reporting-table" aria-label="Practice beyond the objectives">
+            <thead>
+              <tr>
+                <th>Module</th>
+                <th>Mentor exercises</th>
+                <th>Students</th>
+                <th>Kinds</th>
+                <th>Titles</th>
+              </tr>
+            </thead>
+            <tbody>
+              {untargeted.map((row) => (
+                <tr key={`${row.course_run_id}-${row.module_id ?? 'none'}`} className="reporting-row">
+                  <td>{row.module_title ?? 'No module'}</td>
+                  <td>{row.mentor_exercise_count}</td>
+                  <td>{row.student_count}</td>
+                  <td>{kindSummary(row.by_kind)}</td>
+                  <td>{row.titles.join('; ')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
     </ReportSection>
   );
 }

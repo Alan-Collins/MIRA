@@ -238,3 +238,36 @@ def test_requires_a_manager(client: TestClient):
         headers={"Authorization": f"Bearer {student}"},
     )
     assert resp.status_code == 403
+
+
+def test_reports_mentor_practice_that_targets_no_objective(client: TestClient):
+    """Practice the mentor built with no objective to target is the purest demand
+    signal there is — students asked for something the course has no objective
+    for — and a per-objective table has no row to put it in."""
+    mgr = _manager_token(client)
+    scope = _course(client, mgr)
+    run_id = scope["course"]["id"]
+    _user_token(client, "ada")
+    _user_token(client, "ben")
+    _make_custom(
+        client, "ada", [], title="Parse a VCF file",
+        course_run_id=run_id, module_id=scope["module"]["id"],
+    )
+    _make_custom(
+        client, "ben", [], title="Tee a pipeline", kind="broken_code",
+        course_run_id=run_id, module_id=scope["module"]["id"],
+    )
+    _make_custom(client, "ben", [], title="No module drill", course_run_id=run_id)
+    # A targeted mentor exercise belongs to its objective's row, not here.
+    _make_custom(client, "ada", ["recursion"], course_run_id=run_id)
+
+    untargeted = _insights(client, mgr)["untargeted"]
+
+    by_module = {row["module_id"]: row for row in untargeted}
+    loops = by_module[scope["module"]["id"]]
+    assert loops["module_title"] == "Loops"
+    assert loops["mentor_exercise_count"] == 2
+    assert loops["student_count"] == 2
+    assert loops["by_kind"] == {"pair_coding": 1, "broken_code": 1}
+    assert sorted(loops["titles"]) == ["Parse a VCF file", "Tee a pipeline"]
+    assert by_module[None]["titles"] == ["No module drill"]

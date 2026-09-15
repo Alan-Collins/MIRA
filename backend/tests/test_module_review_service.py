@@ -292,6 +292,40 @@ async def test_dangling_reference_flags_unknown_slug_and_uid(
     assert ghost_uid not in f.explanation
 
 
+async def test_untargeted_exercise_is_reported_for_information(
+    service, course_repo, exercise_repo, review_repo
+):
+    """An exercise may target no objective on purpose, so this is never more than
+    low severity — but it is also what lost targeting looks like, and the
+    evidence checks have nothing to say about it, so the review names it."""
+    run, module = await _run_and_module(course_repo)
+    await _objective(
+        course_repo, run, module, slug="real-obj",
+        criteria=[("Writes a loop", "writes_implements")],
+    )
+    await exercise_repo.create(
+        kind="ai_assisted_dev", title="Probe the tool",
+        exercise_uid="exercise_untargeted", slug="probe-tool",
+        course_run_id=run.id, module_id=module.id,
+    )
+    await exercise_repo.create(
+        kind="pair_coding", mode="driver", title="Targeted ex",
+        exercise_uid="exercise_targeted", slug="targeted-ex",
+        course_run_id=run.id, module_id=module.id,
+        objective_ids_json='["real-obj"]',
+    )
+
+    review, findings = await _run_review(service, review_repo, run, module)
+
+    untargeted = [f for f in findings if f.check_code == "untargeted_exercise"]
+    assert len(untargeted) == 1
+    finding = untargeted[0]
+    assert finding.severity == "low"
+    assert finding.entity_refs[0]["uid"] == "exercise_untargeted"
+    assert "only on what" in finding.explanation
+    assert review.check_status["untargeted_exercise"]["status"] == "succeeded"
+
+
 async def test_dangling_reference_flags_untargeted_completion_criterion(
     service, course_repo, exercise_repo, review_repo
 ):
@@ -523,8 +557,9 @@ async def test_empty_module_all_skipped_completes(service, course_repo, review_r
     assert {v["status"] for v in review.check_status.values()} == {"skipped"}
     # No LLM wired on this fixture, so the AI check is not part of the run at all.
     assert set(review.check_status) == {
-        "criterion_lint", "orphan_criterion", "dangling_reference", "sandbox_setup",
-        "verb_kind_fit", "date_window", "material_support", "pipeline_freshness",
+        "criterion_lint", "orphan_criterion", "dangling_reference", "untargeted_exercise",
+        "sandbox_setup", "verb_kind_fit", "date_window", "material_support",
+        "pipeline_freshness",
     }
     assert review.status == "complete"
 

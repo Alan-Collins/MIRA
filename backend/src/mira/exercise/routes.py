@@ -50,7 +50,11 @@ from ..storage.user_exercise_state_repository import (
 from .changelog_routes import started_scopes_from_rows, unread_entries
 from .drafter import DraftError
 from .edit_impact import EditImpact, classify_edit
-from .evidence_scope import evidence_scope_to_storage, parse_evidence_scope
+from .evidence_scope import (
+    describe_observed_scope,
+    evidence_scope_to_storage,
+    parse_evidence_scope,
+)
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
 from .exercise_package import (
     PackageError,
@@ -2065,36 +2069,6 @@ def _reachable_and_untargeted(status: str | None, objective_ids_json: str | None
     return not (isinstance(slugs, list) and any(str(s).strip() for s in slugs))
 
 
-async def _observed_scope_description(
-    course_repo, *, course_run_id: int | None, module_id: int | None, evidence_scope_json: str
-) -> str:
-    """What an untargeted exercise's sessions will be scored against, in words.
-
-    Mirrors the fallback order of ``Summarizer._tiered_objectives_for_exercise``:
-    the explicit scope, else the exercise's own section, else the whole run.
-    """
-    scope = parse_evidence_scope(evidence_scope_json)
-    if course_repo is not None and course_run_id is not None:
-        if not scope.is_empty:
-            sections = {s.slug: s.title for s in await course_repo.list_sections(course_run_id)}
-            modules = {m.slug: m.title for m in await course_repo.list_modules(course_run_id)}
-            names = [
-                f"the “{sections[slug]}” section" for slug in scope.sections if slug in sections
-            ] + [
-                f"the “{modules[slug]}” module" for slug in scope.modules if slug in modules
-            ]
-            if names:
-                return ", ".join(names)
-        elif module_id is not None:
-            module = await course_repo.get_module(module_id)
-            section = (
-                await course_repo.get_section(module.section_id) if module is not None else None
-            )
-            if section is not None:
-                return f"the “{section.title}” section"
-    return "every active objective in the course run"
-
-
 async def _untargeted_confirmation_detail(
     request: Request,
     *,
@@ -2123,7 +2097,7 @@ async def _untargeted_confirmation_detail(
         existing.status, existing.objective_ids_json
     ):
         return None
-    observed = await _observed_scope_description(
+    observed = await describe_observed_scope(
         _course_repo(request),
         course_run_id=course_run_id,
         module_id=module_id,

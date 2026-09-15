@@ -81,3 +81,35 @@ describe('MentorAuthoringPanel', () => {
     expect(screen.getByText(/no approved objectives yet/i)).toBeInTheDocument();
   });
 });
+
+describe('MentorAuthoringPanel — practice beyond the objectives', () => {
+  it('lists what students asked the mentor for that no objective describes', () => {
+    render(
+      <MentorAuthoringPanel
+        rows={[makeRow()]}
+        untargeted={[
+          {
+            course_run_id: 4,
+            module_id: 9,
+            module_title: 'Pipelines',
+            mentor_exercise_count: 2,
+            student_count: 2,
+            by_kind: { pair_coding: 2 },
+            titles: ['Parse a VCF file', 'Tee a pipeline'],
+          },
+        ]}
+        filters={NO_REPORT_FILTERS}
+        hideEmpty={false}
+      />,
+    );
+    const table = screen.getByRole('table', { name: /practice beyond the objectives/i });
+    const row = within(table).getByText('Pipelines').closest('tr')!;
+    expect(within(row).getByText(/Parse a VCF file/)).toBeInTheDocument();
+    expect(within(row).getByText(/Tee a pipeline/)).toBeInTheDocument();
+  });
+
+  it('omits the table when there is no untargeted practice', () => {
+    renderPanel([makeRow()]);
+    expect(screen.queryByRole('table', { name: /practice beyond the objectives/i })).toBeNull();
+  });
+});

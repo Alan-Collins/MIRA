@@ -27,6 +27,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from .coverage import untargeted_criteria
+from ..exercise.evidence_scope import describe_observed_scope
 from .criterion_lint import lint_criteria, lint_objective
 from .module_review_fingerprint import compute_fingerprint
 from .verb_kind_fit import evaluate_verb_kind_fit
@@ -59,6 +60,7 @@ _EXTRACTION_PIPELINE = "course_objective_extraction"
 CHECK_CRITERION_LINT = "criterion_lint"
 CHECK_ORPHAN_CRITERION = "orphan_criterion"
 CHECK_DANGLING_REFERENCE = "dangling_reference"
+CHECK_UNTARGETED_EXERCISE = "untargeted_exercise"
 CHECK_SANDBOX_SETUP = "sandbox_setup"
 CHECK_VERB_KIND_FIT = "verb_kind_fit"
 CHECK_DATE_WINDOW = "date_window"
@@ -432,6 +434,7 @@ class ModuleReviewService:
             await self._check_criterion_lint(review_id, module.id, ctx, suppressions)
             await self._check_orphan_criterion(review_id, module.id, ctx, suppressions)
             await self._check_dangling_references(review_id, module.id, ctx, suppressions)
+            await self._check_untargeted_exercises(review_id, run, ctx, suppressions)
             await self._check_sandbox_setup(review_id, ctx, suppressions)
             await self._check_verb_kind_fit(review_id, module.id, ctx, suppressions)
             await self._check_date_window(review_id, module.id, run, module, ctx, suppressions)
@@ -991,6 +994,57 @@ class ModuleReviewService:
             await self._review_repo.record_check(review_id, code, "succeeded")
         except Exception as exc:  # noqa: BLE001
             logger.exception("dangling_reference check failed for review %s", review_id)
+            await self._review_repo.record_check(review_id, code, "failed", error=str(exc))
+
+    async def _check_untargeted_exercises(
+        self, review_id: int, run: Any, ctx: "_ReviewContext", suppressions: set[str]
+    ) -> None:
+        """Name each exercise that targets no objective.
+
+        Low severity by design: targeting nothing is a legitimate choice for an
+        exercise no single criterion describes. But it is also exactly what lost
+        targeting looks like, and every other check here — orphan criteria, verb
+        fit, the AI evidence check — reasons from targets, so without this an
+        untargeted exercise passes the whole review in silence.
+        """
+        code = CHECK_UNTARGETED_EXERCISE
+        if not ctx.exercises:
+            await self._review_repo.record_check(review_id, code, "skipped")
+            return
+        try:
+            for ex in ctx.exercises:
+                if any(str(s).strip() for s in _decode_list(ex.objective_ids_json)):
+                    continue
+                observed = await describe_observed_scope(
+                    self._course_repo,
+                    course_run_id=ex.course_run_id,
+                    module_id=ex.module_id,
+                    evidence_scope_json=ex.evidence_scope_json,
+                )
+                await self._emit(
+                    review_id,
+                    suppressions,
+                    check_code=code,
+                    source="deterministic",
+                    severity="low",
+                    title=f"Exercise “{ex.title}” targets no objectives",
+                    explanation=(
+                        "Its sessions are scored only on what they actually show, against "
+                        f"{observed}. No objective is scored in every session, and the "
+                        "verb-fit and evidence checks have no target to judge it by. That is "
+                        "right for an exercise no single criterion describes; if it was meant "
+                        "to target something, its targeting has been lost."
+                    ),
+                    refs=[_exercise_ref(ex)],
+                    salient="untargeted",
+                    proposed_resolution=(
+                        "Nothing, if untargeted is intended — suppress this finding. Otherwise "
+                        "re-open the exercise and pick the objectives it targets."
+                    ),
+                )
+            await self._review_repo.record_check(review_id, code, "succeeded")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("untargeted_exercise check failed for review %s", review_id)
             await self._review_repo.record_check(review_id, code, "failed", error=str(exc))
 
     async def _sandbox_snapshot(self, exercise: Any) -> _SandboxSnapshot:

@@ -91,6 +91,21 @@ export type MentorAuthoringRow = {
   by_kind: Record<string, number>;
 };
 
+/** Mentor practice that targets no objective, bucketed by module.
+ *
+ *  The purest demand signal the mentor produces: a student asked for practice
+ *  the course has no objective for. A per-objective row has nowhere to put it,
+ *  so it is reported beside that table, with the titles that say what was asked. */
+export type MentorUntargetedRow = {
+  course_run_id: number | null;
+  module_id: number | null;
+  module_title: string | null;
+  mentor_exercise_count: number;
+  student_count: number;
+  by_kind: Record<string, number>;
+  titles: string[];
+};
+
 /** One student behind one count on an aggregate row.
  *
  *  `detail` is the secondary line the roster reads by — a mastery status for a

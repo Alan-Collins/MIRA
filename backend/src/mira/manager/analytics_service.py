@@ -2472,7 +2472,8 @@ class ManagerAnalyticsService:
         objectives = await self._objectives_by_id()
 
         async with self._repo._conn.execute(
-            "SELECT course_run_id, kind, target_user_id, objective_ids_json"
+            "SELECT course_run_id, kind, target_user_id, objective_ids_json,"
+            " module_id, title"
             " FROM exercises"
             " WHERE COALESCE(is_test_draft, 0) = 0"
             "   AND status != 'archived' AND archived_at IS NULL"
@@ -2484,12 +2485,25 @@ class ManagerAnalyticsService:
         course_counts: dict[tuple[int, str], int] = defaultdict(int)
         students: dict[tuple[int, str], set[int]] = defaultdict(set)
         kinds: dict[tuple[int, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
-        for course_run_id, kind, target_user_id, objective_ids_json in rows:
+        # Mentor practice that targets no objective, bucketed by module: what
+        # students asked for that the course has no objective for.
+        untargeted: dict[tuple[int, int | None], dict[str, Any]] = {}
+        for course_run_id, kind, target_user_id, objective_ids_json, module_id, title in rows:
             try:
                 slugs = json.loads(objective_ids_json or "[]")
             except json.JSONDecodeError:
                 continue
-            for slug in {str(s).strip() for s in slugs if str(s).strip()}:
+            targeted = {str(s).strip() for s in slugs if str(s).strip()}
+            if not targeted and target_user_id is not None:
+                bucket = untargeted.setdefault(
+                    (course_run_id, module_id),
+                    {"count": 0, "students": set(), "kinds": defaultdict(int), "titles": []},
+                )
+                bucket["count"] += 1
+                bucket["students"].add(int(target_user_id))
+                bucket["kinds"][kind] += 1
+                bucket["titles"].append(title)
+            for slug in targeted:
                 key = (course_run_id, slug)
                 if target_user_id is None:
                     course_counts[key] += 1
@@ -2522,7 +2536,30 @@ class ManagerAnalyticsService:
                 row["objective_slug"],
             )
         )
-        return {"objectives": result}
+        module_titles: dict[int, str] = {}
+        if untargeted:
+            async with self._repo._conn.execute("SELECT id, title FROM course_modules") as cur:
+                module_titles = {row[0]: row[1] for row in await cur.fetchall()}
+        untargeted_rows = [
+            {
+                "course_run_id": course_run_id,
+                "module_id": module_id,
+                "module_title": module_titles.get(module_id) if module_id is not None else None,
+                "mentor_exercise_count": bucket["count"],
+                "student_count": len(bucket["students"]),
+                "by_kind": dict(bucket["kinds"]),
+                "titles": sorted(bucket["titles"]),
+            }
+            for (course_run_id, module_id), bucket in untargeted.items()
+        ]
+        untargeted_rows.sort(
+            key=lambda row: (
+                -row["mentor_exercise_count"],
+                -row["student_count"],
+                row["module_title"] or "",
+            )
+        )
+        return {"objectives": result, "untargeted": untargeted_rows}
 
     async def _objectives_by_id(self) -> dict[int, dict[str, Any]]:
         async with self._repo._conn.execute(

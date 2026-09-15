@@ -33,6 +33,7 @@ import type {
   Engagement,
   CustomExerciseItem,
   MentorAuthoringRow,
+  MentorUntargetedRow,
   DetailTab,
   HourlyStat,
   KindStat,
@@ -242,6 +243,7 @@ export function ReportingView() {
   // Custom exercises.
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[] | null>(null);
   const [mentorAuthoring, setMentorAuthoring] = useState<MentorAuthoringRow[] | null>(null);
+  const [mentorUntargeted, setMentorUntargeted] = useState<MentorUntargetedRow[]>([]);
 
   const [evidenceTarget, setEvidenceTarget] = useState<EvidenceLinkTarget | null>(null);
 
@@ -495,8 +497,10 @@ export function ReportingView() {
     let cancelled = false;
     fetch('/manager/analytics/mentor-authoring', { headers: authHeaders() })
       .then((r) => r.json())
-      .then((data: { objectives?: MentorAuthoringRow[] }) => {
-        if (!cancelled) setMentorAuthoring(data.objectives ?? []);
+      .then((data: { objectives?: MentorAuthoringRow[]; untargeted?: MentorUntargetedRow[] }) => {
+        if (cancelled) return;
+        setMentorAuthoring(data.objectives ?? []);
+        setMentorUntargeted(data.untargeted ?? []);
       })
       .catch(() => !cancelled && setError('Failed to load mentor-authored demand'));
     return () => {
@@ -1225,6 +1229,7 @@ export function ReportingView() {
               <h2>Mentor-authored demand</h2>
               <MentorAuthoringPanel
                 rows={mentorAuthoring ?? undefined}
+                untargeted={mentorUntargeted}
                 filters={filters}
                 hideEmpty={hideEmpty}
               />

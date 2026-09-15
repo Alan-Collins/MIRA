@@ -17,6 +17,7 @@ _CHECK_ORDER = (
     "criterion_lint",
     "orphan_criterion",
     "dangling_reference",
+    "untargeted_exercise",
     "sandbox_setup",
     "verb_kind_fit",
     "date_window",
