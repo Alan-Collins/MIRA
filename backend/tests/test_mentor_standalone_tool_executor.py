@@ -574,3 +574,27 @@ async def test_an_unknown_purpose_is_an_error() -> None:
     guide = await executor.execute("get_exercise_authoring_guide", {"purpose": "remedial"})
 
     assert guide.startswith("Error:")
+
+
+async def test_broken_code_integrity_check_runs_in_the_exercise_language() -> None:
+    """A Bash broken_code exercise's hidden tests must be proved in Bash; running
+    them as Python would reject every correct Bash exercise as unrunnable."""
+    repo = FakeExerciseRepo()
+    runner = FakeRunner(simulate_pass=False)
+    executor, _ = _make_executor(SafeScreenerLLM(), repo, runner=runner)
+
+    result = await executor.execute(
+        "create_exercise",
+        {
+            "kind": "broken_code",
+            "title": "Fix the sample loop",
+            "starter_code_language": "bash",
+            "starter_code": "for s in a b; do echo $x; done\n",
+            "hidden_tests": "[ \"$(bash solution.sh)\" = \"a b\" ]\n",
+            "manager_prompt": "Intent: echo each sample. Bug: $x. Fix: $s.",
+        },
+    )
+
+    assert result.startswith("Exercise created")
+    assert [language for _script, language in runner.calls] == ["bash"]
+    assert repo.created[0]["starter_code_language"] == "bash"

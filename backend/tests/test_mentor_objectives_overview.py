@@ -416,3 +416,41 @@ async def test_objective_summary_exposes_each_criterion_verb(
     )
 
     assert [c["verb"] for c in result["criteria"]] == ["predicts_traces"]
+
+
+async def test_objectives_overview_names_each_objectives_module_and_language(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    """An objective's label rarely names its language ("For loops"), and the mentor
+    guessed from the slug — which is how a request for Bash loops became Python.
+    Each entry now carries the module it belongs to and that module's language."""
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    evidence_repo = EvidenceRepository(sqlite_repo._conn)
+    profile_repo = ProfileRepository(sqlite_repo._conn)
+
+    run = await course_repo.create_run(
+        run_uid="run-lang", template_id=None, slug="lang-run", title="Lang Run"
+    )
+    bash = await course_repo.create_section(
+        section_uid="sec-lang-bash", course_run_id=run.id, slug="bash", title="Bash",
+        language="bash",
+    )
+    module = await course_repo.create_module(
+        module_uid="mod-lang-loops", course_run_id=run.id, section_id=bash.id,
+        slug="bash-loops", title="Bash loops",
+    )
+    await course_repo.create_objective(
+        objective_uid="obj-lang-for", course_run_id=run.id, module_id=module.id,
+        slug="for-loops", label="For loops",
+    )
+
+    result = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="lang-run", at=NOW,
+    )
+
+    entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "for-loops")
+    assert entry["module_slug"] == "bash-loops"
+    assert entry["language"] == "bash"

@@ -1754,3 +1754,123 @@ def test_ta_topic_objective_slugs_are_not_schema_required() -> None:
     topic = props["ta_topics"]["items"]
     assert "objective_slugs" not in topic["required"]
     assert "module_slug" in props
+
+
+# ---------------------------------------------------------------------------
+# create_exercise language: Bash coding exercises
+# ---------------------------------------------------------------------------
+#
+# The mentor had no language field, so every pair_coding and broken_code exercise
+# it built ran as Python — a student asking to practise *Bash* loops got Python
+# loops, twice. The language now follows the chain the manager form copies down
+# (module override, else section), and the mentor may name it explicitly.
+
+
+async def _run_language_tool(tmp_path, tool_input: dict, conv_id: str):
+    real_repo, course_repo, evidence_repo, state_service, run, _objective = (
+        await _seed_learning_context(tmp_path)
+    )
+    bash = await course_repo.create_section(
+        section_uid="sec-bash-lang", course_run_id=run.id, slug="bash-lang",
+        title="Bash", language="bash",
+    )
+    python = await course_repo.create_section(
+        section_uid="sec-py-lang", course_run_id=run.id, slug="py-lang",
+        title="Python", language="python",
+    )
+    await course_repo.create_module(
+        module_uid="mod-bash-loops", course_run_id=run.id, section_id=bash.id,
+        slug="bash-loops", title="Bash loops",
+    )
+    py_module = await course_repo.create_module(
+        module_uid="mod-py-loops", course_run_id=run.id, section_id=python.id,
+        slug="py-loops", title="Python loops",
+    )
+    objective = await course_repo.create_objective(
+        objective_uid="obj-py-for", course_run_id=run.id, module_id=py_module.id,
+        slug="py-for", label="Python for loops",
+    )
+    await course_repo.create_criterion(objective.id, position=0, label="Writes a for loop")
+    exercise_repo = FakeExerciseRepo()
+    llm = FakeLLMCapturingToolResult("create_exercise", tool_input)
+    service, ws = _make_service_with_course_and_exercise(
+        real_repo, course_repo, evidence_repo, state_service, exercise_repo, llm
+    )
+    service._conns.register(conv_id, ws)
+    try:
+        await _run_create_exercise(service, ws, conv_id)
+    finally:
+        await real_repo.close()
+    return llm.tool_result, exercise_repo
+
+
+def test_create_exercise_offers_a_language() -> None:
+    from mira.orchestration.tools.mentor import CREATE_EXERCISE_TOOL
+
+    prop = CREATE_EXERCISE_TOOL["input_schema"]["properties"]["starter_code_language"]
+    assert set(prop["enum"]) == {"python", "bash"}
+
+
+async def test_a_bash_module_makes_a_bash_coding_exercise(tmp_path) -> None:
+    result, repo = await _run_language_tool(
+        tmp_path,
+        {"kind": "pair_coding", "title": "Loop over samples", "module_slug": "bash-loops"},
+        "mentor-standalone-lang-bash",
+    )
+
+    assert "Exercise created" in result
+    assert repo.created[0]["starter_code_language"] == "bash"
+
+
+async def test_a_python_objective_makes_a_python_coding_exercise(tmp_path) -> None:
+    result, repo = await _run_language_tool(
+        tmp_path,
+        {
+            "kind": "pair_coding",
+            "title": "Loop over reads",
+            "objective_references": [{"objective_slug": "py-for"}],
+        },
+        "mentor-standalone-lang-python",
+    )
+
+    assert "Exercise created" in result
+    assert repo.created[0]["starter_code_language"] == "python"
+
+
+async def test_an_explicit_language_overrides_the_module(tmp_path) -> None:
+    result, repo = await _run_language_tool(
+        tmp_path,
+        {
+            "kind": "broken_code",
+            "title": "Fix the sample loop",
+            "module_slug": "py-loops",
+            "starter_code_language": "bash",
+            "starter_code": "for s in a b; do echo $x; done\n",
+            "hidden_tests": "true\n",
+            "manager_prompt": "Intent: echo each sample. Bug: $x. Fix: $s.",
+        },
+        "mentor-standalone-lang-explicit",
+    )
+
+    assert "Exercise created" in result
+    assert repo.created[0]["starter_code_language"] == "bash"
+
+
+async def test_a_kind_without_a_code_language_stores_none(tmp_path) -> None:
+    """predict_run snippets declare their own language, and office hours has no code."""
+    result, repo = await _run_language_tool(
+        tmp_path,
+        {
+            "kind": "ta_office_hours",
+            "title": "Explain loops",
+            "module_slug": "bash-loops",
+            "starter_code_language": "bash",
+            "ta_topics": [
+                {"uid": "t1", "question": "Why a for loop?", "expected_answers": ["Iterates a list."]}
+            ],
+        },
+        "mentor-standalone-lang-ta",
+    )
+
+    assert "Exercise created" in result
+    assert repo.created[0].get("starter_code_language") is None

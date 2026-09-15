@@ -61,3 +61,22 @@ async def resolve_image_for(course_repo, *, module_id: int | None) -> ResolvedIm
         return ResolvedImage(image_id=section.runner_image_id, source="section")
 
     return DEFAULT_IMAGE
+
+
+async def resolve_language_for(course_repo, *, module_id: int | None) -> str:
+    """The code language a module's exercises inherit: module override, else the
+    section's language, else ``python``.
+
+    The authoring form resolves the same chain client-side and copies the result
+    onto the exercise. A mentor-created exercise has no form, so without this it
+    stored no language and ran as Python whatever module it was filed under.
+    """
+    if module_id is None:
+        return "python"
+    module = await course_repo.get_module(module_id)
+    if module is None:
+        return "python"
+    if module.language:
+        return module.language
+    section = await course_repo.get_section(module.section_id)
+    return section.language if section is not None and section.language else "python"

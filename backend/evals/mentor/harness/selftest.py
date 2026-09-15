@@ -196,7 +196,10 @@ async def check_world(world) -> None:
     guide = await world.call("get_exercise_authoring_guide", {})
     for term in ("ta_topics", "expected_answers", "prediction_items"):
         check(f"`{term}`" in guide, f"the guide documents {term}")
-    for retired in ("starter_code_language", "`topics`"):
+    # `starter_code_language` was retired and then restored (2026-09-15), when
+    # the mentor gained Bash coding exercises; only `topics` is still retired.
+    check("`starter_code_language`" in guide, "the guide documents starter_code_language")
+    for retired in ("`topics`",):
         check(retired not in guide, f"the guide no longer names {retired}")
 
 

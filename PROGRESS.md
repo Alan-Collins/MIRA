@@ -1,5 +1,34 @@
 # Progress
 
+## ✅ The mentor can author Bash coding exercises (2026-09-15)
+
+UAT (`.scratch/UAT/db2`, two mentor chats asking for **Bash** loops) produced Python loop exercises
+both times. Three causes, none an explicit "prefer Python":
+
+- **No language field.** `create_exercise` had no `starter_code_language`, mentor exercises stored
+  none and ran as Python, and the guide said "Code you write runs as **python** … do not write an
+  exercise around" another language. Bash was reachable only through `predict_run` snippets.
+- **The overview named no language.** Entries carried a label ("For loops") and slug only.
+- **The Bash loop objectives were hidden.** They live in `bash-4-substitutions-loops-conditionals`,
+  which starts 2027-09-20, so `get_objectives_overview` omitted them and the mentor saw only
+  `for-loops-python`. The later refusal was the extension workflow's start-date gate, which stays
+  (decision: the date is authoritative).
+
+Changes: `create_exercise.starter_code_language` (python|bash) for `pair_coding` / `broken_code`,
+defaulting to the placed module's language via new `resolve_language_for` (module override, else
+section) — the chain the authoring form copies down; the broken-code integrity run and setup smoke
+test use that language; overview entries gain `module_slug` and `language`; guide rewritten to say
+match the language the student asked for, and how Bash hidden tests pass (final exit status). Mentor
+eval world selftest no longer lists `starter_code_language` as retired.
+
+Also diagnosed the "71¢" for two short chats: it is one daily `llm_usage` row covering both, ~715k
+prompt tokens over ~20 calls. ~80% of prompt volume is `get_objectives_overview` (103k chars) fetched
+twice per chat and replayed on every later call; cache writes (156k tokens at $2.50/M) are 55% of the
+cost. Not changed.
+
+Backend 3779 passed.
+
+
 ## ✅ Exercises may target no objective (2026-09-15)
 
 Targeting an objective was compulsory for anything students could reach, imposed on both the manager
@@ -784,39 +813,3 @@ counts students in that status while Misconception Frequency counts events.
 Still open from the audit: merging completion-vs-mastery with the exercise funnel, aggregating
 repeat attempts and unfinished sessions to the exercise, rebuilding Overview as counters, a
 mastery-over-time chart, the misconception text list, and CSV export.
-
-## ✅ Misconceptions reach the evidence summary; unparented ones reach reporting (2026-08-18)
-
-Reporting counted misconceptions the evidence behind them never mentioned. Two separate causes.
-
-**The summary.** `render_markdown_debug_summary` iterated `extracted.objective_evidence` only, so
-`misconceptions` and `resolved_misconceptions` — sibling lists on the same extraction result, and
-the ledger reporting counts from — were dropped on the floor. A manager clicking **Evidence** on a
-misconception tally got a document with no misconception in it. Both now render, with the persisted
-`event_uid` alongside each one (paired by interpretation, not position: `_persist_misconceptions`
-drops items already recorded for the conversation, so the lists need not be the same length). A
-misconception with no `objective_slug` is labelled *(not linked to an objective)* rather than
-silently attributed. Both headings are omitted when empty.
-
-**The reporting gap.** `misconception_frequency` walks `events_by_objective`, which skips
-`objective_id IS NULL` — the free-floating misconceptions `_persist_misconceptions` deliberately
-allows. In the UAT DB that was **5 of 9**. They now roll up into one `unparented_misconceptions`
-bucket (null when empty), rendered as a final "Not linked to an objective" row in the table and
-counted in the section header. Under a module filter it is scoped by exercise, the only module such
-an event can be traced to; under a page filter it is hidden outright, since it carries no
-per-student breakdown and unchanged counts beside filtered rows would read as belonging to the
-selected student.
-
-**TA Topic Completion is office-hours only.** The extractor is asked for `ta_topic_completion`
-only when the exercise has `ta_topics` (`_evidence_sections` gates the `ta_completion` prompt
-section on it), so every non-office-hours summary was printing an empty heading for a mechanism
-its kind cannot have. `render_markdown_debug_summary` now takes `persona_name` and gates the
-section on `_OFFICE_HOURS_PERSONA` (`"student"` — the session persona; the *exercise* kind is
-`ta_office_hours`). Office-hours summaries keep the heading even when empty, because there the
-absence is the finding: the topic's expected answers went unevaluated. The gate suppresses an
-empty heading, never content — `_normalize_ta_topic_completion` returns early when the exercise
-configures no topics, so a stray entry on another kind still renders rather than being discarded.
-
-Existing stored summaries are unaffected — `summary_text` is written once at summarisation time.
-
-Backend 3313 green, frontend 2116 green, `tsc -b` clean.

@@ -69,7 +69,7 @@ from ...learning.state_service import LearningStateService
 from ...llm.service import LLMService
 from ...personas.prompt_loader import PromptLoader
 from ...storage.base import ConversationRepository
-from ...course.runner_image_defaults import resolve_image_for
+from ...course.runner_image_defaults import resolve_image_for, resolve_language_for
 from ...storage.course_repository import CourseRepository
 from ...storage.evidence_repository import EvidenceRepository
 from ...storage.exercise_repository import ExerciseRepository
@@ -270,6 +270,18 @@ CREATE_EXERCISE_TOOL: dict = {
                     },
                     "required": ["objective_slug"],
                 },
+            },
+            "starter_code_language": {
+                "type": "string",
+                "enum": ["python", "bash"],
+                "description": (
+                    "The language of the student's code — starter_code and hidden_tests — "
+                    "for pair_coding and broken_code. Omit it to use the language of the "
+                    "module the exercise belongs to (its targeted objectives' module, or "
+                    "module_slug). Set it when the student asks for a language that module "
+                    "does not use. Ignored for predict_run (each snippet declares its own) "
+                    "and ta_office_hours."
+                ),
             },
             "module_slug": {
                 "type": "string",
@@ -1005,7 +1017,12 @@ class MentorStandaloneToolExecutor:
         self._image_repo = image_repo
 
     async def _broken_code_integrity_error(
-        self, *, starter_code: str, hidden_tests: str, image: str | None = None
+        self,
+        *,
+        starter_code: str,
+        hidden_tests: str,
+        image: str | None = None,
+        language: str = "python",
     ) -> str | None:
         """Run the hidden tests against the buggy starter; reject if they pass.
 
@@ -1019,9 +1036,7 @@ class MentorStandaloneToolExecutor:
         """
         if self._runner is None:
             return None
-        # Mentor-created coding exercises carry no language field, so the
-        # student-facing tool runs them as python; match that here.
-        language = "python"
+        # The student-facing tool runs the exercise in its stored language; match it.
         nonce = generate_nonce()
         script = build_hidden_test_script(starter_code, hidden_tests, language, nonce=nonce)
         try:
@@ -1161,7 +1176,7 @@ class MentorStandaloneToolExecutor:
         )
 
     async def _before_script_error(
-        self, *, before_script: str, image: str | None = None
+        self, *, before_script: str, image: str | None = None, language: str = "python"
     ) -> str | None:
         """Smoke-test the setup script end to end before reporting success.
 
@@ -1175,12 +1190,16 @@ class MentorStandaloneToolExecutor:
         """
         if self._runner is None or not before_script.strip():
             return None
-        # Mentor-created coding exercises run as python (see the student-facing
-        # tool); match that for the smoke test.
-        language = "python"
+        # The trivial student program is written in the exercise's own language,
+        # since that is what will run after the setup script.
+        probe = (
+            f"echo {SETUP_SMOKE_MARKER}\n"
+            if language == "bash"
+            else f"print({SETUP_SMOKE_MARKER!r})\n"
+        )
         try:
             result = await self._runner.run(
-                f"print({SETUP_SMOKE_MARKER!r})\n",
+                probe,
                 language,
                 "",
                 before_script=before_script,
@@ -1409,6 +1428,16 @@ class MentorStandaloneToolExecutor:
             logger.warning("could not resolve course scope for mentor exercise: %s", exc)
             return None, None
 
+    async def _module_language(self, module_id) -> str:
+        """The language a mentor exercise inherits from its module; python without one."""
+        if self._course_repo is None:
+            return "python"
+        try:
+            return await resolve_language_for(self._course_repo, module_id=module_id)
+        except Exception as exc:
+            logger.warning("could not resolve language for mentor exercise: %s", exc)
+            return "python"
+
     async def _resolve_exercise_image(self, module_id):
         """The image (id, record) a mentor-created exercise should inherit.
 
@@ -1581,12 +1610,21 @@ class MentorStandaloneToolExecutor:
             )
             image_id, image = await self._resolve_exercise_image(module_id)
             image_tag = image.tag if image is not None and image.is_usable else None
+            # Only the coding kinds carry a code language: predict_run snippets
+            # declare their own, and office hours has no code at all.
+            code_language: str | None = None
+            if kind in ("pair_coding", "broken_code"):
+                requested = str(tool_input.get("starter_code_language") or "").strip()
+                if requested and requested not in ("python", "bash"):
+                    return "Error: starter_code_language must be 'python' or 'bash'."
+                code_language = requested or await self._module_language(module_id)
 
             if kind == "broken_code":
                 integrity_error = await self._broken_code_integrity_error(
                     starter_code=tool_input.get("starter_code") or "",
                     hidden_tests=tool_input.get("hidden_tests") or "",
                     image=image_tag,
+                    language=code_language or "python",
                 )
                 if integrity_error is not None:
                     return integrity_error
@@ -1603,7 +1641,9 @@ class MentorStandaloneToolExecutor:
             # so a broken sandbox is caught here, not by the first student.
             before_script = tool_input.get("before_script") or ""
             before_error = await self._before_script_error(
-                before_script=before_script, image=image_tag
+                before_script=before_script,
+                image=image_tag,
+                language=code_language or "python",
             )
             if before_error is not None:
                 return before_error
@@ -1630,6 +1670,7 @@ class MentorStandaloneToolExecutor:
                 mode=tool_input.get("mode"),
                 focus=tool_input.get("focus"),
                 starter_code=tool_input.get("starter_code"),
+                starter_code_language=code_language,
                 before_script=tool_input.get("before_script"),
                 prediction_items_json=serialize_prediction_items(prediction_entries),
                 created_by_user_id=user_id,

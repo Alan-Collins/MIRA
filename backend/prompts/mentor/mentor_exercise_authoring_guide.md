@@ -162,9 +162,17 @@ The tool refuses a module that does not exist or has not started yet.
 
 ## What the sandbox can run
 
-Code you write runs as **python** — starter code and hidden tests — with two exceptions: a
-`before_script` is always bash, and a `predict_run` snippet may declare either. There is no
-field for choosing another language anywhere else, so do not write an exercise around one.
+Exercises run **Python or Bash**, and no other language.
+
+- **`pair_coding` and `broken_code`** run in one language, set by `starter_code_language`:
+  `starter_code`, `hidden_tests` and the student's own code are all written in it. Omit the
+  field and the exercise takes its module's language — each objective in
+  `get_objectives_overview` carries its `language`. **Set it to match what the student asked
+  to practise**: a request for Bash loops is a Bash exercise, even when the nearest objective
+  sits in a Python module. Never answer a request for one language with an exercise in the
+  other.
+- **`predict_run`** snippets each declare their own `language`.
+- A **`before_script`** is always bash, whatever the exercise's language.
 
 Third-party libraries are only available if the sandbox provides them. The environment
 description in your system prompt lists what each sandbox has; write against the standard
@@ -232,16 +240,19 @@ by explaining it to someone else.
   separately. Leave it out to let the description and the exercise kind frame the task.
 - `hidden_tests` (private): optional functional checks for pair-coding exercises. These are
   stored separately from `starter_code` and are never visible to students. The hidden tests
-  are concatenated with the student's current code into a single script and run, so reference
-  student-defined names directly. Use only when the desired behavior can be checked without
-  revealing the solution.
+  are appended to the student's current code and run as one script in the exercise's
+  language, so reference student-defined names directly. In **Python**, use `assert`. In
+  **Bash** the tests pass only when the script's final exit status is 0, so make every check
+  exit on failure (`[ "$(count_reads r.fq)" = 4 ] || exit 1`) rather than relying on the last
+  command alone. Use only when the desired behavior can be checked without revealing the
+  solution.
 - `before_script` (private, optional): a `bash` script that runs inside the
   isolated sandbox **before the student's code on every run**, and before any hidden tests.
   Use it for one thing only: preparing an environment the student's code needs but should not
   have to build itself — creating files or directories, or seeding input-data files the
   exercise reads (for example, writing a `data.csv` the student is asked to parse). It runs in
   the same working directory as the student's code, so any files it creates are readable by
-  that code; it is always run with `bash`, even though the student's code is python. **Omit it
+  that code; it is always run with `bash`, whatever language the student's code is in. **Omit it
   for the common, self-contained exercise — most exercises need no setup at all.** Never use it
   for imports, helper functions, or any logic the student is meant to write, and never to
   stage part of the solution. It is never shown to the student: its output is discarded when
@@ -262,8 +273,9 @@ exercise only works if there is exactly one clear, realistic bug to find.
   mutated default argument, swapped arguments, a wrong variable. Never a syntax error, and never
   more than one bug. Everything else about the program must be correct.
 - `hidden_tests` (required, private): functional checks that **fail** on the buggy `starter_code`
-  and **pass** once the bug is fixed. They are concatenated with the student's code and run as
-  python, so reference the program's names directly. The system runs them against the buggy
+  and **pass** once the bug is fixed. They are appended to the student's code and run in the
+  exercise's `starter_code_language`, so reference the program's names directly (in Bash, make
+  every check exit non-zero on failure, as for `pair_coding`). The system runs them against the buggy
   starter at creation and rejects the exercise if they already pass — if that happens, your bug
   is undetectable; fix the bug or the tests and try again.
 - `manager_prompt` (required, private answer key): the three parts of the student's diagnosis

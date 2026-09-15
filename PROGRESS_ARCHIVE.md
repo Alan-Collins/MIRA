@@ -3,6 +3,43 @@
 Older PROGRESS.md entries, moved here to keep the live changelog small. Same newest-first
 ordering as PROGRESS.md. See PROGRESS.md for recent entries and the append convention.
 
+## ✅ Misconceptions reach the evidence summary; unparented ones reach reporting (2026-08-18)
+
+Reporting counted misconceptions the evidence behind them never mentioned. Two separate causes.
+
+**The summary.** `render_markdown_debug_summary` iterated `extracted.objective_evidence` only, so
+`misconceptions` and `resolved_misconceptions` — sibling lists on the same extraction result, and
+the ledger reporting counts from — were dropped on the floor. A manager clicking **Evidence** on a
+misconception tally got a document with no misconception in it. Both now render, with the persisted
+`event_uid` alongside each one (paired by interpretation, not position: `_persist_misconceptions`
+drops items already recorded for the conversation, so the lists need not be the same length). A
+misconception with no `objective_slug` is labelled *(not linked to an objective)* rather than
+silently attributed. Both headings are omitted when empty.
+
+**The reporting gap.** `misconception_frequency` walks `events_by_objective`, which skips
+`objective_id IS NULL` — the free-floating misconceptions `_persist_misconceptions` deliberately
+allows. In the UAT DB that was **5 of 9**. They now roll up into one `unparented_misconceptions`
+bucket (null when empty), rendered as a final "Not linked to an objective" row in the table and
+counted in the section header. Under a module filter it is scoped by exercise, the only module such
+an event can be traced to; under a page filter it is hidden outright, since it carries no
+per-student breakdown and unchanged counts beside filtered rows would read as belonging to the
+selected student.
+
+**TA Topic Completion is office-hours only.** The extractor is asked for `ta_topic_completion`
+only when the exercise has `ta_topics` (`_evidence_sections` gates the `ta_completion` prompt
+section on it), so every non-office-hours summary was printing an empty heading for a mechanism
+its kind cannot have. `render_markdown_debug_summary` now takes `persona_name` and gates the
+section on `_OFFICE_HOURS_PERSONA` (`"student"` — the session persona; the *exercise* kind is
+`ta_office_hours`). Office-hours summaries keep the heading even when empty, because there the
+absence is the finding: the topic's expected answers went unevaluated. The gate suppresses an
+empty heading, never content — `_normalize_ta_topic_completion` returns early when the exercise
+configures no topics, so a stray entry on another kind still renders rather than being discarded.
+
+Existing stored summaries are unaffected — `summary_text` is written once at summarisation time.
+
+Backend 3313 green, frontend 2116 green, `tsc -b` clean.
+
+
 ## ✅ The pair-coder driver stops asking students to share their code (2026-08-18)
 
 The driver persona kept telling students to "share your command" or "paste what you have". Nothing

@@ -348,12 +348,27 @@ async def get_objectives_overview(
     )
     # Opted-out objectives are dropped from the mentor's recommendations, exactly
     # like manager-excluded ones; the student still sees them (marked) in My Skills.
+    # Which module each objective sits in, and the code language that module's
+    # exercises use (module override, else section). An objective's label rarely
+    # names its language, and a mentor left to guess from the slug turned a
+    # request for Bash loops into Python ones.
+    sections = {sec.id: sec for sec in await course_repo.list_sections(run.id)}
+    module_meta: dict[int, tuple[str, str | None]] = {}
+    for module in await course_repo.list_modules(run.id):
+        section = sections.get(module.section_id)
+        module_meta[module.id] = (
+            module.slug,
+            module.language or (section.language if section is not None else None),
+        )
     rendered = []
     for entry in entries:
         if entry.opted_out:
             continue
         payload = entry.render()
         payload["criteria"] = entry.criteria_payload(include_verb=True)
+        module_slug, language = module_meta.get(entry.objective.module_id, (None, None))
+        payload["module_slug"] = module_slug
+        payload["language"] = language
         rendered.append(payload)
     rendered.sort(
         key=lambda e: (
