@@ -14,6 +14,11 @@ import pytest
 
 from mira.execution.docker_runner import DockerCodeRunner
 
+# These tests inject their own fake docker client and assert on what the runner's
+# real __init__/start/stop did with it. The Docker-absent stub in conftest would
+# replace exactly those methods, so the assertions would be about the stub.
+pytestmark = pytest.mark.real_docker_runner
+
 
 # ---------------------------------------------------------------------------
 # Fakes

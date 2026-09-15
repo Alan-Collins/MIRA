@@ -525,11 +525,18 @@ def test_course_run_slug_empty_when_unresolved() -> None:
 
 
 class _StubLearningState:
-    def __init__(self, slugs: list[str]) -> None:
+    """``evidence`` is where the student has been scored; ``resolved`` adds the
+    deployment's own run when they have not been scored anywhere yet."""
+
+    def __init__(self, slugs: list[str], resolved: list[str] | None = None) -> None:
         self._slugs = slugs
+        self._resolved = slugs if resolved is None else resolved
 
     async def student_course_run_slugs(self, *, user_id: str) -> list[str]:
         return list(self._slugs)
+
+    async def resolve_course_run_slugs(self, *, user_id: str) -> list[str]:
+        return list(self._resolved)
 
     async def format_learning_brief(self, *, user_id, course_run_id=None) -> str:
         return ""
@@ -577,6 +584,40 @@ async def test_mentor_standalone_injects_resolved_course_slug_into_context() -> 
     blob = "\n".join(str(m.get("content", "")) for m in llm.captured_messages)
     assert "course_context" in blob
     assert "test-imported" in blob
+
+
+async def test_mentor_standalone_names_the_course_run_before_any_evidence() -> None:
+    """A student with no learning evidence yet — every new student — must still be
+    told the course-run slug. Resolving it from evidence alone left the block empty
+    and the mentor guessed, which in production became a course_run_not_found."""
+    repo = FakeRepo()
+    llm = _CapturingLLM()
+    service = ChatService(
+        repo=repo,
+        llm=llm,
+        runner=FakeRunner(),
+        prompt_loader=PromptLoader(PROMPTS_DIR),
+        personas=build_default_registry(),
+        conn_manager=ConnectionManager(),
+        learning_state_service=_StubLearningState([], resolved=["biol7200-2026-imported"]),
+    )
+    ws = FakeWS()
+    service._conns.register("mentor-standalone-fresh", ws)
+    await service.on_join(
+        conv_id="mentor-standalone-fresh",
+        is_popup=False,
+        parent_conv_id=None,
+        user=UserRef(id=2, username="bob"),
+        ws=ws,
+    )
+
+    await service.on_chat_message(
+        conv_id="mentor-standalone-fresh", content="what should I work on?"
+    )
+
+    blob = "\n".join(str(m.get("content", "")) for m in llm.captured_messages)
+    assert "course_context" in blob
+    assert "biol7200-2026-imported" in blob
 
 
 # ---------------------------------------------------------------------------

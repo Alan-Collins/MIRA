@@ -160,6 +160,9 @@ async def compute_sandbox_listing(
         result = await asyncio.wait_for(
             runner.run(LISTING_SCRIPT, "python", "", **run_kwargs), timeout=timeout_s
         )
+        if is_setup_failure(result):
+            return None
+        return parse_listing_output(result.stdout)
     except Exception as exc:  # includes TimeoutError; any runner fault is non-fatal
         logger.warning(
             "sandbox listing probe failed for exercise %s: %s",
@@ -167,6 +170,3 @@ async def compute_sandbox_listing(
             exc,
         )
         return None
-    if is_setup_failure(result):
-        return None
-    return parse_listing_output(result.stdout)

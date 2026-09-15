@@ -154,3 +154,32 @@ async def test_compute_returns_none_without_a_runner():
         runner=None, exercise=_exercise(before_script="x"), file_store=None
     )
     assert result is None
+
+
+async def test_compute_returns_none_when_the_result_is_not_a_run_result():
+    """The probe is documented as best-effort and its callers rely on that: a
+    failing one must store ``status='unknown'``, never break an exercise save.
+    Parsing sat outside the guard, so a runner returning something unexpected —
+    a stubbed-out runner, a provider change — raised straight through
+    ``refresh_exercise_listing`` and 500'd exercise create/update."""
+    from unittest.mock import MagicMock
+
+    class Odd:
+        async def run(self, *a, **k):
+            return MagicMock()
+
+    result = await compute_sandbox_listing(
+        runner=Odd(), exercise=_exercise(before_script="x"), file_store=None
+    )
+    assert result is None
+
+
+async def test_compute_returns_none_when_stdout_is_not_text():
+    class NoneOut:
+        async def run(self, *a, **k):
+            return RunResult(stdout=None, stderr="", exit_code=0)  # type: ignore[arg-type]
+
+    result = await compute_sandbox_listing(
+        runner=NoneOut(), exercise=_exercise(before_script="x"), file_store=None
+    )
+    assert result is None

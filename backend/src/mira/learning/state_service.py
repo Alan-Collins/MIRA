@@ -162,6 +162,33 @@ class LearningStateService:
                 slugs.append(run.slug)
         return slugs
 
+    async def resolve_course_run_slugs(self, *, user_id: str) -> list[str]:
+        """The course-run slug(s) to address this student by: evidence, else the
+        deployment's own run.
+
+        ``student_course_run_slugs`` answers "where has this student been scored",
+        which is empty for anyone who has not been summarized yet — every new
+        student. Callers that need a slug to *work with* want this instead: the
+        student's evidence runs, else every published run, else the sole run if
+        there is exactly one. Several unpublished runs has no right answer, so it
+        returns nothing rather than picking.
+
+        The fallback matters because the standalone mentor's course tools require
+        a ``course_run_slug``. With no block naming one it guesses, which in the
+        live deployment produced ``get_objectives_overview(course_run_slug=
+        "biol7200")`` against a run actually slugged ``biol7200-2026-imported``.
+        Publish state is not enough on its own there: that run is unpublished and
+        is the only one.
+        """
+        evidence = await self.student_course_run_slugs(user_id=user_id)
+        if evidence:
+            return evidence
+        runs = await self._course_repo.list_runs()
+        published = [r for r in runs if getattr(r, "published", False)]
+        if published:
+            return [r.slug for r in published]
+        return [runs[0].slug] if len(runs) == 1 else []
+
     async def derive_for_student(
         self,
         *,

@@ -36,3 +36,6 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "real_docker_runner: test drives DockerCodeRunner's own methods with an injected fake client; opt out of the Docker-absent stub in tests/conftest.py",
+]

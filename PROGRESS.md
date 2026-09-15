@@ -1,5 +1,37 @@
 # Progress
 
+## ✅ Name the course run before a student has evidence; unbreak the Docker-absent suite (2026-09-15)
+
+**The mentor knew no course-run slug for a new student.** `_resolve_course_run_slugs` read
+`student_course_run_slugs`, which derives runs from learning *evidence* — empty for anyone not yet
+summarized, i.e. every new student. With no `<course_context>` block the standalone mentor guessed,
+which in the live deployment became `get_objectives_overview(course_run_slug="biol7200")` against a
+run actually slugged `biol7200-2026-imported` → `course_run_not_found`.
+
+The fallback already existed, in `learning/routes.py` for My Skills: evidence run, else a published
+run, else the sole run. It now lives once, as
+`LearningStateService.resolve_course_run_slugs`, and both callers use it — the view and the mentor
+must not drift about which run a student is in. Publish state alone would not have fixed it: the
+live run is unpublished *and* the only one. Several unpublished runs still resolves to nothing,
+because there is no right answer and naming one at random is the behaviour being removed.
+
+**`compute_sandbox_listing` could 500 an exercise save.** `parse_listing_output(result.stdout)` sat
+*outside* the `except Exception` guard, so anything unexpected from the runner raised through
+`refresh_exercise_listing` into `create_exercise` / `update_exercise` — against the documented
+contract that a failing probe stores `status='unknown'` rather than breaking the save. Parsing moved
+inside the guard.
+
+**Nine tests failed rather than skipped without Docker.** Eight were the bug above, surfaced by
+conftest's Docker-absent stub (a `MagicMock` stdout reaching `json.loads`) — so the test failure was
+a real defect, not test noise. The ninth was the stub itself: it replaces
+`DockerCodeRunner.__init__`/`start`/`stop` session-wide, and `test_docker_runner_unit.py` injects a
+fake client and asserts on what those very methods did, so it was asserting against the stub. Added
+a `real_docker_runner` marker (registered in `pyproject.toml`) that hands the real methods back for
+the duration of a marked test; the module carries it via `pytestmark`.
+
+Suite is green both ways: 3725 passed with Docker, 3667 passed + 60 skipped without it.
+
+
 ## ✅ Prompt caching actually caches on the Responses provider (2026-09-15)
 
 Diagnosed from the live run: one mentor-standalone session (`mentor-standalone-pei4CPA7F6df5_UemG3e8A`,

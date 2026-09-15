@@ -113,15 +113,18 @@ async def build_mentor_context_parts(
 
 
 async def _resolve_course_run_slugs(svc: "ChatService", user_id: int | None) -> list[str]:
-    """The student's course-run slug(s), derived from their learning evidence.
+    """The course-run slug(s) to name in the mentor's ``<course_context>``.
 
-    Empty when no learning-state service is wired or the student has no evidence
-    yet. Errors are swallowed so a lookup hiccup never blocks the turn.
+    Uses the *resolving* lookup, not the evidence-only one: a student who has not
+    been summarized yet has no evidence, and an empty block left the mentor to
+    guess the slug its course tools require. Empty only when no learning-state
+    service is wired or the deployment's runs are genuinely ambiguous. Errors are
+    swallowed so a lookup hiccup never blocks the turn.
     """
     if not user_id or svc._learning_state_service is None:
         return []
     try:
-        return await svc._learning_state_service.student_course_run_slugs(
+        return await svc._learning_state_service.resolve_course_run_slugs(
             user_id=str(user_id)
         )
     except Exception as exc:

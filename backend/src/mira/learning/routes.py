@@ -17,12 +17,16 @@ router = APIRouter(prefix="/me")
 
 
 async def _resolve_course_run_slug(app_state, user_id: str) -> str | None:
-    """Pick the course run to show: the student's evidence run, else a published
-    run, else the sole run if there is exactly one. Returns ``None`` when no run
-    can be resolved (e.g. a fresh deployment with nothing published)."""
+    """The course run to show: the student's evidence run, else the deployment's.
+
+    One definition of that rule lives in
+    ``LearningStateService.resolve_course_run_slugs`` — this view and the
+    standalone mentor's ``<course_context>`` must not drift apart about which run
+    a student is in. Returns ``None`` when no run can be resolved (a fresh
+    deployment with nothing published, or several ambiguous runs)."""
     state_service = getattr(app_state, "learning_state_service", None)
     if state_service is not None:
-        slugs = await state_service.student_course_run_slugs(user_id=user_id)
+        slugs = await state_service.resolve_course_run_slugs(user_id=user_id)
         if slugs:
             return slugs[0]
     runs = await app_state.course_repo.list_runs()

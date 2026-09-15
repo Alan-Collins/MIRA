@@ -200,6 +200,22 @@ def _docker_available() -> bool:
 _DOCKER_AVAILABLE = _docker_available()
 
 
+def _real_runner_methods() -> dict:
+    """The unpatched DockerCodeRunner methods, captured at import time.
+
+    Read before ``_stub_docker_runner_when_unavailable`` replaces them, so
+    ``_unstub_docker_runner_for_marked_tests`` can hand back the genuine ones.
+    """
+    from mira.execution.docker_runner import DockerCodeRunner
+
+    return {
+        name: getattr(DockerCodeRunner, name) for name in ("__init__", "start", "stop")
+    }
+
+
+_REAL_RUNNER_METHODS = _real_runner_methods()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _stub_docker_runner_when_unavailable():
     """Patch DockerCodeRunner to a no-op shell when Docker is not present.
@@ -242,6 +258,34 @@ def _stub_docker_runner_when_unavailable():
         "mira.execution.docker_runner.DockerCodeRunner.stop", new=AsyncMock()
     ):
         yield
+
+
+_REAL_RUNNER_MARK = "real_docker_runner"
+
+
+@pytest.fixture(autouse=True)
+def _unstub_docker_runner_for_marked_tests(request, monkeypatch):
+    """Give back the real ``DockerCodeRunner`` methods to tests that test *them*.
+
+    ``_stub_docker_runner_when_unavailable`` replaces ``__init__``/``start``/
+    ``stop`` for the whole session so app-level tests can run without Docker. A
+    test that injects its own fake Docker client and then asserts on what
+    ``stop()`` did is testing the stub instead, and fails for a reason that has
+    nothing to do with the code under test. Mark such a test (or its module, via
+    ``pytestmark``) ``@pytest.mark.real_docker_runner``.
+
+    A no-op when Docker is present, since nothing was patched. ``monkeypatch``
+    restores the session stub afterwards, so marking one test cannot leak the
+    real constructor into the next one's app lifespan.
+    """
+    if _DOCKER_AVAILABLE or request.node.get_closest_marker(_REAL_RUNNER_MARK) is None:
+        yield
+        return
+    from mira.execution.docker_runner import DockerCodeRunner
+
+    for name, original in _REAL_RUNNER_METHODS.items():
+        monkeypatch.setattr(DockerCodeRunner, name, original)
+    yield
 
 
 @pytest.fixture(autouse=True)

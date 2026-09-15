@@ -1007,3 +1007,70 @@ async def test_resolved_misconception_recurrence_reblocks(
     await _event(evidence_repo, uid="mc-2", user_id=1, run_id=run.id, objective_id=objective.id, status="misconception")
     states = await service.derive_for_student(user_id=1)
     assert states[0].current_status == "misconception"
+
+
+# ---------------------------------------------------------------------------
+# resolve_course_run_slugs — evidence, else the deployment's course run
+# ---------------------------------------------------------------------------
+
+
+async def test_resolve_course_run_slugs_prefers_the_students_evidence(
+    service: LearningStateService,
+    course_repo: CourseRepository,
+    evidence_repo: EvidenceRepository,
+) -> None:
+    run_a, obj_a = await _seed_objective(course_repo, slug="tuples")
+    await _seed_objective(course_repo, slug="loops")
+    await _event(
+        evidence_repo, uid="e1", user_id="2", run_id=run_a.id,
+        objective_id=obj_a.id, status="partial",
+    )
+    assert await service.resolve_course_run_slugs(user_id="2") == ["cs1-tuples"]
+
+
+async def test_resolve_course_run_slugs_falls_back_to_published_runs(
+    service: LearningStateService,
+    course_repo: CourseRepository,
+) -> None:
+    """A student with no evidence yet is still in the deployment's course. Without
+    this the standalone mentor gets no <course_context> block and guesses a slug
+    its course tools then reject — observed live as course_run_not_found."""
+    await _seed_objective(course_repo, slug="tuples")
+    run_b, _ = await _seed_objective(course_repo, slug="loops")
+    await course_repo.update_run(run_b.id, published=True)
+    assert await service.resolve_course_run_slugs(user_id="2") == ["cs1-loops"]
+
+
+async def test_resolve_course_run_slugs_falls_back_to_the_sole_run(
+    service: LearningStateService,
+    course_repo: CourseRepository,
+) -> None:
+    """The live deployment's only run is unpublished, so "published" alone is not
+    a sufficient fallback — one run is unambiguous whatever its publish state."""
+    await _seed_objective(course_repo, slug="tuples")
+    assert await service.resolve_course_run_slugs(user_id="2") == ["cs1-tuples"]
+
+
+async def test_resolve_course_run_slugs_empty_when_several_runs_are_ambiguous(
+    service: LearningStateService,
+    course_repo: CourseRepository,
+) -> None:
+    """Two unpublished runs and no evidence has no right answer; saying nothing
+    beats naming one at random, which is what the mentor was effectively doing."""
+    await _seed_objective(course_repo, slug="tuples")
+    await _seed_objective(course_repo, slug="loops")
+    assert await service.resolve_course_run_slugs(user_id="2") == []
+
+
+async def test_resolve_course_run_slugs_returns_every_published_run(
+    service: LearningStateService,
+    course_repo: CourseRepository,
+) -> None:
+    run_a, _ = await _seed_objective(course_repo, slug="tuples")
+    run_b, _ = await _seed_objective(course_repo, slug="loops")
+    await course_repo.update_run(run_a.id, published=True)
+    await course_repo.update_run(run_b.id, published=True)
+    assert sorted(await service.resolve_course_run_slugs(user_id="2")) == [
+        "cs1-loops",
+        "cs1-tuples",
+    ]
