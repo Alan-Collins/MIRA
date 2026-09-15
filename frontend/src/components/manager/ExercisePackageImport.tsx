@@ -30,7 +30,14 @@ type PlannedExercise = {
   renamed_from: string | null;
   objective_slugs: string[];
   unmatched_objective_slugs: string[];
+  // Absent from a server that predates the evidence scope.
+  unmatched_evidence_scope?: { sections: string[]; modules: string[] };
 };
+
+function unmatchedScope(item: PlannedExercise): string[] {
+  const scope = item.unmatched_evidence_scope;
+  return scope ? [...scope.sections, ...scope.modules] : [];
+}
 
 type ImportedExercise = {
   exercise_id: number;
@@ -176,6 +183,11 @@ export function ExercisePackageImport({ courses, onImported }: Props) {
               {item.unmatched_objective_slugs.length > 0 && (
                 <span className="badge badge--warning">
                   not in this run: {item.unmatched_objective_slugs.join(', ')}
+                </span>
+              )}
+              {unmatchedScope(item).length > 0 && (
+                <span className="badge badge--warning">
+                  scope not in this run: {unmatchedScope(item).join(', ')}
                 </span>
               )}
             </div>

@@ -48,9 +48,16 @@ describe('DraftExerciseModal', () => {
     expect(screen.getByRole('heading', { name: /broken code/i })).toBeInTheDocument();
   });
 
-  it('disables Draft when nothing is selected', () => {
-    renderModal({ selection: {} });
+  it('disables Draft with neither an objective nor a subject', () => {
+    renderModal({ selection: {}, subject: '   ' });
     expect(screen.getByRole('button', { name: 'Draft' })).toBeDisabled();
+  });
+
+  // An exercise may target no objective, so its draft need not either: the
+  // subject hint is then the whole brief.
+  it('enables Draft from a subject alone', () => {
+    renderModal({ selection: {}, subject: 'probe a FASTA parser' });
+    expect(screen.getByRole('button', { name: 'Draft' })).toBeEnabled();
   });
 
   it('enables Draft once an objective is selected', () => {

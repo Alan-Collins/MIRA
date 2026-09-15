@@ -1319,3 +1319,18 @@
   font-size: 13px;
   color: var(--warning);
 }
+
+/* Evidence scope: one fieldset per section, its modules indented beneath the
+   whole-section box they are implied by. */
+.evidence-scope__section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.evidence-scope__module {
+  padding-left: 24px;
+}

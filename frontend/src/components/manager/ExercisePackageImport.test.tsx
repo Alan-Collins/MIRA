@@ -91,6 +91,33 @@ describe('ExercisePackageImport', () => {
     expect(await screen.findByText(/recursion/)).toBeInTheDocument();
   });
 
+  it('warns about scope sections and modules the destination run does not have', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (String(url).includes('/package/preview')) {
+        return json({
+          exercises: [
+            {
+              title: 'Scoped drill',
+              slug: 'scoped-drill',
+              kind: 'ai_assisted_dev',
+              renamed_from: null,
+              objective_slugs: [],
+              unmatched_objective_slugs: [],
+              unmatched_evidence_scope: { sections: ['bash'], modules: ['pipes'] },
+            },
+          ],
+        });
+      }
+      return json({});
+    });
+
+    render(<ExercisePackageImport courses={COURSES} onImported={vi.fn()} />);
+    const user = await pickFile();
+    await user.click(screen.getByRole('button', { name: /preview/i }));
+
+    expect(await screen.findByText(/scope not in this run: bash, pipes/i)).toBeInTheDocument();
+  });
+
   it('reports a rename the import had to make', async () => {
     mockFetch.mockImplementation((url: string) => {
       if (String(url).includes('/package/preview')) {

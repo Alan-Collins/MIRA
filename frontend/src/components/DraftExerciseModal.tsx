@@ -3,8 +3,9 @@ import { ObjectivePicker, type PickableObjective } from './ObjectivePicker';
 
 // Modal for AI-drafting a candidate exercise. The manager picks the objectives
 // and mastery criteria to target (reusing the criteria-mode ObjectivePicker) and
-// an optional subject hint; submitting calls the backend drafter, whose result
-// populates the creation form. The kind is fixed to the form's active tab.
+// a subject hint — or, for an exercise that targets no objective, the subject
+// alone. Submitting calls the backend drafter, whose result populates the
+// creation form. The kind is fixed to the form's active tab.
 
 export type DraftKind = 'ta_office_hours' | 'pair_coding' | 'broken_code' | 'predict_run';
 
@@ -51,7 +52,8 @@ export function DraftExerciseModal({
   onCancel,
   onDraft,
 }: Props) {
-  const nothingSelected = Object.keys(selection).length === 0;
+  // An exercise may target no objective, so a subject alone is enough to draft.
+  const nothingToDraftFrom = Object.keys(selection).length === 0 && !subject.trim();
   // Dismissal is disabled while a draft is in flight.
   const backdrop = useBackdropClose(drafting ? undefined : onCancel);
   return (
@@ -64,8 +66,9 @@ export function DraftExerciseModal({
       >
         <h2>Draft a {KIND_LABELS[kind]} exercise with AI</h2>
         <p className="exercise-card__meta">
-          Pick the objectives and mastery criteria to target. The draft populates the form below,
-          where you can edit it before saving.
+          Pick the objectives and mastery criteria to target — or leave them all unticked and
+          describe the exercise in the subject hint, for one that targets no objective. The draft
+          populates the form below, where you can edit it before saving.
         </p>
 
         {!hasCourseRun ? (
@@ -90,7 +93,9 @@ export function DraftExerciseModal({
         )}
 
         <label>
-          <span className="label-header">Subject hint (optional)</span>
+          <span className="label-header">
+            Subject hint{Object.keys(selection).length === 0 ? ' (required with no objectives)' : ' (optional)'}
+          </span>
           <textarea
             aria-label="Subject hint"
             value={subject}
@@ -109,7 +114,7 @@ export function DraftExerciseModal({
             className="btn-primary"
             type="button"
             onClick={onDraft}
-            disabled={drafting || nothingSelected}
+            disabled={drafting || nothingToDraftFrom}
           >
             {drafting ? 'Drafting…' : 'Draft'}
           </button>

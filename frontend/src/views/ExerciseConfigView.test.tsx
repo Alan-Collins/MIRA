@@ -4268,3 +4268,116 @@ describe('ExerciseConfigView — exporting an exercise', () => {
     expect(await screen.findByText(/export failed \(500\)/i)).toBeInTheDocument();
   });
 });
+
+describe('ExerciseConfigView — untargeted exercises and the evidence scope', () => {
+  const SCOPE_DETAIL = {
+    run: COURSE_RUN,
+    sections: [
+      { id: 1, slug: 'python', title: 'Python', language: 'python' },
+      { id: 2, slug: 'bash', title: 'Bash', language: 'bash' },
+    ],
+    modules: [
+      { id: 20, course_run_id: 10, section_id: 1, slug: 'py-mod', title: 'Py Module', language: null },
+      { id: 21, course_run_id: 10, section_id: 2, slug: 'sh-mod', title: 'Shell Module', language: null },
+    ],
+    objectives: [],
+  };
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockNavigate.mockReset();
+  });
+
+  function stubCourse(onSave: (body: Record<string, unknown>) => Promise<FetchResponse>) {
+    mockFetch.mockImplementation((url: string, opts?: RequestInit) => {
+      if (url === '/exercises' && opts?.method === 'POST') {
+        return onSave(JSON.parse(opts.body as string));
+      }
+      if (url === '/courses') return makeResponse([COURSE_RUN]);
+      if (url === `/courses/${COURSE_RUN.slug}`) return makeResponse(SCOPE_DETAIL);
+      if (url === `/courses/${COURSE_RUN.slug}/coverage`) return makeResponse({ objectives: [] });
+      return makeResponse([]);
+    });
+  }
+
+  async function openNewPairExercise(user: ReturnType<typeof userEvent.setup>) {
+    await renderView();
+    await waitFor(() => screen.getByRole('button', { name: /pair coding/i }));
+    await user.click(screen.getByRole('button', { name: /pair coding/i }));
+    await waitFor(() => screen.getByRole('button', { name: /new exercise/i }));
+    await user.click(screen.getByRole('button', { name: /new exercise/i }));
+    await user.type(screen.getByLabelText(/title/i), 'Probe a tool');
+    await user.selectOptions(screen.getByLabelText(/course run/i), '10');
+    await waitFor(() => screen.getByLabelText('Whole section: Bash'));
+  }
+
+  it('sends the chosen evidence scope with the save', async () => {
+    const user = userEvent.setup();
+    const saves: Record<string, unknown>[] = [];
+    stubCourse((body) => {
+      saves.push(body);
+      return makeResponse({ id: 1, ...body });
+    });
+    await openNewPairExercise(user);
+
+    await user.click(screen.getByLabelText('Whole section: Bash'));
+    await user.click(screen.getByLabelText('Py Module'));
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    await waitFor(() => expect(saves).toHaveLength(1));
+    expect(saves[0].evidence_scope).toEqual({ sections: ['bash'], modules: ['py-mod'] });
+    expect(saves[0].confirm_untargeted).toBeUndefined();
+  });
+
+  // The server, not the form, knows when an exercise newly becomes reachable
+  // while targeting nothing; the form's job is to put its words in front of the
+  // manager and resend with their confirmation.
+  it('asks before publishing an untargeted exercise, then resends confirmed', async () => {
+    const user = userEvent.setup();
+    const saves: Record<string, unknown>[] = [];
+    stubCourse((body) => {
+      saves.push(body);
+      if (!body.confirm_untargeted) {
+        return makeResponse({
+          detail: {
+            code: 'untargeted_confirmation_required',
+            message: 'This exercise targets no objectives. Scored against the “Bash” section.',
+          },
+        }, false, 409);
+      }
+      return makeResponse({ id: 1, ...body });
+    });
+    await openNewPairExercise(user);
+
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+
+    const dialog = await screen.findByRole('dialog', { name: /targets no objectives/i });
+    expect(within(dialog).getByText(/scored against the “Bash” section/i)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: /save anyway/i }));
+
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1].confirm_untargeted).toBe(true);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /targets no objectives/i })).not.toBeInTheDocument()
+    );
+  });
+
+  it('keeps the form unsaved when the manager backs out of the confirmation', async () => {
+    const user = userEvent.setup();
+    const saves: Record<string, unknown>[] = [];
+    stubCourse((body) => {
+      saves.push(body);
+      return makeResponse({
+        detail: { code: 'untargeted_confirmation_required', message: 'Targets no objectives.' },
+      }, false, 409);
+    });
+    await openNewPairExercise(user);
+
+    await user.click(screen.getAllByRole('button', { name: /save/i })[0]);
+    const dialog = await screen.findByRole('dialog', { name: /targets no objectives/i });
+    await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
+
+    expect(saves).toHaveLength(1);
+    expect(screen.getByLabelText(/title/i)).toHaveValue('Probe a tool');
+  });
+});

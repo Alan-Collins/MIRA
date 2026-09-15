@@ -10,6 +10,7 @@ import { ExerciseDataFilesSection } from '../components/ExerciseDataFilesSection
 import { SandboxFilesSection } from '../components/SandboxFilesSection';
 import { RunResourceReport, type RunResources } from '../components/RunResourceReport';
 import { ObjectivePicker, type PickableObjective } from '../components/ObjectivePicker';
+import { EvidenceScopePicker, type EvidenceScopeValue } from '../components/EvidenceScopePicker';
 import {
   ObjectivesReferencePanel,
   type PanelObjective,
@@ -64,6 +65,7 @@ type CourseModule = {
 
 type CourseSection = {
   id: number;
+  slug: string;
   title: string;
   language: string;
   // null = the deployment's default sandbox image.
@@ -113,6 +115,8 @@ type MetaFormState = {
   available_until: string;
   archived_at: string;
   objective_references: ObjectiveReferenceDraft[];
+  // Sections/modules (by slug) scored only when a session shows them.
+  evidence_scope: EvidenceScopeValue;
   // Subset of the targeted criteria (by uid) whose demonstration defines
   // completion. Empty ⇒ legacy free-text completion.
   completion_criterion_uids: string[];
@@ -343,10 +347,28 @@ const EMPTY_META_FORM: MetaFormState = {
   available_until: '',
   archived_at: '',
   objective_references: [],
+  evidence_scope: { sections: [], modules: [] },
   completion_criterion_uids: [],
   completion_criteria: '',
   hidden_tests: '',
 };
+
+// The detail of a save the server holds back until the manager confirms that
+// the exercise will reach students targeting no objective. Returns the server's
+// own sentence — it names the scope sessions will be scored against, which only
+// the server can resolve — or null for any other response.
+const UNTARGETED_CONFIRMATION_CODE = 'untargeted_confirmation_required';
+
+function untargetedConfirmationMessage(status: number, body: unknown): string | null {
+  if (status !== 409) return null;
+  const detail = (body as { detail?: unknown } | null)?.detail as
+    | { code?: unknown; message?: unknown }
+    | undefined;
+  if (!detail || typeof detail !== 'object' || detail.code !== UNTARGETED_CONFIRMATION_CODE) {
+    return null;
+  }
+  return typeof detail.message === 'string' ? detail.message : 'This exercise targets no objectives.';
+}
 
 function authHeaders(): Record<string, string> {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` };
@@ -693,6 +715,11 @@ export function ExerciseConfigView({
   const [debugAt, setDebugAt] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Exercise | null>(null);
   const [editImpact, setEditImpact] = useState<EditImpact | null>(null);
+  // The server's "this targets no objectives" sentence while its confirmation
+  // is on screen; and whether the manager has confirmed for the save in hand.
+  // A ref, not state: the confirmed resend runs in the same tick as the click.
+  const [untargetedPrompt, setUntargetedPrompt] = useState<string | null>(null);
+  const untargetedConfirmedRef = useRef(false);
   const [resetSessions, setResetSessions] = useState(false);
   const [studentNote, setStudentNote] = useState('');
   const [internalNote, setInternalNote] = useState('');
@@ -831,6 +858,18 @@ export function ExerciseConfigView({
         targeting_exercises: entry.targeting_exercises ?? [],
       }));
   }, [filterCoverage, filterModuleId]);
+
+  // What an empty evidence scope falls back to, spelled out beside the picker:
+  // the targeted objectives' sections, or the exercise's own section when it
+  // targets nothing (TA office hours target per topic).
+  const exerciseTargetsAnything =
+    activeTab === 'ta_office_hours'
+      ? taForm.ta_topics.some((topic) => topic.objective_references.length > 0)
+      : metaForm.objective_references.length > 0;
+  const ownSectionTitle = useMemo(() => {
+    const mod = safeModules.find((m) => m.id === selectedModuleId);
+    return courseDetail?.sections?.find((s) => s.id === mod?.section_id)?.title ?? null;
+  }, [safeModules, selectedModuleId, courseDetail]);
 
   // Copy-down language default: a module override wins, else the module's section
   // language, else python. Feeds a new exercise's starter_code_language until the
@@ -1098,7 +1137,14 @@ export function ExerciseConfigView({
   }
 
   async function handleCourseRunChange(runId: string) {
-    setMetaForm((f) => ({ ...f, course_run_id: runId, module_id: '', objective_references: [] }));
+    setMetaForm((f) => ({
+      ...f,
+      course_run_id: runId,
+      module_id: '',
+      objective_references: [],
+      // Scope slugs name another run's sections and modules.
+      evidence_scope: { sections: [], modules: [] },
+    }));
     const selected = safeCourseRuns.find((run) => String(run.id) === runId);
     if (!selected) {
       setCourseDetail(null);
@@ -1342,6 +1388,10 @@ export function ExerciseConfigView({
         objective_slug: ref.objective_slug,
         criterion_uids: ref.criterion_uids ?? [],
       })),
+      evidence_scope: {
+        sections: ex.evidence_scope?.sections ?? [],
+        modules: ex.evidence_scope?.modules ?? [],
+      },
       completion_criterion_uids: ex.completion_criterion_uids ?? [],
       completion_criteria: ex.completion_criteria ?? '',
       hidden_tests: ex.hidden_tests ?? '',
@@ -1413,6 +1463,14 @@ export function ExerciseConfigView({
         headers: authHeaders(),
         body: JSON.stringify(buildExercisePayload()),
       });
+      if (resp && !resp.ok) {
+        const body = await resp.json().catch(() => null);
+        const prompt = untargetedConfirmationMessage(resp.status, body);
+        if (prompt !== null) {
+          setUntargetedPrompt(prompt);
+          return;
+        }
+      }
       if (resp?.ok) {
         const impact = await resp.json() as EditImpact;
         // Nobody has ever worked on it, so there is nobody to warn and no
@@ -1447,8 +1505,10 @@ export function ExerciseConfigView({
         // (empty = the whole rubric).
         criterion_uids: ref.criterion_uids,
       })),
+      evidence_scope: metaForm.evidence_scope,
       completion_criterion_uids: metaForm.completion_criterion_uids,
       completion_criteria: metaForm.completion_criteria || null,
+      ...(untargetedConfirmedRef.current ? { confirm_untargeted: true } : {}),
     };
     if (activeTab === 'predict_run') {
       return {
@@ -1574,9 +1634,16 @@ export function ExerciseConfigView({
       // tool, a duplicate title, a field over its length). Discarding it for a
       // status code left the manager to find it by inspection.
       const body = await resp.json().catch(() => null);
+      const prompt = untargetedConfirmationMessage(resp.status, body);
+      if (prompt !== null) {
+        setEditImpact(null);
+        setUntargetedPrompt(prompt);
+        return;
+      }
       setSaveError(errorDetail(body, `Save failed (${resp.status})`));
       return;
     }
+    untargetedConfirmedRef.current = false;
     // Before closeForm(), which clears the form's course-run selection that
     // tells refreshCoverage which run the picker was pointing at.
     void refreshCoverage();
@@ -1605,6 +1672,8 @@ export function ExerciseConfigView({
   // resolved, so the stash (and its active-form marker) should go.
   function closeForm() {
     dropStashEntry(formStashKey(editingId));
+    untargetedConfirmedRef.current = false;
+    setUntargetedPrompt(null);
     setShowForm(false);
     setSaveError(null);
     setTestDraftId(null);
@@ -2573,6 +2642,16 @@ export function ExerciseConfigView({
                   )}
                 </>
               )}
+              {metaForm.course_run_id && courseDetail && (
+                <EvidenceScopePicker
+                  sections={Array.isArray(courseDetail.sections) ? courseDetail.sections : []}
+                  modules={safeModules}
+                  value={metaForm.evidence_scope}
+                  targeting={exerciseTargetsAnything}
+                  ownSectionTitle={ownSectionTitle}
+                  onChange={(evidence_scope) => setMetaForm((f) => ({ ...f, evidence_scope }))}
+                />
+              )}
             </section>
 
             {activeTab === 'ta_office_hours' ? (
@@ -3409,6 +3488,34 @@ export function ExerciseConfigView({
             initialTab="transcript"
             onClose={() => setTranscriptConv(null)}
           />
+        )}
+
+        {untargetedPrompt !== null && (
+          <div className="modal-overlay">
+            <div className="modal" role="dialog" aria-modal="true" aria-label="This exercise targets no objectives">
+              <div className="modal-header">
+                <h3>This exercise targets no objectives</h3>
+              </div>
+              <p>{untargetedPrompt}</p>
+              <p className="exercise-card__meta">
+                That is the right choice for an exercise no single criterion describes. If you meant
+                to target something, cancel and pick the objectives first.
+              </p>
+              <div className="modal-actions">
+                <button className="btn-secondary" onClick={() => setUntargetedPrompt(null)}>Cancel</button>
+                <button
+                  className="btn-primary"
+                  onClick={() => {
+                    untargetedConfirmedRef.current = true;
+                    setUntargetedPrompt(null);
+                    void handleSave();
+                  }}
+                >
+                  Save anyway
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {editImpact !== null && (

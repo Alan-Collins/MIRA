@@ -57,6 +57,9 @@ export type Exercise = {
   available_until: string | null;
   archived_at: string | null;
   objective_references: ObjectiveReference[];
+  /** Sections/modules (by slug) scored only when a session shows them. Absent
+   *  from responses written before the field existed. */
+  evidence_scope?: { sections: string[]; modules: string[] };
   completion_criterion_uids?: string[];
   completion_criteria: string | null;
   hidden_tests?: string | null;
