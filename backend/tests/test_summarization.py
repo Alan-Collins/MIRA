@@ -912,6 +912,67 @@ async def test_aidev_with_objective_evidence_gets_no_extra_event(
     assert await _stored_outcome(conn) == "completed"
 
 
+async def _untarget_the_exercise(conn, *, hidden_tests: str | None) -> None:
+    await conn.execute(
+        "UPDATE exercises SET objective_ids_json = '[]', hidden_tests = ?",
+        (hidden_tests,),
+    )
+    await conn.commit()
+
+
+async def test_untargeted_pair_coding_still_records_its_completion(
+    make_summarizer, conn
+) -> None:
+    """The ai_assisted_dev fallback, for every kind.
+
+    An exercise may now target no objective at all. When its session also shows
+    nothing against the observed scope, no event carried the outcome — so an
+    untargeted pair-coding exercise whose hidden tests passed read "none" forever.
+    """
+    exercise_id = await _seed_evidence_exercise(conn)
+    await _untarget_the_exercise(conn, hidden_tests="assert f(0) == 0")
+    await EvidenceRepository(conn).create_hidden_test_run(
+        run_uid="htr-untargeted",
+        conv_id="conv-1",
+        exercise_id=exercise_id,
+        user_id="alice",
+        code_snapshot="def f(n): return n",
+        test_code="assert f(0) == 0",
+        stdout="ok",
+        stderr="",
+        exit_code=0,
+        status="passed",
+    )
+    completed_without_evidence = _NO_EVIDENCE_RESPONSE.replace(
+        '"status":"insufficient_evidence","rationale":"No objective evidence."',
+        '"status":"completed","rationale":"Tests pass."',
+    )
+    summarizer, _ = make_summarizer([completed_without_evidence], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    events = await EvidenceRepository(conn).list_events(conv_id="conv-1")
+    assert [e.evidence_kind for e in events] == ["completion_signal"]
+    assert events[0].objective_id is None
+    assert events[0].criterion_id is None
+    assert events[0].status == "not_observed"
+    assert await _stored_outcome(conn) == "completed"
+
+
+async def test_untargeted_exercise_without_a_completion_definition_writes_nothing(
+    make_summarizer, conn
+) -> None:
+    """With no hidden tests there is no deterministic verdict to carry, and the
+    card reads not-applicable rather than an unanchored narrative."""
+    await _seed_evidence_exercise(conn)
+    await _untarget_the_exercise(conn, hidden_tests=None)
+    summarizer, _ = make_summarizer([_NO_EVIDENCE_RESPONSE], full=True)
+
+    await summarizer.run_pipeline("conv-1", "alice", "pair_coder", _MESSAGES)
+
+    assert await EvidenceRepository(conn).list_events(conv_id="conv-1") == []
+
+
 async def test_pair_coding_outcome_completed_when_hidden_tests_pass(
     make_summarizer, conn
 ) -> None:

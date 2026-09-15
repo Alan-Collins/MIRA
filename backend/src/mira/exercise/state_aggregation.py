@@ -131,6 +131,16 @@ def _has_kind_completion_definition(exercise: Exercise) -> bool:
     return False
 
 
+def has_kind_completion_definition(exercise: Exercise) -> bool:
+    """Public alias of :func:`_has_kind_completion_definition`.
+
+    The summarizer writes an objective-free completion event only for exercises
+    this says have a deterministic verdict, so the write side and the read side
+    cannot disagree about which exercises carry one.
+    """
+    return _has_kind_completion_definition(exercise)
+
+
 def _latest_attempt_events(
     events: list[LearningEvidenceEvent],
 ) -> list[LearningEvidenceEvent]:

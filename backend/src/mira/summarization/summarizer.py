@@ -23,6 +23,7 @@ from mira.ai_assisted_dev import (
 )
 from mira.execution.aidev_checks import decode_checks
 from mira.exercise.evidence_scope import parse_evidence_scope
+from mira.exercise.state_aggregation import has_kind_completion_definition
 from mira.predict_run import run_output_item_uid
 from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
@@ -1178,19 +1179,26 @@ class Summarizer:
                     )
                 )
 
-        if session_kind == "ai_assisted_dev" and not any(
-            isinstance(e.source_json, dict) and "exercise_outcome" in e.source_json
-            for e in events
+        if (
+            exercise is not None
+            and not is_testout
+            and session_kind not in ("mentor", "mentor_standalone")
+            and has_kind_completion_definition(exercise)
+            and not any(
+                isinstance(e.source_json, dict) and "exercise_outcome" in e.source_json
+                for e in events
+            )
         ):
             # The assessed verdict is read back off `source_json.exercise_outcome`
             # (state_aggregation._latest_outcome_status), and every carrier above
-            # is tied to an objective. This kind is designed to be able to sit
-            # outside the course's objective structure — verifying a tool you
-            # cannot read is week-one bash whatever the exercise is about — so an
-            # exercise targeting nothing wrote no events at all, and its card read
-            # "none" forever however many checks had passed. One unlinked event
-            # closes that, and its verdict is already deterministic: it comes from
-            # the `[CHECKS p/t]` breadcrumb, not from the extractor.
+            # is tied to an objective. An exercise may target no objective at all,
+            # and a session that shows nothing against its observed scope then
+            # wrote no events — so its card read "none" forever however many
+            # hidden tests or checks had passed. One unlinked event closes that.
+            # Gated on the same per-kind completion definition the read side
+            # consults, so it only ever carries a verdict the kind's normalizer
+            # has already anchored (hidden tests, prediction items, the
+            # `[CHECKS p/t]` breadcrumb) — never the extractor's bare narrative.
             events.append(
                 await self._evidence_repo.append_event(
                     event_uid=f"ev_{uuid4().hex}",
