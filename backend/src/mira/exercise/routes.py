@@ -50,6 +50,7 @@ from ..storage.user_exercise_state_repository import (
 from .changelog_routes import started_scopes_from_rows, unread_entries
 from .drafter import DraftError
 from .edit_impact import EditImpact, classify_edit
+from .evidence_scope import evidence_scope_to_storage, parse_evidence_scope
 from .file_service import InvalidFilename, build_run_kwargs, sanitize_filename
 from .exercise_package import (
     PackageError,
@@ -101,6 +102,54 @@ class ObjectiveReference(BaseModel):
     # Selected subset of the objective's mastery criteria (by criterion_uid) this
     # exercise targets. Empty ⇒ all of the objective's criteria are in scope.
     criterion_uids: list[str] = Field(default_factory=list)
+
+
+class EvidenceScope(BaseModel):
+    """Sections and modules (by slug) whose started objectives are scored only
+    when a session shows them. See ``exercise/evidence_scope.py``."""
+
+    sections: list[str] = Field(default_factory=list)
+    modules: list[str] = Field(default_factory=list)
+
+
+def _evidence_scope_from_exercise(ex: Exercise) -> EvidenceScope:
+    scope = parse_evidence_scope(ex.evidence_scope_json)
+    return EvidenceScope(sections=scope.sections, modules=scope.modules)
+
+
+async def _evidence_scope_to_storage(
+    *, course_repo, course_run_id: int | None, scope: EvidenceScope | None
+) -> str:
+    """Validate a submitted scope against its course run; return storage JSON.
+
+    Unknown slugs are refused rather than dropped: a scope is a deliberate
+    choice, and a typo silently narrowing it would score nothing the manager
+    meant to observe.
+    """
+    storage = evidence_scope_to_storage(
+        scope.sections if scope else [], scope.modules if scope else []
+    )
+    parsed = parse_evidence_scope(storage)
+    if parsed.is_empty:
+        return storage
+    if course_run_id is None or course_repo is None:
+        raise HTTPException(
+            status_code=422,
+            detail="An evidence scope names sections and modules of a course run; set a course run first.",
+        )
+    section_slugs = {s.slug for s in await course_repo.list_sections(course_run_id)}
+    module_slugs = {m.slug for m in await course_repo.list_modules(course_run_id)}
+    for slug in parsed.sections:
+        if slug not in section_slugs:
+            raise HTTPException(
+                status_code=422, detail=f"Unknown section slug for course run: {slug}"
+            )
+    for slug in parsed.modules:
+        if slug not in module_slugs:
+            raise HTTPException(
+                status_code=422, detail=f"Unknown module slug for course run: {slug}"
+            )
+    return storage
 
 
 class TaTopic(BaseModel):
@@ -535,11 +584,6 @@ async def _ta_topics_to_reference_storage(
         seen_uids.add(uid)
         if not question:
             raise HTTPException(status_code=422, detail=f"TA topic {uid} question is required")
-        if not topic.objective_references:
-            raise HTTPException(
-                status_code=422,
-                detail=f"TA topic {uid} must target at least one objective",
-            )
         if not any(answer.strip() for answer in topic.expected_answers):
             raise HTTPException(
                 status_code=422,
@@ -634,6 +678,7 @@ class ExerciseResponse(BaseModel):
     runner_image_id: int | None = None
     # The mentor-authored exercise this one was promoted from, if any.
     promoted_from_exercise_id: int | None = None
+    evidence_scope: EvidenceScope = Field(default_factory=EvidenceScope)
 
     @classmethod
     def from_exercise(cls, ex: Exercise) -> "ExerciseResponse":
@@ -682,6 +727,7 @@ class ExerciseResponse(BaseModel):
             run_timeout_s=ex.run_timeout_s,
             runner_image_id=ex.runner_image_id,
             promoted_from_exercise_id=ex.promoted_from_exercise_id,
+            evidence_scope=_evidence_scope_from_exercise(ex),
         )
 
 
@@ -839,6 +885,10 @@ class CreateExerciseRequest(BaseModel):
     # direction as `test_draft_source_id`), and the trigger for archiving this
     # copy for that one student.
     promoted_from_exercise_id: int | None = None
+    evidence_scope: EvidenceScope | None = None
+    # The manager has seen, and accepted, that this exercise reaches students
+    # while targeting no objective. See `_untargeted_confirmation_detail`.
+    confirm_untargeted: bool = False
 
 
 class UpdateExerciseRequest(BaseModel):
@@ -873,6 +923,8 @@ class UpdateExerciseRequest(BaseModel):
     run_mem_limit_mb: Annotated[int | None, Field(ge=64, le=4096)] = None
     run_timeout_s: Annotated[int | None, Field(ge=1, le=120)] = None
     runner_image_id: int | None = None
+    evidence_scope: EvidenceScope | None = None
+    confirm_untargeted: bool = False
     # Changelog authoring, carried on the save rather than posted separately so
     # the entry and the edit it describes can never diverge.
     changelog_student_note: Annotated[str | None, Field(max_length=4000)] = None
@@ -1681,6 +1733,8 @@ async def _exercise_package_plan(request: Request, body: ExercisePackageImportRe
         run_objective_slugs=run_slugs,
         taken_titles_by_kind=taken_titles,
         taken_slugs=taken_slugs,
+        run_section_slugs={s.slug for s in await course_repo.list_sections(run.id)},
+        run_module_slugs={m.slug for m in await course_repo.list_modules(run.id)},
     )
     return run, plan
 
@@ -1835,6 +1889,9 @@ async def execute_exercise_package_import(
             completion_criterion_uids_json=json.dumps(
                 payload.get("completion_criterion_uids") or [], separators=(",", ":")
             ),
+            evidence_scope_json=evidence_scope_to_storage(
+                item["evidence_scope"]["sections"], item["evidence_scope"]["modules"]
+            ),
             completion_criteria=payload.get("completion_criteria"),
             hidden_tests=payload.get("hidden_tests"),
             before_script=payload.get("before_script"),
@@ -1889,6 +1946,7 @@ async def execute_exercise_package_import(
                 "kind": created.kind,
                 "renamed_from": item["renamed_from"],
                 "unmatched_objective_slugs": item["unmatched_objective_slugs"],
+                "unmatched_evidence_scope": item["unmatched_evidence_scope"],
             }
         )
     return {"imported": imported}
@@ -1912,8 +1970,11 @@ async def draft_exercise(
     """AI-draft a candidate exercise to populate the creation form (no persistence)."""
     if body.kind not in _KIND_MAP:
         raise HTTPException(status_code=422, detail="Unknown exercise kind")
-    if not [s for s in body.objective_slugs if s.strip()]:
-        raise HTTPException(status_code=422, detail="At least one objective is required")
+    if not [s for s in body.objective_slugs if s.strip()] and not (body.subject or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail="Pick an objective to target, or describe the exercise in the subject hint",
+        )
     drafter = _exercise_drafter(request)
     try:
         return await drafter.draft(
@@ -1934,22 +1995,21 @@ async def draft_exercise(
 _STUDENT_REACHABLE_STATUSES = {"available", "scheduled"}
 
 
-def _unscoreable_reason(
-    *, status: str | None, course_run_id: int | None, objective_ids_json: str
-) -> str | None:
+def _unscoreable_reason(*, status: str | None, course_run_id: int | None) -> str | None:
     """Why an exercise in this state would bank no evidence, or None.
 
-    Two things make an exercise unscoreable, and both are invisible until a
-    student has already spent a session on it:
+    **No course run** makes an exercise unscoreable: every objective it targets
+    or observes is resolved through ``course_run_id``, and
+    ``_tiered_objectives_for_exercise`` early-returns on a NULL one. The student
+    does the work and banks nothing.
 
-    - **No course run.** Every criterion an exercise targets is resolved through
-      ``course_run_id``, and ``_tiered_objectives_for_exercise`` early-returns on
-      a NULL one. The student does the work and banks nothing.
-    - **No targeted objectives.** Nothing to resolve, so the same outcome by a
-      different route.
+    Targeting no objective is *not* in this list any more. An untargeted
+    exercise is scored, observed-only, against its evidence scope — a choice a
+    manager may make, confirmed rather than refused (see
+    ``_untargeted_confirmation_detail``).
 
-    Only ever a problem for an exercise students can *reach*: a draft may lack
-    both for as long as its author needs — that is what a draft is for — and an
+    Only ever a problem for an exercise students can *reach*: a draft may lack a
+    run for as long as its author needs — that is what a draft is for — and an
     archived one has been taken away from students already.
     """
     if status not in _STUDENT_REACHABLE_STATUSES:
@@ -1960,16 +2020,6 @@ def _unscoreable_reason(
             "one it targets no criteria and records no mastery evidence, however "
             "well a student does in it. Set a course run, or leave it as a draft."
         )
-    try:
-        slugs = [s for s in json.loads(objective_ids_json or "[]") if str(s).strip()]
-    except json.JSONDecodeError:
-        slugs = []
-    if not slugs:
-        return (
-            "An exercise students can reach must target at least one objective — "
-            "otherwise it records no mastery evidence. Add an objective, or leave "
-            "it as a draft."
-        )
     return None
 
 
@@ -1977,7 +2027,6 @@ def _publish_guard_error(
     *,
     status: str | None,
     course_run_id: int | None,
-    objective_ids_json: str,
     existing: Exercise | None = None,
 ) -> str | None:
     """Refuse an edit that would newly expose an unscoreable exercise to students.
@@ -1993,20 +2042,101 @@ def _publish_guard_error(
     ``existing`` is None on the create path, where there is no prior state and
     every violation is therefore new.
     """
-    reason = _unscoreable_reason(
-        status=status,
-        course_run_id=course_run_id,
-        objective_ids_json=objective_ids_json,
-    )
+    reason = _unscoreable_reason(status=status, course_run_id=course_run_id)
     if reason is None:
         return None
     if existing is not None and _unscoreable_reason(
-        status=existing.status,
-        course_run_id=existing.course_run_id,
-        objective_ids_json=existing.objective_ids_json,
+        status=existing.status, course_run_id=existing.course_run_id
     ):
         return None
     return reason
+
+
+UNTARGETED_CONFIRMATION_CODE = "untargeted_confirmation_required"
+
+
+def _reachable_and_untargeted(status: str | None, objective_ids_json: str | None) -> bool:
+    if status not in _STUDENT_REACHABLE_STATUSES:
+        return False
+    try:
+        slugs = json.loads(objective_ids_json or "[]")
+    except json.JSONDecodeError:
+        slugs = []
+    return not (isinstance(slugs, list) and any(str(s).strip() for s in slugs))
+
+
+async def _observed_scope_description(
+    course_repo, *, course_run_id: int | None, module_id: int | None, evidence_scope_json: str
+) -> str:
+    """What an untargeted exercise's sessions will be scored against, in words.
+
+    Mirrors the fallback order of ``Summarizer._tiered_objectives_for_exercise``:
+    the explicit scope, else the exercise's own section, else the whole run.
+    """
+    scope = parse_evidence_scope(evidence_scope_json)
+    if course_repo is not None and course_run_id is not None:
+        if not scope.is_empty:
+            sections = {s.slug: s.title for s in await course_repo.list_sections(course_run_id)}
+            modules = {m.slug: m.title for m in await course_repo.list_modules(course_run_id)}
+            names = [
+                f"the “{sections[slug]}” section" for slug in scope.sections if slug in sections
+            ] + [
+                f"the “{modules[slug]}” module" for slug in scope.modules if slug in modules
+            ]
+            if names:
+                return ", ".join(names)
+        elif module_id is not None:
+            module = await course_repo.get_module(module_id)
+            section = (
+                await course_repo.get_section(module.section_id) if module is not None else None
+            )
+            if section is not None:
+                return f"the “{section.title}” section"
+    return "every active objective in the course run"
+
+
+async def _untargeted_confirmation_detail(
+    request: Request,
+    *,
+    status: str | None,
+    course_run_id: int | None,
+    module_id: int | None,
+    objective_ids_json: str,
+    evidence_scope_json: str,
+    confirmed: bool,
+    existing: Exercise | None = None,
+) -> dict | None:
+    """The 409 detail asking a manager to confirm an untargeted exercise, or None.
+
+    Targeting no objective is allowed — an AI-assisted development exercise is
+    assessed on whatever Bash the student happens to write, and no single
+    criterion describes that. But it is also what an exercise looks like after an
+    accident: a package import whose objectives did not match, or the last target
+    unticked by mistake. So it is asked once, when the exercise *newly* becomes
+    reachable-and-untargeted, and never again for a save that did not introduce it.
+    """
+    if confirmed or not _reachable_and_untargeted(status, objective_ids_json):
+        return None
+    if course_run_id is None:
+        return None  # The course-run guard refuses this outright.
+    if existing is not None and _reachable_and_untargeted(
+        existing.status, existing.objective_ids_json
+    ):
+        return None
+    observed = await _observed_scope_description(
+        _course_repo(request),
+        course_run_id=course_run_id,
+        module_id=module_id,
+        evidence_scope_json=evidence_scope_json,
+    )
+    return {
+        "code": UNTARGETED_CONFIRMATION_CODE,
+        "message": (
+            "This exercise targets no objectives, so no objective is scored in every "
+            "session. Students' sessions will be scored only on what they actually "
+            f"show, against {observed}."
+        ),
+    }
 
 
 async def _archive_promoted_copy_for_source_student(
@@ -2110,10 +2240,25 @@ async def create_exercise(
     guard_error = _publish_guard_error(
         status=body.status,
         course_run_id=body.course_run_id,
-        objective_ids_json=objective_ids_json,
     )
     if guard_error is not None:
         raise HTTPException(status_code=422, detail=guard_error)
+    evidence_scope_json = await _evidence_scope_to_storage(
+        course_repo=_course_repo(request),
+        course_run_id=body.course_run_id,
+        scope=body.evidence_scope,
+    )
+    confirmation = await _untargeted_confirmation_detail(
+        request,
+        status=body.status,
+        course_run_id=body.course_run_id,
+        module_id=body.module_id,
+        objective_ids_json=objective_ids_json,
+        evidence_scope_json=evidence_scope_json,
+        confirmed=body.confirm_untargeted,
+    )
+    if confirmation is not None:
+        raise HTTPException(status_code=409, detail=confirmation)
     ex = await repo.create(
         kind=body.kind,
         title=body.title,
@@ -2154,6 +2299,7 @@ async def create_exercise(
         run_timeout_s=body.run_timeout_s,
         runner_image_id=body.runner_image_id,
         promoted_from_exercise_id=body.promoted_from_exercise_id,
+        evidence_scope_json=evidence_scope_json,
     )
     if body.promoted_from_exercise_id is not None:
         await _archive_promoted_copy_for_source_student(
@@ -2208,7 +2354,10 @@ async def _prepare_update_fields(
     """
     fields = body.model_dump(exclude_unset=True)
     # Changelog authoring rides on the same payload but is not an exercise field.
-    for key in ("changelog_student_note", "changelog_internal_note", "reset_sessions"):
+    for key in (
+        "changelog_student_note", "changelog_internal_note", "reset_sessions",
+        "confirm_untargeted",
+    ):
         fields.pop(key, None)
     repo = _exercise_repo(request)
     if "runner_image_id" in fields:
@@ -2338,13 +2487,29 @@ async def _prepare_update_fields(
     guard_error = _publish_guard_error(
         status=fields.get("status", existing.status),
         course_run_id=fields.get("course_run_id", existing.course_run_id),
-        objective_ids_json=fields.get(
-            "objective_ids_json", existing.objective_ids_json
-        ),
         existing=existing,
     )
     if guard_error is not None:
         raise HTTPException(status_code=422, detail=guard_error)
+    if "evidence_scope" in fields:
+        fields.pop("evidence_scope")
+        fields["evidence_scope_json"] = await _evidence_scope_to_storage(
+            course_repo=_course_repo(request),
+            course_run_id=fields.get("course_run_id", existing.course_run_id),
+            scope=body.evidence_scope,
+        )
+    confirmation = await _untargeted_confirmation_detail(
+        request,
+        status=fields.get("status", existing.status),
+        course_run_id=fields.get("course_run_id", existing.course_run_id),
+        module_id=fields.get("module_id", existing.module_id),
+        objective_ids_json=fields.get("objective_ids_json", existing.objective_ids_json),
+        evidence_scope_json=fields.get("evidence_scope_json", existing.evidence_scope_json),
+        confirmed=body.confirm_untargeted,
+        existing=existing,
+    )
+    if confirmation is not None:
+        raise HTTPException(status_code=409, detail=confirmation)
     return fields
 
 
@@ -2633,6 +2798,11 @@ async def _test_draft_storage(request: Request, body: TestDraftRequest) -> dict:
         run_mem_limit_mb=body.run_mem_limit_mb,
         run_timeout_s=body.run_timeout_s,
         runner_image_id=body.runner_image_id,
+        evidence_scope_json=await _evidence_scope_to_storage(
+            course_repo=_course_repo(request),
+            course_run_id=body.course_run_id,
+            scope=body.evidence_scope,
+        ),
     )
 
 

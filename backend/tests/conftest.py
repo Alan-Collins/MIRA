@@ -28,10 +28,11 @@ async def app_uid(client, username: str, role: str = "user") -> int:
     return user.id
 
 
-# The scope every student-reachable exercise must now carry. An exercise that
-# students can reach has to belong to a course run and target at least one
-# objective, or every criterion resolution early-returns and the student banks no
-# evidence from it (see `_publish_guard_error`). Most tests create an `available`
+# The scope a student-reachable exercise needs to save without ceremony. It has
+# to belong to a course run, or every criterion resolution early-returns and the
+# student banks no evidence from it (see `_publish_guard_error`); and one that
+# targets no objective needs `confirm_untargeted` (see
+# `_untargeted_confirmation_detail`). Most tests create an `available`
 # exercise as scaffolding for testing something else entirely, so this gives them
 # the minimum valid scope in one call rather than fifteen lines of course setup
 # each.

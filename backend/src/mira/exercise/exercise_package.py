@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from ..storage.exercise_repository import Exercise
+from .evidence_scope import parse_evidence_scope
 
 MANIFEST_NAME = "exercises.json"
 PACKAGE_FORMAT = "mira-exercises"
@@ -109,6 +110,8 @@ def serialize_exercise(exercise: Exercise) -> dict[str, Any]:
     for key, column in _JSON_FIELDS.items():
         payload[key] = _decode(getattr(exercise, column, None), [] if key != "objective_criteria_uids" else {})
     payload["objective_slugs"] = _decode(exercise.objective_ids_json, [])
+    scope = parse_evidence_scope(exercise.evidence_scope_json)
+    payload["evidence_scope"] = {"sections": scope.sections, "modules": scope.modules}
     payload["allow_student_reset"] = bool(exercise.allow_student_reset)
     payload["submission_limit"] = exercise.submission_limit
     payload["run_mem_limit_mb"] = exercise.run_mem_limit_mb
@@ -226,6 +229,8 @@ def plan_import(
     run_objective_slugs: set[str],
     taken_titles_by_kind: dict[str, set[str]],
     taken_slugs: set[str],
+    run_section_slugs: set[str] | None = None,
+    run_module_slugs: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """What importing this package into a run would produce, per exercise.
 
@@ -246,6 +251,10 @@ def plan_import(
         wanted = [str(s) for s in exercise.get("objective_slugs") or [] if str(s).strip()]
         matched = [s for s in wanted if s in run_objective_slugs]
         unmatched = [s for s in wanted if s not in run_objective_slugs]
+        raw_scope = exercise.get("evidence_scope")
+        scope = parse_evidence_scope(json.dumps(raw_scope) if isinstance(raw_scope, dict) else None)
+        sections_here = run_section_slugs or set()
+        modules_here = run_module_slugs or set()
 
         planned.append(
             {
@@ -255,6 +264,16 @@ def plan_import(
                 "kind": kind,
                 "objective_slugs": matched,
                 "unmatched_objective_slugs": unmatched,
+                # Same rule as objectives: kept where the run has the slug,
+                # dropped and reported where it does not.
+                "evidence_scope": {
+                    "sections": [s for s in scope.sections if s in sections_here],
+                    "modules": [m for m in scope.modules if m in modules_here],
+                },
+                "unmatched_evidence_scope": {
+                    "sections": [s for s in scope.sections if s not in sections_here],
+                    "modules": [m for m in scope.modules if m not in modules_here],
+                },
                 "payload": exercise,
             }
         )

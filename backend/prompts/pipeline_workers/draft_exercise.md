@@ -22,6 +22,23 @@ You will be given a JSON context block with:
   clear, broadly accessible context yourself.
 - `field_limits` — maximum character lengths per field. Stay within them.
 
+<!--section:untargeted-->
+## No objectives are given
+
+The manager is drafting an exercise that deliberately targets **no objective**: `objectives` is
+empty, and `subject` describes what the exercise is about. An exercise like this is assessed only on
+what its sessions actually show, against whichever course objectives fall in its scope. So:
+
+- Build the task from `subject`. It is the whole brief.
+- Still design for the student's own demonstration. The verb standards below describe what counts
+  as evidence; choose the demonstrations the subject naturally calls for (writing the code,
+  predicting the output, explaining a choice) and make the task force them.
+- Return `completion_criterion_uids` as an empty list, and every TA topic's `objective_slugs` as an
+  empty list. There are no uids or slugs to reference — never invent one.
+- Wherever the instructions below say "the targeted criteria", read "the skills the subject calls
+  for".
+<!--/section:untargeted-->
+
 ## General quality bar
 
 - Target the given criteria precisely — the exercise should make a student's grasp (or gap) on

@@ -149,6 +149,63 @@ async def test_draft_ta_office_hours_parses_and_passes_no_cache(
     assert "Predicts TypeError" in llm.calls[0]["system"]
 
 
+async def test_untargeted_ta_draft_uses_the_subject_and_targets_nothing(
+    course_repo: CourseRepository, loader: PromptLoader
+) -> None:
+    run_id = await _seed_objective(course_repo)
+    llm = FakeLLM(_ta_response())  # claims an objective slug anyway
+    drafter = ExerciseDrafter(llm=llm, loader=loader, course_repo=course_repo, model="claude-test")
+
+    result = await drafter.draft(
+        kind="ta_office_hours",
+        course_run_id=run_id,
+        objective_slugs=[],
+        subject="why pipes drop stderr",
+    )
+
+    system = llm.calls[0]["system"]
+    assert "No objectives are given" in system
+    assert "why pipes drop stderr" in system
+    # The schema must not demand a slug the draft has no business naming...
+    topic_schema = llm.calls[0]["kwargs"]["output_config"]["format"]["schema"][
+        "properties"
+    ]["ta_topics"]["items"]["properties"]["objective_slugs"]
+    assert "minItems" not in topic_schema
+    # ...and anything the model names anyway is dropped: it was given none.
+    assert result["ta_topics"][0]["objective_slugs"] == []
+    assert result["completion_criterion_uids"] == []
+
+
+async def test_targeted_draft_keeps_the_objective_slug_requirement(
+    course_repo: CourseRepository, loader: PromptLoader
+) -> None:
+    run_id = await _seed_objective(course_repo)
+    llm = FakeLLM(_ta_response())
+    drafter = ExerciseDrafter(llm=llm, loader=loader, course_repo=course_repo, model="claude-test")
+
+    await drafter.draft(
+        kind="ta_office_hours", course_run_id=run_id, objective_slugs=["tuple-mutability"],
+    )
+
+    topic_schema = llm.calls[0]["kwargs"]["output_config"]["format"]["schema"][
+        "properties"
+    ]["ta_topics"]["items"]["properties"]["objective_slugs"]
+    assert topic_schema["minItems"] == 1
+    assert "No objectives are given" not in llm.calls[0]["system"]
+
+
+async def test_draft_with_neither_objectives_nor_subject_raises(
+    course_repo: CourseRepository, loader: PromptLoader
+) -> None:
+    run_id = await _seed_objective(course_repo)
+    drafter = ExerciseDrafter(
+        llm=FakeLLM(_ta_response()), loader=loader, course_repo=course_repo, model="claude-test"
+    )
+
+    with pytest.raises(DraftError):
+        await drafter.draft(kind="pair_coding", course_run_id=run_id, objective_slugs=[])
+
+
 async def test_draft_pair_coding_parses(
     course_repo: CourseRepository, loader: PromptLoader
 ) -> None:

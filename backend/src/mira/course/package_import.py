@@ -12,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from mira.course.verbs import infer_verb
+from mira.exercise.evidence_scope import evidence_scope_to_storage
 from mira.exercise.file_service import ExerciseFileStore
 from mira.storage.course_repository import CourseRepository
 from mira.storage.exercise_repository import ExerciseRepository
@@ -92,6 +93,14 @@ class ImportOptions:
     target_title: str | None = None
     selected_modules: list[str] | None = None
     date_shift_days: int = 0
+
+
+
+def _evidence_scope_json(raw) -> str:
+    """Canonical storage for a packaged scope; absent (older packages) is empty."""
+    if not isinstance(raw, dict):
+        return "{}"
+    return evidence_scope_to_storage(raw.get("sections"), raw.get("modules"))
 
 
 class CoursePackageValidator:
@@ -683,6 +692,7 @@ class CoursePackageImporter:
                     exercise.get("completion_criterion_uids") or [],
                     separators=(",", ":"),
                 ),
+                evidence_scope_json=_evidence_scope_json(exercise.get("evidence_scope")),
                 runner_image_id=image_id_by_slug.get(exercise.get("runner_image_slug")),
                 completion_criteria=exercise.get("completion_criteria"),
                 hidden_tests=_read_text(zf, exercise.get("hidden_tests_path"), []),

@@ -147,6 +147,12 @@ _COMMON: dict[str, _Spec] = {
         "Past work is re-scored: evidence filed under a criterion no longer targeted "
         "stops counting.",
     ),
+    "evidence_scope_json": (
+        "divergent",
+        "Evidence scope",
+        "Sessions summarised from now on are scored against the new scope; evidence "
+        "already recorded stands.",
+    ),
     "completion_criterion_uids_json": (
         "divergent",
         "Completion criteria",

@@ -262,30 +262,6 @@ def test_publishing_without_a_course_run_is_refused(client: TestClient):
     assert "course run" in resp.json()["detail"].lower()
 
 
-def test_publishing_without_targeted_objectives_is_refused(client: TestClient):
-    mgr = _manager_token(client)
-    course = _course_with_objective(client, mgr, "publish-guard-objectives")
-    created = client.post(
-        "/exercises",
-        json={
-            "kind": "pair_coding",
-            "title": "Objectiveless draft",
-            "status": "draft",
-            "course_run_id": course["course"]["id"],
-        },
-        headers={"Authorization": f"Bearer {mgr}"},
-    )
-    assert created.status_code == 201
-
-    resp = client.put(
-        f"/exercises/{created.json()['id']}",
-        json={"status": "available"},
-        headers={"Authorization": f"Bearer {mgr}"},
-    )
-    assert resp.status_code == 422
-    assert "objective" in resp.json()["detail"].lower()
-
-
 def test_publishing_a_fully_scoped_exercise_is_allowed(client: TestClient):
     mgr = _manager_token(client)
     course = _course_with_objective(client, mgr, "publish-guard-ok")

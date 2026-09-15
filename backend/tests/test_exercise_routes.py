@@ -136,17 +136,11 @@ def test_create_ta_exercise_per_topic_criteria_round_trip(client: TestClient):
     assert topic["expected_answers"] == ["Tuples cannot be reassigned after creation."]
 
 
-def test_create_ta_exercise_requires_topic_objective_and_answer(client: TestClient):
+def test_create_ta_exercise_requires_a_topic_answer(client: TestClient):
+    """A topic may target no objective (see test_exercise_evidence_scope_routes),
+    but without an expected answer the AI student never has grounds to be done."""
     token = _manager_token(client)
     refs = _create_course_with_objective(client, token)
-
-    no_objective = _ta_exercise_payload(refs)
-    no_objective["ta_topics"][0]["objective_references"] = []
-    resp = client.post(
-        "/exercises", json=no_objective, headers={"Authorization": f"Bearer {token}"}
-    )
-    assert resp.status_code == 422
-    assert "objective" in resp.json()["detail"]
 
     no_answer = _ta_exercise_payload(refs)
     no_answer["ta_topics"][0]["expected_answers"] = []
@@ -2116,14 +2110,37 @@ def test_draft_exercise_unknown_kind(client: TestClient):
     assert resp.status_code == 422
 
 
-def test_draft_exercise_requires_objective(client: TestClient):
+def test_draft_exercise_requires_an_objective_or_a_subject(client: TestClient):
+    """With neither there is nothing to draft from."""
     token = _manager_token(client)
     resp = client.post(
         "/exercises/draft",
-        json={"kind": "pair_coding", "course_run_id": 1, "objective_slugs": []},
+        json={"kind": "pair_coding", "course_run_id": 1, "objective_slugs": [], "subject": "  "},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 422
+
+
+def test_draft_exercise_from_a_subject_alone(client: TestClient):
+    """An exercise may target no objective, so a draft need not either."""
+    token = _manager_token(client)
+    stub, original = _install_drafter(client, {"title": "Probe a CLI tool"})
+    try:
+        resp = client.post(
+            "/exercises/draft",
+            json={
+                "kind": "pair_coding",
+                "course_run_id": 7,
+                "objective_slugs": [],
+                "subject": "parse a FASTA file",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    finally:
+        client.app.state.exercise_drafter = original
+    assert resp.status_code == 200
+    assert stub.calls[0]["objective_slugs"] == []
+    assert stub.calls[0]["subject"] == "parse a FASTA file"
 
 
 def test_draft_exercise_returns_drafted_fields(client: TestClient):

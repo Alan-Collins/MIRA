@@ -282,8 +282,8 @@ def test_import_matches_objectives_by_slug_in_the_destination_run(client: TestCl
 
 def test_import_drops_unmatched_slugs_and_reports_them(client: TestClient):
     """A draft the manager must scope before publishing — and the publish guard
-    refuses to publish one targeting nothing, so it cannot silently reach
-    students unscoreable."""
+    asks before publishing one targeting nothing, so it cannot reach students
+    untargeted by accident."""
     mgr = _manager_token(client)
     source = _course(
         client, mgr, "src-miss-run", objective_slugs=("loop-invariants", "recursion")
@@ -309,6 +309,41 @@ def test_import_drops_unmatched_slugs_and_reports_them(client: TestClient):
     assert [r["objective_slug"] for r in match["objective_references"]] == [
         "loop-invariants"
     ]
+
+
+def test_evidence_scope_travels_and_unmatched_slugs_are_reported(client: TestClient):
+    """Scope slugs match against the destination run like objective slugs do:
+    kept where they exist, dropped and reported where they do not."""
+    mgr = _manager_token(client)
+    source = _course(client, mgr, "src-scope-run")
+    _user_token(client, "ada")
+    ex_id = _make_custom(
+        client, "ada", title="Scoped drill", course_run_id=source["course"]["id"],
+    )
+    _run(
+        client.app.state.exercise_repo.update(
+            ex_id,
+            evidence_scope_json=json.dumps(
+                {"sections": ["unit-1", "gone-section"], "modules": ["mod-1"]}
+            ),
+        )
+    )
+    package = _export(client, mgr, [ex_id])
+    assert _manifest(package)["exercises"][0]["evidence_scope"] == {
+        "sections": ["unit-1", "gone-section"], "modules": ["mod-1"],
+    }
+    target = _course(client, mgr, "dst-scope-run")
+
+    result = _import(client, mgr, package, target["course"]["id"])
+
+    assert result["imported"][0]["unmatched_evidence_scope"] == {
+        "sections": ["gone-section"], "modules": [],
+    }
+    created = client.get(
+        "/exercises?kind=pair_coding", headers={"Authorization": f"Bearer {mgr}"}
+    ).json()
+    match = [e for e in created if e["title"] == "Scoped drill"][0]
+    assert match["evidence_scope"] == {"sections": ["unit-1"], "modules": ["mod-1"]}
 
 
 def test_import_renames_a_title_that_already_exists(client: TestClient):

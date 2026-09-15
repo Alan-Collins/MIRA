@@ -9,6 +9,7 @@ must **not** use prompt caching.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from typing import Any
@@ -30,15 +31,18 @@ logger = logging.getLogger(__name__)
 
 DRAFT_PROMPT = "draft_exercise"
 
-# Every conditional section the drafting prompt declares — one per exercise kind.
-# The call site selects exactly one (``kind_{kind}``); a test asserts this set
-# equals the prompt's declared sections so an orphaned or stale block is caught.
+# Every conditional section the drafting prompt declares — one per exercise kind,
+# plus ``untargeted`` for a draft built from a subject with no objectives. The call
+# site selects exactly one ``kind_{kind}`` and adds ``untargeted`` when no objective
+# is given; a test asserts this set equals the prompt's declared sections so an
+# orphaned or stale block is caught.
 DRAFT_SECTION_KEYS = frozenset(
     {
         "kind_ta_office_hours",
         "kind_pair_coding",
         "kind_broken_code",
         "kind_predict_run",
+        "untargeted",
     }
 )
 
@@ -280,6 +284,22 @@ _OUTPUT_CONFIGS: dict[str, dict] = {
 }
 
 
+def _output_config(kind: str, *, targeted: bool) -> dict:
+    """The kind's structured-output config, relaxed for an untargeted draft.
+
+    A TA topic's ``objective_slugs`` carries ``minItems: 1`` so a targeted draft
+    cannot forget its rubric; a draft given no objectives has nothing to put
+    there, and the requirement would force it to invent one.
+    """
+    config = copy.deepcopy(_OUTPUT_CONFIGS[kind])
+    if not targeted and kind == "ta_office_hours":
+        slugs = config["format"]["schema"]["properties"]["ta_topics"]["items"][
+            "properties"
+        ]["objective_slugs"]
+        slugs.pop("minItems", None)
+    return config
+
+
 class ExerciseDrafter:
     def __init__(
         self,
@@ -330,8 +350,6 @@ class ExerciseDrafter:
     ) -> list[dict]:
         if self._course_repo is None:
             raise DraftError("course repository is not configured")
-        if not objective_slugs:
-            raise DraftError("at least one objective is required")
         resolved: list[dict] = []
         for slug in objective_slugs:
             objective = await self._course_repo.get_objective_by_slug(course_run_id, slug)
@@ -371,8 +389,9 @@ class ExerciseDrafter:
         """
         if kind not in SUPPORTED_KINDS:
             raise DraftError(f"unsupported exercise kind: {kind}")
-        if not objectives:
-            raise DraftError("at least one objective is required")
+        targeted = bool(objectives)
+        if not targeted and not (subject or "").strip():
+            raise DraftError("an objective or a subject is required")
 
         input_json = {
             "kind": kind,
@@ -380,9 +399,12 @@ class ExerciseDrafter:
             "subject": (subject or "").strip() or None,
             "field_limits": EXERCISE_FIELD_LIMITS,
         }
+        sections = {f"kind_{kind}"}
+        if not targeted:
+            sections.add("untargeted")
         rendered = self._loader.render(
             DRAFT_PROMPT,
-            sections={f"kind_{kind}"},
+            sections=sections,
             input_json=json.dumps(input_json, indent=2, sort_keys=True),
             verb_evidence_standards=self._loader.load("verb_evidence_standards"),
         )
@@ -390,7 +412,7 @@ class ExerciseDrafter:
             raw = await self._llm.complete(
                 system=rendered,
                 messages=[{"role": "user", "content": "Draft the exercise now."}],
-                output_config=_OUTPUT_CONFIGS[kind],
+                output_config=_output_config(kind, targeted=targeted),
                 max_tokens=_DRAFT_MAX_TOKENS,
                 label=f"exercise_draft:{kind}",
                 model=self._model,
@@ -408,6 +430,12 @@ class ExerciseDrafter:
             raise DraftError("drafting produced invalid output") from exc
 
         result: dict[str, Any] = model.model_dump()
+        if not targeted:
+            # It was given no slugs and no uids, so any it names are invented.
+            for topic in result.get("ta_topics") or []:
+                topic["objective_slugs"] = []
+            if "completion_criterion_uids" in result:
+                result["completion_criterion_uids"] = []
         if kind == "broken_code":
             warning = await self._broken_code_integrity_warning(
                 starter_code=result["starter_code"], hidden_tests=result["hidden_tests"]

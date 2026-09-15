@@ -844,6 +844,7 @@ async def _seed_kind_specific_course(
         hidden_checks_json=json.dumps(HIDDEN_CHECKS, separators=(",", ":")),
         submission_limit=7,
         reference_solution="#!/usr/bin/env bash\nwc -l < \"$1\"\n",
+        evidence_scope_json=json.dumps({"sections": [], "modules": ["kinds-week"]}),
     )
     return run
 
@@ -910,6 +911,10 @@ async def test_round_trip_preserves_predict_run_and_ai_dev_authoring_data(
         assert json.loads(aidev.hidden_checks_json) == HIDDEN_CHECKS
         assert aidev.submission_limit == 7
         assert aidev.reference_solution == "#!/usr/bin/env bash\nwc -l < \"$1\"\n"
+        # The whole course travels, so section and module slugs match verbatim.
+        assert json.loads(aidev.evidence_scope_json) == {
+            "sections": [], "modules": ["kinds-week"]
+        }
     finally:
         await fresh.close()
 
