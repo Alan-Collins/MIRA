@@ -64,9 +64,13 @@ Conversation personas (`exercise_personas/`, plus `mentor/`):
   sandbox working directory; see `orchestration/prompt_context.py`). Unlike `{hidden_tests}`
   it is not privileged — the student sees the same list in their Files panel.
 - `assessor_persona.md` — test-out assessor persona.
-- `mentor/mentor_persona.md` — in-session popup mentor.
+- `mentor/mentor_persona.md` — in-session popup mentor. Its `untargeted_exercise` section (selected
+  when the exercise targets no objective) makes the task itself Socratic-only.
 - `mentor/mentor_standalone_persona.md` — dedicated mentor chat with tool access.
 - `mentor/mentor_exercise_authoring_guide.md` — guidance injected when the mentor drafts exercises.
+  Two workflow sections, `purpose_gap` (targets an objective) and `purpose_extension` (practice no
+  objective describes; targets nothing, names a `module_slug`), selected by the tool's `purpose`
+  argument; both when it is omitted. Keys live in `AUTHORING_GUIDE_SECTION_KEYS`.
   Rendered (not merely loaded) so it can carry `{exercise_kind_evidence}`: the mentor picks a kind
   against the same verb×kind map the module review later judges the exercise by.
 
@@ -78,7 +82,8 @@ Pipeline workers (`pipeline_workers/`; structured output, no caching):
   spans the backend resolves to exact material slices).
 - `index_assignment.md` — the assignment section router: per section, keep the instructor's
   wording verbatim or compress background to a topic summary, and link assessed objectives.
-- `draft_exercise.md` — drafts a new exercise from a manager brief.
+- `draft_exercise.md` — drafts a new exercise from a manager brief. Its `untargeted` section is added
+  when the manager drafts from a subject with no objectives.
 - `review_exercise_evidence.md` — module-review AI check: judges, per targeted criterion,
   whether an exercise's actual content can elicit clear mastery evidence.
 

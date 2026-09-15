@@ -3,6 +3,88 @@
 Older PROGRESS.md entries, moved here to keep the live changelog small. Same newest-first
 ordering as PROGRESS.md. See PROGRESS.md for recent entries and the append convention.
 
+## ✅ The pair-coder driver stops asking students to share their code (2026-08-18)
+
+The driver persona kept telling students to "share your command" or "paste what you have". Nothing
+in the app requires that: `PairCodingView.handleSend` attaches the editor buffer as a
+`[CODE CHANGE]` block whenever it differs from the last one sent, and drains any pending run output
+into a `[TERMINAL OUTPUT]` block, so a student who has already typed a message has already sent
+both. The request sent them hunting for a control that does not exist.
+
+The cause was the prompt's own note — "Ask the student to let you know once they have made changes
+- you only see updates to code when a message is sent." True about the *timing*, silent about the
+attachment, so the persona filled the gap with a sharing step. Replaced with a note that names both
+riders, forbids asking for code outright, and keeps the one real limitation: edits made *between*
+messages are invisible, so ask for a message, not for the code.
+
+Driver template only — the navigator persona never carried the line, and navigator mode attaches no
+code (`isDriver` guard) by design.
+
+
+## ✅ Chat and code panels stop rebuilding their DOM on every render (2026-08-18)
+
+Found while wiring the About window: two `BrokenCodeView` message-click tests began failing
+because the message node was replaced between the query and the click. The extra render was mine;
+the rebuilding was not.
+
+**Mechanism.** React 19's DOM update loop compares each prop *value* with `===`
+(`react-dom-client.development.js:21122-21128`) and `setProp`'s `dangerouslySetInnerHTML` branch
+then assigns `innerHTML` unconditionally — it never compares the HTML string, which older React
+did. An inline `{ __html: renderMarkdown(text) }` is a new object every render, so every render
+rebuilt the subtree. Measured with a MutationObserver over a 4-message list: **one streaming delta
+on the last message rebuilt all four bubbles**, and so did a re-render where nothing changed at
+all. In a live session that is every message's DOM, on every chunk of a reply — collapsing a text
+selection in an earlier message and dropping clicks mid-gesture.
+
+**Fix.** Memoize the object on the text (`MessageBubble`), and wrap `MessageBubble`, `SourceView`
+and `DiffView` in `memo` so an unrelated parent render does no work at all. For the memo to bite,
+`MessageList` now passes `onMessageClick` straight down (bubbles call `onClick(ts)`) instead of
+minting an inline arrow per message, and `MentorStandaloneView.handleExerciseLaunch` is
+`useCallback`-wrapped. After: the streaming delta rebuilds **1** bubble, the no-op render **0**.
+
+`SourceView` is the same story in `PredictRunView` — it re-highlighted the whole snippet and
+rewrote every line on each streamed chunk.
+
+The `settle()` workaround added to the two `BrokenCodeView` tests earlier today is gone: they pass
+without it now, which is the race being fixed rather than waited out. New regression tests assert
+node *identity* across re-renders (deep equality passes on a rebuilt node — it looks the same).
+The gotcha is written up in `frontend/CLAUDE.md`.
+
+Frontend suite 2115 green, `tsc -b` clean.
+
+## ✅ The exercise brief opens itself on a student's first entry (2026-08-18)
+
+The manager-authored description was reachable only through the **About** button, so students
+routinely started an exercise without the instructions they needed to do it. It now opens itself,
+once per *exercise*, on a student's first entry — the About button is how they get it back.
+
+- `useExerciseAbout` (new, mirrors `useKindIntro`): looks the student up in `user_ui_state` under
+  `exercise-about:<id>`, opens the window, and records the flag **when it opens**, so a reload
+  before dismissal does not re-nag and a failed lookup stays shut rather than nagging every
+  session. Keyed by exercise, not kind: the description is *this* exercise's brief.
+- Ordering with the kind intro: the intro comes first (it is about the kind), and the About window
+  queues behind it. `useKindIntro` now reports `busy` — "on screen, or might still put itself
+  there" — which `KindIntroButton` hands to the view via `onBusyChange`; the view feeds that plus
+  its own entry modal into `useExerciseAbout`'s `suppressed`. Suppression is re-checked *after* the
+  lookup too, so a modal that goes up mid-flight cannot get an About window over it; nothing is
+  recorded in that case and the next un-suppressed render tries again.
+- It is *not* held back during a manager's test-drive or impersonation — whoever opens the
+  exercise gets the brief — but an impersonated session files no flag, so the student still meets
+  it themselves.
+- Wired into all five exercise views (predict-run, broken-code, office-hours, pair-coding,
+  ai-assisted-dev); each drops its own `showDescriptionModal` state.
+- Help updated: the five `around.md` "Getting around" tabs and the two long-form pages now say the
+  instructions open by themselves the first time.
+
+Two `BrokenCodeView` snapshot-click tests needed a settle step before clicking: React 19 re-applies
+`dangerouslySetInnerHTML` on every render, so the extra mount-time state update swapped the message
+node out mid-click. Worth knowing more generally — *any* re-render of a chat view rebuilds every
+message bubble's DOM.
+
+Tests: 12 new hook tests, 4 for the busy signal, 5 view-level integration tests in
+`PredictRunView.test.tsx`. Frontend suite 2104 green, `tsc -b` clean.
+
+
 ## ✅ Beat-separation fix confirmed against the UAT transcripts (2026-08-18)
 
 Replayed the two turns where the old prompts bundled a question with a move-on cue, under the old

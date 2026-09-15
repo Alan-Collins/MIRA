@@ -1,5 +1,40 @@
 # Progress
 
+## ✅ Exercises may target no objective (2026-09-15)
+
+Targeting an objective was compulsory for anything students could reach, imposed on both the manager
+(publish guard, TA topics, Draft with AI) and the mentor (prompt instructions, plus a hard check on
+TA topics). It forced `ai_assisted_dev` exercises to name an arbitrary criterion, and made the mentor
+refuse any practice no objective matched.
+
+**The premise that "no targets falls back to secondary objectives" was false.** Secondary objectives
+came only from the sections of the targets, so an untargeted exercise had an empty rubric. Fixed first,
+with an explicit observed-only **evidence scope** (`evidence_scope_json`, section/module slugs) and a
+fallback to the exercise's own section, then the whole active rubric.
+
+- Summarizer: scope resolution; objective-free outcome event for every kind with a completion
+  definition (an untargeted hidden-test exercise otherwise read "none" forever); extractor prompt
+  told an empty primary list is deliberate.
+- Routes: publish guard asks (409 `untargeted_confirmation_required`) instead of refusing; scope on
+  create/update/test-draft, validated against the run, classified divergent by edit impact, carried by
+  both package formats (exercise packages drop and report unmatched slugs); TA topics and AI drafts
+  may go without objectives.
+- Popup mentor: `untargeted_exercise` help-policy section.
+- Mentor: `module_slug` on `create_exercise` (unknown or unstarted modules refused); authoring guide
+  split into `gap` / `extension` workflows via `purpose`; persona routes a no-fit request to extension.
+- Frontend: evidence scope picker that spells out the empty-scope default, Save anyway dialog,
+  subject-only drafting, unmatched scope in the package import preview, untargeted mentor practice
+  in Mentor-authored demand.
+- Module review: low-severity `untargeted_exercise` check.
+- Mentor eval (offline only): rubric 0.3 retires `targets-an-objective` / `ta-topic-objectives`;
+  OPEN-ITEMS item 13 proposes extension-boundary probes. **No eval was run** — the mentor matrix
+  predates the prompt change.
+
+Backend 3772 passed; frontend 2348 passed, `tsc -b` clean.
+
+📋 Next: stage and run the item-13 probes before trusting the extension routing on terra.
+
+
 ## ✅ Name the course run before a student has evidence; unbreak the Docker-absent suite (2026-09-15)
 
 **The mentor knew no course-run slug for a new student.** `_resolve_course_run_slugs` read
@@ -785,85 +820,3 @@ configures no topics, so a stray entry on another kind still renders rather than
 Existing stored summaries are unaffected — `summary_text` is written once at summarisation time.
 
 Backend 3313 green, frontend 2116 green, `tsc -b` clean.
-
-
-## ✅ The pair-coder driver stops asking students to share their code (2026-08-18)
-
-The driver persona kept telling students to "share your command" or "paste what you have". Nothing
-in the app requires that: `PairCodingView.handleSend` attaches the editor buffer as a
-`[CODE CHANGE]` block whenever it differs from the last one sent, and drains any pending run output
-into a `[TERMINAL OUTPUT]` block, so a student who has already typed a message has already sent
-both. The request sent them hunting for a control that does not exist.
-
-The cause was the prompt's own note — "Ask the student to let you know once they have made changes
-- you only see updates to code when a message is sent." True about the *timing*, silent about the
-attachment, so the persona filled the gap with a sharing step. Replaced with a note that names both
-riders, forbids asking for code outright, and keeps the one real limitation: edits made *between*
-messages are invisible, so ask for a message, not for the code.
-
-Driver template only — the navigator persona never carried the line, and navigator mode attaches no
-code (`isDriver` guard) by design.
-
-
-## ✅ Chat and code panels stop rebuilding their DOM on every render (2026-08-18)
-
-Found while wiring the About window: two `BrokenCodeView` message-click tests began failing
-because the message node was replaced between the query and the click. The extra render was mine;
-the rebuilding was not.
-
-**Mechanism.** React 19's DOM update loop compares each prop *value* with `===`
-(`react-dom-client.development.js:21122-21128`) and `setProp`'s `dangerouslySetInnerHTML` branch
-then assigns `innerHTML` unconditionally — it never compares the HTML string, which older React
-did. An inline `{ __html: renderMarkdown(text) }` is a new object every render, so every render
-rebuilt the subtree. Measured with a MutationObserver over a 4-message list: **one streaming delta
-on the last message rebuilt all four bubbles**, and so did a re-render where nothing changed at
-all. In a live session that is every message's DOM, on every chunk of a reply — collapsing a text
-selection in an earlier message and dropping clicks mid-gesture.
-
-**Fix.** Memoize the object on the text (`MessageBubble`), and wrap `MessageBubble`, `SourceView`
-and `DiffView` in `memo` so an unrelated parent render does no work at all. For the memo to bite,
-`MessageList` now passes `onMessageClick` straight down (bubbles call `onClick(ts)`) instead of
-minting an inline arrow per message, and `MentorStandaloneView.handleExerciseLaunch` is
-`useCallback`-wrapped. After: the streaming delta rebuilds **1** bubble, the no-op render **0**.
-
-`SourceView` is the same story in `PredictRunView` — it re-highlighted the whole snippet and
-rewrote every line on each streamed chunk.
-
-The `settle()` workaround added to the two `BrokenCodeView` tests earlier today is gone: they pass
-without it now, which is the race being fixed rather than waited out. New regression tests assert
-node *identity* across re-renders (deep equality passes on a rebuilt node — it looks the same).
-The gotcha is written up in `frontend/CLAUDE.md`.
-
-Frontend suite 2115 green, `tsc -b` clean.
-
-## ✅ The exercise brief opens itself on a student's first entry (2026-08-18)
-
-The manager-authored description was reachable only through the **About** button, so students
-routinely started an exercise without the instructions they needed to do it. It now opens itself,
-once per *exercise*, on a student's first entry — the About button is how they get it back.
-
-- `useExerciseAbout` (new, mirrors `useKindIntro`): looks the student up in `user_ui_state` under
-  `exercise-about:<id>`, opens the window, and records the flag **when it opens**, so a reload
-  before dismissal does not re-nag and a failed lookup stays shut rather than nagging every
-  session. Keyed by exercise, not kind: the description is *this* exercise's brief.
-- Ordering with the kind intro: the intro comes first (it is about the kind), and the About window
-  queues behind it. `useKindIntro` now reports `busy` — "on screen, or might still put itself
-  there" — which `KindIntroButton` hands to the view via `onBusyChange`; the view feeds that plus
-  its own entry modal into `useExerciseAbout`'s `suppressed`. Suppression is re-checked *after* the
-  lookup too, so a modal that goes up mid-flight cannot get an About window over it; nothing is
-  recorded in that case and the next un-suppressed render tries again.
-- It is *not* held back during a manager's test-drive or impersonation — whoever opens the
-  exercise gets the brief — but an impersonated session files no flag, so the student still meets
-  it themselves.
-- Wired into all five exercise views (predict-run, broken-code, office-hours, pair-coding,
-  ai-assisted-dev); each drops its own `showDescriptionModal` state.
-- Help updated: the five `around.md` "Getting around" tabs and the two long-form pages now say the
-  instructions open by themselves the first time.
-
-Two `BrokenCodeView` snapshot-click tests needed a settle step before clicking: React 19 re-applies
-`dangerouslySetInnerHTML` on every render, so the extra mount-time state update swapped the message
-node out mid-click. Worth knowing more generally — *any* re-render of a chat view rebuilds every
-message bubble's DOM.
-
-Tests: 12 new hook tests, 4 for the busy signal, 5 view-level integration tests in
-`PredictRunView.test.tsx`. Frontend suite 2104 green, `tsc -b` clean.

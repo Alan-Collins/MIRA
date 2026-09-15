@@ -206,6 +206,33 @@ on join.
 one but were resolved by *position*, so reordering the list moved every live session onto a
 different topic; the old forced reset was hiding it.
 
+### Exercises that target no objective
+
+Targeting an objective is a choice, not a requirement. It used to be enforced for anything students
+could reach, and that did damage twice: an `ai_assisted_dev` exercise — assessed on whatever Bash the
+student happens to write — had to name one arbitrary criterion, and the mentor refused any practice
+request no objective matched, so its exercises only ever duplicated the course's own.
+
+Two questions are now asked separately. **Targets** (`objective_ids_json`) are scored every
+session, `not_observed` included. The **evidence scope** (`evidence_scope_json`, section/module
+*slugs*) is scored only when a session shows it. The summarizer's secondary set is the targets'
+sections plus the explicit scope; with no targets and no scope it falls back to the exercise's own
+section, then to the whole active rubric (`Summarizer._tiered_objectives_for_exercise`). Before that
+fallback, an untargeted exercise had an empty rubric and banked nothing.
+
+Pieces that exist only because an exercise may target nothing:
+- **Publishing asks, rather than refuses.** A save that newly makes an exercise reachable *and*
+  untargeted answers 409 `untargeted_confirmation_required`, naming what it will be scored against;
+  the form resends with `confirm_untargeted`. The course-run requirement is still a hard 422.
+- **The completion card.** An objective-free `completion_signal` event carries the outcome for any
+  kind with a deterministic completion definition, or an untargeted hidden-test exercise read "none".
+- **The popup mentor** renders an `untargeted_exercise` help-policy section treating the task itself
+  as Socratic-only; its policy table is otherwise scoped by targets.
+- **The mentor** authors through two guide workflows (`get_exercise_authoring_guide(purpose=
+  "gap"|"extension")`) and places an untargeted exercise with `create_exercise`'s `module_slug`.
+- **Module review** reports each untargeted exercise at low severity, since every other check
+  reasons from targets; the mentor-demand report lists untargeted mentor practice per module.
+
 ### Orienting students in an exercise
 
 Every exercise kind has **two** help surfaces, and they are not the same document. In-session,
