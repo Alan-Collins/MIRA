@@ -595,3 +595,24 @@ async def test_update_prediction_items(repo: ExerciseRepository):
         ex.id, prediction_items_json=json.dumps([{"item_uid": "x", "language": "python", "code": "pass", "question": ""}])
     )
     assert json.loads(updated.prediction_items_json)[0]["item_uid"] == "x"
+
+
+# ---------------------------------------------------------------------------
+# evidence scope
+# ---------------------------------------------------------------------------
+
+async def test_evidence_scope_round_trips_through_create_and_update(repo: ExerciseRepository):
+    ex = await repo.create(kind="ai_assisted_dev", title="Scoped")
+    assert ex.evidence_scope_json == "{}"
+
+    scope = json.dumps({"sections": ["bash"], "modules": []})
+    created = await repo.create(
+        kind="ai_assisted_dev", title="Scoped 2", evidence_scope_json=scope
+    )
+    assert json.loads(created.evidence_scope_json) == {"sections": ["bash"], "modules": []}
+
+    updated = await repo.update(
+        created.id, evidence_scope_json=json.dumps({"modules": ["bash-2"]})
+    )
+    assert json.loads(updated.evidence_scope_json) == {"modules": ["bash-2"]}
+

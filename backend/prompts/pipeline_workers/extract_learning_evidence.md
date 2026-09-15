@@ -58,6 +58,10 @@ You will receive two objective lists:
   Do not speculate or infer. Do not produce a `not_observed` event for secondary
   objectives — omit them entirely if the transcript does not directly engage with them.
 
+`primary_objectives` may be empty. That is deliberate, not missing data: the exercise targets no
+objective, and is assessed only on what the session actually shows against
+`secondary_objectives`. Apply the secondary rule to all of them, and never invent a primary one.
+
 ## Objective evidence
 
 - Extract evidence only for the approved objectives listed in the context (both primary and

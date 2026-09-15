@@ -174,7 +174,12 @@ CREATE TABLE IF NOT EXISTS exercises (
     -- the source as already adopted, and names the student whose copy of the
     -- course version is archived on sight. Same direction as
     -- `test_draft_source_id` — the derived row points at its origin.
-    promoted_from_exercise_id INTEGER REFERENCES exercises(id)
+    promoted_from_exercise_id INTEGER REFERENCES exercises(id),
+    -- Sections and modules, by slug ({"sections": [...], "modules": [...]}),
+    -- whose started objectives this exercise's sessions are scored against only
+    -- when the transcript shows them. `{}` = the default: the sections of the
+    -- targeted objectives, or the exercise's own section when it targets none.
+    evidence_scope_json TEXT NOT NULL DEFAULT '{}'
     -- NOTE: (course_run_id, slug) is unique for real (non-draft, non-user-scoped)
     -- exercises. That index is created in sqlite.py's post-connect setup, not
     -- here, because this file runs on every connect and a database that already

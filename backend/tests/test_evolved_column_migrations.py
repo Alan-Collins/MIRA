@@ -128,7 +128,7 @@ _LEGACY_TABLES: dict[str, tuple[str, list[str]]] = {
             updated_at TEXT NOT NULL
         )
         """,
-        ["completion_criterion_uids_json", "prediction_items_json"],
+        ["completion_criterion_uids_json", "prediction_items_json", "evidence_scope_json"],
     ),
     "course_modules": (
         """

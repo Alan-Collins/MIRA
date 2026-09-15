@@ -422,3 +422,186 @@ async def test_a_mentor_authored_exercise_is_scoreable(course_repo: CourseReposi
 
     orphaned = _make_exercise(None, None, ["stream-redirection"])
     assert await summarizer._tiered_objectives_for_exercise(orphaned) == ({}, {})
+
+
+# ---------------------------------------------------------------------------
+# Untargeted exercises and the explicit evidence scope
+# ---------------------------------------------------------------------------
+
+
+def _scoped_exercise(
+    course_run_id: int | None,
+    module_id: int | None,
+    objective_slugs: list[str],
+    *,
+    sections: list[str] | None = None,
+    modules: list[str] | None = None,
+) -> Exercise:
+    scope: dict[str, list[str]] = {}
+    if sections:
+        scope["sections"] = sections
+    if modules:
+        scope["modules"] = modules
+    return Exercise(
+        id=1, kind="ai_assisted_dev", title="Test", description=None,
+        manager_prompt=None, topics=None,
+        created_at="t", updated_at="t",
+        course_run_id=course_run_id, module_id=module_id,
+        objective_ids_json=json.dumps(objective_slugs),
+        evidence_scope_json=json.dumps(scope),
+    )
+
+
+async def _two_section_course(course_repo: CourseRepository, suffix: str):
+    """A run with a Bash section (two modules) and a Python section (one module)."""
+    run = await course_repo.create_run(
+        run_uid=f"run-{suffix}", template_id=None, slug=f"cs-{suffix}", title="CS"
+    )
+    bash = await _section(course_repo, run.id, "bash", position=0)
+    python = await _section(course_repo, run.id, "python", position=1)
+    bash1 = await course_repo.create_module(
+        module_uid=f"b1-{suffix}", course_run_id=run.id, section_id=bash.id,
+        slug="bash-1", title="Bash 1",
+    )
+    bash2 = await course_repo.create_module(
+        module_uid=f"b2-{suffix}", course_run_id=run.id, section_id=bash.id,
+        slug="bash-2", title="Bash 2", position=1,
+    )
+    py1 = await course_repo.create_module(
+        module_uid=f"p1-{suffix}", course_run_id=run.id, section_id=python.id,
+        slug="py-1", title="Py 1",
+    )
+    for uid, module, slug in (
+        ("o-redirect", bash1, "bash-redirect"),
+        ("o-loops", bash2, "bash-loops"),
+        ("o-funcs", py1, "py-funcs"),
+    ):
+        await course_repo.create_objective(
+            objective_uid=f"{uid}-{suffix}", course_run_id=run.id, module_id=module.id,
+            slug=slug, label=slug, status="approved",
+        )
+    return run, bash1, bash2, py1
+
+
+async def test_untargeted_exercise_observes_its_own_section(
+    course_repo: CourseRepository,
+) -> None:
+    """An exercise targeting nothing is scored, observed-only, against its section.
+
+    Before this the secondary set was derived only from the sections of the
+    *targeted* objectives, so an exercise targeting nothing had an empty rubric
+    and banked no evidence however much the student demonstrated.
+    """
+    run, bash1, _bash2, _py1 = await _two_section_course(course_repo, "own")
+    summarizer = _make_summarizer(course_repo)
+
+    primary, secondary = await summarizer._tiered_objectives_for_exercise(
+        _scoped_exercise(run.id, bash1.id, [])
+    )
+
+    assert primary == {}
+    assert set(secondary) == {"bash-redirect", "bash-loops"}
+
+
+async def test_untargeted_exercise_with_no_module_observes_the_active_rubric(
+    course_repo: CourseRepository,
+) -> None:
+    """With neither targets nor a module there is no section to take; the whole
+    started, practisable rubric is observed instead of nothing at all."""
+    run, _bash1, _bash2, _py1 = await _two_section_course(course_repo, "nomod")
+    summarizer = _make_summarizer(course_repo)
+
+    primary, secondary = await summarizer._tiered_objectives_for_exercise(
+        _scoped_exercise(run.id, None, [])
+    )
+
+    assert primary == {}
+    assert set(secondary) == {"bash-redirect", "bash-loops", "py-funcs"}
+
+
+async def test_explicit_section_scope_replaces_the_own_section_default(
+    course_repo: CourseRepository,
+) -> None:
+    """An aidev exercise filed under a Python module but scoped to the Bash section
+    observes Bash objectives, and not the Python ones its placement would imply."""
+    run, _bash1, _bash2, py1 = await _two_section_course(course_repo, "sec")
+    summarizer = _make_summarizer(course_repo)
+
+    primary, secondary = await summarizer._tiered_objectives_for_exercise(
+        _scoped_exercise(run.id, py1.id, [], sections=["bash"])
+    )
+
+    assert primary == {}
+    assert set(secondary) == {"bash-redirect", "bash-loops"}
+
+
+async def test_module_scope_observes_only_that_module(
+    course_repo: CourseRepository,
+) -> None:
+    run, _bash1, _bash2, py1 = await _two_section_course(course_repo, "mod")
+    summarizer = _make_summarizer(course_repo)
+
+    _primary, secondary = await summarizer._tiered_objectives_for_exercise(
+        _scoped_exercise(run.id, py1.id, [], modules=["bash-2"])
+    )
+
+    assert set(secondary) == {"bash-loops"}
+
+
+async def test_scope_widens_a_targeted_exercise(course_repo: CourseRepository) -> None:
+    """Targets keep their own sections; the scope adds to them."""
+    run, _bash1, _bash2, py1 = await _two_section_course(course_repo, "wide")
+    summarizer = _make_summarizer(course_repo)
+
+    primary, secondary = await summarizer._tiered_objectives_for_exercise(
+        _scoped_exercise(run.id, py1.id, ["py-funcs"], modules=["bash-1"])
+    )
+
+    assert set(primary) == {"py-funcs"}
+    assert set(secondary) == {"bash-redirect"}
+
+
+async def test_scope_respects_start_dates_exclusions_and_unknown_slugs(
+    course_repo: CourseRepository,
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    run = await course_repo.create_run(
+        run_uid="run-gates", template_id=None, slug="cs-gates", title="CS"
+    )
+    bash = await _section(course_repo, run.id, "bash")
+    started = await course_repo.create_module(
+        module_uid="m-started", course_run_id=run.id, section_id=bash.id,
+        slug="started", title="Started",
+    )
+    future = await course_repo.create_module(
+        module_uid="m-future", course_run_id=run.id, section_id=bash.id,
+        slug="future", title="Future", position=1,
+        starts_at=(datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
+    )
+    await course_repo.create_objective(
+        objective_uid="o-ok", course_run_id=run.id, module_id=started.id,
+        slug="ok", label="ok", status="approved",
+    )
+    await course_repo.create_objective(
+        objective_uid="o-later", course_run_id=run.id, module_id=future.id,
+        slug="later", label="later", status="approved",
+    )
+    excluded = await course_repo.create_objective(
+        objective_uid="o-excluded", course_run_id=run.id, module_id=started.id,
+        slug="excluded", label="excluded", status="approved",
+    )
+    await course_repo.update_objective(excluded.id, practice_excluded=True)
+    await course_repo.create_objective(
+        objective_uid="o-candidate", course_run_id=run.id, module_id=started.id,
+        slug="candidate", label="candidate", status="candidate",
+    )
+    summarizer = _make_summarizer(course_repo)
+
+    _primary, secondary = await summarizer._tiered_objectives_for_exercise(
+        _scoped_exercise(
+            run.id, None, [], sections=["bash", "no-such-section"], modules=["gone"]
+        )
+    )
+
+    assert set(secondary) == {"ok"}

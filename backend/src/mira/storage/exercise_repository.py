@@ -84,6 +84,11 @@ class Exercise:
     # is the only link between the two: it marks the source as already adopted,
     # and names the student for whom this copy is archived on sight.
     promoted_from_exercise_id: int | None = None
+    # Sections/modules (by slug) whose started objectives this exercise's
+    # sessions are scored against *only when observed* — see
+    # ``exercise/evidence_scope.py``. "{}" = the default: the sections of the
+    # targeted objectives, or the exercise's own section when it targets none.
+    evidence_scope_json: str = "{}"
     before_script: str | None = None
     run_mem_limit_mb: int | None = None
     run_timeout_s: int | None = None
@@ -121,7 +126,7 @@ _SELECT_COLS = (
     " objective_criteria_uids_json, completion_criterion_uids_json,"
     " prediction_items_json, runner_image_id,"
     " invocation_contract, decision_points_json, hidden_checks_json, submission_limit,"
-    " reference_solution, promoted_from_exercise_id"
+    " reference_solution, promoted_from_exercise_id, evidence_scope_json"
 )
 
 
@@ -184,6 +189,9 @@ def _row_to_exercise(row: tuple) -> Exercise:
         ),
         reference_solution=row[41] if len(row) > 41 else None,
         promoted_from_exercise_id=row[42] if len(row) > 42 else None,
+        evidence_scope_json=(
+            row[43] if len(row) > 43 and row[43] is not None else "{}"
+        ),
     )
 
 
@@ -232,6 +240,7 @@ class ExerciseRepository:
         is_test_draft: bool = False,
         test_draft_source_id: int | None = None,
         promoted_from_exercise_id: int | None = None,
+        evidence_scope_json: str = "{}",
     ) -> Exercise:
         now = _now_iso()
         # Every exercise must carry a stable external uid; the manager create route
@@ -248,8 +257,8 @@ class ExerciseRepository:
             "  before_script, run_mem_limit_mb, run_timeout_s, runner_image_id,"
             "  is_test_draft, test_draft_source_id,"
             "  invocation_contract, decision_points_json, hidden_checks_json, submission_limit,"
-            "  reference_solution, promoted_from_exercise_id)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  reference_solution, promoted_from_exercise_id, evidence_scope_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 exercise_uid, slug, course_run_id, module_id, kind, title, description,
                 manager_prompt, topics, ta_topics_json, status, available_from, available_until,
@@ -261,6 +270,7 @@ class ExerciseRepository:
                 runner_image_id, int(is_test_draft), test_draft_source_id,
                 invocation_contract, decision_points_json, hidden_checks_json,
                 submission_limit, reference_solution, promoted_from_exercise_id,
+                evidence_scope_json,
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -464,7 +474,7 @@ class ExerciseRepository:
             "run_mem_limit_mb", "run_timeout_s", "runner_image_id",
             "is_test_draft", "test_draft_source_id",
             "invocation_contract", "decision_points_json", "hidden_checks_json",
-            "submission_limit", "reference_solution",
+            "submission_limit", "reference_solution", "evidence_scope_json",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["updated_at"] = _now_iso()

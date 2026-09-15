@@ -22,6 +22,7 @@ from mira.ai_assisted_dev import (
     strip_tool_source,
 )
 from mira.execution.aidev_checks import decode_checks
+from mira.exercise.evidence_scope import parse_evidence_scope
 from mira.predict_run import run_output_item_uid
 from mira.storage.base import Message
 from mira.storage.course_repository import CourseRepository
@@ -2091,12 +2092,22 @@ class Summarizer:
         Primary: approved objectives directly linked to the exercise. ``primary_slugs``
         overrides that link set — used for per-topic office-hours scoping, where the
         session's primary objectives are just the ones its topic targets.
-        Secondary: approved objectives that (a) live in a *section* containing at least
-                   one of the exercise's primary objectives, and (b) belong to a module
-                   that has already started. Deriving the section set from the primary
-                   objectives (not the exercise's own module) lets an exercise span
-                   sections, while a single-section exercise never pulls in another
-                   section's objectives — e.g. a Python exercise won't drag in Bash LOs.
+        Secondary: approved, practisable objectives in a module that has already
+                   started, drawn from the exercise's *observed* sections and modules:
+
+                   - the sections of the primary objectives, always. Deriving them
+                     from the targets (not the exercise's own module) lets an exercise
+                     span sections, while a single-section exercise never pulls in
+                     another section's objectives — a Python exercise won't drag in
+                     Bash LOs;
+                   - plus the sections and modules its explicit evidence scope names
+                     (``evidence_scope_json``), when it has one;
+                   - otherwise, for an exercise with no primary objectives, its own
+                     module's section — or, with no module either, every active
+                     objective in the run. Without this fallback an exercise
+                     targeting nothing had an empty rubric and banked no evidence
+                     however much the student demonstrated.
+
                    The started gate keeps not-yet-reached modules out of scope.
         """
         if self._course_repo is None or exercise is None or exercise.course_run_id is None:
@@ -2114,9 +2125,31 @@ class Summarizer:
             module = module_by_id.get(obj.module_id)
             return module.section_id if module is not None else None
 
-        primary_sections = {
+        observed_sections = {
             sid for o in primary.values() if (sid := _section_of(o)) is not None
         }
+        observed_modules: set[int] = set()
+        whole_rubric = False
+        scope = parse_evidence_scope(getattr(exercise, "evidence_scope_json", "{}"))
+        if not scope.is_empty:
+            section_ids = {
+                s.slug: s.id
+                for s in await self._course_repo.list_sections(exercise.course_run_id)
+            }
+            observed_sections |= {
+                section_ids[slug] for slug in scope.sections if slug in section_ids
+            }
+            module_ids = {m.slug: m.id for m in modules}
+            observed_modules = {
+                module_ids[slug] for slug in scope.modules if slug in module_ids
+            }
+        elif not primary:
+            own_module = module_by_id.get(exercise.module_id)
+            if own_module is not None:
+                observed_sections = {own_module.section_id}
+            else:
+                whole_rubric = True
+
         now = datetime.now(timezone.utc)
         secondary: dict[str, object] = {}
         for obj in approved:
@@ -2127,10 +2160,17 @@ class Summarizer:
             # mastery/misconception events for a topic the manager removed from practice.
             if getattr(obj, "practice_excluded", False):
                 continue
-            if _section_of(obj) not in primary_sections:
-                continue
             module = module_by_id.get(obj.module_id)
-            if module is not None and _module_started(module.starts_at, now):
+            if not whole_rubric and (
+                _section_of(obj) not in observed_sections
+                and obj.module_id not in observed_modules
+            ):
+                continue
+            if module is None:
+                if whole_rubric:
+                    secondary[obj.slug] = obj
+                continue
+            if _module_started(module.starts_at, now):
                 secondary[obj.slug] = obj
         return primary, secondary
 
