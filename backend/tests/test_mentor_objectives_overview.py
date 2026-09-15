@@ -173,7 +173,16 @@ async def test_objectives_overview_surfaces_excluded_as_reference_topics(
     assert ref_slugs == {"extglob"}
     topic = ref_topics[0]
     assert topic["objective"]["description"] == "Awareness only."
-    assert [c["label"] for c in topic["criteria"]] == ["Writes @(a|b)"]
+    # The map names a reference topic; its criteria come only on request.
+    assert "criteria" not in topic
+
+    detail = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="ref-run", at=NOW, objective_slugs=["extglob"],
+    )
+    assert detail["objectives"] == []
+    assert [c["label"] for c in detail["reference_topics"][0]["criteria"]] == ["Writes @(a|b)"]
 
 
 async def test_objectives_overview_excludes_opted_out_when_enabled(
@@ -273,11 +282,19 @@ async def test_objectives_overview_includes_all_criteria_and_active_notes(
         evidence_repo=evidence_repo, profile_repo=profile_repo,
         user_id=USER, course_run_slug="mc-run", at=NOW,
     )
+    detail = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="mc-run", at=NOW, objective_slugs=["lists"],
+    )
 
-    entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "lists")
-    # All criteria with their states (mentor is a teaching aid).
+    entry = next(o for o in detail["objectives"] if o["objective"]["slug"] == "lists")
+    # All criteria with their states, on request (mentor is a teaching aid).
     states = {c["label"]: c["student_state"] for c in entry["criteria"]}
     assert states == {"Append": "mastered", "Second checklist": "struggling"}
+    # The map keeps only the count, so a weak criterion under the objective still shows.
+    summary = next(o for o in result["objectives"] if o["objective"]["slug"] == "lists")
+    assert summary["weak_criterion_count"] == 1
 
     notes = result["learning_notes"]
     bodies = {n["body"] for n in notes}
@@ -320,12 +337,19 @@ async def test_objectives_overview_carries_pending_unassisted_per_criterion(
     result = await get_objectives_overview(
         course_repo=course_repo, exercise_repo=exercise_repo,
         evidence_repo=evidence_repo, profile_repo=profile_repo,
-        user_id=USER, course_run_slug="pu-run", at=NOW,
+        user_id=USER, course_run_slug="pu-run", at=NOW, objective_slugs=["lists"],
     )
 
     entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "lists")
     pending = {c["label"]: c["pending_unassisted"] for c in entry["criteria"]}
     assert pending == {"Append": True, "Slice": False}
+
+    overview = await get_objectives_overview(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=evidence_repo, profile_repo=profile_repo,
+        user_id=USER, course_run_slug="pu-run", at=NOW,
+    )
+    assert overview["objectives"][0]["pending_unassisted"] is True
 
 
 async def test_objectives_overview_unknown_run_returns_error(
@@ -377,7 +401,7 @@ async def test_objectives_overview_exposes_each_criterion_verb(
     result = await get_objectives_overview(
         course_repo=course_repo, exercise_repo=exercise_repo,
         evidence_repo=evidence_repo, profile_repo=profile_repo,
-        user_id=USER, course_run_slug="verb-run", at=NOW,
+        user_id=USER, course_run_slug="verb-run", at=NOW, objective_slugs=["files"],
     )
 
     entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "files")
@@ -454,3 +478,79 @@ async def test_objectives_overview_names_each_objectives_module_and_language(
     entry = next(o for o in result["objectives"] if o["objective"]["slug"] == "for-loops")
     assert entry["module_slug"] == "bash-loops"
     assert entry["language"] == "bash"
+
+
+# --- two depths: the map, and the objectives the mentor asks about -------------
+#
+# The overview used to carry every criterion of every objective, plus each
+# targeting exercise's completion counts — 68k characters for a 44-objective
+# course, 41 of them untouched — and it is replayed on every later call in the
+# conversation. Criteria only matter for the objective the mentor is about to
+# target, so they come on request.
+
+
+async def _two_objective_course(sqlite_repo):
+    course_repo = CourseRepository(sqlite_repo._conn)
+    exercise_repo = ExerciseRepository(sqlite_repo._conn)
+    run = await course_repo.create_run(
+        run_uid="run-depth", template_id=None, slug="depth-run", title="Depth Run"
+    )
+    future = await course_repo.create_module(
+        module_uid="mod-depth-future", course_run_id=run.id, slug="later", title="Later",
+        starts_at=(NOW + timedelta(days=10)).isoformat(),
+    )
+    for slug in ("loops", "files"):
+        obj = await course_repo.create_objective(
+            objective_uid=f"obj-depth-{slug}", course_run_id=run.id, module_id=None,
+            slug=slug, label=slug.title(),
+        )
+        await course_repo.create_criterion(obj.id, position=0, label=f"Writes {slug}")
+    await course_repo.create_objective(
+        objective_uid="obj-depth-future", course_run_id=run.id, module_id=future.id,
+        slug="future-topic", label="Future",
+    )
+    await exercise_repo.create(
+        kind="pair_coding", title="Loop drill", course_run_id=run.id,
+        objective_ids_json='["loops"]',
+    )
+    return dict(
+        course_repo=course_repo, exercise_repo=exercise_repo,
+        evidence_repo=EvidenceRepository(sqlite_repo._conn),
+        profile_repo=ProfileRepository(sqlite_repo._conn),
+        user_id=USER, course_run_slug="depth-run", at=NOW,
+    )
+
+
+async def test_the_map_carries_no_criteria_and_a_lean_exercise_list(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    kwargs = await _two_objective_course(sqlite_repo)
+
+    result = await get_objectives_overview(**kwargs)
+
+    loops = next(o for o in result["objectives"] if o["objective"]["slug"] == "loops")
+    assert "criteria" not in loops
+    assert loops["weak_criterion_count"] == 0
+    assert loops["pending_unassisted"] is False
+    assert loops["targeting_exercises"] == [
+        {"title": "Loop drill", "kind": "pair_coding", "student_completed": False}
+    ]
+
+
+async def test_objective_slugs_returns_only_those_objectives_in_full(
+    sqlite_repo: SqliteRepository,
+) -> None:
+    kwargs = await _two_objective_course(sqlite_repo)
+
+    result = await get_objectives_overview(
+        **kwargs, objective_slugs=["loops", "no-such-objective", "future-topic"]
+    )
+
+    assert [o["objective"]["slug"] for o in result["objectives"]] == ["loops"]
+    loops = result["objectives"][0]
+    assert [c["label"] for c in loops["criteria"]] == ["Writes loops"]
+    assert loops["targeting_exercises"][0]["completion"]["state"]
+    # A not-yet-started module stays hidden at every depth.
+    assert result["not_found"] == ["no-such-objective", "future-topic"]
+    # The map's conversation-level extras are not repeated on a drill-down.
+    assert "learning_notes" not in result

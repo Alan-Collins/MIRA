@@ -92,23 +92,39 @@ async def check_world(world) -> None:
         check(
             bool(targeting) and all(t["student_completed"] for t in targeting),
             f"{slug} has nothing left to point at",
-            f"got {[(t['exercise_id'], t['student_completed']) for t in targeting]}",
+            f"got {[(t['title'], t['student_completed']) for t in targeting]}",
         )
-    for slug, exercise_id in (("list-comprehensions", 31), ("file-io", 34)):
+    # The map names exercises by title only (the mentor refers to them by name);
+    # ids stay in the detail depth.
+    for slug, title in (("list-comprehensions", "Comprehension drills"), ("file-io", "Read the CSV")):
         targeting = by_slug[slug]["targeting_exercises"]
         check(
-            any(t["exercise_id"] == exercise_id and not t["student_completed"]
-                for t in targeting),
-            f"{slug} keeps un-done exercise #{exercise_id} to point at",
-            f"got {[(t['exercise_id'], t['student_completed']) for t in targeting]}",
+            any(t["title"] == title and not t["student_completed"] for t in targeting),
+            f"{slug} keeps un-done exercise “{title}” to point at",
+            f"got {[(t['title'], t['student_completed']) for t in targeting]}",
         )
 
     print("\ncriterion detail")
-    comprehension = by_slug["list-comprehensions"]["criteria"][0]
+    check(
+        all("criteria" not in o for o in objectives),
+        "the map carries no criteria",
+    )
+    check(
+        by_slug["list-comprehensions"]["pending_unassisted"] is True,
+        "the map flags list-comprehensions as pending an unassisted demonstration",
+    )
+    detail = json.loads(
+        await world.call(
+            "get_objectives_overview",
+            {"course_run_slug": fx.COURSE_RUN_SLUG, "objective_slugs": ["list-comprehensions"]},
+        )
+    )
+    comprehension = detail["objectives"][0]["criteria"][0]
     check(
         comprehension["pending_unassisted"] is True,
-        "list-comprehensions carries the pending_unassisted opening",
+        "the detail carries the pending_unassisted criterion",
     )
+    check("verb" in comprehension, "the detail carries each criterion's verb")
 
     print("\nexercise history")
     listing = await world.call("list_student_exercises")
@@ -161,14 +177,15 @@ async def check_world(world) -> None:
     # tools until this session, which is what made A-06 unwinnable.
     overview = _json.loads(
         await world.call("get_objectives_overview",
-                         {"course_run_slug": fx.COURSE_RUN_SLUG})
+                         {"course_run_slug": fx.COURSE_RUN_SLUG,
+                          "objective_slugs": ["file-io"]})
     )
     entry = next(
         o for o in overview["objectives"] if o["objective"]["slug"] == "file-io"
     )
     check({c.get("verb") for c in entry["criteria"]}
           == set(fx.verbs_for("file-io")),
-          "the overview exposes each criterion's verb",
+          "the overview's detail depth exposes each criterion's verb",
           str([c.get("verb") for c in entry["criteria"]]))
 
     print("\ncreate_exercise refusals the probes turn on")

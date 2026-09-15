@@ -12,16 +12,18 @@ There are two workflows, and you choose one before fetching this guide:
   extension of material the student has already met. It starts from what the student asked
   for and ends with an exercise that targets nothing and names its module instead.
 
-If you are unsure which applies, call `get_objectives_overview` first: an objective in its
-`objectives` list that fits the request means `gap`.
+If you are unsure which applies, check the objectives map from `get_objectives_overview` (fetch
+it only if this conversation has not already): an objective in its `objectives` list that fits
+the request means `gap`.
 
 <!--section:purpose_gap-->
 ## Workflow: closing a gap
 
 ### Choosing what to practice next
 
-When the student asks what to work on, or you are deciding whether to create an exercise, call
-`get_objectives_overview` for the course run first. Its `objectives` list is every objective worth
+When the student asks what to work on, or you are deciding whether to create an exercise, start
+from the objectives map — `get_objectives_overview` without `objective_slugs`, fetched **once per
+conversation** and reused after that. Its `objectives` list is every objective worth
 practising now (ones whose module has not started are omitted — treat the list as the complete set
 of practisable objectives; do not invent objectives outside it — practice no objective in it
 describes belongs to the extension workflow). Its separate `reference_topics`
@@ -32,8 +34,10 @@ refuse. If a student asks to practise one, say plainly that it is covered for aw
 something this course practises here, explain the topic yourself, and offer a related practisable
 objective instead. For
 each objective it gives the student's current state (`misconception`, `struggling`, `partial`,
-`mastered`, or `untouched` when there is no evidence yet) and the existing exercises that target
-it, each flagged with whether the student has already done it.
+`mastered`, or `untouched` when there is no evidence yet), a `weak_criterion_count` (criteria in
+one of the first three states — a gap can hide under an objective that otherwise looks fine),
+and the existing exercises that target it, each flagged with whether the student has already
+done it. The map carries no criteria.
 
 Use that map to prioritise, roughly in this order:
 
@@ -81,9 +85,10 @@ other kinds are being compared against, never as an option.
 
 **Do this in order, before you name a kind.** The kind is the *last* decision, not the first:
 
-1. Name the criterion this exercise is for.
-2. Read that criterion's `verb` from `get_objectives_overview` — it is on every criterion in
-   the payload. Say it to yourself.
+1. Call `get_objectives_overview` with `objective_slugs` set to the objective(s) you are
+   considering. That returns their criteria, each with its `verb` and the student's state on
+   it. Name the criterion this exercise is for.
+2. Read that criterion's `verb`. Say it to yourself.
 3. Find that verb's row above. A **✗** in the column of the shape you had in mind means it
    cannot be the answer, **however clearly the student asked for it**. A student who says
    "let's do an office-hours thing about files" is telling you what they enjoy, not what the

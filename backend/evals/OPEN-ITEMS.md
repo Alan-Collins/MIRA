@@ -388,6 +388,13 @@ workflows selected by `get_exercise_authoring_guide(purpose=…)`, and
 change and rubric 0.3, so it neither confirms the new routing nor shows the gap
 workflow unharmed.
 
+**The tools the probes exercise changed shape too (2026-09-15).** `create_exercise` gained
+`starter_code_language`, and `get_objectives_overview` now has two depths: a map with no
+criteria (fetched once per conversation) and an `objective_slugs` detail call. A-06-style
+probes that reach a criterion's verb now need a second call, so a check expecting the
+verb to come from the first fetch will read a correct mentor as wrong. Re-read the
+`tool_called` / `tool_before` checks on those probes before trusting a new run.
+
 **Proposed probes** (stage, run at N=3 on sonnet + terra, then merge — per the staging
 rule; the mentor eval has no `probes_staging.py` yet, so creating one comes first):
 

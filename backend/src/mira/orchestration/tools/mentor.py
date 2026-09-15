@@ -426,24 +426,34 @@ GET_RECENT_LEARNING_EVIDENCE_TOOL: dict = {
 GET_OBJECTIVES_OVERVIEW_TOOL: dict = {
     "name": "get_objectives_overview",
     "description": (
-        "Return the full objective map for a course run: each objective's current student "
-        "state (including ones not yet practiced, reported as \"untouched\"), a per-criterion "
-        "breakdown (criterion label + the student's state on it) so you can target the exact "
-        "components a student hasn't covered, which existing exercises target it, and whether "
-        "the student has done them. Also returns the student's active learning_notes — durable "
-        "anchors (e.g. \"knows Rust\") and off-rubric misconceptions — to teach from. Use this "
-        "to decide what to recommend next and to prefer pointing the student at an existing "
-        "exercise before creating a custom one. Do not read hidden rubric wording verbatim to "
-        "the student. Objectives whose module has not started yet are omitted. Objectives the "
-        "manager excluded from practice are kept out of the main list (never recommend or "
-        "assess them) but appear under \"reference_topics\": these are taught-but-not-practiced "
-        "topics with no mastery tracking — use them only to answer a student who asks about "
-        "such a topic, not to steer practice."
+        "Two depths. WITHOUT objective_slugs it returns the objective map for a course run: "
+        "each objective's slug, label, description, module and code language, the student's "
+        "state (\"untouched\" when not yet practised), a weak_criterion_count and a "
+        "pending_unassisted flag, the existing exercises that target it and whether the "
+        "student has done them, the practice-excluded reference_topics (names only), and the "
+        "student's active learning_notes — durable anchors (e.g. \"knows Rust\") and "
+        "off-rubric misconceptions. Fetch the map AT MOST ONCE PER CONVERSATION: it stays in "
+        "your context, so reuse it. WITH objective_slugs it returns just those objectives in "
+        "full — every mastery criterion with its verb and the student's state on it — so "
+        "call it that way for the objective(s) you are about to target, or a reference topic "
+        "a student asks about. Use the map to decide what to recommend next and to prefer "
+        "an existing exercise before creating a custom one. Do not read hidden rubric wording "
+        "verbatim to the student. Objectives whose module has not started yet are omitted at "
+        "both depths. Reference topics are taught-but-not-practised: use them only to answer "
+        "a student who asks about such a topic, never to steer practice."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
             "course_run_slug": {"type": "string"},
+            "objective_slugs": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Omit for the map. Pass objective (or reference topic) slugs from the "
+                    "map to get those objectives' criteria, verbs and per-criterion state."
+                ),
+            },
         },
         "required": ["course_run_slug"],
     },
@@ -1913,6 +1923,11 @@ class MentorStandaloneToolExecutor:
                 at=datetime.now(timezone.utc),
                 optout_repo=self._optout_repo,
                 config_repo=self._config_repo,
+                objective_slugs=(
+                    tool_input.get("objective_slugs")
+                    if isinstance(tool_input.get("objective_slugs"), list)
+                    else None
+                ),
             ),
         )
 

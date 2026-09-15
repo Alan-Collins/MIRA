@@ -308,6 +308,12 @@ async def build_reference_topics(
     return topics
 
 
+# Criterion states that count as a weak spot under an objective, surfaced in the
+# map as a count so a gap inside a healthy-looking objective is not hidden by the
+# map carrying no criteria.
+_WEAK_CRITERION_STATES = frozenset({"misconception", "struggling", "partial"})
+
+
 async def get_objectives_overview(
     *,
     course_repo: CourseRepository,
@@ -319,14 +325,28 @@ async def get_objectives_overview(
     at: datetime,
     optout_repo: Any | None = None,
     config_repo: Any | None = None,
+    objective_slugs: list[str] | None = None,
 ) -> dict[str, Any]:
-    """The full objective map for a run, scoped to active-or-past modules.
+    """The objective map for a run, scoped to active-or-past modules, at one of two depths.
 
     Per approved, non-excluded objective whose module has started: the student's current
     state (``"untouched"`` when there is no evidence), the manager exercises targeting it,
     and whether the student has done each. Excluded, not-yet-taught, and student-opted-out
     objectives are omitted, so recommendations never contradict manager intent, surface
     future material, or nag about objectives the student has dismissed.
+
+    **The map** (no ``objective_slugs``) carries no criteria: each objective gets a
+    ``weak_criterion_count`` and a ``pending_unassisted`` flag instead, targeting
+    exercises are reduced to title/kind/done, and reference topics to their names. It
+    used to carry every criterion of every objective — 68k characters for a
+    44-objective course, most of it for objectives the mentor never looked at, replayed
+    on every later call in the conversation.
+
+    **The detail** (``objective_slugs`` given) returns just those objectives in full —
+    criteria with verb and per-criterion state, full targeting exercises — plus any
+    requested reference topics with their criteria labels. Slugs that name nothing
+    practisable or referenceable *now* are listed under ``not_found``; a
+    not-yet-started module stays hidden at every depth.
     """
     run = await course_repo.get_run_by_slug(course_run_slug)
     if run is None:
@@ -346,8 +366,6 @@ async def get_objectives_overview(
         at=at,
         opted_out_ids=opted_out_ids,
     )
-    # Opted-out objectives are dropped from the mentor's recommendations, exactly
-    # like manager-excluded ones; the student still sees them (marked) in My Skills.
     # Which module each objective sits in, and the code language that module's
     # exercises use (module override, else section). An objective's label rarely
     # names its language, and a mentor left to guess from the slug turned a
@@ -360,16 +378,66 @@ async def get_objectives_overview(
             module.slug,
             module.language or (section.language if section is not None else None),
         )
-    rendered = []
-    for entry in entries:
-        if entry.opted_out:
-            continue
-        payload = entry.render()
-        payload["criteria"] = entry.criteria_payload(include_verb=True)
+    # Opted-out objectives are dropped from the mentor's recommendations, exactly
+    # like manager-excluded ones; the student still sees them (marked) in My Skills.
+    visible = [entry for entry in entries if not entry.opted_out]
+    reference_topics = await build_reference_topics(
+        course_repo=course_repo, run=run, at=at
+    )
+
+    def _placed(entry, payload: dict[str, Any]) -> dict[str, Any]:
         module_slug, language = module_meta.get(entry.objective.module_id, (None, None))
         payload["module_slug"] = module_slug
         payload["language"] = language
-        rendered.append(payload)
+        return payload
+
+    wanted = [s.strip() for s in (objective_slugs or []) if isinstance(s, str) and s.strip()]
+    if wanted:
+        by_slug = {entry.objective.slug: entry for entry in visible}
+        topics_by_slug = {t["objective"]["slug"]: t for t in reference_topics}
+        detailed = []
+        detailed_topics = []
+        not_found = []
+        for slug in dict.fromkeys(wanted):
+            if slug in by_slug:
+                entry = by_slug[slug]
+                payload = entry.render()
+                payload["criteria"] = entry.criteria_payload(include_verb=True)
+                detailed.append(_placed(entry, payload))
+            elif slug in topics_by_slug:
+                detailed_topics.append(topics_by_slug[slug])
+            else:
+                not_found.append(slug)
+        return {
+            "course_run": {"slug": run.slug, "title": run.title},
+            "objectives": detailed,
+            "reference_topics": detailed_topics,
+            "not_found": not_found,
+        }
+
+    rendered = []
+    for entry in visible:
+        payload = {
+            "objective": {
+                "slug": entry.objective.slug,
+                "label": entry.objective.label,
+                "description": entry.objective.description,
+            },
+            "student_state": entry.student_state,
+            "weak_criterion_count": sum(
+                1 for cs in entry.criteria if cs.student_state in _WEAK_CRITERION_STATES
+            ),
+            "pending_unassisted": any(cs.pending_unassisted for cs in entry.criteria),
+            "targeting_exercises": [
+                {
+                    "title": ex["title"],
+                    "kind": ex["kind"],
+                    "student_completed": ex["student_completed"],
+                }
+                for ex in entry.targeting_exercises
+            ],
+        }
+        rendered.append(_placed(entry, payload))
     rendered.sort(
         key=lambda e: (
             _OVERVIEW_STATE_RANK.get(e["student_state"], 3),
@@ -407,14 +475,11 @@ async def get_objectives_overview(
         for mc in open_misconceptions
     )
 
-    reference_topics = await build_reference_topics(
-        course_repo=course_repo, run=run, at=at
-    )
-
     return {
         "course_run": {"slug": run.slug, "title": run.title},
         "objectives": rendered,
-        "reference_topics": reference_topics,
+        # Names only: a reference topic's criteria come on request.
+        "reference_topics": [{"objective": t["objective"]} for t in reference_topics],
         "learning_notes": learning_notes,
     }
 

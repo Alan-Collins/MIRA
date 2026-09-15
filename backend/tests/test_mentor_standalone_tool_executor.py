@@ -244,6 +244,7 @@ async def test_authoring_guide_names_only_real_create_exercise_fields() -> None:
     not_fields = {
         "create_exercise", "get_exercise_authoring_guide", "get_exercise_code",
         "get_objectives_overview", "get_current_course_context", "reference_topics",
+        "weak_criterion_count",
         "objective_slug",
         "criterion_uids", "ta_office_hours", "pair_coding", "broken_code",
         "predict_run", "ai_assisted_dev",

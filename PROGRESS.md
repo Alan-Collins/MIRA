@@ -1,5 +1,30 @@
 # Progress
 
+## ✅ The objectives overview is a compact map, fetched once, with criteria on request (2026-09-15)
+
+The UAT mentor chats called `get_objectives_overview` twice each, and it was ~80% of their prompt
+volume. The first result was still in context (tool cycles replay verbatim); the persona told the
+mentor to "call it whenever a student asks to practise something", and its no-refetch rule only
+covered the same turn, so each correction or follow-up refetched.
+
+Of the 68k-character payload (44 objectives, 41 untouched), criteria were 44%, per-exercise
+completion detail 25%, and reference-topic criteria 13%. Criteria only matter for the objective the
+mentor is about to target.
+
+- **Map** (no `objective_slugs`): objective slug/label/description, state, module + language,
+  `weak_criterion_count`, `pending_unassisted`, targeting exercises as title/kind/done, reference
+  topics by name, learning notes. 26.7k characters on the UAT course (−61%).
+- **Detail** (`objective_slugs`): those objectives in full — criteria with verb and per-criterion
+  state, full targeting exercises — plus requested reference topics; `not_found` for anything not
+  practisable now (an unstarted module stays hidden at both depths). ~1.8k per objective.
+- Prompts: the map is fetched **at most once per conversation** (decision: strictly once); the
+  guide's kind-selection steps drill in with `objective_slugs` for the verb.
+- Mentor eval world selftest updated to the new shape; OPEN-ITEMS item 13 notes probes that expect
+  a verb from the first fetch.
+
+Backend 3781 passed; mentor eval selftest passes.
+
+
 ## ✅ The mentor can author Bash coding exercises (2026-09-15)
 
 UAT (`.scratch/UAT/db2`, two mentor chats asking for **Bash** loops) produced Python loop exercises
@@ -762,54 +787,3 @@ drill-down rows. A label that is not a session kind shows a dash, not a zero.
 
 Still open from the audit: mastery over time, the misconception text list, a chart in the learning
 half, CSV export, and pairing a regression's earning session with its losing one.
-
-## ✅ Reporting audit, round one: drill-downs on counts, and a triage view (2026-08-18)
-
-An inventory of all 32 tables and charts in Reporting asked four questions of each: what it
-shows, what a manager does with it, whether it duplicates another, and where a click should go.
-The governing rule that came out of it — **a table earns its place if a manager can change
-something they control** (an exercise, a criterion, a brief, what gets retaught). Directing an
-individual student is not one of those things; the mentor persona is the only agent that steers
-a student toward specific work. The one exception is triage: a student failing across the board.
-
-**The evidence button meant three different things.** Same word, same styling, same modal, three
-unrelated relationships to the row. Where the row *is* one student in one session it was exact.
-Where the row was a tally over many students it opened one arbitrary transcript — and for the
-mastery distribution the link was frozen by `setdefault` from whichever state the query yielded
-first, never revisited as the counts accumulated. Where the row stated a problem (hidden tests,
-criterion bottlenecks, every cell of the mastery grid) there was no way in at all.
-
-The affordance moved from the row to the **cell**. A count is already a precise claim about a
-named set, so each count ships that set: aggregate rows carry a `rosters` map keyed by column,
-every entry naming one student and linking to that student's own session. `CountCell` turns a
-number into a button when its roster exists, `EvidenceRosterModal` lists the students, and
-choosing one hands the whole set to `EvidenceModal`'s new `pager` — so reading several is
-stepping right rather than reopening the table. Paging skips entries with no session behind
-them; the roster still lists them, marked, because "no session recorded" is worth seeing.
-
-**Two lookups had never matched.** `completed_without_mastery` and hidden tests'
-`passed_without_mastery` compared a TEXT user id from an event or run against an INTEGER one
-from a state, so every lookup missed: completed-without-mastery equalled completed, and every
-hidden-test pass counted as passing without mastery. Both normalise through `_as_user_key` now.
-
-**Removed.** The Overview's "Objective Mastery Summary" was `mastery_distribution` rendered a
-second time, minus a column. Assignment gaps did not do what its title says — it pairs each
-past-due assignment with every objective in the same *module*, ignoring the real link the digest
-pipeline records in `assessed_objective_slugs_json` — and assignments are an unused skeleton, so
-the table goes and the backend computation stays dormant. "Awaiting an unassisted demonstration"
-asked a manager to act on a cap that exists to stop students parroting the mentor and is already
-explained to the student; its cohort-level form is L12's capped-students column.
-
-**Added: Needs attention** (`GET /manager/analytics/needs-attention`, Students group). One row
-per student, ranked by how much is going wrong at once — objectives at risk, open misconceptions,
-regressions, capped objectives, unfinished sessions, help-seeking, mastered — expanding to the
-at-risk objectives with their transcripts. "Help-seeking by student" folded into it. A student
-with no evidence at all is included deliberately: every other table drops them for want of a row,
-which made "never engaged" the one failure mode reporting could not show.
-
-Also: the distribution's "Misconceptions" column is now "Students with a misconception", since it
-counts students in that status while Misconception Frequency counts events.
-
-Still open from the audit: merging completion-vs-mastery with the exercise funnel, aggregating
-repeat attempts and unfinished sessions to the exercise, rebuilding Overview as counters, a
-mastery-over-time chart, the misconception text list, and CSV export.
