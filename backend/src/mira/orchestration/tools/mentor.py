@@ -552,17 +552,38 @@ GET_ASSIGNMENT_CONTEXT_TOOL: dict = {
     },
 }
 
+# The authoring guide's workflow sections, one per `purpose`. Kept in sync with
+# the file via ``declared_sections`` in the executor test.
+AUTHORING_GUIDE_SECTION_KEYS = {"purpose_gap", "purpose_extension"}
+
 GET_EXERCISE_AUTHORING_GUIDE_TOOL: dict = {
     "name": "get_exercise_authoring_guide",
     "description": (
         "Return the field-by-field guide for authoring exercises (how to fill create_exercise "
         "for each kind: ta_topics, prediction_items, manager_prompt, hidden_tests, "
-        "starter_code, objective_references, the driver-vs-navigator focus levels, the "
-        "broken_code single-bug contract, the inject-a-bug flow, and which verb classes each "
-        "kind can produce evidence for). Call this once you have decided to recommend or "
-        "create an exercise, before calling create_exercise — do not author from memory."
+        "starter_code, objective_references, module_slug, the driver-vs-navigator focus "
+        "levels, the broken_code single-bug contract, the inject-a-bug flow, and which verb "
+        "classes each kind can produce evidence for). Call this once you have decided to "
+        "recommend or create an exercise, before calling create_exercise — do not author "
+        "from memory."
     ),
-    "input_schema": {"type": "object", "properties": {}, "required": []},
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "purpose": {
+                "type": "string",
+                "enum": ["gap", "extension"],
+                "description": (
+                    "gap: the exercise closes a gap on an objective from "
+                    "get_objectives_overview and will target it. extension: the student "
+                    "asked for practice that extends started course material but no "
+                    "objective fits, so the exercise will target nothing. Returns only "
+                    "that workflow plus the shared field rules."
+                ),
+            },
+        },
+        "required": [],
+    },
 }
 
 FLAG_LEARNING_SIGNAL_TOOL: dict = {
@@ -1945,6 +1966,14 @@ class MentorStandaloneToolExecutor:
         return await self._json_or_error("Failed to get assignment context", _build)
 
     async def _get_exercise_authoring_guide(self, tool_input: dict) -> str:
+        purpose = tool_input.get("purpose")
+        if purpose is None:
+            # Both workflows: a caller that chose neither still gets a usable guide.
+            sections = AUTHORING_GUIDE_SECTION_KEYS
+        elif purpose in ("gap", "extension"):
+            sections = {f"purpose_{purpose}"}
+        else:
+            return "Error: purpose must be 'gap' or 'extension'."
         try:
             # The verb x kind fit table is shared with the module-review check
             # (``review_exercise_evidence``) rather than paraphrased here, so the
@@ -1952,6 +1981,7 @@ class MentorStandaloneToolExecutor:
             # the exercise to.
             return self._prompts.render(
                 "mentor_exercise_authoring_guide",
+                sections=sections,
                 exercise_kind_evidence=self._prompts.load("exercise_kind_evidence"),
             )
         except Exception as exc:

@@ -243,7 +243,8 @@ async def test_authoring_guide_names_only_real_create_exercise_fields() -> None:
     # storage-side names the guide explains rather than asks the mentor to fill.
     not_fields = {
         "create_exercise", "get_exercise_authoring_guide", "get_exercise_code",
-        "get_objectives_overview", "reference_topics", "objective_slug",
+        "get_objectives_overview", "get_current_course_context", "reference_topics",
+        "objective_slug",
         "criterion_uids", "ta_office_hours", "pair_coding", "broken_code",
         "predict_run", "ai_assisted_dev",
         # Criterion verb classes (from the shared verb x kind table), not fields.
@@ -509,3 +510,67 @@ async def test_flag_learning_signal_without_slugs_scopes_all() -> None:
 
     assert conv_repo.calls == [("mentor-standalone-1", [])]
     assert "all active objectives" in result
+
+
+# --- the authoring guide's two workflows -------------------------------------
+#
+# Closing a gap starts from objective state and a criterion's verb; practice the
+# course has no objective for starts from what the student asked. One procedure
+# for both forced the second into the first, and "name the criterion" with no
+# criterion to name read as a reason to refuse.
+
+
+_GAP_HEADING = "## Workflow: closing a gap"
+_EXTENSION_HEADING = "## Workflow: practice beyond the course's objectives"
+
+
+def test_authoring_guide_tool_takes_a_purpose() -> None:
+    from mira.orchestration.tools.mentor import GET_EXERCISE_AUTHORING_GUIDE_TOOL
+
+    purpose = GET_EXERCISE_AUTHORING_GUIDE_TOOL["input_schema"]["properties"]["purpose"]
+    assert set(purpose["enum"]) == {"gap", "extension"}
+
+
+def test_authoring_guide_section_keys_match_declared() -> None:
+    from mira.orchestration.tools.mentor import AUTHORING_GUIDE_SECTION_KEYS
+
+    loader = PromptLoader(Path(__file__).resolve().parents[1] / "prompts")
+    assert AUTHORING_GUIDE_SECTION_KEYS == loader.declared_sections(
+        "mentor_exercise_authoring_guide"
+    )
+
+
+async def test_gap_purpose_serves_only_the_gap_workflow() -> None:
+    executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())
+    guide = await executor.execute("get_exercise_authoring_guide", {"purpose": "gap"})
+
+    assert _GAP_HEADING in guide
+    assert _EXTENSION_HEADING not in guide
+    assert "## What the sandbox can run" in guide
+
+
+async def test_extension_purpose_serves_only_the_extension_workflow() -> None:
+    executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())
+    guide = await executor.execute("get_exercise_authoring_guide", {"purpose": "extension"})
+
+    assert _EXTENSION_HEADING in guide
+    assert _GAP_HEADING not in guide
+    assert "`module_slug`" in guide
+    # The one refusal that survives: reference topics are still not practised.
+    assert "reference_topics" in guide
+    assert "## What the sandbox can run" in guide
+
+
+async def test_no_purpose_serves_both_workflows() -> None:
+    executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())
+    guide = await executor.execute("get_exercise_authoring_guide", {})
+
+    assert _GAP_HEADING in guide
+    assert _EXTENSION_HEADING in guide
+
+
+async def test_an_unknown_purpose_is_an_error() -> None:
+    executor, _ = _make_executor(SafeScreenerLLM(), FakeExerciseRepo())
+    guide = await executor.execute("get_exercise_authoring_guide", {"purpose": "remedial"})
+
+    assert guide.startswith("Error:")

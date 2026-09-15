@@ -159,3 +159,11 @@ def test_mentor_persona_no_longer_uses_confused_ta_framing() -> None:
     rendered = _render_mentor()
     assert "confused TA" not in rendered
     assert "having trouble answering" not in rendered
+
+
+def test_mentor_standalone_persona_routes_practice_requests_to_a_workflow() -> None:
+    """A request no objective fits is a reason to build an extension, not to refuse."""
+    rendered = _render_standalone()
+    assert '`purpose: "gap"`' in rendered
+    assert '`purpose: "extension"`' in rendered
+    assert "no objective fits" in rendered

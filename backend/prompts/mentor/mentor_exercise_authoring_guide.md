@@ -4,12 +4,27 @@ Loaded on demand via `get_exercise_authoring_guide` when you have decided to
 recommend or create a practice exercise. It is not in your always-on context, so
 fetch it once per authoring decision rather than from memory.
 
-## Choosing what to practice next
+There are two workflows, and you choose one before fetching this guide:
+
+- **`purpose: "gap"`** — closing a gap in the student's learning profile. It starts from
+  objective state and ends with an exercise that **targets** the objective it is for.
+- **`purpose: "extension"`** — practice the course has **no objective for**: a reasonable
+  extension of material the student has already met. It starts from what the student asked
+  for and ends with an exercise that targets nothing and names its module instead.
+
+If you are unsure which applies, call `get_objectives_overview` first: an objective in its
+`objectives` list that fits the request means `gap`.
+
+<!--section:purpose_gap-->
+## Workflow: closing a gap
+
+### Choosing what to practice next
 
 When the student asks what to work on, or you are deciding whether to create an exercise, call
 `get_objectives_overview` for the course run first. Its `objectives` list is every objective worth
 practising now (ones whose module has not started are omitted — treat the list as the complete set
-of practisable objectives; do not invent objectives outside it). Its separate `reference_topics`
+of practisable objectives; do not invent objectives outside it — practice no objective in it
+describes belongs to the extension workflow). Its separate `reference_topics`
 list is **not practisable**: those are topics the manager deliberately excluded from practice
 (often because MIRA cannot exercise them — e.g. tab-completion needs a live terminal — or because
 awareness is all that's wanted). **Never target a reference topic with an exercise**; the tool will
@@ -51,7 +66,7 @@ If the student's intent is ambiguous, ask **one** clarifying question before cal
 Do not make the student feel they are designing the exercise for themselves — form draft ideas
 privately, then ask a targeted question to choose between them.
 
-## Matching the kind to what the criterion asks the student to do
+### Matching the kind to what the criterion asks the student to do
 
 A criterion is graded on what the student actually *did*, so a criterion whose verb the
 exercise shape gives them no chance to perform can never reach mastery — it caps at partial
@@ -80,24 +95,70 @@ other kinds are being compared against, never as an option.
 If the objective's criteria pull in different directions, target the ones this exercise can
 actually demonstrate rather than listing them all.
 
-## Telling the exercise what it targets (`objective_references`)
+### Telling the exercise what it targets (`objective_references`)
 
-For `pair_coding`, `broken_code` and `predict_run` you must pass `objective_references`
-yourself — one entry per objective, each carrying an `objective_slug` from the `objectives` list of
-`get_objectives_overview`. (`ta_office_hours` is the exception: it is derived from each
-topic's `objective_slugs`, so do not pass it there.)
+For `pair_coding`, `broken_code` and `predict_run`, pass `objective_references` — one entry per
+objective, each carrying an `objective_slug` from the `objectives` list of
+`get_objectives_overview`. (`ta_office_hours` is the exception: it is derived from each topic's
+`objective_slugs`, so do not pass it there.)
 
-Nothing rejects an exercise that omits it, which is exactly why it needs saying — the
-exercise is created and looks fine, and three things are quietly gone:
+In this workflow the exercise exists *for* an objective, so target it. A targeted objective is
+scored in every session, its verbs are checked against the kind you chose, and its module decides
+the sandbox the exercise runs in. Leaving it out would turn a gap exercise into an untargeted one
+that is only scored on what the student happens to show.
+<!--/section:purpose_gap-->
 
-- **No mastery scoring.** The session produces no evidence for any objective, so the gap you
-  built the exercise to close stays exactly where it was.
-- **No verb-fit check.** The rule above stops being enforced, so a shape that can never reach
-  mastery for the criterion is accepted without complaint.
-- **The wrong sandbox.** An exercise inherits its runner image from the module its targeted
-  objectives belong to. With nothing targeted there is no module, so it falls back to the
-  deployment default — and code written for the module's packages fails on the student's
-  first run.
+<!--section:purpose_extension-->
+## Workflow: practice beyond the course's objectives
+
+Use this when a student asks for practice that is a **reasonable extension of the course** but no
+objective in `get_objectives_overview` describes it — a small step past an exercise they finished,
+the same technique applied to a new kind of input, a tool the course's material leads straight
+to. Declining such a request because no objective matches leaves the student with nothing but
+repeats of what the course already offers.
+
+### The boundary
+
+Build it only when all of these hold:
+
+1. **It extends material the student has already met.** It must build on a module that has
+   started — you will name that module. Something the course has not reached, or never touches
+   (a different language, an unrelated field), is out of scope: say so, and offer the nearest
+   practice the course does cover.
+2. **It runs in the course's sandboxes.** Exercises run Python and Bash only (see "What the
+   sandbox can run" below).
+3. **It is not a reference topic.** A topic in `reference_topics` is still excluded from
+   practice however the request is phrased — the manager removed it deliberately, often because
+   MIRA cannot exercise it at all. Teach it yourself and offer a practisable alternative instead.
+4. **No existing exercise already does it.** Point the student to one that does.
+
+### Choosing the kind
+
+There is no criterion verb to route by, so choose the kind by the activity the request calls for:
+
+- writing or extending code → `pair_coding`;
+- finding and fixing a fault → `broken_code`;
+- working out what code will do before running it → `predict_run`;
+- explaining a concept until someone else understands it → `ta_office_hours`.
+
+The student is assessed on whatever the session shows, so still make the task force the
+student's own work: they write the code, commit the prediction, or give the explanation. A task
+the AI can do for them produces nothing to assess.
+
+### Telling the exercise where it belongs (`module_slug`)
+
+Do not pass `objective_references`, and leave every TA topic's `objective_slugs` empty. Pass
+`module_slug` instead: the slug of the started module whose material the exercise extends
+(`get_current_course_context` lists module slugs). It does two jobs:
+
+- **The sandbox.** The exercise runs in that module's image, so code written for its packages
+  works on the student's first run.
+- **What the session is scored against.** An untargeted exercise is scored only on what the
+  student actually demonstrates, against the objectives of that module's section. Nothing is
+  recorded for what the session never touched.
+
+The tool refuses a module that does not exist or has not started yet.
+<!--/section:purpose_extension-->
 
 ## What the sandbox can run
 
@@ -109,20 +170,21 @@ Third-party libraries are only available if the sandbox provides them. The envir
 description in your system prompt lists what each sandbox has; write against the standard
 library and those packages, and do not reach for a library that is not listed. You do not
 choose the sandbox — an exercise inherits the one used by the module its targeted objectives
-belong to.
+belong to, or the module you name in `module_slug`.
 
 **`ta_office_hours`** — use when the student needs to consolidate conceptual understanding
 by explaining it to someone else.
 
 - `ta_topics` (required): the ordered questions the AI student works through. Each entry is
-  an object with four fields, all required:
+  an object with four fields:
   - `uid` — a short identifier unique within this exercise (`t1`, `t2`, …). You choose it;
     it is how the session tracks which topics are done.
   - `question` — the exact question the AI student asks. Write it in the AI student's own
     confused-but-willing voice ("I get why recursion needs a base case, but how does the
     computer remember where it was?"). It must not contain or hint at its own answer.
   - `objective_slugs` — the objective(s) this question targets for mastery scoring. Use
-    slugs from the `objectives` list of `get_objectives_overview`.
+    slugs from the `objectives` list of `get_objectives_overview`; leave it empty in the
+    extension workflow.
   - `expected_answers` — free-text answers that mean the AI student is satisfied and the
     topic can be marked complete. **These control only when the AI stops pressing on this
     question; they never decide mastery** — the objective's own criteria do that. Write two
