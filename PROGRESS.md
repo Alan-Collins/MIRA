@@ -1,5 +1,25 @@
 # Progress
 
+## ✅ Spend table: input is uncached input, and cache writes were invisible (2026-09-18)
+
+A manager reading "Input Tokens" next to a much larger "Cache Read" reasonably concluded the count
+was wrong. It is not: `LLMUsage.input_tokens` is *uncached* input, disjoint from the two cache
+buckets — `_openai_shared.build_usage` subtracts the cached (and, on gpt-5.6 Standard, the
+cache-write) half out of OpenAI's inclusive `prompt_tokens` precisely so nothing is billed twice.
+Anthropic reports the same shape natively. Spend, the daily limit and `effective_input_tokens` were
+all right; only the header lied. The live UAT copy shows the scale: 1.46M uncached input against
+1.90M cache read and 190k cache write.
+
+- **Usage by User** now heads that column **Input (uncached)** and adds a **Cache Write** column,
+  which the table omitted entirely — on a Standard deployment that hid 190k billed tokens. The
+  four token columns are disjoint and sum to the true prompt + completion total; each cache header
+  carries a `title` naming the rate it is billed at. Decision (Alan): keep the buckets disjoint and
+  relabel, rather than make Input inclusive of cache read/write.
+- The manager-activities note and the per-model **Tokens** tab use the same wording.
+- Row spans widened for the new column.
+
+Frontend 2350 passed, `tsc -b` clean. No backend change — the data was already correct.
+
 ## ✅ Mentor pair_coding: the description is the task, hidden tests are proved (2026-09-15)
 
 UAT exercise 69 (`.scratch/UAT/db2`, "Summarize a small read batch with Bash arrays") could not be

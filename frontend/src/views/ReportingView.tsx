@@ -1051,8 +1051,10 @@ export function ReportingView() {
                         currency: 'USD',
                       })}
                     </strong>{' '}
-                    ({managerActivities.input_tokens.toLocaleString()} input /{' '}
-                    {managerActivities.output_tokens.toLocaleString()} output tokens).
+                    ({managerActivities.input_tokens.toLocaleString()} uncached input /{' '}
+                    {managerActivities.output_tokens.toLocaleString()} output /{' '}
+                    {managerActivities.cache_read_tokens.toLocaleString()} cache read /{' '}
+                    {managerActivities.cache_creation_tokens.toLocaleString()} cache write tokens).
                   </p>
                 )}
                 <div className="reporting-toolbar">
@@ -1075,9 +1077,16 @@ export function ReportingView() {
                       <th>Sessions</th>
                       <th>Messages</th>
                       <th>Last Active</th>
-                      <th>Input Tokens</th>
+                      <th title="Prompt tokens billed at the full input rate — cached tokens are counted in the two cache columns, not here">
+                        Input (uncached)
+                      </th>
                       <th>Output Tokens</th>
-                      <th>Cache Read</th>
+                      <th title="Prompt tokens served from the provider's cache, billed at the cache-read rate">
+                        Cache Read
+                      </th>
+                      <th title="Prompt tokens written to the provider's cache, billed at the cache-write rate">
+                        Cache Write
+                      </th>
                       <th>Spend ($)</th>
                     </tr>
                   </thead>
@@ -1097,13 +1106,14 @@ export function ReportingView() {
                           <td>{row.input_tokens.toLocaleString()}</td>
                           <td>{row.output_tokens.toLocaleString()}</td>
                           <td>{row.cache_read_tokens.toLocaleString()}</td>
+                          <td>{row.cache_creation_tokens.toLocaleString()}</td>
                           <td>
                             {row.estimated_spend_usd.toLocaleString('en-US', { style: 'currency', currency: 'USD' })}
                           </td>
                         </tr>
                         {selectedUserId === row.user_id && (
                           <tr className="reporting-detail-row">
-                            <td colSpan={8}>
+                            <td colSpan={9}>
                               <div className="detail-tabs">
                                 <button
                                   className={`detail-tab${detailTab === 'sessions' ? ' detail-tab--active' : ''}`}
@@ -1160,7 +1170,7 @@ export function ReportingView() {
                                       <thead>
                                         <tr>
                                           <th>Model</th>
-                                          <th>Input</th>
+                                          <th>Input (uncached)</th>
                                           <th>Output</th>
                                           <th>Cache Read</th>
                                           <th>Cache Write</th>
@@ -1193,7 +1203,7 @@ export function ReportingView() {
                     ))}
                     {byUser.length === 0 && (
                       <tr>
-                        <td colSpan={8}>No user data yet.</td>
+                        <td colSpan={9}>No user data yet.</td>
                       </tr>
                     )}
                     {byUser.length > 0 &&
@@ -1208,7 +1218,7 @@ export function ReportingView() {
                         const fmt = (v: number) => v.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
                         return (
                           <tr className="reporting-row reporting-totals-row">
-                            <td colSpan={7}>
+                            <td colSpan={8}>
                               <strong>Total spend</strong> — Mean {fmt(mean)} · Median {fmt(median)} · p90 {fmt(p90)} ·
                               Max {fmt(max)}
                             </td>

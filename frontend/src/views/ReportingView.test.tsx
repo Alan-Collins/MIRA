@@ -529,6 +529,32 @@ describe('ReportingView — sidebar sections', () => {
     expect(screen.getByText('alice')).toBeInTheDocument();
   });
 
+  it('labels the input column as uncached and reports cache writes beside cache reads', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));
+    await screen.findByText('Usage by User');
+    // `input_tokens` excludes cached tokens (the provider layer keeps the three
+    // buckets disjoint), so a bare "Input Tokens" header reads as a total that
+    // is smaller than the cache-read column beside it.
+    expect(screen.getByRole('columnheader', { name: /Input \(uncached\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Input Tokens' })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Cache Write/ })).toBeInTheDocument();
+    const row = screen.getByText('alice').closest('tr') as HTMLElement;
+    // uncached 1,000 + read 200 + write 50 — every billed bucket on the row.
+    expect(within(row).getByText('1,000')).toBeInTheDocument();
+    expect(within(row).getByText('200')).toBeInTheDocument();
+    expect(within(row).getByText('50')).toBeInTheDocument();
+  });
+
+  it('breaks the manager-activities note down by cache bucket', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));
+    await screen.findByText('Usage by User');
+    expect(screen.getByText(/100 uncached input/)).toBeInTheDocument();
+    expect(screen.getByText(/cache read/)).toBeInTheDocument();
+    expect(screen.getByText(/cache write/)).toBeInTheDocument();
+  });
+
   it('does not fetch authoring insights until that section is opened', async () => {
     await renderView();
     expect(
