@@ -1,5 +1,44 @@
 # Progress
 
+## ✅ Usage counts only human turns; three activity charts on Spend & usage (2026-09-18)
+
+Alan asked for per-day active users / sessions / messages, and flagged two suspected defects in the
+Usage by User table. Both were real.
+
+- **The student Trend tab always said "No spend data for the selected window."** `/spend-trend`
+  typed `user_id` as `int`, but `by_user` rows carry a *username* (`UserStat.user_id =
+  username_by_id[...]`), so the only caller there is got a 422 — which the view's
+  `Array.isArray(data) ? data : []` rendered as an empty window. It resolves through
+  `resolve_student_key` now, like every other student-keyed endpoint. The tab shows that student's
+  daily spend line, the per-student twin of the class chart. The view reports a failed request
+  instead of swallowing it.
+- **Messages were inflated ~3×.** `COUNT(m.id)` with no filter counted the persona's replies, the
+  hidden turn that opens a session, the tool_use/tool_result pairs replayed into each prompt, and
+  the `[RUN OUTPUT item-N]` / `[NEXT item-N]` / `[CHECKS n/m]` breadcrumbs. On `backend/mira.sqlite`:
+  277 rows reported, 90 actually typed. `transcript_view.human_turn_sql` is now the one rule — the
+  SQL twin of `student_visible_text`, pinned to it by a test — used by the summary, user-detail and
+  today routes. Decision (Alan): one figure covering every conversation, mentor sessions included,
+  so it reconciles against the Spend column; **Sessions** likewise counts only sessions holding a
+  human turn, so an opened-and-abandoned one stops inflating the count. `last_active` still spans
+  every message: pressing Run is activity, even though it is not a turn.
+- **A third bug found on the way.** The Engagement panel's own `turns` count excluded anything
+  starting `[TERMINAL OUTPUT]` — the rider `compose_chat_content` composes in *front* of the typed
+  text — so every question asked with run output attached counted as no turn at all (6 of 90 on the
+  dev DB), and it skipped the breadcrumbs entirely. It uses the shared predicate now, and the test
+  fixture that hid this was made realistic (run output rides inside the turn, never as its own row).
+- **New `GET /manager/stats/activity-trend?days=N`** → per-day `active_users`, `sessions_engaged`,
+  `messages`. Filed under the same *local* calendar date `llm_usage.date` uses (`usage_date`), so
+  it shares an x-axis with the spend trend rather than sliding a few hours off it; zero-filled, since
+  for counts a gap and a zero are different claims. Excludes manager accounts and `is_test_run`.
+  Selects only the three columns the tallies need, never `content`.
+- **Three charts** under Class Spend Trend, driven by that section's day selector, which gains a
+  **60-day** window (7/30/60/90). One chart per series: messages run an order of magnitude above
+  active students, so a shared y-axis flattens the line being read.
+
+Backend 3827 passed; frontend 2361 passed, `tsc -b` clean. Verified live against a copy of
+`backend/mira.sqlite`: the username form of `/spend-trend` returns data (was 422), numeric ids still
+work, unknown students 404, and the three endpoints agree with each other on the same rows.
+
 ## ✅ Spend table: input is uncached input, and cache writes were invisible (2026-09-18)
 
 A manager reading "Input Tokens" next to a much larger "Cache Read" reasonably concluded the count
