@@ -11,6 +11,8 @@ from ..auth.middleware import require_role
 from ..auth.models import User
 from ..llm.pricing import Prices, load_prices
 from ..personas.registry import kind_for_conv_id
+from ..transcript_view import human_turn_sql
+from ..usage.periods import resolve_usage_timezone, usage_date
 from .identity import resolve_student_key
 from .spend_breakdown import (
     BreakdownRow,
@@ -33,6 +35,16 @@ async def _resolve_prices(config_repo) -> Prices:
     token equivalence can never disagree.
     """
     return await load_prices(config_repo)
+
+
+# Every "sessions / messages" figure a manager reads is about what students did,
+# so all of them join `messages` on this rather than on `m.conv_id = s.conv_id`
+# alone. A plain join counts the persona's replies, the hidden turn that opens a
+# session and the tool plumbing replayed into each prompt — roughly three rows
+# of noise per turn typed. See `transcript_view.human_turn_sql`.
+_HUMAN_TURN_JOIN = (
+    f"LEFT JOIN messages m ON m.conv_id = s.conv_id AND {human_turn_sql('m')}"
+)
 
 
 class KindStat(BaseModel):
@@ -127,27 +139,34 @@ async def get_summary(
     prices = await _resolve_prices(config_repo)
     cache_read_w, cache_creation_w = prices.cache_weights()
 
+    # COUNT(DISTINCT m.conv_id), not COUNT(DISTINCT s.conv_id): a session the
+    # student opened and never typed in is not one they engaged with, and it
+    # would otherwise show beside a messages figure of zero.
     async with conn.execute(
-        """
+        f"""
         SELECT s.kind,
-               COUNT(DISTINCT s.conv_id) AS session_count,
+               COUNT(DISTINCT m.conv_id) AS session_count,
                COUNT(m.id)               AS message_count
         FROM sessions s
-        LEFT JOIN messages m ON m.conv_id = s.conv_id
+        {_HUMAN_TURN_JOIN}
         GROUP BY s.kind
         ORDER BY s.kind
         """
     ) as cur:
         kind_rows = await cur.fetchall()
 
+    # `last_active` deliberately spans *all* their messages, not just the typed
+    # ones: a student whose last act was pressing Run was active then, and the
+    # column answers "when did I last see them", not "when did they last type".
     async with conn.execute(
-        """
+        f"""
         SELECT s.user_id,
-               COUNT(DISTINCT s.conv_id) AS total_sessions,
+               COUNT(DISTINCT m.conv_id) AS total_sessions,
                COUNT(m.id)               AS total_messages,
-               MAX(m.ts)                 AS last_active
+               MAX((SELECT MAX(a.ts) FROM messages a WHERE a.conv_id = s.conv_id))
+                   AS last_active
         FROM sessions s
-        LEFT JOIN messages m ON m.conv_id = s.conv_id
+        {_HUMAN_TURN_JOIN}
         WHERE s.user_id IS NOT NULL
         GROUP BY s.user_id
         ORDER BY last_active DESC NULLS LAST
@@ -276,10 +295,14 @@ class SpendTrendPoint(BaseModel):
 async def get_spend_trend(
     request: Request,
     days: int = 30,
-    user_id: int | None = None,
+    user_id: str | None = None,
     _user: User = Depends(require_role("manager")),
 ) -> list[SpendTrendPoint]:
     """Daily spend series. Returns class-wide totals unless `user_id` is given.
+
+    `user_id` takes a username or a numeric id, like every other student-keyed
+    manager endpoint. It was typed `int` and so answered 422 to the only caller
+    there is: the Trend tab sends what its table row holds, which is a username.
 
     Each point includes a `by_top_label` map keyed by the top portion of the
     compound label (e.g. `learning_evidence_extraction:student` rolls into
@@ -297,7 +320,7 @@ async def get_spend_trend(
     where = "WHERE date >= ?"
     if user_id is not None:
         where += " AND user_id = ?"
-        params.append(user_id)
+        params.append(await resolve_student_key(conn, user_id))
 
     sql = (
         f"SELECT date, label, model, batch,"
@@ -331,6 +354,98 @@ async def get_spend_trend(
             by_top_label=p.by_top_label,
         )
         for p in points
+    ]
+
+
+class ActivityTrendPoint(BaseModel):
+    date: str
+    active_users: int
+    sessions_engaged: int
+    messages: int
+
+
+@router.get("/activity-trend", response_model=list[ActivityTrendPoint])
+async def get_activity_trend(
+    request: Request,
+    days: int = 30,
+    _user: User = Depends(require_role("manager")),
+) -> list[ActivityTrendPoint]:
+    """Daily engagement: distinct students, sessions worked in, turns typed.
+
+    The companion to ``/spend-trend`` — that says what a day cost, this says
+    what happened in it — so days are filed under the same **local** calendar
+    date ``llm_usage.date`` uses (:func:`usage_date`), not a UTC one. Bucketing
+    by UTC would slide the two charts' x-axes apart by a few hours, which is
+    exactly the sort of disagreement nobody spots and everybody argues about.
+
+    All three counts are over human turns (:func:`human_turn_sql`): a session
+    opened and abandoned is not one the student engaged with, and a day whose
+    only rows are auto-greetings had nobody active in it.
+
+    The series is zero-filled across the window. For counts a gap and a zero are
+    different claims, and only one of them is true of a quiet Sunday.
+    """
+    conn = request.app.state.repo._conn
+    tz = await resolve_usage_timezone(
+        getattr(request.app.state, "config_repo", None),
+        getattr(request.app.state, "course_repo", None),
+    )
+
+    if days < 1:
+        days = 1
+    today_local = datetime.now(timezone.utc).astimezone(tz).date()
+    first_local = today_local - timedelta(days=days - 1)
+
+    # `m.ts` is UTC; the window is local. Widen by a day at each end so no local
+    # date is served by a partial set of rows, then settle the exact date below.
+    lower = (first_local - timedelta(days=1)).isoformat()
+
+    async with conn.execute("SELECT id FROM users WHERE role = 'manager'") as cur:
+        manager_ids = {r[0] for r in await cur.fetchall()}
+
+    # Only the three columns the tallies need — never `content`, which would
+    # pull every stored message body across for a count.
+    async with conn.execute(
+        f"""
+        SELECT s.user_id, m.conv_id, m.ts
+        FROM messages m
+        JOIN sessions s ON s.conv_id = m.conv_id
+        WHERE s.user_id IS NOT NULL
+          AND COALESCE(s.is_test_run, 0) = 0
+          AND m.ts >= ?
+          AND {human_turn_sql('m')}
+        """,
+        (lower,),
+    ) as cur:
+        rows = await cur.fetchall()
+
+    users_by_date: dict[str, set] = {}
+    convs_by_date: dict[str, set] = {}
+    messages_by_date: dict[str, int] = {}
+    for user_id, conv_id, ts in rows:
+        if user_id in manager_ids:
+            continue
+        try:
+            at = datetime.fromisoformat(ts)
+        except (TypeError, ValueError):
+            continue
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        date = usage_date(at, tz)
+        users_by_date.setdefault(date, set()).add(user_id)
+        convs_by_date.setdefault(date, set()).add(conv_id)
+        messages_by_date[date] = messages_by_date.get(date, 0) + 1
+
+    return [
+        ActivityTrendPoint(
+            date=date,
+            active_users=len(users_by_date.get(date, ())),
+            sessions_engaged=len(convs_by_date.get(date, ())),
+            messages=messages_by_date.get(date, 0),
+        )
+        for date in (
+            (first_local + timedelta(days=offset)).isoformat() for offset in range(days)
+        )
     ]
 
 
@@ -490,17 +605,19 @@ async def get_today(
     conn = request.app.state.repo._conn
 
     async with conn.execute(
-        """
+        f"""
         SELECT COUNT(DISTINCT s.user_id)
         FROM messages m
         JOIN sessions s ON m.conv_id = s.conv_id
         WHERE s.user_id IS NOT NULL AND date(m.ts) = date('now')
+          AND {human_turn_sql('m')}
         """
     ) as cur:
         active_users = (await cur.fetchone())[0]
 
     async with conn.execute(
-        "SELECT COUNT(*) FROM messages WHERE hidden = 0 AND date(ts) = date('now')"
+        f"SELECT COUNT(*) FROM messages m"
+        f" WHERE {human_turn_sql('m')} AND date(m.ts) = date('now')"
     ) as cur:
         messages = (await cur.fetchone())[0]
 
@@ -607,24 +724,27 @@ async def get_user_detail(
     numeric_id = await resolve_student_key(conn, user_id)
 
     async with conn.execute(
-        """
-        SELECT COUNT(DISTINCT s.conv_id),
+        f"""
+        SELECT COUNT(DISTINCT m.conv_id),
                COUNT(m.id),
                MIN(s.created_at),
-               MAX(m.ts)
+               MAX((SELECT MAX(a.ts) FROM messages a WHERE a.conv_id = s.conv_id))
         FROM sessions s
-        LEFT JOIN messages m ON m.conv_id = s.conv_id
+        {_HUMAN_TURN_JOIN}
         WHERE s.user_id = ?
         """,
         (numeric_id,),
     ) as cur:
         agg = await cur.fetchone()
 
+    # Every session is listed, engaged with or not — a manager reading one
+    # student's history wants to see the one they opened and bounced off — but
+    # its message_count is the honest zero.
     async with conn.execute(
-        """
+        f"""
         SELECT s.conv_id, s.kind, s.created_at, COUNT(m.id) AS message_count
         FROM sessions s
-        LEFT JOIN messages m ON m.conv_id = s.conv_id
+        {_HUMAN_TURN_JOIN}
         WHERE s.user_id = ?
         GROUP BY s.conv_id
         ORDER BY s.created_at DESC

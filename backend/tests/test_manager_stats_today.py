@@ -72,5 +72,6 @@ def test_today_counts_active_users_messages_and_completed(client: TestClient):
 
     data = client.get("/manager/stats/today", headers=_auth(mgr)).json()
     assert data["active_users"] == 1
-    assert data["messages"] >= 2
+    # The student's one turn. The persona's reply is not something anyone sent.
+    assert data["messages"] == 1
     assert data["exercises_completed"] == 1

@@ -19,7 +19,7 @@ from ..exercise.file_service import build_run_kwargs
 from ..ai_assisted_dev import decision_timeline, tool_versions
 from ..llm.json_stream import visible_reply_text
 from ..predict_run import prediction_item_uid, run_output_item_uid, advance_item_uid
-from ..transcript_view import student_visible_text
+from ..transcript_view import human_turn_sql, student_visible_text
 from ..storage.evidence_repository import (
     EvidenceRepository,
     LearningEvidenceEvent,
@@ -829,13 +829,16 @@ class ManagerAnalyticsService:
             exercise_rows = [row for row in exercise_rows if row[4] == module_id]
 
         # Turns are the student's own messages: counting the persona's replies
-        # (and the terminal-output riders) roughly doubled the figure.
+        # roughly doubled the figure. The rule is shared with the manager stats
+        # page rather than restated — this query used to exclude anything
+        # starting `[TERMINAL OUTPUT]`, which is the rider `compose_chat_content`
+        # puts in *front* of the student's typed text, so every question asked
+        # with run output attached counted as no turn at all.
         async with self._repo._conn.execute(
             "SELECT s.conv_id, s.exercise_id, s.user_id, s.topic_uid,"
             "  s.last_summarized_message_id,"
             "  (SELECT COUNT(*) FROM messages m"
-            "     WHERE m.conv_id = s.conv_id AND m.hidden = 0 AND m.role = 'user'"
-            "       AND m.content NOT LIKE '[TERMINAL OUTPUT]%') AS turns,"
+            f"     WHERE m.conv_id = s.conv_id AND {human_turn_sql('m')}) AS turns,"
             "  (SELECT MIN(m.ts) FROM messages m WHERE m.conv_id = s.conv_id) AS first_ts,"
             "  (SELECT MAX(m.ts) FROM messages m WHERE m.conv_id = s.conv_id) AS last_ts"
             " FROM sessions s"

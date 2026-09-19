@@ -13,6 +13,8 @@ import asyncio
 
 from fastapi.testclient import TestClient
 
+from mira.code_change import compose_chat_content
+
 
 def _manager_token(client: TestClient) -> str:
     resp = client.post("/auth/login", json={"username": "admin", "password": "StrongAdminPass1"})
@@ -63,18 +65,29 @@ def _seed(client: TestClient) -> dict:
             available_until="2020-01-01T00:00:00+00:00",
         )
 
-        # Ana: two attempts at the live drill, finished, ran code.
+        # Ana: two attempts at the live drill, finished, ran code. Run output
+        # rides *inside* the turn the student typed — `compose_chat_content` is
+        # what builds a stored body, and it never emits a rider on its own — so
+        # each attempt is one turn, not two.
         for n, conv in enumerate(("pair-eng-ana-1", "pair-eng-ana-2")):
             await repo.ensure_session(conv, kind="pair_coder", user_id=str(ana.id))
             await repo.set_session_exercise(conv, live.id)
-            await repo.append_message(conv, "user", f"attempt {n}")
-            await repo.append_message(conv, "user", "[TERMINAL OUTPUT]\n```\nok\n```\n")
+            await repo.append_message(
+                conv,
+                "user",
+                compose_chat_content(f"attempt {n}", terminal_output="ok"),
+            )
+            await repo.append_message(conv, "assistant", "try this")
         await state_repo.set_status(str(ana.id), live.id, status="finished")
 
-        # Bo: one attempt, still in progress, never ran anything.
+        # Bo: one attempt, still in progress, asked with run output attached.
         await repo.ensure_session("pair-eng-bo-1", kind="pair_coder", user_id=str(bo.id))
         await repo.set_session_exercise("pair-eng-bo-1", live.id)
-        await repo.append_message("pair-eng-bo-1", "user", "where do I start?")
+        await repo.append_message(
+            "pair-eng-bo-1",
+            "user",
+            compose_chat_content("where do I start?", terminal_output="Traceback ..."),
+        )
         await state_repo.set_status(str(bo.id), live.id, status="in_progress")
 
         # Cy: never opened it, though Cy does use MIRA (a mentor chat), so Cy
@@ -175,6 +188,9 @@ def test_not_finished_lists_students_not_sessions(client: TestClient) -> None:
     not_finished = {entry["username"]: entry for entry in row["rosters"]["not_finished"]}
 
     # Bo opened it, typed once and never finished; the detail says how far he got.
+    # That one turn carried run output, which used to zero the count: the rider is
+    # composed in *front* of the typed text, so a `[TERMINAL OUTPUT]%` exclusion
+    # dropped the whole turn.
     assert row["not_finished_count"] == 1
     assert not_finished["engage_bo"]["detail"].startswith("1 turn")
     # Ana marked it done, so she is not listed however many sessions she had.

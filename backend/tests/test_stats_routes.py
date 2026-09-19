@@ -75,10 +75,12 @@ def test_summary_returns_correct_aggregates(client: TestClient):
     data = resp.json()
 
     # by_kind: student sessions and pair_coder sessions
+    # Counts are of human turns only, so the assistant reply in student-conv-1
+    # is not one of them; every seeded session holds at least one typed turn.
     by_kind = {row["kind"]: row for row in data["by_kind"]}
     assert "student" in by_kind
     assert by_kind["student"]["session_count"] == 2
-    assert by_kind["student"]["message_count"] == 3  # 2 + 1
+    assert by_kind["student"]["message_count"] == 2  # 1 + 1
     assert "pair_coder" in by_kind
     assert by_kind["pair_coder"]["session_count"] == 1
     assert by_kind["pair_coder"]["message_count"] == 1
@@ -88,7 +90,7 @@ def test_summary_returns_correct_aggregates(client: TestClient):
     assert ids["username"] in by_user
     alice = by_user[ids["username"]]
     assert alice["total_sessions"] == 3
-    assert alice["total_messages"] == 4  # 2 + 1 + 1
+    assert alice["total_messages"] == 3  # 1 + 1 + 1, the assistant reply excluded
     assert alice["input_tokens"] == 0
     assert alice["output_tokens"] == 0
     assert alice["cache_read_tokens"] == 0
@@ -127,7 +129,7 @@ def test_user_detail_returns_correct_data(client: TestClient):
 
     assert data["user_id"] == str(user_id)
     assert data["total_sessions"] == 3
-    assert data["total_messages"] == 4
+    assert data["total_messages"] == 3  # the assistant reply is not a human turn
     assert "first_active" in data
     assert "last_active" in data
     assert "sessions" in data
@@ -136,7 +138,7 @@ def test_user_detail_returns_correct_data(client: TestClient):
     # Each session entry has conv_id, kind, message_count
     session_map = {s["conv_id"]: s for s in data["sessions"]}
     assert "student-conv-1" in session_map
-    assert session_map["student-conv-1"]["message_count"] == 2
+    assert session_map["student-conv-1"]["message_count"] == 1  # the reply excluded
     assert session_map["student-conv-1"]["kind"] == "student"
     assert "pair-conv-1" in session_map
     assert session_map["pair-conv-1"]["message_count"] == 1
@@ -846,3 +848,161 @@ def test_live_counts_connections_and_breaks_down_by_kind(client: TestClient):
     assert body["active_conversations"] == 3
     assert body["active_sockets"] == 4
     assert body["by_kind"] == {"student": 2, "pair_coder": 1}
+
+
+# ---------------------------------------------------------------------------
+# Message and session counts: only what a human actually sent
+# ---------------------------------------------------------------------------
+
+
+def _seed_noisy_session(client: TestClient) -> dict:
+    """One session holding every row shape, of which exactly one is a human turn.
+
+    This is what a real transcript looks like: the hidden turn that opens the
+    session, the persona's replies, the tool_use/tool_result pair replayed into
+    each prompt, and the server's own phase breadcrumbs. A bare COUNT(*) over
+    `messages` reports 7 here; the student sent 1.
+    """
+    repo = client.app.state.repo
+    user_repo = client.app.state.user_repo
+    import asyncio
+
+    from mira.ai_assisted_dev import checks_marker
+    from mira.predict_run import advance_marker
+
+    async def _setup():
+        user = await user_repo.create_user("noisy", "securepass12345", "user")
+        await repo.ensure_session("predict-run-noisy", kind="predict_run", user_id=str(user.id))
+        c = "predict-run-noisy"
+        await repo.append_message(c, "user", "Hi, how can I help?", hidden=True)
+        await repo.append_message(c, "assistant", "Hello!")
+        await repo.append_message(c, "user", "[PREDICTION item-1] it prints 3")
+        await repo.append_message(c, "user", "[RUN OUTPUT item-1]\n4\n")
+        await repo.append_message(c, "assistant", "Close — look again.")
+        await repo.append_message(c, "user", advance_marker("item-1"))
+        await repo.append_message(c, "user", checks_marker(1, 3), hidden=True)
+        await repo.append_message(
+            c, "assistant", "", hidden=True, content_json='[{"type": "tool_use"}]'
+        )
+        await repo.append_message(
+            c, "user", "", hidden=True, content_json='[{"type": "tool_result"}]'
+        )
+        # A second session the student opened and never typed in.
+        await repo.ensure_session("pair-untouched", kind="pair_coder", user_id=str(user.id))
+        await repo.append_message("pair-untouched", "user", "Hi.", hidden=True)
+        return user
+
+    loop = asyncio.new_event_loop()
+    user = loop.run_until_complete(_setup())
+    loop.close()
+    return {"user_id": user.id, "username": user.username}
+
+
+def test_summary_messages_count_only_human_turns(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_noisy_session(client)
+
+    data = client.get(
+        "/manager/stats/summary", headers={"Authorization": f"Bearer {token}"}
+    ).json()
+    by_user = {row["user_id"]: row for row in data["by_user"]}
+    assert by_user[ids["username"]]["total_messages"] == 1
+
+
+def test_summary_sessions_count_only_sessions_with_a_human_turn(client: TestClient):
+    """A session opened and abandoned is not a session the student engaged with."""
+    token = _manager_token(client)
+    ids = _seed_noisy_session(client)
+
+    data = client.get(
+        "/manager/stats/summary", headers={"Authorization": f"Bearer {token}"}
+    ).json()
+    by_user = {row["user_id"]: row for row in data["by_user"]}
+    assert by_user[ids["username"]]["total_sessions"] == 1
+
+
+def test_summary_by_kind_messages_count_only_human_turns(client: TestClient):
+    token = _manager_token(client)
+    _seed_noisy_session(client)
+
+    data = client.get(
+        "/manager/stats/summary", headers={"Authorization": f"Bearer {token}"}
+    ).json()
+    by_kind = {row["kind"]: row for row in data["by_kind"]}
+    assert by_kind["predict_run"]["message_count"] == 1
+    assert by_kind["predict_run"]["session_count"] == 1
+    # The untouched pair session contributes no messages and no engaged session.
+    assert by_kind["pair_coder"]["message_count"] == 0
+    assert by_kind["pair_coder"]["session_count"] == 0
+
+
+def test_user_detail_message_counts_are_human_turns(client: TestClient):
+    token = _manager_token(client)
+    ids = _seed_noisy_session(client)
+
+    data = client.get(
+        f"/manager/stats/user/{ids['user_id']}", headers={"Authorization": f"Bearer {token}"}
+    ).json()
+    assert data["total_messages"] == 1
+    assert data["total_sessions"] == 1
+    by_conv = {s["conv_id"]: s for s in data["sessions"]}
+    assert by_conv["predict-run-noisy"]["message_count"] == 1
+    # Listed, so a manager can see it was opened — but with an honest zero.
+    assert by_conv["pair-untouched"]["message_count"] == 0
+
+
+def test_today_messages_count_only_human_turns(client: TestClient):
+    """`/today` filtered `hidden = 0` only, so it counted the persona's replies."""
+    token = _manager_token(client)
+    _seed_noisy_session(client)
+
+    data = client.get(
+        "/manager/stats/today", headers={"Authorization": f"Bearer {token}"}
+    ).json()
+    assert data["messages"] == 1
+    assert data["active_users"] == 1
+
+
+# ---------------------------------------------------------------------------
+# The student Trend tab: the table sends a username, not a numeric id
+# ---------------------------------------------------------------------------
+
+
+def test_spend_trend_accepts_a_username(client: TestClient):
+    """`by_user` rows carry usernames, so the Trend tab sends one."""
+    token = _manager_token(client)
+    ids = _seed_data(client, token)
+
+    repo = client.app.state.repo
+    import asyncio
+
+    async def _seed_usage():
+        await repo._conn.execute(
+            """INSERT INTO llm_usage
+               (user_id, date, model, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (ids["user_id"], "2025-04-01", "claude-sonnet-4-6", 100_000, 0, 0, 0),
+        )
+        await repo._conn.commit()
+
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(_seed_usage())
+    loop.close()
+
+    resp = client.get(
+        f"/manager/stats/spend-trend?days=10000&user_id={ids['username']}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    by_date = {row["date"]: row for row in resp.json()}
+    assert by_date["2025-04-01"]["spend_usd"] == pytest.approx(0.30)
+
+
+def test_spend_trend_rejects_an_unknown_student(client: TestClient):
+    token = _manager_token(client)
+    resp = client.get(
+        "/manager/stats/spend-trend?days=30&user_id=nobody",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 404
