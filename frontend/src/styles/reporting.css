@@ -1240,3 +1240,13 @@
   font-size: 12px;
   padding: 0 0 8px;
 }
+
+/* Per-day engagement charts under the Spend & usage section. Sized and spaced
+   to sit beside .spend-trend-chart rather than compete with it. */
+.activity-trend-chart { display: block; }
+
+.activity-trend-empty {
+  color: var(--text-muted);
+  font-size: 13px;
+  padding: 24px 0;
+}

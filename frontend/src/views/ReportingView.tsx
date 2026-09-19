@@ -26,6 +26,7 @@ import { navigate } from '../lib/navigate';
 import { downloadBlob } from '../lib/packageTransfer';
 import { activeModuleId } from '../lib/activeModule';
 import { HourlyActiveBar } from '../components/charts/HourlyActiveBar';
+import { ActivityTrendChart } from '../components/charts/ActivityTrendChart';
 import type {
   AnalyticsOverview,
   AssistedMastery,
@@ -41,6 +42,7 @@ import type {
   ManagerExerciseHistoryItem,
   ManagerExerciseHistoryResponse,
   ModelTokenStat,
+  ActivityTrendPoint,
   ModuleOption,
   NeedsAttention,
   ObjectiveDebugPayload,
@@ -239,6 +241,8 @@ export function ReportingView() {
   const [tokenDetail, setTokenDetail] = useState<ModelTokenStat[] | null>(null);
   const [studentSpendTrend, setStudentSpendTrend] = useState<SpendTrendPoint[] | null>(null);
   const [studentTrendLoading, setStudentTrendLoading] = useState(false);
+  const [studentTrendError, setStudentTrendError] = useState<string | null>(null);
+  const [activityTrend, setActivityTrend] = useState<ActivityTrendPoint[] | null>(null);
 
   // Custom exercises.
   const [customExercises, setCustomExercises] = useState<CustomExerciseItem[] | null>(null);
@@ -491,6 +495,20 @@ export function ReportingView() {
     };
   }, [activeSection, trendDays]);
 
+  // Per-day engagement, over the same window as the spend trend so the four
+  // charts in this section share an x-axis.
+  useEffect(() => {
+    if (activeSection !== 'spend-usage') return;
+    let cancelled = false;
+    fetch(`/manager/stats/activity-trend?days=${trendDays}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data: ActivityTrendPoint[]) => !cancelled && setActivityTrend(Array.isArray(data) ? data : []))
+      .catch(() => !cancelled && setActivityTrend([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection, trendDays]);
+
   // Mentor-authored demand per objective.
   useEffect(() => {
     if (activeSection !== 'mentor-authoring' || mentorAuthoring !== null) return;
@@ -616,6 +634,7 @@ export function ReportingView() {
     setDetailTab('sessions');
     setTokenDetail(null);
     setStudentSpendTrend(null);
+    setStudentTrendError(null);
     setDetailLoading(true);
     try {
       const resp = await fetch(`/manager/stats/user/${stat.user_id}`, { headers: authHeaders() });
@@ -638,12 +657,25 @@ export function ReportingView() {
   async function handleTrendTabClick(userId: string) {
     setDetailTab('trend');
     setStudentTrendLoading(true);
+    setStudentTrendError(null);
     try {
-      const data = await fetch(
+      // A failed request used to fall through to `[]`, which the chart renders
+      // as "No spend data for the selected window" — so a broken endpoint was
+      // indistinguishable from a student who spent nothing.
+      const resp = await fetch(
         `/manager/stats/spend-trend?days=${trendDays}&user_id=${encodeURIComponent(userId)}`,
         { headers: authHeaders() },
-      ).then((r) => r.json());
+      );
+      if (!resp.ok) {
+        setStudentSpendTrend(null);
+        setStudentTrendError(`Could not load this student's spend trend (${resp.status}).`);
+        return;
+      }
+      const data = await resp.json();
       setStudentSpendTrend(Array.isArray(data) ? data : []);
+    } catch {
+      setStudentSpendTrend(null);
+      setStudentTrendError("Could not load this student's spend trend.");
     } finally {
       setStudentTrendLoading(false);
     }
@@ -1033,10 +1065,53 @@ export function ReportingView() {
                   >
                     <option value="7">7 days</option>
                     <option value="30">30 days</option>
+                    <option value="60">60 days</option>
                     <option value="90">90 days</option>
                   </select>
                 </div>
                 <SpendTrendChart data={classSpendTrend} />
+              </section>
+
+              {/* What the spend above was spent on. One chart per series: messages
+                  run an order of magnitude above active students, so a shared
+                  y-axis flattens the line you are trying to read. */}
+              <section className="reporting-section">
+                <h2>Active Students per Day — last {trendDays} days</h2>
+                <p className="text-muted">
+                  Students who sent at least one message that day. Days roll over at local
+                  midnight, matching the spend trend above.
+                </p>
+                <ActivityTrendChart
+                  data={activityTrend}
+                  dataKey="active_users"
+                  label="Active students"
+                />
+              </section>
+
+              <section className="reporting-section">
+                <h2>Sessions Engaged With per Day — last {trendDays} days</h2>
+                <p className="text-muted">
+                  Distinct sessions a student typed in. A session opened and left is not
+                  counted.
+                </p>
+                <ActivityTrendChart
+                  data={activityTrend}
+                  dataKey="sessions_engaged"
+                  label="Sessions"
+                />
+              </section>
+
+              <section className="reporting-section">
+                <h2>Messages Sent per Day — last {trendDays} days</h2>
+                <p className="text-muted">
+                  Messages students typed. The AI's replies, the hidden turn that opens a
+                  session and the server's own phase markers are not counted.
+                </p>
+                <ActivityTrendChart
+                  data={activityTrend}
+                  dataKey="messages"
+                  label="Messages"
+                />
               </section>
 
               <section className="reporting-section">
@@ -1074,9 +1149,15 @@ export function ReportingView() {
                   <thead>
                     <tr>
                       <th>Username</th>
-                      <th>Sessions</th>
-                      <th>Messages</th>
-                      <th>Last Active</th>
+                      <th title="Sessions this student typed at least one message in">
+                        Sessions
+                      </th>
+                      <th title="Messages the student typed — not the AI's replies, the hidden turn that opens a session, or the server's phase markers">
+                        Messages
+                      </th>
+                      <th title="The last time anything happened in one of their sessions, typed or not">
+                        Last Active
+                      </th>
                       <th title="Prompt tokens billed at the full input rate — cached tokens are counted in the two cache columns, not here">
                         Input (uncached)
                       </th>
@@ -1193,7 +1274,13 @@ export function ReportingView() {
                               )}
                               {detailTab === 'trend' && (
                                 <div className="token-detail">
-                                  {studentTrendLoading ? <p>Loading…</p> : <SpendTrendChart data={studentSpendTrend} />}
+                                  {studentTrendLoading ? (
+                                    <p>Loading…</p>
+                                  ) : studentTrendError ? (
+                                    <p className="alert alert--error">{studentTrendError}</p>
+                                  ) : (
+                                    <SpendTrendChart data={studentSpendTrend} />
+                                  )}
                                 </div>
                               )}
                             </td>

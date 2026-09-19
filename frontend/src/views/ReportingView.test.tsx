@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const { mockNavigate } = vi.hoisted(() => ({ mockNavigate: vi.fn() }));
@@ -23,6 +23,11 @@ vi.mock('../components/manager/SpendTrendChart', () => ({
 }));
 vi.mock('../components/charts/HourlyActiveBar', () => ({
   HourlyActiveBar: () => <div data-testid="hourly-active" />,
+}));
+vi.mock('../components/charts/ActivityTrendChart', () => ({
+  ActivityTrendChart: ({ dataKey, data }: { dataKey: string; data: unknown[] | null }) => (
+    <div data-testid={`activity-${dataKey}`}>points:{data === null ? 'null' : data.length}</div>
+  ),
 }));
 vi.mock('../components/manager/EvidenceModal', () => ({
   EvidenceModal: ({ convId, pager }: { convId: string; pager?: { position: number; total: number; label?: string | null; onNext: () => void } }) => (
@@ -297,6 +302,11 @@ function route(url: string) {
   if (url === '/manager/stats/hourly-active') return json([]);
   if (url === '/manager/stats/spend-breakdown') return json({ categories: [] });
   if (url.startsWith('/manager/stats/spend-trend')) return json([]);
+  if (url.startsWith('/manager/stats/activity-trend'))
+    return json([
+      { date: '2026-05-01', active_users: 4, sessions_engaged: 6, messages: 41 },
+      { date: '2026-05-02', active_users: 0, sessions_engaged: 0, messages: 0 },
+    ]);
   if (url.startsWith('/manager/stats/user/')) return json({ user_id: '2', sessions: [] });
   if (url === '/exercises/custom-report') return json([]);
   return json({});
@@ -574,6 +584,87 @@ describe('ReportingView — sidebar sections', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'View' }));
     const modal = await screen.findByTestId('evidence-modal');
     expect(within(modal).getByText('conv-a')).toBeInTheDocument();
+  });
+
+  it('charts per-day active students, sessions engaged and messages', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));
+    await screen.findByText('Usage by User');
+
+    expect(await screen.findByTestId('activity-active_users')).toHaveTextContent('points:2');
+    expect(screen.getByTestId('activity-sessions_engaged')).toBeInTheDocument();
+    expect(screen.getByTestId('activity-messages')).toBeInTheDocument();
+    expect(
+      mockFetch.mock.calls.some(([u]) =>
+        String(u).startsWith('/manager/stats/activity-trend?days=30'),
+      ),
+    ).toBe(true);
+  });
+
+  it('offers a 60-day window and refetches spend and activity together', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));
+    await screen.findByText('Usage by User');
+
+    const select = screen.getByLabelText('Show last');
+    expect(within(select).getByRole('option', { name: '60 days' })).toBeInTheDocument();
+
+    mockFetch.mockClear();
+    await userEvent.selectOptions(select, '60');
+
+    await waitFor(() => {
+      expect(
+        mockFetch.mock.calls.some(([u]) =>
+          String(u).startsWith('/manager/stats/activity-trend?days=60'),
+        ),
+      ).toBe(true);
+    });
+    expect(
+      mockFetch.mock.calls.some(([u]) =>
+        String(u).startsWith('/manager/stats/spend-trend?days=60'),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not fetch the activity trend until Spend & usage is opened', async () => {
+    await renderView();
+    expect(
+      mockFetch.mock.calls.some(([u]) => String(u).startsWith('/manager/stats/activity-trend')),
+    ).toBe(false);
+  });
+
+  it('asks for a student trend by the username its row carries', async () => {
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));
+    await screen.findByText('Usage by User');
+    await userEvent.click(screen.getByText('alice'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Trend' }));
+
+    // The row's user_id IS the username; sending it to an `int` query param
+    // answered 422, which the view rendered as "no spend data".
+    await waitFor(() => {
+      expect(
+        mockFetch.mock.calls.some(([u]) =>
+          String(u).includes('/manager/stats/spend-trend?days=30&user_id=2'),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('says a student trend failed rather than calling it an empty window', async () => {
+    mockFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/manager/stats/spend-trend') && url.includes('user_id')) {
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) } as Response);
+      }
+      return route(url);
+    });
+    await renderView();
+    await userEvent.click(screen.getByRole('button', { name: 'Spend & usage' }));
+    await screen.findByText('Usage by User');
+    await userEvent.click(screen.getByText('alice'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Trend' }));
+
+    expect(await screen.findByText(/could not load/i)).toBeInTheDocument();
   });
 
   it('does not render a Back button (the app shell owns navigation)', async () => {

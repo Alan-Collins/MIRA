@@ -41,6 +41,15 @@ export type UserDetailResponse = {
   sessions: SessionDetail[];
 };
 export type HourlyStat = { hour: number; unique_users: number };
+/** One day from `GET /manager/stats/activity-trend`. Mirrors `ActivityTrendPoint`
+ *  in `manager/stats_routes.py`; zero-filled across the window, so every day in
+ *  the range is present whether or not anyone was there. */
+export type ActivityTrendPoint = {
+  date: string;
+  active_users: number;
+  sessions_engaged: number;
+  messages: number;
+};
 export type UserRecord = {
   id: number;
   username: string;
