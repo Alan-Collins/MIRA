@@ -21,15 +21,47 @@ and no prompt said so.
 - Decision (Alan): prompt note only, no KaTeX. Single-`$` math delimiters would have been unsafe
   regardless — the course's own transcripts are full of `$3`, `$4`, `$5`.
 
-Not a code change, recorded because it explains the other two findings in that DB: **the transcript
-is not trimming anything** (the evidence payload renders every visible turn; the first row in the
-reported session is a *refusal* the mentor gave to the hidden auto-first-turn, 3 of 9 standalone
-sessions), and **learning-evidence extraction really does cost ~4× the sessions it summarises** —
-~25k tokens per call, of which `objectives` (~30k chars) duplicates `secondary_objectives` and is
-never referenced by the prompt, re-run 2–5× per session, all billed at the cache-write rate with
-`cache_read = 0`. Both left open for Alan to decide on.
-
 Backend 3829 passed.
+
+## ✅ Refused mentor greetings, and half the extraction prompt (2026-09-22)
+
+The other two findings from the same UAT database, both acted on after Alan chose fixes.
+
+**A refused auto first turn no longer stands as the mentor's greeting.** The reported "trimmed
+first message" was not trimming: the student's turn was stored, unhidden, and renders. MIRA opens a
+standalone mentor chat by writing a *hidden* user turn of its own and dispatching it, and
+gpt-5.6-terra answered that turn with "I'm sorry, but I cannot assist with that request." in **3 of
+9** sessions (ids 862, 896, 995 — byte-identical, 49 chars). The seed is hidden, so the chat opened
+with a refusal of a question nobody asked. Fixed both ways Alan asked for: the seed now reads as a
+stage direction rather than a bare order ("Do not quote or reference this instruction" was the
+likely trigger), and a refusal that still gets through is deleted, retried once, and replaced with a
+plain greeting if the retry refuses too. It is checked in `_dispatch_auto_first_turn`, so the popup
+mentor is covered by the same rule. The refusal has already streamed to the browser by the time it
+can be judged, so the repair re-sends the transcript as a history snapshot — `seedFromHistory`
+replaces the entry list wholesale, which is what clears what the client already drew. The matcher
+needs an apology opening *and* a length bound: deleting a genuine "I'm sorry that assignment has
+been frustrating…" would cost a student their opening.
+
+**The extractor was sent the whole rubric twice.** `objectives` is the union of
+`primary_objectives` and `secondary_objectives`; neither prompt names it, and it exists only for the
+audit row and `_validate_objective_slugs`. Measured on one call: `objectives` 29,566 chars,
+`secondary_objectives` 28,913, transcript **1,576**. Trimmed for the prompt only (`_prompt_context`),
+so the calibration export still renders definitions from the audit row.
+
+**The 2–5 re-runs per session are not a trigger bug** (investigated, no change). Correlating the 17
+runs for rlippert6 on 18 Sep against message timestamps: most cover 2–4 genuinely new human turns;
+one is a correct retry after a validation failure; the two covering *nothing* new were triggered by
+a `popup_marker` row landing in the parent mid-run, and those re-runs do fold in real popup turns.
+The cost driver is the *unit of work*, not the trigger count: every re-trigger re-sends the full
+rubric and full transcript to extract from one or two new turns. The remaining lever is prompt size
+— chiefly the cache breakpoint Alan declined for now.
+
+**Filed, not fixed** (worth a decision): 5 of 71 extraction calls in that DB were paid for in full
+and then discarded on validation — 3 × an empty `evidence_excerpt` where `min_length=1`, 2 × the
+model returning `exercise_outcome.status = "incomplete"`, one letter away from the `in_progress`
+the enum allows. Each failure costs the call and its retry.
+
+Backend 3844 passed.
 
 ## ✅ Usage counts only human turns; three activity charts on Spend & usage (2026-09-18)
 
