@@ -186,16 +186,53 @@ _GREETING_RETRY_BACKOFF: tuple[float, ...] = (0.5, 1.0)
 # Hidden seed turns for the tool-capable mentor first turns. They are a nudge to
 # open the conversation, not a script — the persona's opening move is chosen from
 # prompt sections. Kept generic so the same seed works across all opening modes.
+#
+# Phrased as a stage direction rather than a bare order. The previous wording was
+# an instruction with no content of its own ("Do not quote or reference this
+# instruction"), and gpt-5.6-terra refused it outright — "I'm sorry, but I cannot
+# assist with that request." — in 3 of 9 standalone sessions in the 21 Sep UAT
+# database. The seed is hidden, so the student opened their mentor chat to a
+# refusal of a question they never asked. `_looks_like_refusal` catches the ones
+# this rewording does not.
 _MENTOR_AUTO_FIRST_TURN = (
-    "This is an automatic first turn: the student has just opened the conversation "
-    "and has not typed anything yet. Do not quote or reference this instruction. "
-    "Open the conversation following your persona's opening guidance."
+    "[The student has just opened this conversation and has not typed anything "
+    "yet. This turn is a placeholder written by the application, not by them.] "
+    "Greet the student and open the conversation as your persona's opening "
+    "guidance describes, without referring to this note."
 )
 _MENTOR_POPUP_AUTO_FIRST_TURN = (
-    "This is an automatic first turn: the student just opened this help chat and "
-    "has not typed anything yet. Do not quote or reference this instruction. Give a "
-    "short opening as your persona's \"How to start\" guidance describes."
+    "[The student has just opened this help chat and has not typed anything yet. "
+    "This turn is a placeholder written by the application, not by them.] Give a "
+    "short opening as your persona's \"How to start\" guidance describes, without "
+    "referring to this note."
 )
+# Used only when the model refuses the seed twice. Deliberately impersonal: the
+# mentor's name and voice come from the configured personality, which this
+# fallback cannot read, and inventing one would introduce a mentor the rest of
+# the conversation does not match.
+_MENTOR_FALLBACK_FIRST_TURN = "Hello — what would you like to work on today?"
+
+# A refusal is short and leads with the apology; a mentor opening that happens to
+# begin "I'm sorry to hear…" is neither. Both halves are required, because either
+# alone has a false positive that costs a student a real greeting. Every refusal
+# observed was 49 characters, every genuine opening over 200.
+_REFUSAL_MAX_CHARS = 200
+_REFUSAL_OPENING_RE = re.compile(
+    r"^\W*(?:i\s*'?m\s+sorry|sorry|i\s+(?:can'?t|cannot|can\s+not|am\s+unable\s+to))\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_refusal(text: str) -> bool:
+    """Whether a persona's turn is a flat refusal rather than a reply.
+
+    Narrow on purpose: this decides whether to delete a stored turn, so a false
+    positive throws away something the student was meant to read.
+    """
+    stripped = (text or "").strip()
+    if not stripped or len(stripped) > _REFUSAL_MAX_CHARS:
+        return False
+    return _REFUSAL_OPENING_RE.match(stripped) is not None
 
 
 def _history_entry(m: Message) -> dict:
@@ -2656,7 +2693,9 @@ class ChatService:
         finally:
             self._greeting_in_flight.discard(conv_id)
 
-    async def _dispatch_auto_first_turn(self, conv_id: str, kind: str) -> None:
+    async def _dispatch_auto_first_turn(
+        self, conv_id: str, kind: str, *, retry_refusal: bool = True
+    ) -> None:
         """Produce a tool-capable auto first turn via the normal persona handler.
 
         The hidden seed turn (and any ``[SHARED EXERCISE]`` markers) are the final
@@ -2664,6 +2703,12 @@ class ChatService:
         broadcasts the reply exactly as it would for a typed message. A transient
         ``LLMProviderError`` broadcasts the retryable notice; because the join trigger is
         "no assistant message yet", the next join re-fires this turn.
+
+        ``retry_refusal`` guards the one case the persona handlers cannot: a reply
+        that arrived intact and says the model will not answer. It is checked here
+        rather than in the two ``_send_auto_*`` callers so both mentor kinds are
+        covered by one rule, and cleared on the retry so a refusing model costs
+        exactly two calls.
         """
         history = [_history_entry(m) for m in await self._repo.list_messages(conv_id)]
         user_id = self._session_uid(conv_id)
@@ -2673,11 +2718,79 @@ class ChatService:
             )
         except SpendLimitExceededError:
             await self._broadcast(conv_id, RateLimitedMessage(reason="spend_limit"))
+            return
         except LLMProviderError:
             logger.exception("auto first-turn LLM call failed for %s", conv_id)
             await self._broadcast(
                 conv_id, SystemMessage(content=_CONNECTION_ISSUE_NOTICE, retryable=True)
             )
+            return
+        if retry_refusal:
+            await self._replace_refused_first_turn(conv_id, kind)
+
+    async def _replace_refused_first_turn(self, conv_id: str, kind: str) -> None:
+        """Drop a refused opening, try once more, and settle for a plain greeting.
+
+        The refusal has already streamed into the browser and been persisted by the
+        time it can be judged — the handler owns both — so this repairs after the
+        fact and re-sends the transcript, which is what clears what the client
+        already drew (``seedFromHistory`` replaces the entry list wholesale).
+
+        A retry that *fails* rather than refuses leaves the conversation with its
+        seed and no assistant turn: that is the existing recovery state, and the
+        next join re-fires the greeting. Writing the fallback there instead would
+        mark the conversation as greeted and disable that path.
+        """
+        refused = await self._first_refused_reply(conv_id, kind)
+        if refused is None:
+            return
+        logger.warning("auto first turn refused for %s; retrying", conv_id)
+        await self._repo.delete_message(refused.id)
+        await self._dispatch_auto_first_turn(conv_id, kind, retry_refusal=False)
+
+        refused_again = await self._first_refused_reply(conv_id, kind)
+        if refused_again is not None:
+            logger.warning(
+                "auto first turn refused twice for %s; using the plain greeting", conv_id
+            )
+            await self._repo.delete_message(refused_again.id)
+            await self._repo.append_message(
+                conv_id, "assistant", _MENTOR_FALLBACK_FIRST_TURN
+            )
+        await self._broadcast_transcript_snapshot(conv_id, kind)
+
+    async def _first_refused_reply(self, conv_id: str, kind: str) -> Message | None:
+        """The conversation's opening persona turn, if it is a refusal.
+
+        Only the *first* visible reply is ever judged: a refusal mid-conversation
+        is the model answering something the student actually asked, and is theirs
+        to see.
+        """
+        for msg in await self._repo.list_messages(conv_id):
+            if msg.role != "assistant" or msg.hidden or msg.content_json is not None:
+                continue
+            return msg if _looks_like_refusal(_display_content(kind, msg)) else None
+        return None
+
+    async def _broadcast_transcript_snapshot(self, conv_id: str, kind: str) -> None:
+        """Re-send the visible transcript to every socket on this conversation.
+
+        The mentor kinds have no editor, so the code history and unlock flag a
+        join would carry are empty by construction here.
+        """
+        stored = await self._repo.list_messages(conv_id)
+        await self._broadcast(
+            conv_id,
+            HistorySnapshot(
+                conv_id=conv_id,
+                messages=[
+                    HistoryMessage(role=m.role, content=_display_content(kind, m), ts=m.ts)
+                    for m in stored
+                    if not m.hidden
+                ],
+                code_history=[],
+            ),
+        )
 
     # ---- Mentor transcript ---------------------------------------------
 
