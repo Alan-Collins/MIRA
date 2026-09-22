@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 from uuid import uuid4
 
 from mira.learning.mentor_tools import _module_started
@@ -584,6 +585,27 @@ class ExtractedNote(BaseModel):
     evidence_excerpt: str | None = None
 
 
+# Off-vocabulary statuses worth accepting, and only those with exactly one
+# possible target. The extractor sees three status vocabularies in one payload —
+# this one, `ta_topic_completion[].status` (complete/incomplete) and
+# `objective_evidence[].status` (mastered/partial/not_observed) — and borrows from
+# its neighbours: "incomplete" arrived twice in the 21 Sep UAT database, each time
+# with a rationale describing a session that ran and did not finish, and each time
+# costing a billed extraction and its retry.
+#
+# Values that could mean two things (`not_started`, `none`, `unknown`,
+# `not_observed` — `abandoned` or `insufficient_evidence`?) are deliberately
+# absent: a wrong outcome written into a student's profile is worse than a failed
+# extraction, which is at least visible.
+EXERCISE_OUTCOME_ALIASES: dict[str, str] = {
+    "incomplete": "in_progress",
+    "complete": "completed",
+    "partial": "in_progress",
+    "n/a": "not_applicable",
+    "na": "not_applicable",
+}
+
+
 class ExtractedExerciseOutcome(BaseModel):
     status: Literal[
         "completed",
@@ -593,6 +615,39 @@ class ExtractedExerciseOutcome(BaseModel):
         "insufficient_evidence",
     ]
     rationale: str = Field(min_length=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce_status_alias(cls, data: Any) -> Any:
+        """Map a near-miss status onto the enum before the Literal check.
+
+        Case, spacing and hyphens are normalised first and carry no meaning of
+        their own ("In Progress"); only then is the alias map consulted. Every
+        substitution is logged with what the model actually said, so a new alias
+        surfaces in the logs rather than in a cost report.
+        """
+        if not isinstance(data, dict):
+            return data
+        raw = data.get("status")
+        if not isinstance(raw, str):
+            return data
+        normalized = re.sub(r"[\s\-]+", "_", raw.strip().lower())
+        if normalized in _EXERCISE_OUTCOME_VALUES:
+            if normalized != raw:
+                data = {**data, "status": normalized}
+            return data
+        target = EXERCISE_OUTCOME_ALIASES.get(normalized)
+        if target is None:
+            return data
+        logger.warning(
+            "coercing off-vocabulary exercise_outcome.status %r to %r", raw, target
+        )
+        return {**data, "status": target}
+
+
+_EXERCISE_OUTCOME_VALUES: frozenset[str] = frozenset(
+    get_args(ExtractedExerciseOutcome.model_fields["status"].annotation)
+)
 
 
 class ExtractedTaTopicComponentCompletion(BaseModel):
@@ -611,6 +666,52 @@ class ExtractedTaTopicCompletion(BaseModel):
     status: Literal["complete", "incomplete", "insufficient_evidence"]
     rationale: str = Field(min_length=1)
     components: list[ExtractedTaTopicComponentCompletion] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_unresolved_components_without_evidence(cls, data: Any) -> Any:
+        """Discard an ``unresolved`` component whose excerpt came back empty.
+
+        There is no excerpt because the student never reached that expected
+        answer — the model is right, and it cost three billed extractions in the
+        21 Sep UAT database to say so against a ``min_length=1`` field.
+
+        Dropping rather than tolerating a blank, because
+        :meth:`Summarizer._normalize_ta_topic_completion` rebuilds this list from
+        the exercise's configured expected answers and re-adds whatever is
+        missing as ``unresolved`` with a real placeholder excerpt. The component
+        therefore comes back intact, the topic status is recomputed from the
+        rebuilt list (so nothing is quietly marked complete), and the debrief
+        never shows the blank excerpt a relaxed field would have persisted.
+
+        Narrow on purpose: only ``unresolved``. Dropping an ``addressed``
+        component would silently downgrade the student, and substituting the
+        placeholder would invent evidence for a positive claim — so those keep
+        failing, loudly and visibly.
+        """
+        if not isinstance(data, dict):
+            return data
+        components = data.get("components")
+        if not isinstance(components, list):
+            return data
+        kept = [
+            component
+            for component in components
+            if not (
+                isinstance(component, dict)
+                and component.get("status") == "unresolved"
+                and not str(component.get("evidence_excerpt") or "").strip()
+            )
+        ]
+        if len(kept) == len(components):
+            return data
+        logger.warning(
+            "dropping %d unresolved ta_topic component(s) with no evidence excerpt "
+            "for topic %r",
+            len(components) - len(kept),
+            data.get("topic_uid"),
+        )
+        return {**data, "components": kept}
 
 
 class ExtractedLearningEvidence(BaseModel):
