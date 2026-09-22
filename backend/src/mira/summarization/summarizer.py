@@ -49,6 +49,24 @@ LEARNING_EVIDENCE_PIPELINE_NAME = "learning_evidence_extraction"
 # elide the middle. ~2000 chars ≈ 500 tokens.
 _EVIDENCE_FIELD_CHAR_CAP = 2000
 
+# Context keys kept for the *readers* of the extraction context but never
+# serialized into the prompt. One dict serves three purposes — prompt, audit row,
+# slug validation — and `objectives` exists only for the last two: it is the union
+# of `primary_objectives` and `secondary_objectives`, which is the tiering the
+# prompt reasons in. Sent as well, it put the entire rubric in every call twice
+# (29.6k of a 69k-char context on the 21 Sep UAT database, against a 1.6k
+# transcript), at the cache-write rate, 2-5 times per session.
+PROMPT_OMITTED_CONTEXT_KEYS: frozenset[str] = frozenset({"objectives"})
+
+
+def _prompt_context(input_json: dict) -> dict:
+    """The context as the model sees it: everything the prompt can name.
+
+    Returns a copy — the caller's dict goes on the audit row, where the full
+    objective list is what the calibration export renders from.
+    """
+    return {k: v for k, v in input_json.items() if k not in PROMPT_OMITTED_CONTEXT_KEYS}
+
 
 def _truncate_blob(text: str | None, cap: int = _EVIDENCE_FIELD_CHAR_CAP) -> str | None:
     """Trim a large free-form blob to ``cap`` chars, keeping head and tail."""
@@ -747,7 +765,7 @@ class Summarizer:
         rendered_prompt = self._loader.render(
             template,
             sections=None if is_testout else _evidence_sections(input_json),
-            input_json=json.dumps(input_json, indent=2, sort_keys=True),
+            input_json=json.dumps(_prompt_context(input_json), indent=2, sort_keys=True),
             verb_evidence_standards=self._loader.load("verb_evidence_standards"),
         )
         return EvidenceCall(
