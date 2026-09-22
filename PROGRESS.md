@@ -56,12 +56,38 @@ The cost driver is the *unit of work*, not the trigger count: every re-trigger r
 rubric and full transcript to extract from one or two new turns. The remaining lever is prompt size
 — chiefly the cache breakpoint Alan declined for now.
 
-**Filed, not fixed** (worth a decision): 5 of 71 extraction calls in that DB were paid for in full
-and then discarded on validation — 3 × an empty `evidence_excerpt` where `min_length=1`, 2 × the
-model returning `exercise_outcome.status = "incomplete"`, one letter away from the `in_progress`
-the enum allows. Each failure costs the call and its retry.
-
 Backend 3844 passed.
+
+## ✅ Paid extractions no longer discarded over two near-misses (2026-09-22)
+
+5 of 71 extraction calls in the UAT database were billed in full, thrown away on validation, and
+retried at full price again. Both causes fixed after talking the options through with Alan.
+
+- **Empty `evidence_excerpt` on a ta_topic component (3 calls).** Every one carried
+  `status="unresolved"` — the expected answer the student never reached, for which there genuinely
+  is no excerpt. Alan's read was right: **dropping the component is cleaner than relaxing
+  `min_length`**, and it turns out to be provably lossless. `_normalize_ta_topic_completion` rebuilds
+  the component list from the exercise's configured `expected_answers` and re-adds anything the model
+  omitted as `unresolved` with the placeholder "No direct evidence for this expected answer." The
+  topic's own status is recomputed from the rebuilt list, so a drop cannot quietly mark a topic
+  complete. Replaying all three stored payloads confirms it: component restored in its right slot,
+  topic still `incomplete` (in one case *more* correct than the model's own "complete"). Relaxing the
+  field would instead have persisted a blank `learning_evidence_events.evidence_excerpt` into the
+  debrief and manager evidence views. Narrow by design — a blank excerpt on `addressed`/`not_known`
+  still fails, since dropping would downgrade the student and a placeholder would invent evidence.
+- **`exercise_outcome.status = "incomplete"` (2 calls).** The extractor sees three status
+  vocabularies in one payload and borrowed from `ta_topic_completion[].status`; both rationales
+  describe a session that ran and did not finish. Coerced to `in_progress`, alongside
+  `complete`→`completed`, `partial`→`in_progress`, `n/a`/`na`→`not_applicable`, plus case/space/hyphen
+  normalisation. `not_started`, `none`, `unknown` and `not_observed` are deliberately left to fail —
+  each could mean `abandoned` or `insufficient_evidence`, and a wrong outcome in a student's profile
+  is worse than a visible failure. Every coercion logs the original value, so a new alias shows up in
+  the logs rather than in a cost report.
+
+Both are `mode="before"` validators, so they apply identically to the live and batch paths, and the
+component model stays strict for code that constructs one directly (the normalizer does).
+
+Backend 3863 passed. All five stored failures replay clean.
 
 ## ✅ Usage counts only human turns; three activity charts on Spend & usage (2026-09-18)
 
