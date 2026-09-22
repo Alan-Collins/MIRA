@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Personas told MIRA renders Markdown, not LaTeX (2026-09-22)
+
+From live transcripts Alan brought back (`.scratch/UAT/db/db.sqlite`). A standalone mentor sent a
+student `\[ \text{left} = \min(sstart, send) \]`; `marked` treats `\[` as an escaped bracket, so it
+landed as `[ \text{left} = … ]` and the student's next turn was to ask what the notation meant. MIRA
+has no math renderer anywhere — `frontend/src/lib/markdown.ts` is marked + DOMPurify + highlight.js —
+and no prompt said so.
+
+- **`prompts/shared/message_formatting.md`**, declared by all nine conversation personas. It names
+  the delimiters (`\(`, `\[`, `$$`) rather than just "LaTeX", and prescribes the replacement: prose
+  or a code span in the student's own language. `$` is reserved for shell variables, which is what a
+  student in this course reads it as.
+- **The loader supplies it** (`_AUTO_FRAGMENTS`), unlike `verb_evidence_standards`, which call sites
+  pass by hand. Using the verb floors is a choice; whether a math renderer exists is not, and the
+  ten persona render sites have no opinion about it — passing it by hand is one forgotten kwarg away
+  from a `KeyError` mid-turn, in front of a student. It is a fragment rather than a paragraph per
+  persona for the same reason the bug exists: `\text{left}` is what the loader reads as a `{left}`
+  placeholder, harmless as a substituted value and fatal inside a template.
+- Decision (Alan): prompt note only, no KaTeX. Single-`$` math delimiters would have been unsafe
+  regardless — the course's own transcripts are full of `$3`, `$4`, `$5`.
+
+Not a code change, recorded because it explains the other two findings in that DB: **the transcript
+is not trimming anything** (the evidence payload renders every visible turn; the first row in the
+reported session is a *refusal* the mentor gave to the hidden auto-first-turn, 3 of 9 standalone
+sessions), and **learning-evidence extraction really does cost ~4× the sessions it summarises** —
+~25k tokens per call, of which `objectives` (~30k chars) duplicates `secondary_objectives` and is
+never referenced by the prompt, re-run 2–5× per session, all billed at the cache-write rate with
+`cache_read = 0`. Both left open for Alan to decide on.
+
+Backend 3829 passed.
+
 ## ✅ Usage counts only human turns; three activity charts on Spend & usage (2026-09-18)
 
 Alan asked for per-day active users / sessions / messages, and flagged two suspected defects in the
