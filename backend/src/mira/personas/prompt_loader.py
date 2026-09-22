@@ -58,6 +58,17 @@ def _filter_section_blocks(template: str, active: set[str]) -> str:
     return _SECTION_BLOCK_RE.sub(_sub, template)
 
 
+# Shared fragments the loader supplies itself when a template declares them, so
+# a call site that forgets one cannot exist. Most fragments are the call site's
+# choice — only some prompts grade against the verb floors, so those pass
+# ``verb_evidence_standards`` by hand. These are not a choice: they describe how
+# MIRA renders what the model writes, which is the same in every conversation
+# and unknown to whoever is assembling a persona's content. A forgotten kwarg
+# would raise KeyError mid-turn, in front of a student, for a rule no call site
+# had an opinion about.
+_AUTO_FRAGMENTS: frozenset[str] = frozenset({"message_formatting"})
+
+
 class PromptLoader:
     def __init__(self, prompts_dir: str | Path) -> None:
         self._dir = Path(prompts_dir)
@@ -114,6 +125,12 @@ class PromptLoader:
         def _sub(m: re.Match[str]) -> str:
             key = m.group(1)
             if key not in ctx:
+                if key in _AUTO_FRAGMENTS:
+                    # Substituted as a value, so its own braces (`\text{left}`)
+                    # are never rescanned as placeholders — which is why the rule
+                    # is a fragment rather than a paragraph copied into nine
+                    # templates, where it would raise KeyError on every turn.
+                    return self.load(key)
                 raise KeyError(f"missing placeholder {key!r} in prompt {name!r}")
             # Callers may pass non-str context (e.g. a numeric user_id); the
             # substituted value must be a string for re.sub.

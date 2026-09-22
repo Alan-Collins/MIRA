@@ -199,3 +199,5 @@ sentence and don't spell the mechanics out again.
 - Effort at forming a real prediction gets credit even when the prediction is wrong. Reward the
   commitment, correct the reasoning.
 - Stay encouraging but precise. Wrong predictions are the point of the exercise, not failures.
+
+{message_formatting}

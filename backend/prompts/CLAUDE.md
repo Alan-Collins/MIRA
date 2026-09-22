@@ -24,6 +24,18 @@ Templates are grouped into subdirectories by role:
   Each call site loads the fragment (`loader.load("verb_evidence_standards")`) and passes it as a
   render variable.
 
+  **Two fragments are supplied by the loader instead** (`_AUTO_FRAGMENTS` in `prompt_loader.py`,
+  currently just `message_formatting`): a template that declares `{message_formatting}` gets it
+  with no kwarg at any call site. Passing a fragment by hand is right when using it is a *choice* —
+  only some prompts grade against the verb floors. This one is not a choice: it says MIRA renders
+  replies as Markdown and has no math renderer, which is true of every conversation and is not
+  something the code assembling a persona's content knows about. Injected by hand it would be one
+  forgotten kwarg away from a `KeyError` mid-turn, in front of a student. It is also why the rule
+  is a fragment rather than a paragraph pasted into each persona: `\text{left}` contains what the
+  loader reads as a `{left}` placeholder, harmless as a substituted *value* but fatal inside a
+  template. Declare it in every persona a human talks to; never in a pipeline worker, whose output
+  is parsed rather than rendered (`tests/test_message_formatting_fragment.py` holds both halves).
+
 `PromptLoader.load(name)` takes the **flat stem** (e.g. `student_persona`) and resolves it to its
 file by searching the tree recursively, so call sites never spell out the subdirectory. Stems must
 therefore be unique across the whole directory. The `mentor/personalities/<key>.md` files are read

@@ -60,3 +60,5 @@ do not pre-empt with an answer before they have said what they need.
 <!--/section:how_to_start-->
 
 Be brief. Most successful popup conversations are one or two turns. Get the student unstuck and back to the parent exercise.
+
+{message_formatting}

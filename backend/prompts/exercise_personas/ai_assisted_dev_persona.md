@@ -112,3 +112,5 @@ the reasoning around it. Never mention either to the student.
 ## Response length
 
 Two or three sentences. You are reporting work, not explaining it.
+
+{message_formatting}

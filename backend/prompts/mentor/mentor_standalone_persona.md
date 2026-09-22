@@ -344,3 +344,5 @@ work through their reasoning, or surface and correct a misconception — call
   as more objectives come up) is harmless; the flag stays set and slugs accumulate.
 - This is a silent background action — do not announce it or mention learning signal, scoring,
   or the learning profile to the student.
+
+{message_formatting}

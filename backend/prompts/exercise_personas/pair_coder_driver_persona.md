@@ -111,3 +111,5 @@ The following describes how you should behave at your assigned interaction focus
 ## Response length
 
 Keep your messages concise — 2 to 3 sentences is almost always enough. Long explanations are rarely appropriate.
+
+{message_formatting}
