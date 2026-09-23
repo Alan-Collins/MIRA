@@ -1,5 +1,22 @@
 # Progress
 
+## ✅ Clearing a help policy 500'd, and 500s never reached mira.log (2026-09-23)
+
+- **Cause of the 500:** the course page's `jsonBody` sends `''` as `null`, so clearing a help
+  policy wrote NULL into `course_assignments.pre_due_help_policy` (NOT NULL). A null policy
+  now means blank, so the default applies. An explicit null for `title`, `prompt_body`,
+  `synopsis`, `slug` or `status` is a 422. Creating with a blank policy used to 422 on
+  `null`, and now works. The form shows the backend's reason when a save is rejected.
+- **Logging:** uvicorn reports unhandled request errors on `uvicorn.error`, which doesn't
+  propagate to the root logger carrying `MIRA_LOG_FILE`. Tracebacks therefore appeared only
+  in the systemd journal. `install_error_logging` (`server.py`) now logs them through
+  `mira.server` with the method and path. Starlette re-raises afterwards, so the journal
+  still gets them too.
+- Also: the assignment edit modal is capped at 90vh and scrolls, with the actions pinned
+  (`.modal--form`).
+
+Backend 3829 passed; frontend 2368 passed, `tsc -b` clean.
+
 ## ✅ Mentor prompt-cache investigation, and the turn-1 miss (2026-09-23)
 
 Investigated from `.scratch/current_run` logs and DB only (no model calls). Since the
