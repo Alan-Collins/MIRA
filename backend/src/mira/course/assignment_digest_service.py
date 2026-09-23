@@ -13,6 +13,7 @@ This is a pipeline worker — it must not pass ``cache=True``.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from time import perf_counter
 import json
 from typing import Any, Literal
@@ -23,13 +24,32 @@ from typing import TYPE_CHECKING
 
 from ..llm.service import LLMService
 from ..personas.prompt_loader import PromptLoader
-from ..storage.course_repository import AssignmentDigest, CourseRepository
+from ..storage.course_repository import AssignmentDigest, CourseAssignment, CourseRepository
 from ..storage.pipeline_audit_repository import PipelineAuditRepository
 
 if TYPE_CHECKING:
     from ..storage.config_repository import ConfigRepository
 
 PIPELINE_NAME = "course_assignment_indexing"
+
+
+def assignment_source_hash(body: str | None) -> str:
+    """Fingerprint of the text a digest is built from."""
+    return hashlib.sha256((body or "").encode("utf-8")).hexdigest()
+
+
+def digest_is_stale(digest: AssignmentDigest, assignment: CourseAssignment) -> bool:
+    """True when the assignment text changed after this digest was built.
+
+    The mentor keeps being served a stale digest until the manager re-indexes —
+    most edits are typo fixes that do not warrant a paid re-run — so this only
+    drives the manager's re-index prompt. A digest predating the recorded hash
+    is never called stale: there is no evidence either way.
+    """
+    if digest.source_hash is None:
+        return False
+    body = assignment.prompt_body if digest.target == "prompt" else assignment.solution_body
+    return digest.source_hash != assignment_source_hash(body)
 _MAX_TOKENS = 8096
 
 
@@ -136,6 +156,13 @@ class AssignmentDigestService:
             targets: list[tuple[str, str]] = [("prompt", assignment.prompt_body or "")]
             if (assignment.solution_body or "").strip():
                 targets.append(("solution", assignment.solution_body or ""))
+
+            if len(targets) == 1:
+                # The solution was removed since the last index: its old digest
+                # would otherwise outlive the text it summarises.
+                await self._course_repo.delete_assignment_digest_for_target(
+                    assignment.id, "solution"
+                )
 
             created: list[AssignmentDigest] = []
             for target, body in targets:
@@ -248,6 +275,7 @@ class AssignmentDigestService:
             sections=[s.model_dump() for s in parsed.sections],
             status="draft",
             audit_log_id=audit.id,
+            source_hash=assignment_source_hash(body),
         )
 
     @staticmethod

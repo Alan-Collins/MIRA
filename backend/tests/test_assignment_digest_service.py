@@ -154,3 +154,35 @@ async def test_audit_log_written_per_target(
     service = _service(course_repo, audit_repo, FakeLLM([_digest_payload(), _digest_payload()]))
     created = await service.index_assignment(course_run_slug="bio1", assignment_slug="ispcr")
     assert all(d.audit_log_id is not None for d in created)
+
+
+async def test_index_records_source_so_later_edits_mark_digest_stale(
+    course_repo: CourseRepository, audit_repo: PipelineAuditRepository
+) -> None:
+    from mira.course.assignment_digest_service import digest_is_stale
+
+    _run, assignment = await _seed(course_repo, solution=None)
+    service = _service(course_repo, audit_repo, FakeLLM([_digest_payload()]))
+    await service.index_assignment(course_run_slug="bio1", assignment_slug="ispcr")
+
+    digest = await course_repo.get_assignment_digest(assignment.id, "prompt")
+    assert digest_is_stale(digest, assignment) is False
+
+    edited = await course_repo.update_assignment(assignment.id, prompt_body="# Task\nNew task.")
+    assert digest_is_stale(digest, edited) is True
+
+
+async def test_reindex_after_solution_removed_drops_old_solution_digest(
+    course_repo: CourseRepository, audit_repo: PipelineAuditRepository
+) -> None:
+    _run, assignment = await _seed(course_repo)
+    service = _service(
+        course_repo, audit_repo, FakeLLM([_digest_payload(), _digest_payload(overview="Sol.")])
+    )
+    await service.index_assignment(course_run_slug="bio1", assignment_slug="ispcr")
+    await course_repo.update_assignment(assignment.id, solution_body="")
+
+    service2 = _service(course_repo, audit_repo, FakeLLM([_digest_payload()]))
+    await service2.index_assignment(course_run_slug="bio1", assignment_slug="ispcr")
+
+    assert await course_repo.get_assignment_digest(assignment.id, "solution") is None

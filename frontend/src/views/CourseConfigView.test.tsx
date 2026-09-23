@@ -2546,6 +2546,132 @@ describe('CourseConfigView', () => {
     expect(indexCall).toBeTruthy();
   });
 
+  it('Assignments tab sends picker dates as ISO in the course timezone', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse(ASSIGNMENT, true, 201));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+
+    const due = screen.getByLabelText(/^due at/i);
+    expect(due).toHaveAttribute('type', 'datetime-local');
+    await userEvent.type(screen.getByLabelText(/assignment title/i), 'Homework 4');
+    await userEvent.type(screen.getByLabelText(/assignment prompt/i), 'Do the thing');
+    fireEvent.change(due, { target: { value: '2026-09-28T23:59' } });
+    await userEvent.click(screen.getByRole('button', { name: /add assignment/i }));
+
+    await waitFor(() => {
+      const post = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === '/courses/cs1-spring/assignments' && (opts as RequestInit)?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      const body = JSON.parse(String((post![1] as RequestInit).body));
+      expect(body.due_at).toBe('2026-09-28T23:59:00-04:00');
+      expect(body.release_at).toBeNull();
+    });
+  });
+
+  it('Assignments tab edits an assignment and offers a re-index when the text changed', async () => {
+    const assignment = { ...ASSIGNMENT, due_at: '2026-09-28T23:59:00-04:00' };
+    const detail = { ...FULL_DETAIL, assignments: [assignment] };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(detail));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...assignment, prompt_body: 'Practice more', index_stale: true }));
+    mockFetch.mockReturnValueOnce(makeResponse(detail)); // refresh after save
+    mockFetch.mockReturnValueOnce(makeResponse([], true, 201)); // POST index
+    mockFetch.mockReturnValueOnce(makeResponse(detail)); // refresh after index
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit assignment lists hw/i }));
+
+    const dialog = screen.getByRole('dialog', { name: /edit assignment/i });
+    expect(within(dialog).getByLabelText(/^due at/i)).toHaveValue('2026-09-28T23:59');
+    const prompt = within(dialog).getByLabelText(/assignment prompt/i);
+    await userEvent.clear(prompt);
+    await userEvent.type(prompt, 'Practice more');
+    await userEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => {
+      const put = mockFetch.mock.calls.find(
+        ([u, opts]) =>
+          String(u) === '/courses/cs1-spring/assignments/21' && (opts as RequestInit)?.method === 'PUT',
+      );
+      expect(put).toBeTruthy();
+      const body = JSON.parse(String((put![1] as RequestInit).body));
+      expect(body.prompt_body).toBe('Practice more');
+      expect(body.due_at).toBe('2026-09-28T23:59:00-04:00');
+    });
+    const reindex = await screen.findByRole('dialog', { name: /re-index/i });
+    expect(within(reindex).getByText(/only needed for substantial changes/i)).toBeInTheDocument();
+    await userEvent.click(within(reindex).getByRole('button', { name: /re-index now/i }));
+
+    await waitFor(() => expectFetch('/courses/cs1-spring/assignments/lists-hw/index', { method: 'POST' }));
+  });
+
+  it('Assignments tab does not offer a re-index when the index is still current', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...ASSIGNMENT, index_stale: false }));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit assignment lists hw/i }));
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /edit assignment/i })).toBeNull());
+    expect(screen.queryByRole('dialog', { name: /re-index/i })).toBeNull();
+  });
+
+  it('Assignments tab warns about a stored date it cannot read', async () => {
+    const assignment = { ...ASSIGNMENT, release_at: '9/23/2026 06:00' };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, assignments: [assignment] }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit assignment lists hw/i }));
+
+    const dialog = screen.getByRole('dialog', { name: /edit assignment/i });
+    expect(within(dialog).getByText(/9\/23\/2026 06:00/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/^release at/i)).toHaveValue('');
+  });
+
+  it('Assignments tab marks an out-of-date index', async () => {
+    const digest = {
+      digest_uid: 'digest_p', assignment_id: 21, target: 'prompt', overview: 'Old overview',
+      assessed_objective_slugs: [], sections: [], status: 'draft', audit_log_id: 1,
+      created_at: '', updated_at: '', stale: true,
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({ ...FULL_DETAIL, assignment_digests: { 'lists-hw': [digest] } }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+
+    expect(await screen.findByText(/built from earlier text/i)).toBeInTheDocument();
+  });
+
   it('empty state offers a Create button and an Import link', async () => {
     mockFetch.mockReturnValueOnce(makeResponse([]));
 

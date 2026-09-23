@@ -3812,3 +3812,34 @@ def test_update_assignment_localizes_and_validates_dates(client: TestClient) -> 
     assert ok.status_code == 200
     assert ok.json()["due_at"] == "2026-09-28T23:59:00-04:00"
     assert bad.status_code == 422
+
+
+def test_editing_indexed_assignment_text_reports_stale_index(client: TestClient) -> None:
+    """A text edit after indexing tells the form to offer a re-index; a date edit does not."""
+    from mira.course.assignment_digest_service import assignment_source_hash
+
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    created = _create_assignment(client, headers, course, module_id=None, slug="hw4")
+    repo = client.app.state.course_repo
+    _run(repo.create_assignment_digest(
+        assignment_id=created["id"], target="prompt", overview="o",
+        assessed_objective_slugs=[], sections=[],
+        source_hash=assignment_source_hash("Prompt"),
+    ))
+
+    date_only = client.put(
+        f"/courses/{course['slug']}/assignments/{created['id']}",
+        json={"due_at": "2026-09-28T23:59"},
+        headers=headers,
+    )
+    text_edit = client.put(
+        f"/courses/{course['slug']}/assignments/{created['id']}",
+        json={"prompt_body": "Prompt, substantially rewritten"},
+        headers=headers,
+    )
+    detail = client.get(f"/courses/{course['slug']}", headers=headers).json()
+
+    assert date_only.json()["index_stale"] is False
+    assert text_edit.json()["index_stale"] is True
+    assert detail["assignment_digests"]["hw4"][0]["stale"] is True

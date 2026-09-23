@@ -727,6 +727,8 @@ CREATE TABLE IF NOT EXISTS assignment_digests (
     audit_log_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    -- sha256 of the body this digest was built from; a mismatch marks it stale.
+    source_hash TEXT,
     UNIQUE (assignment_id, target),
     FOREIGN KEY (assignment_id) REFERENCES course_assignments(id) ON DELETE CASCADE,
     FOREIGN KEY (audit_log_id) REFERENCES pipeline_audit_logs(id) ON DELETE SET NULL

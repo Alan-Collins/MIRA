@@ -102,6 +102,7 @@ class SqliteRepository:
         await self._add_missing_exercise_authoring_columns()
         await self._add_missing_session_pipeline_columns()
         await self._add_missing_evolved_columns()
+        await self._add_missing_assignment_columns()
         await self._create_exercise_slug_index()
         await self._create_session_search_indexes()
         await self._reset_stale_pipeline_statuses()
@@ -287,6 +288,32 @@ class SqliteRepository:
             "course_sections": {"runner_image_id": "INTEGER"},
             "course_modules": {"runner_image_id": "INTEGER"},
             "exercises": {"runner_image_id": "INTEGER"},
+        }
+        added = False
+        for table, columns in wanted.items():
+            async with self._db.execute(f"PRAGMA table_info({table})") as cur:
+                existing = {row[1] for row in await cur.fetchall()}
+            if not existing:  # table absent entirely; schema.sql handles it
+                continue
+            for column, decl in columns.items():
+                if column not in existing:
+                    await self._db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN {column} {decl}"
+                    )
+                    added = True
+        if added:
+            await self._db.commit()
+
+    async def _add_missing_assignment_columns(self) -> None:
+        """Add later assignment/digest columns to tables that predate them.
+
+        Same shape as ``_add_missing_batch_job_columns``. All are nullable or
+        defaulted, so existing rows read as "not recorded": a digest with no
+        ``source_hash`` is never reported stale, since nothing says what it was
+        built from.
+        """
+        wanted = {
+            "assignment_digests": {"source_hash": "TEXT"},
         }
         added = False
         for table, columns in wanted.items():

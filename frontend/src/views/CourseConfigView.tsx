@@ -30,6 +30,14 @@ import {
   type Verb,
 } from '../lib/verbs';
 import { VerbBadge } from '../components/VerbBadge';
+import {
+  AssignmentFields,
+  EMPTY_ASSIGNMENT_FORM,
+  assignmentFormToPayload,
+  assignmentToForm,
+  unreadableDates,
+  type AssignmentFormState,
+} from '../components/manager/AssignmentFields';
 import { objectivesToMarkdown } from '../lib/objectiveMarkdown';
 
 type CourseRun = {
@@ -113,6 +121,8 @@ type AssignmentDigest = {
   audit_log_id: number | null;
   created_at: string;
   updated_at: string;
+  // The assignment text changed after this digest was built.
+  stale?: boolean;
 };
 
 type CourseAssignment = {
@@ -436,17 +446,6 @@ const EMPTY_MATERIAL = {
   available_from: '',
   available_until: '',
 };
-const EMPTY_ASSIGNMENT = {
-  title: '',
-  prompt_body: '',
-  solution_body: '',
-  status: 'available',
-  release_at: '',
-  due_at: '',
-  solution_visible_from: '',
-  pre_due_help_policy: '',
-  post_due_help_policy: '',
-};
 const EMPTY_OBJECTIVE = {
   label: '',
   description: '',
@@ -536,6 +535,11 @@ function AssignmentDigestPanel({
           {hasSolution ? ', plus the solution' : ''}).
         </span>
       </div>
+      {rows.some((d) => d.stale) && (
+        <p className="assignment-digest__stale">
+          Out of date: built from earlier text. The mentor still uses it until you re-index.
+        </p>
+      )}
       {rows.length === 0 ? (
         <p className="empty-state">Not yet indexed — the mentor receives the raw assignment body.</p>
       ) : (
@@ -1069,7 +1073,11 @@ export function CourseConfigView() {
 
   const [materialForm, setMaterialForm] = useState(EMPTY_MATERIAL);
   const [isMaterialDropActive, setIsMaterialDropActive] = useState(false);
-  const [assignmentForm, setAssignmentForm] = useState(EMPTY_ASSIGNMENT);
+  const [assignmentForm, setAssignmentForm] = useState<AssignmentFormState>(EMPTY_ASSIGNMENT_FORM);
+  const [editingAssignment, setEditingAssignment] = useState<CourseAssignment | null>(null);
+  const [editAssignmentForm, setEditAssignmentForm] = useState<AssignmentFormState>(EMPTY_ASSIGNMENT_FORM);
+  // Set after a save changed text the mentor's index was built from.
+  const [reindexPrompt, setReindexPrompt] = useState<CourseAssignment | null>(null);
   const [indexingAssignmentSlugs, setIndexingAssignmentSlugs] = useState<Set<string>>(new Set());
   const [objectiveForm, setObjectiveForm] = useState(EMPTY_OBJECTIVE);
   const [objectiveCriteria, setObjectiveCriteria] = useState<CriterionPayload[]>(EMPTY_OBJECTIVE_CRITERIA);
@@ -1673,13 +1681,41 @@ export function CourseConfigView() {
     const resp = await authedFetch(`/courses/${selectedSlug}/assignments`, {
       method: 'POST',
       headers: authHeaders(),
-      body: jsonBody({ ...assignmentForm, slug, module_id: selectedModuleId }),
+      body: jsonBody({
+        ...assignmentFormToPayload(assignmentForm, detail?.run.timezone ?? DEFAULT_TIMEZONE),
+        slug,
+        module_id: selectedModuleId,
+      }),
     });
     if (!resp.ok) {
       setError(`Add assignment failed (${resp.status}) — title may collide with an existing assignment.`);
       return;
     }
-    setAssignmentForm(EMPTY_ASSIGNMENT);
+    setAssignmentForm(EMPTY_ASSIGNMENT_FORM);
+    await loadDetail(selectedSlug);
+  }
+
+  function openEditAssignment(assignment: CourseAssignment) {
+    setEditingAssignment(assignment);
+    setEditAssignmentForm(assignmentToForm(assignment, detail?.run.timezone ?? DEFAULT_TIMEZONE));
+  }
+
+  async function submitEditAssignment(e: FormEvent) {
+    e.preventDefault();
+    if (!selectedSlug || !editingAssignment) return;
+    // The slug is the mentor's handle on the assignment, so a retitle keeps it.
+    const resp = await authedFetch(`/courses/${selectedSlug}/assignments/${editingAssignment.id}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: jsonBody(assignmentFormToPayload(editAssignmentForm, detail?.run.timezone ?? DEFAULT_TIMEZONE)),
+    });
+    if (!resp.ok) {
+      setError(`Save assignment failed (${resp.status}).`);
+      return;
+    }
+    const saved = (await resp.json()) as CourseAssignment & { index_stale?: boolean };
+    setEditingAssignment(null);
+    if (saved.index_stale) setReindexPrompt(editingAssignment);
     await loadDetail(selectedSlug);
   }
 
@@ -3493,14 +3529,11 @@ export function CourseConfigView() {
                 <section className="course-panel">
                   <h2>Assignments — {selectedModule.title}</h2>
                   <form onSubmit={submitAssignment}>
-                    <label>Assignment title<input value={assignmentForm.title} onChange={(e) => setAssignmentForm((f) => ({ ...f, title: e.target.value }))} required /></label>
-                    <label>Release at<input value={assignmentForm.release_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, release_at: e.target.value }))} /></label>
-                    <label>Due at<input value={assignmentForm.due_at} onChange={(e) => setAssignmentForm((f) => ({ ...f, due_at: e.target.value }))} /></label>
-                    <label>Solution visible from<input value={assignmentForm.solution_visible_from} onChange={(e) => setAssignmentForm((f) => ({ ...f, solution_visible_from: e.target.value }))} /></label>
-                    <label>Assignment prompt<textarea value={assignmentForm.prompt_body} onChange={(e) => setAssignmentForm((f) => ({ ...f, prompt_body: e.target.value }))} required /></label>
-                    <label>Solution body<textarea value={assignmentForm.solution_body} onChange={(e) => setAssignmentForm((f) => ({ ...f, solution_body: e.target.value }))} /></label>
-                    <label>Pre-due help policy<input value={assignmentForm.pre_due_help_policy} onChange={(e) => setAssignmentForm((f) => ({ ...f, pre_due_help_policy: e.target.value }))} /></label>
-                    <label>Post-due help policy<input value={assignmentForm.post_due_help_policy} onChange={(e) => setAssignmentForm((f) => ({ ...f, post_due_help_policy: e.target.value }))} /></label>
+                    <AssignmentFields
+                      value={assignmentForm}
+                      onChange={setAssignmentForm}
+                      timeZone={detail?.run.timezone ?? DEFAULT_TIMEZONE}
+                    />
                     <button className="btn-primary" type="submit">Add assignment</button>
                   </form>
                   <div className="record-list">
@@ -3511,6 +3544,14 @@ export function CourseConfigView() {
                           <strong>{a.title}</strong>
                           <FieldId label="id" value={a.id} />
                           <span>solution: {a.solution_visible_from || 'locked'}</span>
+                          <button
+                            type="button"
+                            className="btn-secondary btn-sm"
+                            aria-label={`Edit assignment ${a.title}`}
+                            onClick={() => openEditAssignment(a)}
+                          >
+                            ✎
+                          </button>
                           <button
                             type="button"
                             className="record-delete-btn"
@@ -4324,6 +4365,55 @@ export function CourseConfigView() {
                 <button type="submit" className="btn-primary">Create module</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {editingAssignment && (
+        <div className="modal-overlay" role="dialog" aria-label="Edit assignment">
+          <div className="modal">
+            <h2>Edit assignment</h2>
+            <form onSubmit={submitEditAssignment}>
+              <AssignmentFields
+                value={editAssignmentForm}
+                onChange={setEditAssignmentForm}
+                timeZone={detail?.run.timezone ?? DEFAULT_TIMEZONE}
+                unreadable={unreadableDates(editingAssignment)}
+              />
+              <div className="modal-actions">
+                <button type="button" className="btn-secondary" onClick={() => setEditingAssignment(null)}>Cancel</button>
+                <button type="submit" className="btn-primary">Save changes</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {reindexPrompt && (
+        <div className="modal-overlay" role="dialog" aria-label="Re-index assignment for the mentor">
+          <div className="modal">
+            <h2>Re-index for the mentor?</h2>
+            <p>
+              You changed the text of “{reindexPrompt.title}” after it was indexed. The mentor keeps
+              using the earlier index until you re-index. This is only needed for substantial
+              changes; a typo fix or a reworded sentence can wait.
+            </p>
+            <div className="modal-actions">
+              <button type="button" className="btn-secondary" onClick={() => setReindexPrompt(null)}>
+                Keep current index
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const target = reindexPrompt;
+                  setReindexPrompt(null);
+                  void indexAssignment(target);
+                }}
+              >
+                Re-index now
+              </button>
+            </div>
           </div>
         </div>
       )}

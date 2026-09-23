@@ -375,6 +375,22 @@
   margin-bottom: 8px;
 }
 
+.assignment-digest__stale {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--warning-border);
+  border-radius: 6px;
+  background: var(--warning-bg);
+  color: var(--text);
+}
+
+.field-warning {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.85em;
+  color: var(--warning);
+}
+
 .assignment-digest__card {
   background: var(--surface2);
   border: 1px solid var(--border);

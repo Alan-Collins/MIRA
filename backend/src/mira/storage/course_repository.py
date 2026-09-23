@@ -217,6 +217,8 @@ class AssignmentDigest:
     audit_log_id: int | None
     created_at: str
     updated_at: str
+    # sha256 of the body indexed; None for digests built before it was recorded.
+    source_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -377,7 +379,7 @@ def _span(row: tuple) -> ObjectiveMaterialSpan:
 _DIGEST_COLS = (
     "id, digest_uid, assignment_id, target, overview,"
     " assessed_objective_slugs_json, sections_json, status, audit_log_id,"
-    " created_at, updated_at"
+    " created_at, updated_at, source_hash"
 )
 
 
@@ -426,6 +428,7 @@ def _digest(row: tuple) -> AssignmentDigest:
         audit_log_id=row[8],
         created_at=row[9],
         updated_at=row[10],
+        source_hash=row[11],
     )
 
 
@@ -1962,6 +1965,7 @@ class CourseRepository:
         sections: list[dict],
         status: str = "draft",
         audit_log_id: int | None = None,
+        source_hash: str | None = None,
     ) -> AssignmentDigest:
         """Insert a digest, replacing any existing one for the same (assignment, target)."""
         await self._conn.execute(
@@ -1973,11 +1977,11 @@ class CourseRepository:
         async with self._conn.execute(
             "INSERT INTO assignment_digests"
             " (digest_uid, assignment_id, target, overview, assessed_objective_slugs_json,"
-            "  sections_json, status, audit_log_id, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  sections_json, status, audit_log_id, created_at, updated_at, source_hash)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (digest_uid, assignment_id, target, overview,
              _encode_list(assessed_objective_slugs), _encode_sections(sections),
-             status, audit_log_id, now, now),
+             status, audit_log_id, now, now, source_hash),
         ) as cur:
             row_id = cur.lastrowid
         await self._conn.commit()
@@ -2042,6 +2046,13 @@ class CourseRepository:
             {"overview", "assessed_objective_slugs_json", "sections_json", "status"},
             self.get_assignment_digest_by_id,
         )
+
+    async def delete_assignment_digest_for_target(self, assignment_id: int, target: str) -> None:
+        await self._conn.execute(
+            "DELETE FROM assignment_digests WHERE assignment_id = ? AND target = ?",
+            (assignment_id, target),
+        )
+        await self._conn.commit()
 
     async def delete_assignment_digest(self, digest_id: int) -> None:
         await self._conn.execute(

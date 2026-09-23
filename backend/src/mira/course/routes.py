@@ -22,6 +22,7 @@ from ..course.verbs import DEFAULT_VERB, normalize_verb
 from ..course.assignment_digest_service import (
     AssignmentDigestAlreadyRunning,
     AssignmentDigestService,
+    digest_is_stale,
 )
 from ..course.material_indexing_service import (
     MaterialIndexingAlreadyRunning,
@@ -560,7 +561,7 @@ async def get_course(
     coverage = await repo.objective_coverage(run.id, exercise_repo=_exercise_repo(request))
     assignments = await repo.list_assignments(run.id)
     assignment_digests = {
-        a.slug: [_digest_dump(d) for d in await repo.list_assignment_digests(a.id)]
+        a.slug: [_digest_dump(d, a) for d in await repo.list_assignment_digests(a.id)]
         for a in assignments
     }
     return {
@@ -1357,7 +1358,14 @@ async def update_assignment(
         raise HTTPException(status_code=404, detail="Assignment not found")
     fields = _normalize_assignment_dates(body.model_dump(exclude_unset=True), run.timezone)
     await _check_module(repo, run.id, fields.get("module_id"))
-    return _dump(await repo.update_assignment(assignment_id, **fields))
+    updated = await repo.update_assignment(assignment_id, **fields)
+    # Tells the form to offer a re-index. The mentor keeps the old digest until
+    # the manager accepts, since most text edits are too small to be worth one.
+    digests = await repo.list_assignment_digests(assignment_id)
+    return {
+        **_dump(updated),
+        "index_stale": any(digest_is_stale(d, updated) for d in digests),
+    }
 
 
 @router.delete("/{run_slug}/assignments/{assignment_id:int}", status_code=204)
@@ -1443,8 +1451,9 @@ class AssignmentDigestUpdateRequest(BaseModel):
     status: str | None = None
 
 
-def _digest_dump(digest: Any) -> dict[str, Any]:
+def _digest_dump(digest: Any, assignment: CourseAssignment | None = None) -> dict[str, Any]:
     return {
+        "stale": assignment is not None and digest_is_stale(digest, assignment),
         "digest_uid": digest.digest_uid,
         "assignment_id": digest.assignment_id,
         "target": digest.target,
@@ -1474,7 +1483,7 @@ async def trigger_assignment_indexing(
 ) -> list[dict[str, Any]]:
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
-    await _assignment_or_404(repo, run.id, assignment_slug)
+    assignment = await _assignment_or_404(repo, run.id, assignment_slug)
     try:
         created = await _assignment_digest_service(request).index_assignment(
             course_run_slug=run.slug,
@@ -1488,7 +1497,7 @@ async def trigger_assignment_indexing(
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return [_digest_dump(d) for d in created]
+    return [_digest_dump(d, assignment) for d in created]
 
 
 @router.get("/{run_slug}/assignments/{assignment_slug}/digests")
@@ -1501,7 +1510,7 @@ async def list_assignment_digests(
     repo = _repo(request)
     run = await _run_or_404(repo, run_slug)
     assignment = await _assignment_or_404(repo, run.id, assignment_slug)
-    return [_digest_dump(d) for d in await repo.list_assignment_digests(assignment.id)]
+    return [_digest_dump(d, assignment) for d in await repo.list_assignment_digests(assignment.id)]
 
 
 async def _digest_by_uid_or_404(repo: CourseRepository, course_run_id: int, digest_uid: str):
@@ -1531,7 +1540,7 @@ async def update_assignment_digest_row(
     if "status" in fields and fields["status"] not in ("draft", "approved", "flagged"):
         raise HTTPException(status_code=422, detail="Invalid status")
     updated = await repo.update_assignment_digest(digest.id, **fields)
-    return _digest_dump(updated)
+    return _digest_dump(updated, await repo.get_assignment(digest.assignment_id))
 
 
 @router.delete("/{run_slug}/assignment-digests/{digest_uid}", status_code=204)
