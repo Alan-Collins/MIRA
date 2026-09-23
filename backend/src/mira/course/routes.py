@@ -302,6 +302,26 @@ class MaterialUpdateRequest(BaseModel):
     archived_at: str | None = None
 
 
+def _clean_synopsis(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        raise ValueError("synopsis must not be blank")
+    return value
+
+
+def _clean_aliases(values: list[str] | None) -> list[str] | None:
+    if values is None:
+        return None
+    out: list[str] = []
+    for raw in values:
+        name = raw.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
 class AssignmentRequest(BaseModel):
     module_id: int | None = None
     slug: Annotated[str, Field(max_length=120)]
@@ -315,6 +335,20 @@ class AssignmentRequest(BaseModel):
     pre_due_help_policy: str = ""
     post_due_help_policy: str = ""
     archived_at: str | None = None
+    # Required: the mentor tells assignments apart by it ("do you mean the one
+    # where you write homolog_identify.sh?").
+    synopsis: Annotated[str, Field(max_length=200)]
+    aliases: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=10)] = []
+
+    @field_validator("synopsis")
+    @classmethod
+    def _synopsis(cls, value: str | None) -> str | None:
+        return _clean_synopsis(value)
+
+    @field_validator("aliases")
+    @classmethod
+    def _aliases(cls, value: list[str] | None) -> list[str] | None:
+        return _clean_aliases(value)
 
 
 class AssignmentUpdateRequest(BaseModel):
@@ -330,6 +364,18 @@ class AssignmentUpdateRequest(BaseModel):
     pre_due_help_policy: str | None = None
     post_due_help_policy: str | None = None
     archived_at: str | None = None
+    synopsis: Annotated[str | None, Field(max_length=200)] = None
+    aliases: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=10)] = None
+
+    @field_validator("synopsis")
+    @classmethod
+    def _synopsis(cls, value: str | None) -> str | None:
+        return _clean_synopsis(value)
+
+    @field_validator("aliases")
+    @classmethod
+    def _aliases(cls, value: list[str] | None) -> list[str] | None:
+        return _clean_aliases(value)
 
 
 class CriterionPayload(BaseModel):

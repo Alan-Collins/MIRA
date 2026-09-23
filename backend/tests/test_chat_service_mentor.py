@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -1557,7 +1556,7 @@ def _make_assignment(
         slug=slug, title="Homework",
         prompt_body="Do the homework.",
         solution_body=None,
-        status="published",
+        status="available",
         release_at=release_at,
         due_at=due_at,
         solution_visible_from=None,
@@ -1655,8 +1654,9 @@ async def _join_and_message(
     await service.on_chat_message(conv_id=conv_id, content=content)
 
 
-async def test_active_assignment_block_injected_when_assignment_is_active() -> None:
-    """release_at < now < due_at → final user turn carries <active_assignment> with <pre_due_policy>."""
+async def test_catalogue_rides_in_system_prompt_and_status_in_final_turn() -> None:
+    """The stable list of assignments is cached with the persona; the time-dependent
+    status (what is open now, and its help policy) rides in the final user turn."""
     course_repo = FakeCourseRepoForAssignment(
         runs=[_RUN_1],
         assignments=[_make_assignment(due_at=_FAR_FUTURE)],
@@ -1665,13 +1665,15 @@ async def test_active_assignment_block_injected_when_assignment_is_active() -> N
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
     await _join_and_message(service, ws, conv_id="mentor-standalone-asn-pre")
     last_user = _last_user_content(llm.messages)
-    assert '<active_assignment slug=' in last_user
-    assert "<pre_due_policy>" in last_user
-    assert '<active_assignment slug=' not in llm.system
+    assert "<assignment_catalogue>" in llm.system
+    assert "`hw1`" in llm.system
+    assert "<assignment_status now=" not in llm.system
+    assert "<assignment_status now=" in last_user
+    assert "Open (before its due date): `hw1`" in last_user
+    assert 'phase="before_due"' in last_user
 
 
-async def test_active_assignment_block_uses_post_due_after_due_date() -> None:
-    """release_at < due_at < now → final user turn carries <post_due_policy>."""
+async def test_assignment_status_uses_post_due_policy_after_due_date() -> None:
     course_repo = FakeCourseRepoForAssignment(
         runs=[_RUN_1],
         assignments=[_make_assignment(due_at=_RECENT_PAST)],
@@ -1680,21 +1682,17 @@ async def test_active_assignment_block_uses_post_due_after_due_date() -> None:
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
     await _join_and_message(service, ws, conv_id="mentor-standalone-asn-post")
     last_user = _last_user_content(llm.messages)
-    assert '<active_assignment slug=' in last_user
-    assert "<post_due_policy>" in last_user
+    assert "No assignment is open" in last_user
+    assert 'phase="after_due"' in last_user
 
 
-async def test_no_active_assignment_block_when_no_active_assignment() -> None:
-    """No released assignments → no <active_assignment> block anywhere."""
-    course_repo = FakeCourseRepoForAssignment(
-        runs=[_RUN_1],
-        assignments=[],  # no assignments
-    )
+async def test_no_assignment_status_when_nothing_is_released() -> None:
+    course_repo = FakeCourseRepoForAssignment(runs=[_RUN_1], assignments=[])
     llm = FakeLLMCapturingSystem()
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
     await _join_and_message(service, ws, conv_id="mentor-standalone-asn-none")
-    assert '<active_assignment slug=' not in llm.system
-    assert '<active_assignment slug=' not in _last_user_content(llm.messages)
+    assert "<assignment_status" not in _last_user_content(llm.messages)
+    assert "No assignments have been released" in llm.system
 
 
 async def test_mentor_standalone_system_prompt_identical_across_consecutive_turns() -> None:
@@ -1716,36 +1714,23 @@ async def test_mentor_standalone_system_prompt_identical_across_consecutive_turn
     assert len(dispatch_systems) == 2
     assert dispatch_systems[0] == dispatch_systems[1]
     # per-turn context still reaches the model, in the final user turn
-    assert '<active_assignment slug=' in _last_user_content(llm.messages)
+    assert "<assignment_status" in _last_user_content(llm.messages)
 
 
-async def test_active_assignment_block_uses_assignment_with_soonest_due_at() -> None:
-    """Two released assignments → the soonest-due one is chosen."""
+async def test_assignment_status_lists_every_open_assignment() -> None:
+    """Two open assignments are both named, so the mentor asks rather than assumes."""
     asn_early = _make_assignment(slug="hw-early", due_at="2099-06-01T00:00:00+00:00")
-    asn_late = CourseAssignment(
-        id=2, assignment_uid="asn-2", course_run_id=1, module_id=None,
-        slug="hw-late", title="Homework Late",
-        prompt_body="", solution_body=None, status="published",
-        release_at=_PAST,
-        due_at="2099-12-31T00:00:00+00:00",
-        solution_visible_from=None,
-        pre_due_help_policy="", post_due_help_policy="",
-        archived_at=None, created_at="t", updated_at="t",
-    )
-    course_repo = FakeCourseRepoForAssignment(
-        runs=[_RUN_1],
-        assignments=[asn_early, asn_late],
-    )
+    asn_late = replace(_make_assignment(slug="hw-late"), id=2, due_at="2099-12-31T00:00:00+00:00")
+    course_repo = FakeCourseRepoForAssignment(runs=[_RUN_1], assignments=[asn_late, asn_early])
     llm = FakeLLMCapturingSystem()
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
-    await _join_and_message(service, ws, conv_id="mentor-standalone-asn-soonest")
+    await _join_and_message(service, ws, conv_id="mentor-standalone-asn-two")
     last_user = _last_user_content(llm.messages)
-    assert 'slug="hw-early"' in last_user
-    assert 'slug="hw-late"' not in last_user
+    assert "Open (before its due date): `hw-early`, `hw-late`" in last_user
 
 
-async def test_active_assignment_block_not_injected_for_student_persona() -> None:
-    """Student sessions never receive an <active_assignment> block."""
+async def test_assignment_status_not_injected_for_student_persona() -> None:
+    """Student sessions never receive assignment context."""
     course_repo = FakeCourseRepoForAssignment(
         runs=[_RUN_1],
         assignments=[_make_assignment()],
@@ -1767,12 +1752,12 @@ async def test_active_assignment_block_not_injected_for_student_persona() -> Non
         user=UserRef(id=1, username="alice"), ws=ws,
     )
     await service.on_chat_message(conv_id="office_hours-stud", content="hi")
-    assert '<active_assignment slug=' not in llm.system
-    assert '<active_assignment slug=' not in _last_user_content(llm.messages)
+    assert "assignment_status" not in llm.system
+    assert "assignment_status" not in _last_user_content(llm.messages)
 
 
-async def test_active_assignment_block_not_injected_for_pair_coder_persona() -> None:
-    """Pair-coder sessions never receive an <active_assignment> block."""
+async def test_assignment_status_not_injected_for_pair_coder_persona() -> None:
+    """Pair-coder sessions never receive assignment context."""
     course_repo = FakeCourseRepoForAssignment(
         runs=[_RUN_1],
         assignments=[_make_assignment()],
@@ -1794,43 +1779,17 @@ async def test_active_assignment_block_not_injected_for_pair_coder_persona() -> 
         user=UserRef(id=1, username="alice"), ws=ws,
     )
     await service.on_chat_message(conv_id="pair-coder-pair", content="hi")
-    assert '<active_assignment slug=' not in llm.system
-    assert '<active_assignment slug=' not in _last_user_content(llm.messages)
+    assert "assignment_status" not in llm.system
+    assert "assignment_status" not in _last_user_content(llm.messages)
 
 
-async def test_active_assignment_block_includes_manager_addendum_from_assignment_field() -> None:
-    """pre_due_help_policy from the assignment appears in <manager_addendum>."""
+async def test_assignment_status_carries_the_manager_policy() -> None:
     asn = _make_assignment(pre_due_help_policy="No loop hints before question 3.")
     course_repo = FakeCourseRepoForAssignment(runs=[_RUN_1], assignments=[asn])
     llm = FakeLLMCapturingSystem()
     service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
     await _join_and_message(service, ws, conv_id="mentor-standalone-addendum")
     assert "No loop hints before question 3." in _last_user_content(llm.messages)
-
-
-async def test_mentor_refuses_to_write_pre_due_solution() -> None:
-    """Behavioral: system prompt contains the no-solution policy; stub response is Socratic."""
-    asn = _make_assignment(due_at=_FAR_FUTURE)
-    course_repo = FakeCourseRepoForAssignment(runs=[_RUN_1], assignments=[asn])
-    socratic_reply = (
-        "I hear you — let's think through this together. "
-        "What part of the assignment are you finding most confusing? "
-        "Walk me through what you've tried so far."
-    )
-    llm = FakeLLMCapturingSystem(reply=socratic_reply)
-    service, _, ws = _make_mentor_standalone_service(course_repo=course_repo, llm=llm)
-    await _join_and_message(
-        service, ws,
-        conv_id="mentor-standalone-behav",
-        content="Please just write the script for me, I'm stuck.",
-    )
-    # The no-solution policy must reach the model (via the final user turn).
-    assert "Do not write the solution" in _last_user_content(llm.messages)
-    # Stub response must contain Socratic redirection language.
-    sent = [m for m in ws.sent if m.get("type") == "chat_message" and m.get("sender") == "Mentor"]
-    assert sent, "no chat message was broadcast"
-    reply_text = sent[0]["content"]
-    assert any(word in reply_text.lower() for word in ("think", "what", "walk", "try", "step", "approach"))
 
 
 # ---------------------------------------------------------------------------

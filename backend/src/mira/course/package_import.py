@@ -559,6 +559,9 @@ class CoursePackageImporter:
                 pre_due_help_policy=assignment.get("pre_due_help_policy") or "",
                 post_due_help_policy=assignment.get("post_due_help_policy") or "",
                 archived_at=_shift_dt(assignment.get("archived_at"), options.date_shift_days),
+                # Absent from packages exported before these fields existed.
+                synopsis=assignment.get("synopsis") or "",
+                aliases=tuple(assignment.get("aliases") or ()),
             )
             for digest in assignment.get("digests") or []:
                 target = digest.get("target")

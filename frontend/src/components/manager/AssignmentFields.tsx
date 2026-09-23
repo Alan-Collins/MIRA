@@ -11,6 +11,9 @@ import { isoToLocalInput, localInputToIso } from '../../lib/datetime';
 
 export type AssignmentFormState = {
   title: string;
+  synopsis: string;
+  // Comma-separated in the form; a list on the wire.
+  aliases: string;
   release_at: string;
   due_at: string;
   solution_visible_from: string;
@@ -22,6 +25,8 @@ export type AssignmentFormState = {
 
 export type AssignmentRecordLike = {
   title: string;
+  synopsis: string;
+  aliases: string[];
   release_at: string | null;
   due_at: string | null;
   solution_visible_from: string | null;
@@ -42,6 +47,8 @@ const DATE_LABELS: Record<DateField, string> = {
 
 export const EMPTY_ASSIGNMENT_FORM: AssignmentFormState = {
   title: '',
+  synopsis: '',
+  aliases: '',
   release_at: '',
   due_at: '',
   solution_visible_from: '',
@@ -66,10 +73,21 @@ export function unreadableDates(record: AssignmentRecordLike): Partial<Record<Da
   return out;
 }
 
-export function assignmentToForm(record: AssignmentRecordLike, timeZone: string): AssignmentFormState {
+/**
+ * Form state for editing a saved assignment. `fallbackSynopsis` (the index's
+ * overview) seeds an assignment saved before the synopsis was required, so the
+ * manager edits a draft rather than writing one from nothing.
+ */
+export function assignmentToForm(
+  record: AssignmentRecordLike,
+  timeZone: string,
+  fallbackSynopsis = '',
+): AssignmentFormState {
   const date = (value: string | null) => (value && isReadableIso(value) ? isoToLocalInput(value, timeZone) : '');
   return {
     title: record.title,
+    synopsis: record.synopsis || fallbackSynopsis,
+    aliases: (record.aliases ?? []).join(', '),
     release_at: date(record.release_at),
     due_at: date(record.due_at),
     solution_visible_from: date(record.solution_visible_from),
@@ -83,10 +101,15 @@ export function assignmentToForm(record: AssignmentRecordLike, timeZone: string)
 export function assignmentFormToPayload(form: AssignmentFormState, timeZone: string) {
   return {
     ...form,
+    aliases: form.aliases.split(',').map((name) => name.trim()).filter(Boolean),
     release_at: localInputToIso(form.release_at, timeZone),
     due_at: localInputToIso(form.due_at, timeZone),
     solution_visible_from: localInputToIso(form.solution_visible_from, timeZone),
   };
+}
+
+function wordCount(text: string): number {
+  return text.trim() ? text.trim().split(/\s+/).length : 0;
 }
 
 export function AssignmentFields({
@@ -107,6 +130,19 @@ export function AssignmentFields({
       <label>
         Assignment title
         <input value={value.title} onChange={set('title')} required />
+      </label>
+      <label>
+        Synopsis
+        <input value={value.synopsis} onChange={set('synopsis')} maxLength={200} required />
+        <span className="slug-preview">
+          About 10 words on what the student does, e.g. “Extend find_homologs.sh to find genes in a
+          BED file”. The mentor uses it to tell assignments apart ({wordCount(value.synopsis)} words).
+        </span>
+      </label>
+      <label>
+        Also known as
+        <input value={value.aliases} onChange={set('aliases')} placeholder="Exercise 4, HW4" />
+        <span className="slug-preview">Other names students use for it, separated by commas.</span>
       </label>
       {DATE_FIELDS.map((field) => (
         <label key={field}>

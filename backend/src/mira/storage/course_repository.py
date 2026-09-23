@@ -122,6 +122,8 @@ class CourseAssignment:
     archived_at: str | None
     created_at: str
     updated_at: str
+    synopsis: str = ""
+    aliases: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -291,7 +293,7 @@ _MATERIAL_COLS = (
 _ASSIGNMENT_COLS = (
     "id, assignment_uid, course_run_id, module_id, slug, title, prompt_body, solution_body,"
     " status, release_at, due_at, solution_visible_from, pre_due_help_policy,"
-    " post_due_help_policy, archived_at, created_at, updated_at"
+    " post_due_help_policy, archived_at, created_at, updated_at, synopsis, aliases_json"
 )
 _OBJECTIVE_COLS = (
     "id, objective_uid, course_run_id, module_id, slug, label, description,"
@@ -346,7 +348,7 @@ def _material(row: tuple) -> CourseMaterial:
 
 
 def _assignment(row: tuple) -> CourseAssignment:
-    return CourseAssignment(*row)
+    return CourseAssignment(*row[:-1], aliases=tuple(_decode_list(row[-1])))
 
 
 def _criterion(row: tuple) -> MasteryCriterion:
@@ -1182,14 +1184,16 @@ class CourseRepository:
         pre_due_help_policy: str = "",
         post_due_help_policy: str = "",
         archived_at: str | None = None,
+        synopsis: str = "",
+        aliases: tuple[str, ...] | list[str] = (),
     ) -> CourseAssignment:
         now = _now_iso()
         async with self._conn.execute(
             "INSERT INTO course_assignments"
             " (assignment_uid, course_run_id, module_id, slug, title, prompt_body, solution_body,"
             " status, release_at, due_at, solution_visible_from, pre_due_help_policy,"
-            " post_due_help_policy, archived_at, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " post_due_help_policy, archived_at, created_at, updated_at, synopsis, aliases_json)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 assignment_uid,
                 course_run_id,
@@ -1207,6 +1211,8 @@ class CourseRepository:
                 archived_at,
                 now,
                 now,
+                synopsis,
+                _encode_list(list(aliases)),
             ),
         ) as cur:
             row_id = cur.lastrowid
@@ -1241,6 +1247,8 @@ class CourseRepository:
         )
 
     async def update_assignment(self, assignment_id: int, **fields) -> CourseAssignment:
+        if "aliases" in fields:
+            fields["aliases_json"] = _encode_list(list(fields.pop("aliases") or []))
         return await self._update(
             "course_assignments",
             assignment_id,
@@ -1258,6 +1266,8 @@ class CourseRepository:
                 "pre_due_help_policy",
                 "post_due_help_policy",
                 "archived_at",
+                "synopsis",
+                "aliases_json",
             },
             self.get_assignment,
         )

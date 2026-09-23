@@ -843,6 +843,30 @@ async def get_material_section(
     }
 
 
+async def _released_assignment_choices(
+    course_repo: CourseRepository, course_run_id: int, at: datetime
+) -> str:
+    """The slugs a failed lookup could have meant, so a guess recovers next call.
+
+    Released assignments only: naming an unreleased one would leak its existence.
+    """
+    choices = []
+    for a in await course_repo.list_assignments(course_run_id):
+        visible, _ = is_window_visible(
+            status=a.status, available_from=a.release_at, available_until=None,
+            archived_at=a.archived_at, now=at,
+        )
+        if not visible:
+            continue
+        entry = f'`{a.slug}` ("{a.title}"'
+        if a.aliases:
+            entry += f"; also called {', '.join(a.aliases)}"
+        choices.append(entry + ")")
+    if not choices:
+        return "No assignments have been released in this course run."
+    return "Released assignments: " + ", ".join(choices) + "."
+
+
 async def get_assignment_context(
     *,
     course_repo: CourseRepository,
@@ -855,7 +879,10 @@ async def get_assignment_context(
         raise ValueError(f"course run not found: {course_run_slug}")
     assignment = await course_repo.get_assignment_by_slug(run.id, assignment_slug)
     if assignment is None:
-        raise ValueError(f"assignment not found: {assignment_slug}")
+        raise ValueError(
+            f"assignment not found: {assignment_slug}. "
+            + await _released_assignment_choices(course_repo, run.id, at)
+        )
 
     visible, reason = is_window_visible(
         status=assignment.status,

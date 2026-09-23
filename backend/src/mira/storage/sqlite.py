@@ -314,6 +314,10 @@ class SqliteRepository:
         """
         wanted = {
             "assignment_digests": {"source_hash": "TEXT"},
+            "course_assignments": {
+                "synopsis": "TEXT NOT NULL DEFAULT ''",
+                "aliases_json": "TEXT NOT NULL DEFAULT '[]'",
+            },
         }
         added = False
         for table, columns in wanted.items():

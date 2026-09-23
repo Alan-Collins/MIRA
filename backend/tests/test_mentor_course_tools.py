@@ -735,3 +735,32 @@ async def test_get_current_course_context_survives_an_unparseable_assignment_dat
     [item] = ctx["assignments"]
     assert item["visible"] is False
     assert item["lock_reason"] == "invalid_date"
+
+
+async def test_get_assignment_context_unknown_slug_lists_released_assignments(
+    repo: CourseRepository,
+) -> None:
+    """A guessed slug ('current') fails with the real choices, so the next call can
+    recover; an unreleased assignment is never named."""
+    from mira.learning.mentor_tools import get_assignment_context
+
+    run = await _make_run(repo)
+    await _make_assignment(
+        repo, run.id, slug="homolog-identify", uid="a1",
+        release_at="2026-05-01T00:00:00+00:00", synopsis="Find HK-domain genes",
+        aliases=("Exercise 4",),
+    )
+    await _make_assignment(
+        repo, run.id, slug="future-hw", uid="a2", release_at="2026-06-01T00:00:00+00:00"
+    )
+
+    with pytest.raises(ValueError) as exc:
+        await get_assignment_context(
+            course_repo=repo, course_run_slug=run.slug, assignment_slug="current", at=_NOW
+        )
+
+    message = str(exc.value)
+    assert "assignment not found: current" in message
+    assert "`homolog-identify`" in message
+    assert "Exercise 4" in message
+    assert "future-hw" not in message

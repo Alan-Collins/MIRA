@@ -159,7 +159,7 @@ def _create_assignment(
 ) -> dict:
     resp = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "module_id": module_id,
             "slug": slug,
             "title": slug.replace("-", " ").title(),
@@ -1302,7 +1302,7 @@ def test_manager_can_create_update_and_read_course_records(client: TestClient) -
     ).json()
     assignment = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "module_id": module["id"],
             "slug": "lists-hw",
             "title": "Lists HW",
@@ -1625,7 +1625,7 @@ def test_debug_visibility_returns_hidden_reasons_and_locked_solution(client: Tes
     )
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "slug": "future-hw",
             "title": "Future HW",
             "prompt_body": "Solve it",
@@ -1659,7 +1659,7 @@ def test_locked_assignment_solution_withheld_from_student_context(client: TestCl
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1697,7 +1697,7 @@ def test_student_cannot_time_travel_to_locked_solution(client: TestClient) -> No
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1728,7 +1728,7 @@ def test_manager_at_param_still_previews_future_solution(client: TestClient) -> 
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1759,7 +1759,7 @@ def test_assignment_context_includes_solution_after_visible_from(client: TestCli
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "slug": "released-hw",
             "title": "Released HW",
             "prompt_body": "Solve it",
@@ -1785,7 +1785,7 @@ def test_debug_mentor_tool_preview_explains_withheld_assignment_content(client: 
     course = _create_course(client, headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1864,7 +1864,7 @@ def test_manager_can_export_preview_and_import_course_package(client: TestClient
     ).json()
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "module_id": module["id"],
             "slug": "tuples-hw",
             "title": "Tuples HW",
@@ -3761,7 +3761,7 @@ def test_create_assignment_localizes_naive_dates_to_run_timezone(client: TestCli
 
     resp = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={
+        json={"synopsis": "Assignment synopsis", 
             "slug": "hw4",
             "title": "HW4",
             "prompt_body": "Prompt",
@@ -3785,7 +3785,7 @@ def test_create_assignment_rejects_unparseable_date(client: TestClient) -> None:
 
     resp = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"slug": "hw4", "title": "HW4", "prompt_body": "Prompt", "due_at": "9/28/2026 23:59"},
+        json={"synopsis": "Assignment synopsis", "slug": "hw4", "title": "HW4", "prompt_body": "Prompt", "due_at": "9/28/2026 23:59"},
         headers=headers,
     )
 
@@ -3843,3 +3843,58 @@ def test_editing_indexed_assignment_text_reports_stale_index(client: TestClient)
     assert date_only.json()["index_stale"] is False
     assert text_edit.json()["index_stale"] is True
     assert detail["assignment_digests"]["hw4"][0]["stale"] is True
+
+
+# ---------------------------------------------------------------------------
+# Synopsis and alternative names: how the mentor tells assignments apart
+# ---------------------------------------------------------------------------
+
+
+def test_create_assignment_requires_a_synopsis(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+
+    missing = client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={"slug": "hw4", "title": "HW4", "prompt_body": "Prompt"},
+        headers=headers,
+    )
+    blank = client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={"slug": "hw4", "title": "HW4", "prompt_body": "Prompt", "synopsis": "   "},
+        headers=headers,
+    )
+
+    assert missing.status_code == 422
+    assert blank.status_code == 422
+
+
+def test_assignment_synopsis_and_aliases_round_trip(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+
+    created = client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={"synopsis": "Assignment synopsis", 
+            "slug": "hw4", "title": "HW4", "prompt_body": "Prompt",
+            "synopsis": "  Find genes containing HK domains  ",
+            "aliases": [" Exercise 4 ", "", "HW4"],
+        },
+        headers=headers,
+    )
+    updated = client.put(
+        f"/courses/{course['slug']}/assignments/{created.json()['id']}",
+        json={"aliases": ["Homework 4"]},
+        headers=headers,
+    )
+    blanked = client.put(
+        f"/courses/{course['slug']}/assignments/{created.json()['id']}",
+        json={"synopsis": ""},
+        headers=headers,
+    )
+
+    assert created.status_code == 201
+    assert created.json()["synopsis"] == "Find genes containing HK domains"
+    assert created.json()["aliases"] == ["Exercise 4", "HW4"]
+    assert updated.json()["aliases"] == ["Homework 4"]
+    assert blanked.status_code == 422

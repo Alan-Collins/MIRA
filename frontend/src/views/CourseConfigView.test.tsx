@@ -122,6 +122,8 @@ const ASSIGNMENT = {
   archived_at: null,
   created_at: '',
   updated_at: '',
+  synopsis: 'Practise list mutation',
+  aliases: [],
 };
 
 const OBJECTIVE = {
@@ -1160,6 +1162,7 @@ describe('CourseConfigView', () => {
 
     expect(screen.queryByLabelText(/assignment slug/i)).not.toBeInTheDocument();
     await userEvent.type(screen.getByLabelText(/assignment title/i), 'Homework 2');
+    await userEvent.type(screen.getByLabelText(/^synopsis/i), 'Loops over lists');
     await userEvent.type(screen.getByLabelText(/assignment prompt/i), 'Do the thing');
     await userEvent.click(screen.getByRole('button', { name: /add assignment/i }));
 
@@ -2562,6 +2565,8 @@ describe('CourseConfigView', () => {
     const due = screen.getByLabelText(/^due at/i);
     expect(due).toHaveAttribute('type', 'datetime-local');
     await userEvent.type(screen.getByLabelText(/assignment title/i), 'Homework 4');
+    await userEvent.type(screen.getByLabelText(/^synopsis/i), 'Find genes containing HK domains');
+    await userEvent.type(screen.getByLabelText(/also known as/i), 'Exercise 4, HW4, ');
     await userEvent.type(screen.getByLabelText(/assignment prompt/i), 'Do the thing');
     fireEvent.change(due, { target: { value: '2026-09-28T23:59' } });
     await userEvent.click(screen.getByRole('button', { name: /add assignment/i }));
@@ -2575,6 +2580,8 @@ describe('CourseConfigView', () => {
       const body = JSON.parse(String((post![1] as RequestInit).body));
       expect(body.due_at).toBe('2026-09-28T23:59:00-04:00');
       expect(body.release_at).toBeNull();
+      expect(body.synopsis).toBe('Find genes containing HK domains');
+      expect(body.aliases).toEqual(['Exercise 4', 'HW4']);
     });
   });
 
@@ -2652,6 +2659,29 @@ describe('CourseConfigView', () => {
     const dialog = screen.getByRole('dialog', { name: /edit assignment/i });
     expect(within(dialog).getByText(/9\/23\/2026 06:00/)).toBeInTheDocument();
     expect(within(dialog).getByLabelText(/^release at/i)).toHaveValue('');
+  });
+
+  it('Assignments tab pre-fills a missing synopsis from the index overview', async () => {
+    const assignment = { ...ASSIGNMENT, synopsis: '', aliases: [] };
+    const digest = {
+      digest_uid: 'digest_p', assignment_id: 21, target: 'prompt', overview: 'Practise list mutation.',
+      assessed_objective_slugs: [], sections: [], status: 'draft', audit_log_id: 1,
+      created_at: '', updated_at: '', stale: false,
+    };
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse({
+      ...FULL_DETAIL, assignments: [assignment], assignment_digests: { 'lists-hw': [digest] },
+    }));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit assignment lists hw/i }));
+
+    const dialog = screen.getByRole('dialog', { name: /edit assignment/i });
+    expect(within(dialog).getByLabelText(/^synopsis/i)).toHaveValue('Practise list mutation.');
   });
 
   it('Assignments tab marks an out-of-date index', async () => {

@@ -143,6 +143,8 @@ type CourseAssignment = {
   archived_at: string | null;
   created_at: string;
   updated_at: string;
+  synopsis: string;
+  aliases: string[];
 };
 
 type CourseObjective = {
@@ -1697,7 +1699,10 @@ export function CourseConfigView() {
 
   function openEditAssignment(assignment: CourseAssignment) {
     setEditingAssignment(assignment);
-    setEditAssignmentForm(assignmentToForm(assignment, detail?.run.timezone ?? DEFAULT_TIMEZONE));
+    const promptDigest = (assignmentDigests[assignment.slug] ?? []).find((d) => d.target === 'prompt');
+    setEditAssignmentForm(
+      assignmentToForm(assignment, detail?.run.timezone ?? DEFAULT_TIMEZONE, promptDigest?.overview ?? ''),
+    );
   }
 
   async function submitEditAssignment(e: FormEvent) {

@@ -1,4 +1,4 @@
-"""Default policy texts and renderer for the <active_assignment> mentor system-prompt block."""
+"""Default help-policy texts and the <help_policy> element the mentor reads per turn."""
 
 from __future__ import annotations
 
@@ -17,22 +17,17 @@ DEFAULT_POST_DUE_POLICY = (
 )
 
 
-def render_active_assignment_block(
-    *,
-    assignment_slug: str,
-    due_at: str,
-    is_pre_due: bool,
-    manager_addendum: str | None,
-) -> str:
-    """Render an <active_assignment> XML block for the mentor system prompt."""
-    policy_text = DEFAULT_PRE_DUE_POLICY if is_pre_due else DEFAULT_POST_DUE_POLICY
-    policy_tag = "pre_due_policy" if is_pre_due else "post_due_policy"
-    addendum_inner = manager_addendum.strip() if manager_addendum else ""
-    return (
-        f'<active_assignment slug="{assignment_slug}" due_at="{due_at}">\n'
-        f"  <{policy_tag}>\n"
-        f"    {policy_text}\n"
-        f"  </{policy_tag}>\n"
-        f"  <manager_addendum>{addendum_inner}</manager_addendum>\n"
-        f"</active_assignment>"
-    )
+def render_help_policy(assignment, *, is_pre_due: bool) -> str:
+    """The <help_policy> element for one assignment in the phase it is in."""
+    phase = "before_due" if is_pre_due else "after_due"
+    default = DEFAULT_PRE_DUE_POLICY if is_pre_due else DEFAULT_POST_DUE_POLICY
+    addendum = (
+        assignment.pre_due_help_policy if is_pre_due else assignment.post_due_help_policy
+    ) or ""
+    body = default
+    if addendum.strip():
+        body += (
+            "\nInstructor's addendum (authoritative where it conflicts with the above): "
+            + addendum.strip()
+        )
+    return f'<help_policy assignment="{assignment.slug}" phase="{phase}">\n{body}\n</help_policy>'

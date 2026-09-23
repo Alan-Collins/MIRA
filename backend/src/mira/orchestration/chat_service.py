@@ -32,7 +32,6 @@ from ..execution.resource_report import build_resource_report, format_resource_l
 from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
 from ..course.objective_extraction_service import ObjectiveExtractionService
-from ..course.visibility import parse_schedule_timestamp
 from ..llm.service import LLMService
 from ..predict_run import (
     advance_item_uid,
@@ -2935,41 +2934,6 @@ class ChatService:
         ), not objective_blocks
 
     # ---- Helpers -----------------------------------------------------------
-
-    async def _active_assignment_for_student(
-        self,
-    ) -> "tuple[object, bool] | None":
-        """Return (assignment, is_pre_due) for the soonest-due released assignment, or None.
-
-        Released = release_at <= now.  is_pre_due = now < due_at.
-
-        # TODO: when enrollment is modeled, look up the student's enrolled run
-        #       instead of using the first available course run.
-        """
-        if self._course_repo is None:
-            return None
-        now = datetime.now(timezone.utc)
-        runs = await self._course_repo.list_runs()
-        if not runs:
-            return None
-        course_run_id = runs[0].id  # TODO: use enrollment to determine correct run
-        assignments = await self._course_repo.list_assignments(course_run_id)
-        released: list = []
-        for assignment in assignments:
-            # Tolerant parse: an unreadable date skips the row rather than raising
-            # mid-turn (a naive value used to TypeError against the aware `now`).
-            release_at = parse_schedule_timestamp(assignment.release_at)
-            if release_at is None or release_at > now:
-                continue
-            due_at = parse_schedule_timestamp(assignment.due_at)
-            is_pre_due = due_at is None or now < due_at
-            released.append((assignment, is_pre_due))
-        if not released:
-            return None
-        # Soonest due date first; undated assignments sort last (a bare "" key
-        # would put them before every ISO date and shadow dated work).
-        released.sort(key=lambda x: (x[0].due_at is None, x[0].due_at or ""))
-        return released[0]
 
     async def _load_personality_block(self, conv_id: str) -> str:
         # A student's own setting wins; otherwise the course-wide config value;

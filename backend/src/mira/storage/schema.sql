@@ -337,6 +337,10 @@ CREATE TABLE IF NOT EXISTS course_assignments (
     solution_visible_from TEXT,
     pre_due_help_policy TEXT NOT NULL DEFAULT '',
     post_due_help_policy TEXT NOT NULL DEFAULT '',
+    -- Short manager-written description; how the mentor tells assignments apart.
+    synopsis TEXT NOT NULL DEFAULT '',
+    -- Other names students use for it ("Exercise 4", "HW4"), as a JSON list.
+    aliases_json TEXT NOT NULL DEFAULT '[]',
     archived_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,

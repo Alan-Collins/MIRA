@@ -683,6 +683,7 @@ async def _seed_course_with_derived_rows(
         assignment_uid="asg-d", course_run_id=run.id, module_id=None,
         slug="hw1", title="HW1", prompt_body="Background. Task: do X.",
         solution_body="Solution prose.",
+        synopsis="Do X to the tuples", aliases=("Homework 1",),
     )
     await course_repo.create_assignment_digest(
         assignment_id=assignment.id, target="prompt",
@@ -766,6 +767,8 @@ async def test_round_trip_restores_spans_digests_and_practice_excluded(
 
         # digest restored
         imported_asg = await fresh_course.get_assignment_by_slug(imported_run.id, "hw1")
+        assert imported_asg.synopsis == "Do X to the tuples"
+        assert imported_asg.aliases == ("Homework 1",)
         digest = await fresh_course.get_assignment_digest(imported_asg.id, "prompt")
         assert digest is not None
         assert digest.overview == "Do X."

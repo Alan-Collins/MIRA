@@ -1,17 +1,26 @@
 """Mentor persona handlers: popup (inside an office-hours session) and standalone.
 
-Both inject volatile context (learning brief, active assignment) into the final
+Both inject volatile context (learning brief, assignment status) into the final
 user turn via ``with_session_context`` — never the system prompt — so the
 persona prefix stays byte-identical across turns and prompt caching keeps
-hitting (session 1's L3 fix).
+hitting (session 1's L3 fix). The standalone mentor's assignment *catalogue* is
+the exception that proves the rule: it changes only when an assignment is
+released or edited, so it belongs in the cached prefix (see
+``course/assignment_catalogue.py``).
 """
 
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from ...course.active_assignment_policies import render_active_assignment_block
+from ...course.assignment_catalogue import (
+    RunAssignments,
+    load_released_assignments,
+    render_assignment_catalogue,
+    render_assignment_status,
+)
 from ...llm.base import MaxTokensExceededError
 from ...personas.sandbox_env import render_sandbox_env_block
 from ...tasks import spawn
@@ -76,12 +85,17 @@ async def _mentor_standalone_opening_sections(
 
 
 async def build_mentor_context_parts(
-    svc: "ChatService", user_id: int | None, *, brief_error_label: str
+    svc: "ChatService",
+    user_id: int | None,
+    *,
+    brief_error_label: str,
+    assignments: list[RunAssignments],
+    now: datetime,
 ) -> list[str]:
     """Volatile per-turn context blocks shared by both mentor handlers.
 
-    Builds the learning brief (for ``user_id``, when known) and the active
-    assignment block. Returned parts ride in the final user turn via
+    Builds the learning brief (for ``user_id``, when known) and the assignment
+    status. Returned parts ride in the final user turn via
     ``with_session_context`` so the cacheable system prefix stays stable.
     """
     parts: list[str] = []
@@ -97,20 +111,26 @@ async def build_mentor_context_parts(
             )
         except Exception as exc:
             logger.error("%s: %s", brief_error_label, exc)
-    active = await svc._active_assignment_for_student()
-    if active is not None:
-        assignment, is_pre_due = active
-        addendum = (
-            assignment.pre_due_help_policy if is_pre_due
-            else assignment.post_due_help_policy
-        ) or None
-        parts.append(render_active_assignment_block(
-            assignment_slug=assignment.slug,
-            due_at=assignment.due_at or "",
-            is_pre_due=is_pre_due,
-            manager_addendum=addendum,
-        ))
+    status = render_assignment_status(assignments, now)
+    if status:
+        parts.append(status)
     return parts
+
+
+async def _load_assignments(
+    svc: "ChatService", run_slugs: list[str], now: datetime
+) -> list[RunAssignments]:
+    """The student's released assignments; empty (never raising) on any failure."""
+    if svc._course_repo is None:
+        return []
+    # Without a learning-state service nothing resolved the runs, so the loader
+    # applies the same published-else-sole-run rule itself.
+    slugs = run_slugs if svc._learning_state_service is not None else None
+    try:
+        return await load_released_assignments(svc._course_repo, slugs, now)
+    except Exception as exc:
+        logger.error("Failed to load assignments for the mentor: %s", exc)
+        return []
 
 
 async def _resolve_course_run_slugs(svc: "ChatService", user_id: int | None) -> list[str]:
@@ -190,8 +210,13 @@ class MentorPopupHandler(PersonaHandler):
             if parent_user_id is None:
                 parent = await svc._repo.get_session(session.parent_conv_id)
                 parent_user_id = parent.user_id if parent is not None else None
+        now = datetime.now(timezone.utc)
+        assignments = await _load_assignments(
+            svc, await _resolve_course_run_slugs(svc, parent_user_id), now
+        )
         context_parts = await build_mentor_context_parts(
-            svc, parent_user_id, brief_error_label="Failed to build popup learning brief"
+            svc, parent_user_id, brief_error_label="Failed to build popup learning brief",
+            assignments=assignments, now=now,
         )
         history = with_session_context(history, context_parts)
 
@@ -257,6 +282,12 @@ class MentorStandaloneHandler(PersonaHandler):
         if user_id is None:
             user_id = svc._session_uid(conv_id)
         sections = await _mentor_standalone_opening_sections(svc, conv_id, user_id)
+        # The standalone session has no exercise binding, so resolve the student's
+        # course run(s) from their learning evidence and surface the slug. Without
+        # this the mentor has to guess the slug its course tools require (and fails).
+        course_slugs = await _resolve_course_run_slugs(svc, user_id)
+        now = datetime.now(timezone.utc)
+        assignments = await _load_assignments(svc, course_slugs, now)
         # The mentor writes starter_code and before_script, so it must know what
         # the sandbox provides. It is told the manager-authored description and
         # package tags, never the Dockerfile — see personas/sandbox_env.py. The
@@ -267,14 +298,12 @@ class MentorStandaloneHandler(PersonaHandler):
             personality_description=personality_block,
             student_name_block=name_block,
             sandbox_env_block=await _sandbox_env_block(svc),
+            assignment_catalogue=render_assignment_catalogue(assignments),
         )
         context_parts = await build_mentor_context_parts(
-            svc, user_id, brief_error_label="Failed to build mentor learning brief"
+            svc, user_id, brief_error_label="Failed to build mentor learning brief",
+            assignments=assignments, now=now,
         )
-        # The standalone session has no exercise binding, so resolve the student's
-        # course run(s) from their learning evidence and surface the slug. Without
-        # this the mentor has to guess the slug its course tools require (and fails).
-        course_slugs = await _resolve_course_run_slugs(svc, user_id)
         default_course_run_slug = course_slugs[0] if len(course_slugs) == 1 else None
         course_block = _course_context_block(course_slugs)
         if course_block:

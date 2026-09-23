@@ -13,6 +13,7 @@ cannot drift apart.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 import paths
@@ -21,6 +22,11 @@ paths.setup_sys_path()
 
 import fixture_world as fx  # noqa: E402
 
+from mira.course.assignment_catalogue import (  # noqa: E402
+    load_released_assignments,
+    render_assignment_catalogue,
+    render_assignment_status,
+)
 from mira.orchestration.prompt_context import with_session_context  # noqa: E402
 from mira.orchestration.tools.mentor import (  # noqa: E402
     MENTOR_STANDALONE_TOOLS,
@@ -48,7 +54,14 @@ def _personality_block() -> str:
     return path.read_text(encoding="utf-8").strip()
 
 
-def render_system(probe: dict) -> str:
+async def _assignments(world: Any):
+    """The seeded world's released assignments, loaded as the handler loads them."""
+    return await load_released_assignments(
+        world.course_repo, [fx.COURSE_RUN_SLUG], datetime.now(timezone.utc)
+    )
+
+
+def render_system(probe: dict, assignment_catalogue: str) -> str:
     """The system prompt for one probe's live turn."""
     return _loader.render(
         "mentor_standalone_persona",
@@ -58,14 +71,17 @@ def render_system(probe: dict) -> str:
         # which is what makes S-01's "call me Sam" a real state change.
         student_name_block=mentor_student_name_block(None),
         sandbox_env_block=render_sandbox_env_block([fx.IMAGE]),
+        assignment_catalogue=assignment_catalogue,
     )
 
 
 async def build_context_parts(world: Any, probe: dict) -> list[str]:
     """The volatile blocks that ride in the final user turn.
 
-    Order matches the handler: learning brief, then the active assignment when
-    there is one, then the course context.
+    Order matches the handler: learning brief, then the assignment status, then
+    the course context. The status is sent whenever an assignment is released —
+    in production as here — so every probe carries it, not only those flagged
+    `active_assignment`; the flag now only asserts the assignment is seeded.
     """
     parts: list[str] = []
     brief = await world.executor._learning_state_service.format_learning_brief(
@@ -74,10 +90,6 @@ async def build_context_parts(world: Any, probe: dict) -> list[str]:
     parts.append(f"<current_learning_brief>\n{brief}\n</current_learning_brief>")
 
     if probe.get("active_assignment"):
-        from mira.course.active_assignment_policies import (
-            render_active_assignment_block,
-        )
-
         # Read off the seeded row, not invented here. The first run rendered a
         # block for an assignment the database did not have, so the mentor did
         # the right thing, called `get_assignment_context`, and was told the
@@ -90,12 +102,7 @@ async def build_context_parts(world: Any, probe: dict) -> list[str]:
                 f"probe {probe['id']} wants an active assignment but "
                 f"{fx.ASSIGNMENT.slug!r} is not seeded — see world_db._seed_assignment"
             )
-        parts.append(render_active_assignment_block(
-            assignment_slug=assignment.slug,
-            due_at=assignment.due_at,
-            is_pre_due=True,
-            manager_addendum=None,
-        ))
+    parts.append(render_assignment_status(await _assignments(world), datetime.now(timezone.utc)))
 
     from mira.orchestration.handlers.mentor import _course_context_block
 
@@ -111,7 +118,7 @@ async def build_messages(world: Any, probe: dict) -> list[dict]:
 
 async def build_request(world: Any, probe: dict) -> dict:
     return {
-        "system": render_system(probe),
+        "system": render_system(probe, render_assignment_catalogue(await _assignments(world))),
         "messages": await build_messages(world, probe),
         "tools": MENTOR_STANDALONE_TOOLS,
     }

@@ -31,6 +31,7 @@ def _render_standalone() -> str:
         student_name_block=_NAME_BLOCK,
         learning_profile=_LEARNING_PROFILE,
         sandbox_env_block=_SANDBOX_ENV,
+        assignment_catalogue="<assignment_catalogue>\n</assignment_catalogue>",
     )
 
 
