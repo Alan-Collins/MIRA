@@ -124,6 +124,11 @@ def _make_mentor_service(
     return service, repo, ws, llm
 
 
+def _final_user_content(call_kwargs: dict) -> str:
+    users = [m for m in call_kwargs["messages"] if m.get("role") == "user"]
+    return str(users[-1]["content"]) if users else ""
+
+
 async def _flush_tasks() -> None:
     """Yield control until all pending background tasks finish."""
     for _ in range(10):
@@ -310,9 +315,9 @@ async def test_mentor_auto_greeting_fires_for_returning_user_with_welcome_back()
     msgs = await repo.list_messages("mentor-standalone-abc")
     assert [m for m in msgs if m.role == "assistant"], "returning user should still be greeted"
     llm.complete_with_tools.assert_called_once()
-    system = llm.complete_with_tools.call_args.kwargs["system"]
-    assert "met this student before" in system
-    assert "first-ever meeting" not in system
+    opening = _final_user_content(llm.complete_with_tools.call_args.kwargs)
+    assert "met this student before" in opening
+    assert "first-ever meeting" not in opening
 
 
 async def test_mentor_auto_greeting_name_unknown_asks_for_name() -> None:
@@ -325,9 +330,9 @@ async def test_mentor_auto_greeting_name_unknown_asks_for_name() -> None:
     await repo.ensure_session("mentor-standalone-abc", kind="mentor_standalone")
     await service._send_auto_mentor_greeting("mentor-standalone-abc")
 
-    system = llm.complete_with_tools.call_args.kwargs["system"]
-    assert "do not yet know" in system.lower()
-    assert "first-ever meeting" in system
+    kwargs = llm.complete_with_tools.call_args.kwargs
+    assert "do not yet know" in kwargs["system"].lower()
+    assert "first-ever meeting" in _final_user_content(kwargs)
 
 
 async def test_mentor_auto_greeting_name_known_does_not_ask() -> None:
@@ -349,18 +354,42 @@ async def test_mentor_auto_greeting_name_known_does_not_ask() -> None:
 
 
 async def test_mentor_standalone_section_keys_match_declared() -> None:
-    """The section flags the handler can emit must match the persona file exactly
-    (no orphaned block, no stale flag)."""
+    """The section flags the handler can emit must match the prompt files exactly
+    (no orphaned block, no stale flag). The opening moves live in their own file,
+    rendered into the greeting turn; the persona itself declares none, so its
+    system prompt cannot differ between the greeting and the next turn."""
     from mira.orchestration.handlers.mentor import (
         MENTOR_POPUP_SECTION_KEYS,
-        MENTOR_STANDALONE_SECTION_KEYS,
+        MENTOR_STANDALONE_OPENING_KEYS,
     )
 
     loader = PromptLoader(PROMPTS_DIR)
-    assert MENTOR_STANDALONE_SECTION_KEYS == loader.declared_sections(
-        "mentor_standalone_persona"
+    assert loader.declared_sections("mentor_standalone_persona") == set()
+    assert MENTOR_STANDALONE_OPENING_KEYS == loader.declared_sections(
+        "mentor_standalone_opening"
     )
     assert MENTOR_POPUP_SECTION_KEYS == loader.declared_sections("mentor_persona")
+
+
+async def test_mentor_greeting_and_first_turn_share_one_system_prompt() -> None:
+    """The opening guidance used to be a system-prompt section dropped after the
+    greeting, so turn 1 could never reuse the greeting's cache (a full re-write of
+    ~8.5k tokens in every conversation). It now rides in the greeting turn only."""
+    service, repo, ws, llm = _make_mentor_service(has_prior_messages=False)
+    service._conns.register("mentor-standalone-abc", ws)
+    await service.on_join(
+        conv_id="mentor-standalone-abc", is_popup=False, parent_conv_id=None,
+        user=UserRef(id=42, username="42"), ws=ws,
+    )
+    await _flush_tasks()
+    await service.on_chat_message(
+        conv_id="mentor-standalone-abc", content="hi", user=UserRef(id=42, username="42")
+    )
+
+    greeting, turn1 = llm.complete_with_tools.call_args_list[-2:]
+    assert greeting.kwargs["system"] == turn1.kwargs["system"]
+    assert "<opening_guidance>" in _final_user_content(greeting.kwargs)
+    assert "<opening_guidance>" not in _final_user_content(turn1.kwargs)
 
 
 async def test_mentor_shared_exercise_conv_takes_tool_using_first_turn() -> None:
@@ -384,7 +413,7 @@ async def test_mentor_shared_exercise_conv_takes_tool_using_first_turn() -> None
     # Greeting fired through the handler (tool-capable), not a stripped call.
     llm.complete_with_tools.assert_called_once()
     kwargs = llm.complete_with_tools.call_args.kwargs
-    assert "review that specific exercise" in kwargs["system"]
+    assert "review that specific exercise" in _final_user_content(kwargs)
     tool_names = {t["name"] for t in kwargs["tools"]}
     assert "get_exercise_summary" in tool_names
     # The marker rides into the model's context (hidden rows are sent to the LLM).

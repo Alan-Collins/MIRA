@@ -1319,7 +1319,10 @@ async def test_popup_mentor_takes_auto_first_turn_with_how_to_start_section() ->
 
     await service._send_auto_popup_mentor_greeting("mentor-popup")
 
-    assert "How To Start" in llm.system
+    # Rides in the greeting turn, not the system prompt, which must not change
+    # between the greeting and the student's first message.
+    assert "How To Start" in _last_user_content(llm.messages)
+    assert "How To Start" not in llm.system
     assert llm.tools == [GET_MATERIAL_SECTION_TOOL]
     chat = [m for m in ws.sent if m.get("type") == "chat_message"]
     assert chat and "tripping you up" in chat[0]["content"]

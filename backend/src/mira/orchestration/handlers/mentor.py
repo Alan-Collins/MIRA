@@ -48,14 +48,16 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Opening-move sections in mentor_standalone_persona.md, chosen for the auto first
-# turn from the conversation's opening state. Exactly one is active on the opening
-# turn; none on later turns (the guidance is irrelevant once the chat is underway).
+# Opening-move sections in mentor_standalone_opening.md, chosen for the auto first
+# turn from the conversation's opening state. Exactly one is rendered, into that
+# turn's session context — never the system prompt: a section present on the
+# greeting and gone afterwards changed the instructions, so turn 1 could not reuse
+# the greeting's cache and re-wrote the whole prefix in every conversation.
 # Kept in sync with the file via ``declared_sections`` in the handler test.
-MENTOR_STANDALONE_SECTION_KEYS = {"first_meeting", "returning", "shared_exercises"}
-# The popup persona's sections: opening guidance, active only on its auto first
-# turn, and the help policy for an exercise that targets no objective.
-MENTOR_POPUP_SECTION_KEYS = {"how_to_start", "untargeted_exercise"}
+MENTOR_STANDALONE_OPENING_KEYS = {"first_meeting", "returning", "shared_exercises"}
+# The popup persona's sections: the help policy for an exercise that targets no
+# objective. Stable for the session, so it may live in the system prompt.
+MENTOR_POPUP_SECTION_KEYS = {"untargeted_exercise"}
 _SHARED_EXERCISE_MARKER = "[SHARED EXERCISE]"
 
 
@@ -67,8 +69,9 @@ async def _mentor_standalone_opening_sections(
     Empty once the conversation has an assistant reply (the opening already
     happened). On the opening turn: ``shared_exercises`` when the conversation was
     seeded from a share, else ``returning`` when the student has prior mentor
-    history, else ``first_meeting``. Every signal is stable for the session, so the
-    cached system prefix does not churn between turns.
+    history, else ``first_meeting``. The section is rendered from
+    ``mentor_standalone_opening.md`` into that turn's session context, never the
+    system prompt (see ``MENTOR_STANDALONE_OPENING_KEYS``).
     """
     stored = await svc._repo.list_messages(conv_id)
     if any(m.role == "assistant" for m in stored):
@@ -153,6 +156,12 @@ async def _resolve_course_run_slugs(svc: "ChatService", user_id: int | None) -> 
         return []
 
 
+def _opening_guidance_block(svc: "ChatService", template: str, sections: set[str]) -> str:
+    """The auto first turn's instructions, as a per-turn context part."""
+    body = svc._prompts.render(template, sections=sections).strip()
+    return "<opening_guidance>\n" + body + "\n</opening_guidance>"
+
+
 def _course_context_block(slugs: list[str]) -> str:
     """The <course_context> part naming the slug(s) the course tools expect."""
     if not slugs:
@@ -186,13 +195,12 @@ class MentorPopupHandler(PersonaHandler):
         transcript = await svc._render_student_transcript(conv_id)
         exercise_context, untargeted = await svc._build_popup_exercise_context(conv_id)
         current_code = svc._render_current_code(conv_id)
-        # The "How to start" guidance is only relevant on the auto first turn
-        # (no assistant reply yet); dropping it thereafter keeps the cached
-        # system prefix stable across the rest of the conversation.
+        # The "How to start" guidance applies only to the auto first turn (no
+        # assistant reply yet). It rides in that turn's context rather than the
+        # system prompt, so the prompt is the same before and after it.
         stored = await svc._repo.list_messages(conv_id)
+        opening = not any(m.role == "assistant" for m in stored)
         sections: set[str] = set()
-        if not any(m.role == "assistant" for m in stored):
-            sections.add("how_to_start")
         # Stable for the session: it follows the exercise, not the turn.
         if untargeted:
             sections.add("untargeted_exercise")
@@ -218,6 +226,8 @@ class MentorPopupHandler(PersonaHandler):
             svc, parent_user_id, brief_error_label="Failed to build popup learning brief",
             assignments=assignments, now=now,
         )
+        if opening:
+            context_parts.append(_opening_guidance_block(svc, "mentor_popup_opening", set()))
         history = with_session_context(history, context_parts)
 
         popup_tools = MentorPopupToolExecutor(course_repo=svc._course_repo)
@@ -281,7 +291,7 @@ class MentorStandaloneHandler(PersonaHandler):
         # caller is unattributed (e.g. local/test paths without a user).
         if user_id is None:
             user_id = svc._session_uid(conv_id)
-        sections = await _mentor_standalone_opening_sections(svc, conv_id, user_id)
+        opening = await _mentor_standalone_opening_sections(svc, conv_id, user_id)
         # The standalone session has no exercise binding, so resolve the student's
         # course run(s) from their learning evidence and surface the slug. Without
         # this the mentor has to guess the slug its course tools require (and fails).
@@ -294,7 +304,7 @@ class MentorStandaloneHandler(PersonaHandler):
         # block is session-stable, so it rides in the cached prompt prefix.
         system = svc._prompts.render(
             persona.prompt_template,
-            sections=sections,
+            sections=set(),
             personality_description=personality_block,
             student_name_block=name_block,
             sandbox_env_block=await _sandbox_env_block(svc),
@@ -304,6 +314,10 @@ class MentorStandaloneHandler(PersonaHandler):
             svc, user_id, brief_error_label="Failed to build mentor learning brief",
             assignments=assignments, now=now,
         )
+        if opening:
+            context_parts.append(
+                _opening_guidance_block(svc, "mentor_standalone_opening", opening)
+            )
         default_course_run_slug = course_slugs[0] if len(course_slugs) == 1 else None
         course_block = _course_context_block(course_slugs)
         if course_block:

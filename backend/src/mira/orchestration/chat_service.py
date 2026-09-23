@@ -197,14 +197,14 @@ _GREETING_RETRY_BACKOFF: tuple[float, ...] = (0.5, 1.0)
 _MENTOR_AUTO_FIRST_TURN = (
     "[The student has just opened this conversation and has not typed anything "
     "yet. This turn is a placeholder written by the application, not by them.] "
-    "Greet the student and open the conversation as your persona's opening "
-    "guidance describes, without referring to this note."
+    "Greet the student and open the conversation as the opening guidance "
+    "describes, without referring to this note."
 )
 _MENTOR_POPUP_AUTO_FIRST_TURN = (
     "[The student has just opened this help chat and has not typed anything yet. "
     "This turn is a placeholder written by the application, not by them.] Give a "
-    "short opening as your persona's \"How to start\" guidance describes, without "
-    "referring to this note."
+    "short opening as the opening guidance describes, without referring to this "
+    "note."
 )
 # Used only when the model refuses the seed twice. Deliberately impersonal: the
 # mentor's name and voice come from the configured personality, which this

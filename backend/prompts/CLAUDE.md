@@ -79,6 +79,12 @@ Conversation personas (`exercise_personas/`, plus `mentor/`):
 - `mentor/mentor_persona.md` — in-session popup mentor. Its `untargeted_exercise` section (selected
   when the exercise targets no objective) makes the task itself Socratic-only.
 - `mentor/mentor_standalone_persona.md` — dedicated mentor chat with tool access.
+- `mentor/mentor_standalone_opening.md` / `mentor/mentor_popup_opening.md` — how each mentor
+  opens a conversation it starts itself. Rendered into the **greeting turn's**
+  `<session_context>` as `<opening_guidance>`, not the system prompt: when they were persona
+  sections present only on the greeting, the instructions changed on turn 1 and every
+  conversation re-wrote its whole cached prefix there. The standalone file's sections
+  (`first_meeting` / `returning` / `shared_exercises`) are `MENTOR_STANDALONE_OPENING_KEYS`.
 - `mentor/mentor_exercise_authoring_guide.md` — guidance injected when the mentor drafts exercises.
   Two workflow sections, `purpose_gap` (targets an objective) and `purpose_extension` (practice no
   objective describes; targets nothing, names a `module_slug`), selected by the tool's `purpose`
