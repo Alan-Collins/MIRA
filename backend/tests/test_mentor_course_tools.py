@@ -717,3 +717,21 @@ async def test_get_assignment_context_serves_solution_digest_only_when_unlocked(
         at=datetime(2099, 6, 1, tzinfo=timezone.utc),
     )
     assert unlocked["solution_digest"]["sections"][0]["content"] == "Step 1."
+
+
+async def test_get_current_course_context_survives_an_unparseable_assignment_date(
+    repo: CourseRepository,
+) -> None:
+    """A legacy row with a free-text date is reported as withheld, not a crash."""
+    from mira.learning.mentor_tools import get_current_course_context
+
+    run = await _make_run(repo)
+    await _make_assignment(repo, run.id, release_at="9/23/2026 06:00")
+
+    ctx = await get_current_course_context(
+        course_repo=repo, course_run_slug=run.slug, at=_NOW
+    )
+
+    [item] = ctx["assignments"]
+    assert item["visible"] is False
+    assert item["lock_reason"] == "invalid_date"

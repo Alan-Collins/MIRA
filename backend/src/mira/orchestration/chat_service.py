@@ -32,6 +32,7 @@ from ..execution.resource_report import build_resource_report, format_resource_l
 from ..execution.types import is_setup_failure, strip_setup_marker
 from ..tasks import spawn
 from ..course.objective_extraction_service import ObjectiveExtractionService
+from ..course.visibility import parse_schedule_timestamp
 from ..llm.service import LLMService
 from ..predict_run import (
     advance_item_uid,
@@ -2955,21 +2956,13 @@ class ChatService:
         assignments = await self._course_repo.list_assignments(course_run_id)
         released: list = []
         for assignment in assignments:
-            if not assignment.release_at:
+            # Tolerant parse: an unreadable date skips the row rather than raising
+            # mid-turn (a naive value used to TypeError against the aware `now`).
+            release_at = parse_schedule_timestamp(assignment.release_at)
+            if release_at is None or release_at > now:
                 continue
-            try:
-                release_at = datetime.fromisoformat(assignment.release_at)
-            except (ValueError, AttributeError):
-                continue
-            if release_at > now:
-                continue
-            is_pre_due = True
-            if assignment.due_at:
-                try:
-                    due_at = datetime.fromisoformat(assignment.due_at)
-                    is_pre_due = now < due_at
-                except (ValueError, AttributeError):
-                    pass
+            due_at = parse_schedule_timestamp(assignment.due_at)
+            is_pre_due = due_at is None or now < due_at
             released.append((assignment, is_pre_due))
         if not released:
             return None

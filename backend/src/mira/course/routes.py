@@ -44,7 +44,11 @@ from ..course.objective_extraction_service import (
 )
 from ..course.package_export import CoursePackageExporter
 from ..course.package_import import CoursePackageImporter, ImportOptions
-from ..course.visibility import assignment_solution_visible, is_window_visible
+from ..course.visibility import (
+    assignment_solution_visible,
+    is_window_visible,
+    normalize_schedule_timestamp,
+)
 from ..learning.mentor_tools import (
     get_assignment_context as build_assignment_context,
     get_current_course_context as build_current_course_context,
@@ -1275,6 +1279,25 @@ async def delete_material(
     await repo.delete_material(material_id)
 
 
+_ASSIGNMENT_DATE_FIELDS = ("release_at", "due_at", "solution_visible_from")
+
+
+def _normalize_assignment_dates(fields: dict[str, Any], tz_name: str | None) -> dict[str, Any]:
+    """Store assignment dates as offset-bearing ISO in the run's timezone, or 422."""
+    for name in _ASSIGNMENT_DATE_FIELDS:
+        if name not in fields:
+            continue
+        try:
+            fields[name] = normalize_schedule_timestamp(fields[name], tz_name or "UTC")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{name}: expected an ISO date-time such as 2026-09-28T23:59, "
+                f"got {fields[name]!r}",
+            ) from exc
+    return fields
+
+
 @router.post("/{run_slug}/assignments", status_code=201)
 async def create_assignment(
     run_slug: str,
@@ -1288,7 +1311,7 @@ async def create_assignment(
     assignment = await repo.create_assignment(
         assignment_uid=_uid("assignment"),
         course_run_id=run.id,
-        **body.model_dump(),
+        **_normalize_assignment_dates(body.model_dump(), run.timezone),
     )
     return _dump(assignment)
 
@@ -1332,7 +1355,7 @@ async def update_assignment(
     assignment = await repo.get_assignment(assignment_id)
     if assignment is None or assignment.course_run_id != run.id:
         raise HTTPException(status_code=404, detail="Assignment not found")
-    fields = body.model_dump(exclude_unset=True)
+    fields = _normalize_assignment_dates(body.model_dump(exclude_unset=True), run.timezone)
     await _check_module(repo, run.id, fields.get("module_id"))
     return _dump(await repo.update_assignment(assignment_id, **fields))
 

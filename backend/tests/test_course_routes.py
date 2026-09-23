@@ -3748,3 +3748,67 @@ def test_module_review_endpoints_reject_non_manager(client: TestClient) -> None:
     for method, url in endpoints:
         resp = getattr(client, method)(url, headers=user)
         assert resp.status_code == 403, url
+
+
+# ---------------------------------------------------------------------------
+# Assignment dates are stored as offset-bearing ISO in the run's timezone
+# ---------------------------------------------------------------------------
+
+
+def test_create_assignment_localizes_naive_dates_to_run_timezone(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+
+    resp = client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "slug": "hw4",
+            "title": "HW4",
+            "prompt_body": "Prompt",
+            "release_at": "2026-09-23T06:00",
+            "due_at": "2026-09-28T23:59",
+            "solution_visible_from": "",
+        },
+        headers=headers,
+    )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["release_at"] == "2026-09-23T06:00:00-04:00"
+    assert body["due_at"] == "2026-09-28T23:59:00-04:00"
+    assert body["solution_visible_from"] is None
+
+
+def test_create_assignment_rejects_unparseable_date(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+
+    resp = client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={"slug": "hw4", "title": "HW4", "prompt_body": "Prompt", "due_at": "9/28/2026 23:59"},
+        headers=headers,
+    )
+
+    assert resp.status_code == 422
+    assert "due_at" in resp.text
+
+
+def test_update_assignment_localizes_and_validates_dates(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    created = _create_assignment(client, headers, course, module_id=None, slug="hw4")
+
+    ok = client.put(
+        f"/courses/{course['slug']}/assignments/{created['id']}",
+        json={"due_at": "2026-09-28T23:59"},
+        headers=headers,
+    )
+    bad = client.put(
+        f"/courses/{course['slug']}/assignments/{created['id']}",
+        json={"release_at": "9/23/2026 06:00"},
+        headers=headers,
+    )
+
+    assert ok.status_code == 200
+    assert ok.json()["due_at"] == "2026-09-28T23:59:00-04:00"
+    assert bad.status_code == 422

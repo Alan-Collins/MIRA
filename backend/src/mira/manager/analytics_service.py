@@ -25,7 +25,7 @@ from ..storage.evidence_repository import (
     LearningEvidenceEvent,
     resolve_probe_runs,
 )
-from ..course.visibility import is_window_visible
+from ..course.visibility import is_window_visible, parse_schedule_timestamp
 from ..learning.state_service import ASSISTED_CONTEXTS as _ASSISTED_CONTEXTS
 from ..storage.exercise_repository import ExerciseRepository
 from ..storage.user_exercise_state_repository import UserExerciseStateRepository
@@ -2915,9 +2915,5 @@ class ManagerAnalyticsService:
 
     @staticmethod
     def _parse_datetime(value: str | None) -> datetime | None:
-        if not value:
-            return None
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed
+        # Tolerant: a legacy free-text assignment date must not fail a report.
+        return parse_schedule_timestamp(value.replace("Z", "+00:00") if value else value)
