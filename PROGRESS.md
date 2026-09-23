@@ -1,5 +1,36 @@
 # Progress
 
+## ✅ Mentor prompt-cache investigation, and the turn-1 miss (2026-09-23)
+
+Investigated from `.scratch/current_run` logs and DB only (no model calls). Since the
+breakpoint fix on 9/15, mentor prompt-side spend was $1.34. Misses were 34 of 122 calls,
+and avoidable miss cost came to about $0.66. Steady state works: a reply within a few minutes
+reads nearly the whole prompt and writes only the newest exchange.
+
+| Cause | Calls | Avoidable | Owner |
+|---|---|---|---|
+| Student idle ≥ 4 min | 17 | $0.44 | provider eviction |
+| Idle 1–4 min (the 9/21 pattern) | 9 | $0.12 | provider, as far as can be seen |
+| Turn 1 after the greeting | 8 | $0.10 | **ours, fixed** |
+
+- **Our requests are byte-stable after turn 1.** A harness ran real `ChatService` +
+  `LLMService` + Responses translation with only the network faked. It showed identical
+  instructions and tools, an identical prefix up to each cache marker, and replayed tool cycles
+  equal to the live ones. The same build ran 9/18–9/22, so 9/19's hits and 9/21's misses came
+  from identical code.
+- **Fixed:** the opening guidance was a system-prompt section present only on the greeting, so
+  turn 1 changed the instructions and re-wrote ~8.5k tokens in every conversation. It now rides
+  in the greeting turn's `<session_context>` as `<opening_guidance>`
+  (`mentor_standalone_opening.md`, `mentor_popup_opening.md`), for both mentors.
+- **Found, not changed:** request tracing is enabled in the deployment but has never worked.
+  Every startup since 8/27 logs `Permission denied: '/llm_traces'`, because the default
+  `MIRA_LLM_TRACE_DIR` is relative and the service runs from `/`. Setting it to an absolute,
+  writable path is the only way to see exact requests.
+- **Deferred (Alan):** a paid test of extended cache retention (`prompt_cache_retention`) and a
+  second cache marker, for the idle misses.
+
+Backend 3826 passed.
+
 ## ✅ Assignment help that the mentor can actually reach (2026-09-23)
 
 Alan tested the assignment feature in `.scratch/current_run` (conversation
