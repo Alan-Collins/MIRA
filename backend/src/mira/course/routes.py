@@ -302,6 +302,11 @@ class MaterialUpdateRequest(BaseModel):
     archived_at: str | None = None
 
 
+def _blank_if_null(value: str | None) -> str:
+    """The course form sends a cleared field as null; a help policy's "unset" is ''."""
+    return "" if value is None else value
+
+
 def _clean_synopsis(value: str | None) -> str | None:
     if value is None:
         return None
@@ -340,6 +345,11 @@ class AssignmentRequest(BaseModel):
     synopsis: Annotated[str, Field(max_length=200)]
     aliases: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=10)] = []
 
+    @field_validator("pre_due_help_policy", "post_due_help_policy", mode="before")
+    @classmethod
+    def _policy(cls, value: str | None) -> str:
+        return _blank_if_null(value)
+
     @field_validator("synopsis")
     @classmethod
     def _synopsis(cls, value: str | None) -> str | None:
@@ -366,6 +376,21 @@ class AssignmentUpdateRequest(BaseModel):
     archived_at: str | None = None
     synopsis: Annotated[str | None, Field(max_length=200)] = None
     aliases: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=10)] = None
+
+    # Validators run only on fields the client actually sent, so a None here is
+    # an explicit null. Clearing a policy means "use the default"; clearing a
+    # required field is an error, not a NOT NULL crash in SQLite.
+    @field_validator("pre_due_help_policy", "post_due_help_policy", mode="before")
+    @classmethod
+    def _policy(cls, value: str | None) -> str:
+        return _blank_if_null(value)
+
+    @field_validator("slug", "title", "prompt_body", "status", "synopsis", mode="before")
+    @classmethod
+    def _required(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("must not be empty")
+        return value
 
     @field_validator("synopsis")
     @classmethod

@@ -14,7 +14,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -538,11 +539,30 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await repo.close()
 
 
+def install_error_logging(app: FastAPI) -> None:
+    """Log every unhandled request error to MIRA's own log, with the request line.
+
+    Uvicorn reports these on ``uvicorn.error``, which does not propagate to the
+    root logger that carries ``MIRA_LOG_FILE``, so a 500 used to leave its
+    traceback only in the service's stderr (the systemd journal). Starlette
+    re-raises after this handler runs, so uvicorn still writes it there too.
+    """
+
+    async def _log_unhandled(request: Request, exc: Exception) -> JSONResponse:
+        logger.error(
+            "unhandled error on %s %s", request.method, request.url.path, exc_info=exc
+        )
+        return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+
+    app.add_exception_handler(Exception, _log_unhandled)
+
+
 def create_app() -> FastAPI:
     from .rate_limit import limiter
 
     app = FastAPI(lifespan=lifespan)
     app.state.limiter = limiter
+    install_error_logging(app)
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
     app.add_middleware(SlowAPIMiddleware)
 

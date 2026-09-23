@@ -1690,7 +1690,12 @@ export function CourseConfigView() {
       }),
     });
     if (!resp.ok) {
-      setError(`Add assignment failed (${resp.status}) — title may collide with an existing assignment.`);
+      const detail = await errorDetail(resp);
+      setError(
+        detail
+          ? `Add assignment failed (${resp.status}): ${detail}`
+          : `Add assignment failed (${resp.status}) — title may collide with an existing assignment.`,
+      );
       return;
     }
     setAssignmentForm(EMPTY_ASSIGNMENT_FORM);
@@ -1715,7 +1720,8 @@ export function CourseConfigView() {
       body: jsonBody(assignmentFormToPayload(editAssignmentForm, detail?.run.timezone ?? DEFAULT_TIMEZONE)),
     });
     if (!resp.ok) {
-      setError(`Save assignment failed (${resp.status}).`);
+      const detail = await errorDetail(resp);
+      setError(`Save assignment failed (${resp.status})${detail ? `: ${detail}` : '.'}`);
       return;
     }
     const saved = (await resp.json()) as CourseAssignment & { index_stale?: boolean };

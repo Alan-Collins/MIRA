@@ -3911,3 +3911,48 @@ def test_assignment_synopsis_and_aliases_round_trip(client: TestClient) -> None:
     assert created.json()["aliases"] == ["Exercise 4", "HW4"]
     assert updated.json()["aliases"] == ["Homework 4"]
     assert blanked.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# The course form sends a cleared field as null (jsonBody maps '' -> null)
+# ---------------------------------------------------------------------------
+
+
+def test_clearing_a_help_policy_stores_blank_rather_than_failing(client: TestClient) -> None:
+    """Clearing the policy field sent null into a NOT NULL column: a 500."""
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    created = client.post(
+        f"/courses/{course['slug']}/assignments",
+        json={
+            "slug": "hw4", "title": "HW4", "prompt_body": "Prompt", "synopsis": "S",
+            "pre_due_help_policy": "Hints only.", "post_due_help_policy": None,
+        },
+        headers=headers,
+    )
+
+    cleared = client.put(
+        f"/courses/{course['slug']}/assignments/{created.json()['id']}",
+        json={"pre_due_help_policy": None, "post_due_help_policy": None},
+        headers=headers,
+    )
+
+    assert created.status_code == 201
+    assert created.json()["post_due_help_policy"] == ""
+    assert cleared.status_code == 200
+    assert cleared.json()["pre_due_help_policy"] == ""
+    assert cleared.json()["post_due_help_policy"] == ""
+
+
+def test_nulling_a_required_assignment_field_is_a_validation_error(client: TestClient) -> None:
+    headers = _manager_headers(client)
+    course = _create_course(client, headers)
+    created = _create_assignment(client, headers, course, module_id=None, slug="hw4")
+
+    for field in ("title", "prompt_body", "synopsis", "slug", "status"):
+        resp = client.put(
+            f"/courses/{course['slug']}/assignments/{created['id']}",
+            json={field: None},
+            headers=headers,
+        )
+        assert resp.status_code == 422, field

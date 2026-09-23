@@ -2644,6 +2644,24 @@ describe('CourseConfigView', () => {
     expect(screen.queryByRole('dialog', { name: /re-index/i })).toBeNull();
   });
 
+  it('Assignments tab shows why a save was rejected', async () => {
+    mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
+    mockFetch.mockReturnValueOnce(makeResponse(FULL_DETAIL));
+    mockFetch.mockReturnValueOnce(makeResponse([]));
+    mockFetch.mockReturnValueOnce(
+      makeResponse({ detail: 'due_at: expected an ISO date-time such as 2026-09-28T23:59' }, false, 422),
+    );
+
+    await renderView();
+    await waitFor(() => screen.getByText('Week 1'));
+    await userEvent.click(screen.getByRole('button', { name: /^Week 1/ }));
+    await userEvent.click(screen.getByRole('tab', { name: /assignments/i }));
+    await userEvent.click(screen.getByRole('button', { name: /edit assignment lists hw/i }));
+    await userEvent.click(screen.getByRole('button', { name: /save changes/i }));
+
+    expect(await screen.findByText(/expected an ISO date-time/)).toBeInTheDocument();
+  });
+
   it('Assignments tab warns about a stored date it cannot read', async () => {
     const assignment = { ...ASSIGNMENT, release_at: '9/23/2026 06:00' };
     mockFetch.mockReturnValueOnce(makeResponse([COURSE]));
