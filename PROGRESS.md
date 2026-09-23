@@ -23,9 +23,11 @@ reads nearly the whole prompt and writes only the newest exchange.
   in the greeting turn's `<session_context>` as `<opening_guidance>`
   (`mentor_standalone_opening.md`, `mentor_popup_opening.md`), for both mentors.
 - **Found, not changed:** request tracing is enabled in the deployment but has never worked.
-  Every startup since 8/27 logs `Permission denied: '/llm_traces'`, because the default
-  `MIRA_LLM_TRACE_DIR` is relative and the service runs from `/`. Setting it to an absolute,
-  writable path is the only way to see exact requests.
+  `MIRA_LLM_TRACE_DIR=/home/acollins85/mira_traces` has been read since 9/2 (only the two
+  August starts fell back to the relative default `/llm_traces`). Every start since then fails
+  with `Permission denied` on the home directory itself, even at `stat`, so the service user
+  cannot traverse `/home/acollins85`. The fix is a trace directory the service user owns,
+  outside any home directory.
 - **Deferred (Alan):** a paid test of extended cache retention (`prompt_cache_retention`) and a
   second cache marker, for the idle misses.
 

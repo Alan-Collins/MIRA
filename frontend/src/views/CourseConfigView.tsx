@@ -4376,7 +4376,7 @@ export function CourseConfigView() {
 
       {editingAssignment && (
         <div className="modal-overlay" role="dialog" aria-label="Edit assignment">
-          <div className="modal">
+          <div className="modal modal--form">
             <h2>Edit assignment</h2>
             <form onSubmit={submitEditAssignment}>
               <AssignmentFields

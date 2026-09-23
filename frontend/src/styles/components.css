@@ -361,6 +361,27 @@
   margin-top: 16px;
 }
 
+/* Long forms (e.g. editing an assignment): capped to the viewport and scrolled
+   inside, with the actions pinned so Save is reachable without scrolling. The
+   base `.modal` has no height limit, so a tall form overflowed the screen and hid
+   both its first fields and its buttons. */
+.modal--form {
+  width: min(720px, 94vw);
+  max-width: min(720px, 94vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  padding-bottom: 0;
+}
+
+.modal--form .modal-actions {
+  position: sticky;
+  bottom: 0;
+  margin: 16px -24px 0;
+  padding: 12px 24px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
 .slug-preview {
   margin: -4px 0 0;
   font-size: 11px;
