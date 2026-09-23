@@ -873,7 +873,16 @@ async def get_assignment_context(
     course_run_slug: str,
     assignment_slug: str,
     at: datetime,
+    for_mentor: bool = False,
 ) -> dict[str, Any]:
+    """Assignment context, date-gated.
+
+    ``for_mentor`` adds the model solution for a *released* assignment whose
+    solution is still locked, under ``mentor_only_solution`` with a note never to
+    show it. Knowing the intended approach lets the mentor guide a student who is
+    leading the work; what the student may see is unchanged, so ``solution_body``
+    and ``withheld_content`` still report it withheld.
+    """
     run = await course_repo.get_run_by_slug(course_run_slug)
     if run is None:
         raise ValueError(f"course run not found: {course_run_slug}")
@@ -937,6 +946,21 @@ async def get_assignment_context(
                 "reason": _solution_locked_reason(assignment, at) or reason,
             }
         )
+        has_solution = solution_digest is not None or (assignment.solution_body or "").strip()
+        if for_mentor and visible and has_solution:
+            payload["mentor_only_solution"] = (
+                {"digest": _digest_payload(solution_digest)}
+                if solution_digest is not None
+                else {"body": assignment.solution_body}
+            )
+            unlock = assignment.solution_visible_from or "the instructor releases it"
+            payload["mentor_only_solution_note"] = (
+                "The instructor's model solution, for you only. The student cannot see "
+                f"it until {unlock}. Do not show, quote or paraphrase it, and do not write "
+                "code that reproduces it. Use it to understand the intended approach, to "
+                "recognise where the student's work diverges from it, and to choose "
+                "questions that lead them there themselves."
+            )
     return payload
 
 

@@ -2456,11 +2456,13 @@ async def debug_mentor_tools(
         ),
     }
     if assignment_slug:
+        # Mirrors what the mentor's tool returns, locked solution included.
         result["assignment_context"] = await build_assignment_context(
             course_repo=repo,
             course_run_slug=run.slug,
             assignment_slug=assignment_slug,
             at=at_dt,
+            for_mentor=True,
         )
     if user_id:
         service = _learning_state_service(request)

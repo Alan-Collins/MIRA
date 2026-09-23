@@ -159,7 +159,8 @@ def _create_assignment(
 ) -> dict:
     resp = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "module_id": module_id,
             "slug": slug,
             "title": slug.replace("-", " ").title(),
@@ -1302,7 +1303,8 @@ def test_manager_can_create_update_and_read_course_records(client: TestClient) -
     ).json()
     assignment = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "module_id": module["id"],
             "slug": "lists-hw",
             "title": "Lists HW",
@@ -1625,7 +1627,8 @@ def test_debug_visibility_returns_hidden_reasons_and_locked_solution(client: Tes
     )
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "future-hw",
             "title": "Future HW",
             "prompt_body": "Solve it",
@@ -1659,7 +1662,8 @@ def test_locked_assignment_solution_withheld_from_student_context(client: TestCl
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1697,7 +1701,8 @@ def test_student_cannot_time_travel_to_locked_solution(client: TestClient) -> No
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1728,7 +1733,8 @@ def test_manager_at_param_still_previews_future_solution(client: TestClient) -> 
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1759,7 +1765,8 @@ def test_assignment_context_includes_solution_after_visible_from(client: TestCli
     course = _create_course(client, manager_headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "released-hw",
             "title": "Released HW",
             "prompt_body": "Solve it",
@@ -1785,7 +1792,8 @@ def test_debug_mentor_tool_preview_explains_withheld_assignment_content(client: 
     course = _create_course(client, headers)
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "locked-hw",
             "title": "Locked HW",
             "prompt_body": "Solve it",
@@ -1804,13 +1812,15 @@ def test_debug_mentor_tool_preview_explains_withheld_assignment_content(client: 
 
     assert resp.status_code == 200
     assignment = resp.json()["assignment_context"]
+    # The preview shows what the mentor receives: the locked solution is withheld
+    # from what the student may see, but the mentor reads it to guide them.
     assert assignment["solution_body"] is None
     assert assignment["solution_locked_reason"] == "before_solution_visible_from"
     assert {
         "field": "solution_body",
         "reason": "before_solution_visible_from",
     } in assignment["withheld_content"]
-    assert "Do the secret thing" not in resp.text
+    assert assignment["mentor_only_solution"] == {"body": "Do the secret thing"}
 
 
 def test_debug_mentor_course_context_returns_only_date_visible_material(client: TestClient) -> None:
@@ -1864,7 +1874,8 @@ def test_manager_can_export_preview_and_import_course_package(client: TestClient
     ).json()
     client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "module_id": module["id"],
             "slug": "tuples-hw",
             "title": "Tuples HW",
@@ -3761,7 +3772,8 @@ def test_create_assignment_localizes_naive_dates_to_run_timezone(client: TestCli
 
     resp = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "hw4",
             "title": "HW4",
             "prompt_body": "Prompt",
@@ -3875,7 +3887,8 @@ def test_assignment_synopsis_and_aliases_round_trip(client: TestClient) -> None:
 
     created = client.post(
         f"/courses/{course['slug']}/assignments",
-        json={"synopsis": "Assignment synopsis", 
+        json={
+            "synopsis": "Assignment synopsis",
             "slug": "hw4", "title": "HW4", "prompt_body": "Prompt",
             "synopsis": "  Find genes containing HK domains  ",
             "aliases": [" Exercise 4 ", "", "HW4"],

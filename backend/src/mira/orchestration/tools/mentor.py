@@ -598,8 +598,9 @@ GET_ASSIGNMENT_CONTEXT_TOOL: dict = {
         "the objectives it assesses, and per-section content where task and submission "
         "instructions are preserved verbatim while lengthy background is compressed to a "
         "topic summary. Otherwise you receive the raw `prompt_body` / `solution_body`. "
-        "Backend withholds locked solutions before solution_visible_from and explains "
-        "withheld fields."
+        "Before solution_visible_from the student cannot see the solution; you may still "
+        "receive it as `mentor_only_solution`, which is for guiding them and must never be "
+        "shown. Only accepts slugs from the assignment catalogue."
     ),
     "input_schema": {
         "type": "object",
@@ -2153,6 +2154,7 @@ class MentorStandaloneToolExecutor:
                 course_run_slug=self._course_run_slug(tool_input),
                 assignment_slug=str(tool_input.get("assignment_slug", "")),
                 at=datetime.now(timezone.utc),
+                for_mentor=True,
             )
             if isinstance(ctx, dict):
                 ctx["policy_guidance"] = _ASSIGNMENT_POLICY_GUIDANCE

@@ -764,3 +764,77 @@ async def test_get_assignment_context_unknown_slug_lists_released_assignments(
     assert "`homolog-identify`" in message
     assert "Exercise 4" in message
     assert "future-hw" not in message
+
+
+async def test_mentor_reads_a_locked_solution_marked_never_to_show(
+    repo: CourseRepository,
+) -> None:
+    """Before solution_visible_from the mentor still gets the model solution, to guide
+    the student toward the intended approach, but labelled as never to be shown."""
+    from mira.learning.mentor_tools import get_assignment_context
+
+    run = await _make_run(repo)
+    assignment = await _make_assignment(
+        repo, run.id, release_at="2026-05-01T00:00:00+00:00",
+        solution_visible_from="2099-01-01T00:00:00+00:00",
+    )
+    await repo.create_assignment_digest(
+        assignment_id=assignment.id, target="solution",
+        overview="Solution.", assessed_objective_slugs=[],
+        sections=[{"heading": "Steps", "treatment": "verbatim", "content": "Step 1."}],
+    )
+
+    ctx = await get_assignment_context(
+        course_repo=repo, course_run_slug=run.slug, assignment_slug="hw1", at=_NOW,
+        for_mentor=True,
+    )
+
+    assert ctx["solution_body"] is None
+    assert ctx["solution_digest"] is None
+    assert ctx["mentor_only_solution"]["digest"]["sections"][0]["content"] == "Step 1."
+    note = ctx["mentor_only_solution_note"].lower()
+    assert "do not show" in note
+    assert "2099" in ctx["mentor_only_solution_note"]
+
+
+async def test_mentor_gets_no_solution_for_an_unreleased_assignment(
+    repo: CourseRepository,
+) -> None:
+    from mira.learning.mentor_tools import get_assignment_context
+
+    run = await _make_run(repo)
+    await _make_assignment(
+        repo, run.id, release_at="2099-01-01T00:00:00+00:00",
+        solution_visible_from="2099-02-01T00:00:00+00:00",
+    )
+
+    ctx = await get_assignment_context(
+        course_repo=repo, course_run_slug=run.slug, assignment_slug="hw1", at=_NOW,
+        for_mentor=True,
+    )
+
+    assert "mentor_only_solution" not in ctx
+
+
+async def test_mentor_tool_executor_requests_the_mentor_view(repo: CourseRepository) -> None:
+    import json
+    from unittest.mock import AsyncMock
+
+    from mira.orchestration.tools.mentor import MentorStandaloneToolExecutor
+
+    run = await _make_run(repo)
+    await _make_assignment(
+        repo, run.id, release_at="2026-05-01T00:00:00+00:00",
+        solution_visible_from="2099-01-01T00:00:00+00:00",
+    )
+    executor = MentorStandaloneToolExecutor(
+        conv_id="mentor-standalone-x", user_id=2, owner_uid=2, exercise_repo=None,
+        profile_repo=None, conv_repo=None, user_repo=None, evidence_repo=None,
+        course_repo=repo, learning_state_service=None, llm=AsyncMock(), prompts=None,
+        broadcast=AsyncMock(), set_preferred_name=lambda name: None,
+        default_course_run_slug=run.slug,
+    )
+
+    out = json.loads(await executor.execute("get_assignment_context", {"assignment_slug": "hw1"}))
+
+    assert out["mentor_only_solution"] == {"body": "Full solution prose."}

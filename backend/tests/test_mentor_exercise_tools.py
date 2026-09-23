@@ -809,7 +809,7 @@ def test_student_facing_course_tools_do_not_expose_at_parameter() -> None:
 
 
 async def test_get_assignment_context_tool_ignores_future_at(tmp_path) -> None:
-    """Even if the model passes a future `at`, locked solutions stay withheld."""
+    """Even if the model passes a future `at`, a locked solution stays locked."""
     from datetime import datetime, timedelta, timezone
 
     now = datetime.now(timezone.utc)
@@ -855,7 +855,12 @@ async def test_get_assignment_context_tool_ignores_future_at(tmp_path) -> None:
         )
 
         assert llm.tool_result is not None
-        assert "Secret solution" not in llm.tool_result
+        result = json.loads(llm.tool_result)
+        # The future `at` unlocks nothing: the solution is still locked for the
+        # student and reaches the mentor only as its never-show reference copy.
+        assert result["solution_visible"] is False
+        assert result["solution_body"] is None
+        assert result["mentor_only_solution"] == {"body": "Secret solution"}
     finally:
         await real_repo.close()
 
