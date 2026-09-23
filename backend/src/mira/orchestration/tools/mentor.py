@@ -19,6 +19,10 @@ from pydantic import BaseModel
 from ...ai_assisted_dev import strip_tool_source
 from ...auth.repository import MAX_PREFERRED_NAME, sanitize_preferred_name
 from ...code_change import extract_code_change, split_code_change
+from ...course.active_assignment_policies import (
+    DEFAULT_POST_DUE_POLICY,
+    DEFAULT_PRE_DUE_POLICY,
+)
 from ...course.verb_kind_fit import evaluate_verb_kind_fit
 from ...exercise.constants import EXERCISE_FIELD_LIMITS as _EXERCISE_FIELD_LIMITS
 from ...execution.base import CodeRunner
@@ -879,20 +883,14 @@ def format_session_transcript(messages: list, session_kind: str) -> str:
         text = "[earlier turns omitted]\n\n" + text[-_TRANSCRIPT_CHAR_CAP:]
     return text
 
-# Behavioural policy for an active assignment, returned with assignment context
-# rather than carried in the always-on system prompt (Issue 4). The short
-# never-leak-a-solution guardrail still lives in the prompt.
+# How to read the policy fields returned with assignment context. The instructor's
+# text replaces the default outright; there is no fixed rule above it.
 _ASSIGNMENT_POLICY_GUIDANCE = (
-    "Office-hours policy for this assignment:\n"
-    "- Before the due date: ask questions, give hints, and point back to course "
-    "materials and concepts — never produce a runnable solution. You may identify the "
-    "specific line that breaks a program, but do not write the corrected version. If the "
-    "student asks for the answer directly, explain you will work through it together after "
-    "the due date.\n"
-    "- After the due date: discuss the solution freely, walk through implementations, and "
-    "review the student's submitted work.\n"
-    "- If a manager addendum is present, treat it as authoritative and let it override the "
-    "default policy where they conflict."
+    "Help policy for this assignment: follow `pre_due_help_policy` before the due date "
+    "and `post_due_help_policy` after it. They are the instructor's own policy and are "
+    "authoritative. When one is blank, the default for that phase applies.\n"
+    f"- Default before the due date: {DEFAULT_PRE_DUE_POLICY}\n"
+    f"- Default after the due date: {DEFAULT_POST_DUE_POLICY}"
 )
 
 

@@ -168,10 +168,17 @@ export function AssignmentFields({
       <label>
         Pre-due help policy
         <textarea value={value.pre_due_help_policy} onChange={set('pre_due_help_policy')} />
+        <span className="slug-preview">
+          What you write replaces the default, which is: help with anything, but the student leads
+          and does the thinking. Leave blank to use it.
+        </span>
       </label>
       <label>
         Post-due help policy
         <textarea value={value.post_due_help_policy} onChange={set('post_due_help_policy')} />
+        <span className="slug-preview">
+          Replaces the default, which is: discuss the solution fully and review the student's work.
+        </span>
       </label>
     </>
   );
