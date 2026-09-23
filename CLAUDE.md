@@ -206,6 +206,30 @@ on join.
 one but were resolved by *position*, so reordering the list moved every live session onto a
 different topic; the old forced reset was hiding it.
 
+### Course assignments and the mentor
+
+The standalone mentor learns about course assignments in two places, split by how often each
+changes. The **catalogue** (`course/assignment_catalogue.py`) lists every *released*
+assignment: slug, title, `aliases`, the manager's required `synopsis`, and absolute dates. It
+lives in the system prompt, so it must never depend on the turn's time; a release or an edit
+is the only thing that should change it. The **status** gives the current time, what is open,
+and the help policy for each assignment's phase. It rides per turn in `<assignment_status>`.
+The synopsis and aliases exist because students say "homework 3" or "Exercise 4". Given only
+a slug, the mentor guessed `current` and `assignment-1` at the lookup tool.
+
+**The instructor's help policy replaces the default. It is not an addendum.** No fixed
+no-solution rule sits above it. A mentor that refuses sends students to another AI for the
+answer; one that helps while making them lead the work keeps them learning. The default,
+when the field is blank, is student-led. Before `solution_visible_from`, the mentor still
+receives the model solution as `mentor_only_solution`, with a note never to show it. The
+student-facing `/context` route withholds it as before.
+
+Assignment dates are stored as offset-bearing ISO in the run's timezone, and anything else is
+rejected with 422. Readers go through `course/visibility.py`'s tolerant parser: one
+free-text date once crashed the mentor's course-context tool. A text edit after indexing
+marks the digest stale (`source_hash`), and the form offers a re-index. The mentor keeps
+serving the old digest until the manager re-indexes.
+
 ### Exercises that target no objective
 
 Targeting an objective is a choice, not a requirement. It used to be enforced for anything students

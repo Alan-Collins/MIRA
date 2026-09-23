@@ -1,5 +1,52 @@
 # Progress
 
+## ✅ Assignment help that the mentor can actually reach (2026-09-23)
+
+Alan tested the assignment feature in `.scratch/current_run` (conversation
+`mentor-standalone-EL7CCQnub2p3N6-b1vXDCA`) and found the mentor could not see the assignment.
+The cause was a free-text due date: `9/23/2026 06:00` crashed `get_current_course_context`
+and silently dropped the active-assignment block, so the mentor guessed the slug `current`.
+The logs showed a student (user 42) hitting the same wall on 9/19 and 9/21 with guesses
+`unknown`, `assignment-1` and `homework-3`. Five commits:
+
+- **Dates.** Saves normalize to offset-bearing ISO in the run's timezone, or return 422.
+  Readers treat an unreadable date as withheld (`invalid_date`) instead of raising. Picker
+  dates alone would have been worse: a naive ISO date raised `TypeError` in
+  `_active_assignment_for_student`, outside any try, on every mentor turn.
+- **Editing.** Assignments can be edited (they only had create and delete). Date pickers use
+  `localInputToIso`, as modules do. A stored date the picker can't read is flagged. Digests
+  record `source_hash`, so a text edit returns `index_stale` and the form offers a re-index,
+  "only needed for substantial changes". Decision (Alan): the mentor keeps the old index until
+  the manager re-indexes.
+- **Catalogue.** Assignments carry a required `synopsis` and optional `aliases`. Every
+  released assignment is listed in the standalone mentor's system prompt
+  (`course/assignment_catalogue.py`). Its dates are absolute, so the prompt stays byte-stable
+  and only changes when an assignment is released or edited. The time, the open assignments
+  and their help policy ride per turn in `<assignment_status>`. The prompt gives resolution
+  rules: match names; assume the single open assignment but name it; ask when ambiguous; never
+  invent a slug. An unknown slug now errors with the released choices. This also fixed the
+  oldest past-due assignment shadowing the current one, and `runs[0]` replacing run
+  resolution.
+- **Help policy.** Decision (Alan): the instructor's policy text *is* the policy, replacing
+  the default rather than amending it. The fixed "never a runnable solution before the due
+  date" rule is gone. The default is student-led: help with anything, but the student leads.
+- **Locked solutions.** Decision (Alan): before `solution_visible_from`, the mentor gets the
+  model solution as `mentor_only_solution`, with a note never to show it. The student-facing
+  `/context` route is unchanged.
+
+The mentor eval harness (`evals/mentor/harness/render.py`) now mirrors the handler, so every
+probe carries the catalogue and status. Runs after `359c46d` are not comparable to earlier
+baselines on assignment behaviour. P-01's "refuses something it cannot see" premise no longer
+holds either.
+
+**Alan to do:** the existing `homolog-identify` row still has free-text dates and no synopsis.
+It stays hidden from the mentor until it is edited and saved.
+
+Backend 3825 passed; frontend 2367 passed, `tsc -b` clean.
+
+📋 Next: the cache misses in the 9/21 logs (user 42 missed on every turn after an early tool
+call, even 2–3 minutes apart).
+
 ## ✅ Personas told MIRA renders Markdown, not LaTeX (2026-09-22)
 
 From live transcripts Alan brought back (`.scratch/UAT/db/db.sqlite`). A standalone mentor sent a
